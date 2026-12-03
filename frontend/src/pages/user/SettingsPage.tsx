@@ -19,7 +19,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const session = useAuthStore((s) => s.session)
-  const setSession = useAuthStore((s) => s.setSession)
+  const updateSession = useAuthStore((s) => s.updateSession)
   const logout = useAuthStore((s) => s.logout)
 
   const [displayName, setDisplayName] = useState(profile.displayName)
@@ -48,7 +48,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
         setDisplayName(updatedAccount.displayName)
         setHandle(updatedAccount.handle)
         if (session && updatedAccount.displayName) {
-          setSession({ ...session, displayName: updatedAccount.displayName })
+          updateSession({ displayName: updatedAccount.displayName })
         }
       }
       await api.patchMePreferences({

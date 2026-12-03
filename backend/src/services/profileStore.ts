@@ -318,12 +318,38 @@ async function persistRevisionRecord(record: CharacterRevisionRecord) {
   }
 
   const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
-  await commitDocument(REVISIONS_DOC, allRevs)
+  try {
+    await commitDocument(REVISIONS_DOC, allRevs)
+  } catch (err) {
+    // Se outra instância gravou uma revisão em paralelo, recarrega as revisões remotas, mescla e tenta mais uma vez.
+    if (err instanceof ConflictError) {
+      const remoteDoc = await loadDocument<CharacterRevisionRecord[]>(REVISIONS_DOC).catch(() => null)
+      if (remoteDoc && Array.isArray(remoteDoc.body)) {
+        const seen = new Set(allRevs.map((r) => r.id))
+        const merged = [...allRevs]
+        for (const r of remoteDoc.body) {
+          if (r?.id && !seen.has(r.id)) {
+            seen.add(r.id)
+            merged.push(r)
+          }
+        }
+        await commitDocument(REVISIONS_DOC, merged.slice(0, 600)).catch(() => undefined)
+      }
+      return
+    }
+    throw err
+  }
 }
 
-export async function syncProfilesIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision(PROFILES_DOC)
-  if (remoteRev > getLoadedDocumentRevision(PROFILES_DOC)) {
+export async function syncProfilesIfStale(opts?: { fresh?: boolean }) {
+  const [remoteProfilesRev, remoteRevsRev] = await Promise.all([
+    checkRemoteDocumentRevision(PROFILES_DOC, opts),
+    checkRemoteDocumentRevision(REVISIONS_DOC, opts),
+  ])
+  if (
+    remoteProfilesRev > getLoadedDocumentRevision(PROFILES_DOC) ||
+    remoteRevsRev > getLoadedDocumentRevision(REVISIONS_DOC)
+  ) {
     await hydrateProfiles()
   }
 }
@@ -1072,6 +1098,13 @@ export async function upsertCharacter(
     id?: string
     xp?: ProfileCharacter['xp']
     identity?: CharacterIdentity
+    faith?: string | null
+    identityPatch?: Partial<
+      Pick<
+        CharacterIdentity,
+        'house' | 'nature' | 'demeanor' | 'concept' | 'residence' | 'sire' | 'ambition' | 'secretWeakness' | 'sireRelation'
+      >
+    >
     inventory?: CharacterInventoryItem[]
     createdSkills?: CreatedSkill[]
     carryCapacityKg?: number
@@ -1088,11 +1121,33 @@ export async function upsertCharacter(
     const toNext = xpRequiredToAdvance(level)
     const prevRev = idx >= 0 ? (profile.characters[idx].sheetRevision ?? 0) : 0
     const nextRev = idx >= 0 ? prevRev + 1 : 0
+    const baseIdentity: CharacterIdentity = {
+      ...defaultIdentity(),
+      ...character.identity,
+      editCounts: { ...defaultIdentity().editCounts, ...character.identity?.editCounts },
+    }
+    if (character.faith !== undefined) baseIdentity.faith = character.faith
+    if (character.identityPatch) {
+      for (const key of [
+        'house',
+        'nature',
+        'demeanor',
+        'concept',
+        'residence',
+        'sire',
+        'ambition',
+        'secretWeakness',
+        'sireRelation',
+      ] as const) {
+        const val = character.identityPatch[key]
+        if (val !== undefined) baseIdentity[key] = val
+      }
+    }
     const row: ProfileCharacter = {
       id,
       name: character.name,
       species: character.species,
-      clan: character.clan,
+      clan: character.clan ?? undefined,
       level,
       isPrimary: character.isPrimary,
       showOnHome: character.showOnHome,
@@ -1105,7 +1160,7 @@ export async function upsertCharacter(
       subclass: character.subclass ?? null,
       secondarySubclass: character.secondarySubclass ?? null,
       characterClass: character.characterClass ?? null,
-      identity: character.identity ?? defaultIdentity(),
+      identity: baseIdentity,
       inventory: character.inventory ?? [],
       createdSkills: character.createdSkills ?? [],
       carryCapacityKg: character.carryCapacityKg ?? 28,

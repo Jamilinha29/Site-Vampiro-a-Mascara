@@ -302,4 +302,67 @@ describe('unified live session state endpoint', () => {
       .send({ accessCode: '', characterId: charConfirmed.body.id })
       .expect(200)
   })
+
+  it('formats session notifications using caller X-Timezone / America/Sao_Paulo instead of UTC and strips parentheses from join warnings', async () => {
+    await ensureProfile('narrador.tz@test.local', 'Mestre Fuso', 'narrator')
+    await ensureProfile('jogador.tz@test.local', 'Jogador Fuso', 'player')
+
+    const narTok = `dev-${Buffer.from('narrador.tz@test.local').toString('base64url')}`
+    const playerTok = `dev-${Buffer.from('jogador.tz@test.local').toString('base64url')}`
+
+    const charRes = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ name: 'Lestat', species: 'Vampiro', hp: { current: 10, max: 10 } })
+      .expect(201)
+
+    // Future date at 18:00Z == 15:00 in America/Sao_Paulo (-03:00), never expires against 24h cutoff
+    const scheduledIso = '2098-06-15T18:00:00.000Z'
+    const created = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', `Bearer ${narTok}`)
+      .send({ title: 'mimi', scheduledAt: scheduledIso, listing: 'public' })
+      .expect(201)
+
+    // Even before X-Timezone, fallback defaults to America/Sao_Paulo (15:00), never UTC 18:00
+    const notifSaoPaulo = await request(app)
+      .get('/api/v1/notifications')
+      .set('Authorization', `Bearer ${playerTok}`)
+      .set('X-Timezone', 'America/Sao_Paulo')
+      .expect(200)
+
+    const sessionNotif = notifSaoPaulo.body.find((n: { id: string }) => n.id === `session-${created.body.id}`)
+    expect(sessionNotif).toBeTruthy()
+    expect(sessionNotif.scheduledAt).toBe(scheduledIso)
+    expect(sessionNotif.message).toContain('15:00')
+    expect(sessionNotif.message).not.toContain('18:00')
+
+    // Future-dated session before_schedule error omits parentheses and respects X-Timezone
+    const farFutureIso = '2099-11-28T18:00:00.000Z'
+    const futureSess = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', `Bearer ${narTok}`)
+      .send({ title: 'Noite Futura', scheduledAt: farFutureIso, listing: 'public' })
+      .expect(201)
+
+    await request(app)
+      .post(`/api/v1/admin/chronicle/scheduled-sessions/${futureSess.body.id}/open`)
+      .set('Authorization', `Bearer ${narTok}`)
+      .expect(200)
+
+    await request(app)
+      .post(`/api/v1/me/sessions/${futureSess.body.id}/presence`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+
+    const earlyJoin = await request(app)
+      .post(`/api/v1/me/sessions/${futureSess.body.id}/join`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .set('X-Timezone', 'America/Sao_Paulo')
+      .send({ accessCode: '', characterId: charRes.body.id })
+      .expect(409)
+
+    expect(earlyJoin.body.error.message).toContain('15:00')
+    expect(earlyJoin.body.error.message).not.toMatch(/[()]/)
+  })
 })

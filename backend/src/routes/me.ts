@@ -12,6 +12,7 @@ import {
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
+import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { errorPayload } from '../services/errors.js'
 import { deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { listOperationsFor } from '../services/operationLog.js'
@@ -39,10 +40,14 @@ import { classFromHouse, listSubclassesForClass } from '../services/subclassCata
 export const meRouter = Router()
 
 meRouter.use(requireUser)
-meRouter.use((_req, _res, next) => {
-  void Promise.all([syncProfilesIfStale(), syncSessionsIfStale()])
+meRouter.use((req, _res, next) => {
+  const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
+  void Promise.all([syncProfilesIfStale({ fresh: isWrite }), syncSessionsIfStale()])
     .then(() => next())
-    .catch(() => next())
+    .catch((err) => {
+      if (isWrite) next(err)
+      else next()
+    })
 })
 
 meRouter.get('/profile', async (req, res, next) => {
@@ -143,10 +148,33 @@ const poolSchema = z.object({
   max: z.number().int().min(0).max(99_999),
 })
 
+const identityPatchSchema = z.object({
+  house: z.string().max(160).nullable().optional(),
+  nature: z.string().max(120).nullable().optional(),
+  demeanor: z.string().max(120).nullable().optional(),
+  concept: z.string().max(240).nullable().optional(),
+  residence: z.string().max(160).nullable().optional(),
+  sire: z.string().max(160).nullable().optional(),
+  ambition: z.string().max(240).nullable().optional(),
+  secretWeakness: z.string().max(240).nullable().optional(),
+  sireRelation: z.string().max(240).nullable().optional(),
+})
+
+const createdSkillSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(120),
+  die: z.string().min(1).max(40),
+  attribute: z.string().min(1).max(80),
+  attributeMod: z.number().int().min(-10).max(10),
+  howItWorks: z.string().max(2000),
+  manaCost: z.number().int().min(0).max(100).optional(),
+})
+
 const createCharacterSchema = z.object({
   name: z.string().min(1).max(120),
   species: z.string().min(1).max(120),
-  clan: z.string().max(120).optional(),
+  clan: z.string().max(120).nullable().optional(),
+  faith: z.string().max(120).nullable().optional(),
   level: z.number().int().min(0).max(20).optional(),
   isPrimary: z.boolean().optional(),
   hp: poolSchema,
@@ -164,6 +192,8 @@ const createCharacterSchema = z.object({
     .optional(),
   balanceStats: z.record(z.string(), z.number()).optional(),
   characterClass: z.string().min(1).max(80).nullable().optional(),
+  identityPatch: identityPatchSchema.optional(),
+  createdSkills: z.array(createdSkillSchema).max(20).optional(),
 })
 
 meRouter.post('/characters', async (req, res, next) => {
@@ -173,7 +203,10 @@ meRouter.post('/characters', async (req, res, next) => {
     const created = await upsertCharacter(req.user!.email, {
       name: body.name,
       species: body.species,
-      clan: body.clan,
+      clan: body.clan ?? undefined,
+      faith: body.faith,
+      identityPatch: body.identityPatch,
+      createdSkills: body.createdSkills,
       level: startLevel,
       isPrimary: body.isPrimary ?? true,
       hp: body.hp,
@@ -210,7 +243,7 @@ meRouter.get('/characters/:characterId/balance-stats', (req, res) => {
 
 const patchCharacterSchema = z.object({
   name: z.string().min(1).max(120).optional(),
-  clan: z.string().max(120).optional(),
+  clan: z.string().max(120).nullable().optional(),
   faith: z.string().max(120).nullable().optional(),
   portraitUrl: z.string().url().or(z.string().startsWith('data:image/')).nullable().optional(),
   isPrimary: z.boolean().optional(),
@@ -222,19 +255,7 @@ const patchCharacterSchema = z.object({
   subclass: z.string().min(1).max(120).nullable().optional(),
   secondarySubclass: z.string().min(1).max(120).nullable().optional(),
   characterClass: z.string().min(1).max(80).nullable().optional(),
-  identityPatch: z
-    .object({
-      house: z.string().max(120).nullable().optional(),
-      nature: z.string().max(120).nullable().optional(),
-      demeanor: z.string().max(120).nullable().optional(),
-      concept: z.string().max(120).nullable().optional(),
-      residence: z.string().max(120).nullable().optional(),
-      sire: z.string().max(120).nullable().optional(),
-      ambition: z.string().max(240).nullable().optional(),
-      secretWeakness: z.string().max(240).nullable().optional(),
-      sireRelation: z.string().max(240).nullable().optional(),
-    })
-    .optional(),
+  identityPatch: identityPatchSchema.optional(),
   inventory: z
     .array(
       z.object({
@@ -254,19 +275,7 @@ const patchCharacterSchema = z.object({
     )
     .optional(),
   expectedRevision: z.number().int().min(0).optional(),
-  createdSkills: z
-    .array(
-      z.object({
-        id: z.string(),
-        name: z.string().min(1).max(120),
-        die: z.string().min(1).max(40),
-        attribute: z.string().min(1).max(80),
-        attributeMod: z.number().int().min(-10).max(10),
-        howItWorks: z.string().max(2000),
-        manaCost: z.number().int().min(0).max(100).optional(),
-      }),
-    )
-    .optional(),
+  createdSkills: z.array(createdSkillSchema).optional(),
   balanceStats: z.record(z.string(), z.number()).nullable().optional(),
 })
 
@@ -355,8 +364,10 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
     if (body.portraitUrl !== undefined) {
       portraitUrl = await storeProfileImage('avatar', body.portraitUrl)
     }
+    const { clan: rawClan, ...patchRest } = body
     const updated = await patchCharacter(req.user!.email, req.params.characterId, {
-      ...body,
+      ...patchRest,
+      ...(rawClan !== undefined ? { clan: rawClan ?? '' } : {}),
       ...(body.portraitUrl !== undefined ? { portraitUrl } : {}),
     })
     if (!updated) {
@@ -450,7 +461,7 @@ meRouter.get('/dashboard', async (req, res, next) => {
         ? {
           name: activeChronicle,
           act: nextSession
-            ? `Próximo encontro · ${new Date(nextSession.scheduledAt).toLocaleDateString('pt-BR')}`
+            ? `Próximo encontro · ${formatDateBR(nextSession.scheduledAt, requestTimeZone(req))}`
             : '',
         }
         : null,
@@ -557,13 +568,7 @@ meRouter.post('/sessions/:sessionId/join', async (req, res, next) => {
     if (!result.ok) {
       const scheduledLabel =
         result.reason === 'before_schedule' && result.scheduledAt
-          ? new Date(result.scheduledAt).toLocaleString('pt-BR', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
+          ? formatDateTimeBR(result.scheduledAt, requestTimeZone(req))
           : ''
       const message =
         result.reason === 'bad_code'
@@ -571,7 +576,7 @@ meRouter.post('/sessions/:sessionId/join', async (req, res, next) => {
           : result.reason === 'presence_required'
             ? 'Confirme sua participação na mesa antes de entrar ao vivo.'
             : result.reason === 'before_schedule'
-              ? `Esta mesa só abre ao vivo no horário marcado${scheduledLabel ? ` (${scheduledLabel})` : ''}.`
+              ? `Esta mesa só abre ao vivo no horário marcado${scheduledLabel ? ` · ${scheduledLabel}` : ''}.`
               : result.reason === 'not_open'
                 ? 'A mesa ainda não foi aberta ou já foi encerrada pelo narrador'
                 : 'Sessão não encontrada'

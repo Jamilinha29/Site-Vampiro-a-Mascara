@@ -11,6 +11,20 @@ export class AppErrorBoundary extends Component<Props, State> {
     return { hasError: true }
   }
 
+  componentDidMount() {
+    window.addEventListener('popstate', this.handlePopState)
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener('popstate', this.handlePopState)
+  }
+
+  handlePopState = () => {
+    if (this.state.hasError) {
+      this.setState({ hasError: false })
+    }
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[ui] erro inesperado na árvore React:', error, info.componentStack)
   }
@@ -18,7 +32,14 @@ export class AppErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div>
+        <div
+          onClickCapture={(event) => {
+            const anchor = (event.target as HTMLElement | null)?.closest('a')
+            if (anchor) {
+              this.setState({ hasError: false })
+            }
+          }}
+        >
           <Error500Page />
         </div>
       )

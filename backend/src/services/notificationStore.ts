@@ -8,6 +8,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
+import { formatSessionWhenBR } from './dateFormat.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 
 export type NotificationKind = 'session' | 'chronicle' | 'system' | 'news'
@@ -20,6 +21,8 @@ export type AppNotification = {
   createdAt: string
   href: string | null
   unread: boolean
+  scheduledAt?: string
+  sessionLabel?: string
 }
 
 const readByUser = new Map<string, Set<string>>()
@@ -136,21 +139,15 @@ export function resetNoticesForTests() {
   readByUser.clear()
 }
 
-function formatSessionWhen(iso: string) {
-  return new Date(iso).toLocaleString('pt-BR', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+function formatSessionWhen(iso: string, timeZone?: string) {
+  return formatSessionWhenBR(iso, timeZone)
 }
 
 function mesaLabel(chronicleName: string | undefined, title: string) {
   return chronicleName?.trim() || title.replace(/^Mesa\s*[—-]\s*/i, '').trim() || title
 }
 
-export function listNotificationsForUser(email: string): AppNotification[] {
+export function listNotificationsForUser(email: string, timeZone?: string): AppNotification[] {
   const key = emailKey(email)
   const read = readByUser.get(key) ?? new Set<string>()
   const now = Date.now()
@@ -166,14 +163,17 @@ export function listNotificationsForUser(email: string): AppNotification[] {
   for (const s of sessions) {
     const id = `session-${s.id}`
     const upcoming = new Date(s.scheduledAt).getTime() >= now
+    const label = mesaLabel(s.chronicleName, s.title)
     items.push({
       id,
       kind: 'session',
       title: upcoming ? 'Sessão de RPG marcada' : 'Sessão recente',
-      message: `${mesaLabel(s.chronicleName, s.title)} · ${formatSessionWhen(s.scheduledAt)}`,
+      message: `${label} · ${formatSessionWhen(s.scheduledAt, timeZone)}`,
       createdAt: s.scheduledAt,
       href: `/user/sessions/${s.id}/table`,
       unread: !read.has(id),
+      scheduledAt: s.scheduledAt,
+      sessionLabel: label,
     })
   }
 

@@ -402,7 +402,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             {session ? (
               <>
                 <span className="mx-2 text-outline-variant">·</span>
-                {new Date(session.scheduledAt).toLocaleString('pt-BR')}
+                {formatScheduledDateTime(session.scheduledAt)}
               </>
             ) : null}
           </p>
@@ -706,7 +706,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             sessionId={sessionId}
             characterId={character?.id}
             characterLevel={character?.level ?? 1}
-            isLive={isLive}
+            isLive={isLive && !dead && Boolean(seat)}
           />
         </div>
 

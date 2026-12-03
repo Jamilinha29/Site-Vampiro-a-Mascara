@@ -8,4 +8,6 @@ export type AppNotification = {
   createdAt: string
   href: string | null
   unread: boolean
+  scheduledAt?: string
+  sessionLabel?: string
 }

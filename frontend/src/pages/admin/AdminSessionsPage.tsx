@@ -264,7 +264,7 @@ export default function AdminSessionsPage() {
                     )}
                     {s.presence?.length ? (
                       <p className="mt-1 text-xs text-on-surface-variant">
-                        Confirmados ({s.presence.length}): {s.presence.map((p) => p.displayName).join(', ')}
+                        Confirmados · {s.presence.length}: {s.presence.map((p) => p.displayName).join(', ')}
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-outline">Nenhuma participação confirmada ainda.</p>

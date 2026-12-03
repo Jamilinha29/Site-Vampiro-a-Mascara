@@ -8,6 +8,14 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
+import {
+  DEFAULT_TIME_ZONE,
+  formatShortDayMonthBR,
+  nextEveningInTimeZone,
+  zonedDayStart,
+  zonedMondayWeekStart,
+  zonedMonthStart,
+} from './dateFormat.js'
 import { getProfile, pauseEffectsForSeats } from './profileStore.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { ForbiddenError, NotFoundError } from './errors.js'
@@ -1200,9 +1208,7 @@ export async function rescheduleSameTable(sessionId: string, user: { email: stri
   const row = getScheduledSession(sessionId)
   if (!row) return { ok: false as const, reason: 'not_found' as const }
   if (row.status !== 'closed') return { ok: false as const, reason: 'not_closed' as const }
-  const start = new Date()
-  start.setHours(20, 0, 0, 0)
-  if (start.getTime() <= Date.now()) start.setDate(start.getDate() + 1)
+  const start = nextEveningInTimeZone(20, DEFAULT_TIME_ZONE)
   const created = await createScheduledSession({
     title: row.tableMeta?.sessionLabel || row.title,
     scheduledAt: start.toISOString(),
@@ -1773,12 +1779,9 @@ export function sessionActivityLineSeries(user?: { email: string; role: string }
   )
 
   for (let i = 7; i >= 0; i--) {
-    const start = new Date(nowDate)
-    start.setDate(start.getDate() - i * 7)
-    start.setHours(0, 0, 0, 0)
-    const end = new Date(start)
-    end.setDate(end.getDate() + 7)
-    const label = start.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
+    const start = zonedDayStart(nowDate, DEFAULT_TIME_ZONE, -i * 7)
+    const end = zonedDayStart(nowDate, DEFAULT_TIME_ZONE, -i * 7 + 7)
+    const label = formatShortDayMonthBR(start, DEFAULT_TIME_ZONE)
     const scheduled = visibleSessions.filter((s) => {
       const d = new Date(s.scheduledAt)
       return d >= start && d < end
@@ -1806,18 +1809,14 @@ function inRange(iso: string, start: Date, end: Date) {
 
 export function adminMesaActivityStats(user?: { email: string; role: string }) {
   const nowDate = new Date()
-  const dayStart = new Date(nowDate)
-  dayStart.setHours(0, 0, 0, 0)
-  const dayEnd = new Date(dayStart)
-  dayEnd.setDate(dayEnd.getDate() + 1)
+  const dayStart = zonedDayStart(nowDate, DEFAULT_TIME_ZONE, 0)
+  const dayEnd = zonedDayStart(nowDate, DEFAULT_TIME_ZONE, 1)
 
-  const weekStart = new Date(dayStart)
-  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
-  const weekEnd = new Date(weekStart)
-  weekEnd.setDate(weekEnd.getDate() + 7)
+  const weekStart = zonedMondayWeekStart(nowDate, DEFAULT_TIME_ZONE)
+  const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000)
 
-  const monthStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1)
-  const monthEnd = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1)
+  const monthStart = zonedMonthStart(nowDate, DEFAULT_TIME_ZONE, 0)
+  const monthEnd = zonedMonthStart(nowDate, DEFAULT_TIME_ZONE, 1)
 
   const scheduled = user ? listScheduledSessionsForManager(user) : listScheduledSessions()
   const visibleIds = new Set(scheduled.map((s) => s.id))

@@ -5,7 +5,7 @@ import { AdminLineChart } from '../../components/admin/AdminLineChart'
 import { AdminSessionCalendar } from '../../components/admin/AdminSessionCalendar'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
-import { findTodayMesaSession, mesaDisplayName } from '../../lib/mesaSession'
+import { findTodayMesaSession, formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
 
 export default function AdminDashboardPage() {
   const { data: scheduled = [] } = useQuery({
@@ -69,7 +69,7 @@ export default function AdminDashboardPage() {
               <p className="font-label-sm text-xs text-secondary uppercase">Mesa de hoje</p>
               <p className="mt-1 font-serif text-lg text-on-surface">{mesaDisplayName(todayMesa)}</p>
               <p className="mt-0.5 text-xs text-on-surface-variant">
-                {new Date(todayMesa.scheduledAt).toLocaleString('pt-BR')}
+                {formatScheduledDateTime(todayMesa.scheduledAt)}
               </p>
             </div>
             <div className="mt-3">

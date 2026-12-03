@@ -124,6 +124,7 @@ export default function ArchetypeStepPage() {
               <input
                 className="input-feudal mt-1 pl-4 normal-case"
                 value={ambition}
+                maxLength={240}
                 onChange={(e) => setIdentity({ ambition: e.target.value })}
                 placeholder="Ex.: Restaurar a linhagem Cainita sobre a cidadela…"
               />
@@ -135,6 +136,7 @@ export default function ArchetypeStepPage() {
               <input
                 className="input-feudal mt-1 pl-4 normal-case"
                 value={secretWeakness}
+                maxLength={240}
                 onChange={(e) => setIdentity({ secretWeakness: e.target.value })}
                 placeholder="Ex.: Pavor irracional do fogo inquisitorial…"
               />
@@ -146,6 +148,7 @@ export default function ArchetypeStepPage() {
               <input
                 className="input-feudal mt-1 pl-4 normal-case"
                 value={sireRelation}
+                maxLength={240}
                 onChange={(e) => setIdentity({ sireRelation: e.target.value })}
                 placeholder="Ex.: Rivalidade silenciosa — busca suplantá-lo…"
               />

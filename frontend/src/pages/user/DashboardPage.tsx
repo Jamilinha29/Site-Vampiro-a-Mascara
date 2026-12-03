@@ -5,6 +5,7 @@ import { StatBar } from '../../components/domain/StatBar'
 import { WalletLedgerPanel } from '../../components/domain/WalletLedgerPanel'
 import { CharacterArmorClassBar } from '../../components/characters/CharacterArmorClassBar'
 import { api } from '../../services/api'
+import { formatNotificationDateTime, formatScheduledDateTime } from '../../lib/mesaSession'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { useAuthStore } from '../../stores/authStore'
 
@@ -70,7 +71,9 @@ export default function DashboardPage() {
         <div className="border-b border-outline-variant/30 bg-surface-container-low/60 px-3.5 py-3 sm:px-4">
           <p className="font-label-sm text-[0.65rem] text-secondary uppercase tracking-[0.2em]">{chronicleTitle}</p>
           <h1 className="font-headline-lg mt-0.5 text-lg text-on-surface sm:text-xl">
-            {data.activeChronicle?.act ?? 'Início da crônica'}
+            {data.nextSession
+              ? `Próximo encontro · ${new Date(data.nextSession.scheduledAt).toLocaleDateString('pt-BR')}`
+              : (data.activeChronicle?.act ?? 'Início da crônica')}
           </h1>
           <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-on-surface-variant">
             <span>
@@ -78,14 +81,7 @@ export default function DashboardPage() {
             </span>
             {data.nextSession ? (
               <span>
-                Próxima mesa ·{' '}
-                {new Date(data.nextSession.scheduledAt).toLocaleString('pt-BR', {
-                  weekday: 'short',
-                  day: 'numeric',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                Próxima mesa · {formatNotificationDateTime(data.nextSession.scheduledAt)}
               </span>
             ) : null}
           </div>
@@ -177,7 +173,7 @@ export default function DashboardPage() {
                 <>
                   <p className="mt-2 font-serif text-lg text-on-surface">{data.nextSession.title}</p>
                   <p className="text-sm text-on-surface-variant">
-                    {new Date(data.nextSession.scheduledAt).toLocaleString('pt-BR')}
+                    {formatScheduledDateTime(data.nextSession.scheduledAt)}
                   </p>
                   <p className="mt-1.5 text-xs text-secondary">
                     {data.nextSession.canEnterLive

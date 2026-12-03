@@ -1,10 +1,18 @@
-import { Navigate, Outlet } from 'react-router-dom'
-import { useAuthStore } from '../stores/authStore'
+import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { PageLoader } from '../components/ui/PageLoader'
+import { useValidatedSession } from '../hooks/useValidatedSession'
 
 export function RequireNarrator() {
-  const session = useAuthStore((s) => s.session)
-  if (!session) {
-    return <Navigate to="/auth/login" replace />
+  const { session, expired, refreshing } = useValidatedSession()
+  const location = useLocation()
+  const from = `${location.pathname}${location.search}${location.hash}`
+
+  if (refreshing) {
+    return <PageLoader />
+  }
+
+  if (!session || expired) {
+    return <Navigate to="/auth/login" replace state={{ from }} />
   }
   if (session.role !== 'narrator' && session.role !== 'admin') {
     return <Navigate to="/user" replace />

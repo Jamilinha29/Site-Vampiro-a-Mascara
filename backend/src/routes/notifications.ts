@@ -2,21 +2,34 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../middlewares/optionalUser.js'
 import { requireNarrator } from '../middlewares/requireNarrator.js'
+import { syncSessionsIfStale } from '../services/chronicleStore.js'
+import { requestTimeZone } from '../services/dateFormat.js'
 import {
   createSentNotice,
   listNotificationsForUser,
   listSentNotices,
   markAllNotificationsRead,
   markNotificationsRead,
+  syncNoticesIfStale,
+  syncNotificationReadsIfStale,
   unreadNotificationCount,
 } from '../services/notificationStore.js'
 
 export const notificationsRouter = Router()
 
 notificationsRouter.use(requireUser)
+notificationsRouter.use((_req, _res, next) => {
+  void Promise.all([
+    syncSessionsIfStale(),
+    syncNoticesIfStale(),
+    syncNotificationReadsIfStale(),
+  ])
+    .then(() => next())
+    .catch(() => next())
+})
 
 notificationsRouter.get('/', (req, res) => {
-  res.json(listNotificationsForUser(req.user!.email))
+  res.json(listNotificationsForUser(req.user!.email, requestTimeZone(req)))
 })
 
 notificationsRouter.get('/unread-count', (req, res) => {

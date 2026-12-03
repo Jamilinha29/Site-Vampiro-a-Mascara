@@ -354,7 +354,7 @@ export default function FriendsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-baseline gap-2">
                 <h2 className="font-headline-sm text-base text-on-surface">{listTitle}</h2>
-                <span className="text-xs text-on-surface-variant">({activeRows.length})</span>
+                <span className="text-xs text-on-surface-variant">· {activeRows.length}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -417,7 +417,9 @@ export default function FriendsPage() {
                             </span>
                           )}
                           {row.characters !== undefined ? (
-                            <span className="text-xs text-on-surface-variant">· {row.characters} ficha(s)</span>
+                            <span className="text-xs text-on-surface-variant">
+                              · {row.characters} {row.characters === 1 ? 'ficha' : 'fichas'}
+                            </span>
                           ) : null}
                         </div>
                         <p className="mt-0.5 truncate font-mono text-[11px] text-outline">
@@ -463,7 +465,9 @@ export default function FriendsPage() {
                           {row.id ? ` · ID: ${row.id}` : ''}
                         </p>
                         {row.characters !== undefined ? (
-                          <p className="mt-1 text-xs text-on-surface-variant">{row.characters} ficha(s)</p>
+                          <p className="mt-1 text-xs text-on-surface-variant">
+                            {row.characters} {row.characters === 1 ? 'ficha' : 'fichas'}
+                          </p>
                         ) : null}
                       </div>
                     </div>

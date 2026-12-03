@@ -497,8 +497,9 @@ export async function loadDocument<T>(id: string): Promise<Envelope<T> | null> {
   return chosen
 }
 
-export async function checkRemoteDocumentRevision(id: string): Promise<number> {
+export async function checkRemoteDocumentRevision(id: string, opts?: { fresh?: boolean }): Promise<number> {
   const bypassCache =
+    Boolean(opts?.fresh) ||
     Boolean(customRemoteBackend) ||
     (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true')
 

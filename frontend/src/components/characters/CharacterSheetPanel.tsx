@@ -98,7 +98,14 @@ function EditableIdentityField({
           type="button"
           className="btn-primary text-[10px]"
           disabled={saving}
-          onClick={() => void onSave?.(field, draft.trim()).then(() => setEditing(false))}
+          onClick={async () => {
+            try {
+              await onSave?.(field, draft.trim())
+              setEditing(false)
+            } catch {
+              // Mantém campo aberto e exibe erro no painel pai.
+            }
+          }}
         >
           Salvar
         </button>
@@ -255,7 +262,7 @@ function AttributesAndAbilities(props: Props) {
                 <h4 className="mb-2 text-[10px] font-semibold tracking-wider text-secondary uppercase">
                   {g.title}{' '}
                   <span className="text-on-surface-variant">
-                    ({used}/{cap})
+                    · {used}/{cap}
                   </span>
                 </h4>
                 <ul className="space-y-1.5">

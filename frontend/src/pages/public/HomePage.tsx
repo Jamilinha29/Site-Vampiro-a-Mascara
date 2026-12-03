@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
+import { isSessionExpired, useAuthStore } from '../../stores/authStore'
 
 const PILLARS = [
   {
@@ -109,6 +110,13 @@ const NAV_LINK_CLASS =
   'relative inline-flex items-center justify-center px-2 py-2 font-label-sm text-xs font-semibold tracking-[0.22em] text-on-surface-variant uppercase transition hover:text-secondary after:absolute after:inset-x-1 after:bottom-0.5 after:h-[2px] after:origin-center after:scale-x-0 after:bg-secondary after:transition-transform hover:after:scale-x-100 focus-visible:text-secondary focus-visible:after:scale-x-100 sm:px-3 sm:text-[13px]'
 
 export default function HomePage() {
+  const session = useAuthStore((s) => s.session)
+  const logout = useAuthStore((s) => s.logout)
+  const activeSession = session && !isSessionExpired(session) ? session : null
+  const isStaff = activeSession?.role === 'narrator' || activeSession?.role === 'admin'
+  const alliancesTo = !activeSession ? '/auth/login' : isStaff ? '/admin/users' : '/user/friends'
+  const alliancesState = !activeSession ? { from: '/user/friends' } : undefined
+
   return (
     <div id="topo" className="min-h-svh min-h-dvh w-full min-w-0 bg-surface-container-lowest text-on-surface">
       <header className="safe-pt sticky top-0 z-50 border-b border-outline-variant/25 bg-surface-container-lowest/90 backdrop-blur-md">
@@ -136,7 +144,17 @@ export default function HomePage() {
             ))}
           </nav>
 
-          <div className="flex shrink-0 items-center justify-self-end">
+          <div className="flex shrink-0 items-center gap-2 justify-self-end">
+            {activeSession ? (
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="btn-secondary rounded-md px-3 py-2 text-xs tracking-wide normal-case sm:px-3.5 sm:py-2.5 sm:text-sm"
+                title="Encerrar sessão atual"
+              >
+                Sair
+              </button>
+            ) : null}
             <Link
               to="/auth/login"
               className="btn-primary rounded-md px-3.5 py-2 text-xs tracking-wide normal-case sm:px-5 sm:py-2.5 sm:text-sm"
@@ -353,8 +371,19 @@ export default function HomePage() {
                           <a href={item.to.slice(1)} className="transition hover:text-secondary">
                             {item.label}
                           </a>
+                        ) : !activeSession && (item.to.startsWith('/user') || item.to.startsWith('/admin')) ? (
+                          <Link
+                            to="/auth/login"
+                            state={{ from: item.to }}
+                            className="transition hover:text-secondary"
+                          >
+                            {item.label}
+                          </Link>
                         ) : (
-                          <Link to={item.to} className="transition hover:text-secondary">
+                          <Link
+                            to={item.to === '/user/friends' ? alliancesTo : item.to}
+                            className="transition hover:text-secondary"
+                          >
                             {item.label}
                           </Link>
                         )}
@@ -413,7 +442,8 @@ export default function HomePage() {
                   Códice da crônica
                 </Link>
                 <Link
-                  to="/user/friends"
+                  to={alliancesTo}
+                  state={alliancesState}
                   className="text-on-surface-variant underline underline-offset-4 transition hover:text-secondary"
                 >
                   Alianças

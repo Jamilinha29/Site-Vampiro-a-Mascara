@@ -18,7 +18,17 @@ function tracked(pattern) {
   }
 }
 
-const forbidden = ['.env', '.env.local', '.env.production', '.env.staging', 'beladona-backup.json']
+const forbidden = [
+  '.env',
+  '.env.local',
+  '.env.production',
+  '.env.staging',
+  'beladona-backup.json',
+  'README_LOCAL.md',
+  'readme_local2.md',
+  'README_LOCAL2.md',
+  'AGENTS.md',
+]
 for (const name of forbidden) {
   if (tracked(name)) {
     console.error(`[verify:git] ${name} está no índice do Git — remova com git rm --cached.`)

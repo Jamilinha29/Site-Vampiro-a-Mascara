@@ -1,11 +1,32 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  consumePendingAuthFlow,
+  consumePendingAuthRedirect,
+  consumePendingAuthRemember,
+  resolvePostAuthDestination,
+} from '../../lib/authRedirect'
 import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
 
 const pkceExchangeCache = new Map<string, Promise<{ error: Error | null }>>()
+
+function formatProviderError(code: string | null, description: string | null): string {
+  const raw = (description || code || '').trim()
+  const combined = `${code ?? ''} ${description ?? ''}`.toLowerCase()
+  if (combined.includes('access_denied') || combined.includes('cancel') || combined.includes('denied')) {
+    return 'A autorização com o Google foi cancelada.'
+  }
+  if (combined.includes('provider is not enabled') || combined.includes('unsupported provider')) {
+    return 'O login com Google precisa ser habilitado no painel de Autenticação do Supabase.'
+  }
+  if (combined.includes('redirect') && combined.includes('url')) {
+    return 'A URL de retorno do login não está liberada nas configurações do Supabase.'
+  }
+  return raw || 'Não foi possível concluir o retorno da autenticação.'
+}
 
 export function AuthCallbackPage() {
   const [params] = useSearchParams()
@@ -22,14 +43,23 @@ export function AuthCallbackPage() {
         return
       }
 
-      const type = params.get('type')
+      const rawHash = window.location.hash || ''
+      const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''))
+      const type = params.get('type') || hashParams.get('type')
       const code = params.get('code')
-      const flow = params.get('flow') === 'adm' ? 'adm' : 'player'
+      const flow = params.get('flow') === 'adm' ? 'adm' : consumePendingAuthFlow()
+      const remember = consumePendingAuthRemember()
 
       // Redireciona recuperação antes de consumir o código PKCE de uso único
       if (type === 'recovery') {
-        const hash = window.location.hash || ''
-        navigate(`/auth/recover${window.location.search}${hash}`, { replace: true })
+        navigate(`/auth/recover${window.location.search}${rawHash}`, { replace: true })
+        return
+      }
+
+      const oauthError = params.get('error') || hashParams.get('error')
+      const oauthErrorDesc = params.get('error_description') || hashParams.get('error_description')
+      if (oauthError || oauthErrorDesc) {
+        if (active) setError(formatProviderError(oauthError, oauthErrorDesc))
         return
       }
 
@@ -42,6 +72,16 @@ export function AuthCallbackPage() {
           }
           const { error: exErr } = await pending
           if (exErr) throw exErr
+        } else {
+          const accessToken = hashParams.get('access_token')
+          const refreshToken = hashParams.get('refresh_token')
+          if (accessToken && refreshToken) {
+            const { error: hashErr } = await sb.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            })
+            if (hashErr) throw hashErr
+          }
         }
 
         const { data, error: sessErr } = await sb.auth.getSession()
@@ -70,7 +110,7 @@ export function AuthCallbackPage() {
             displayName,
             role: 'player',
           },
-          true,
+          remember,
         )
 
         const profile = await api.meProfile()
@@ -88,23 +128,26 @@ export function AuthCallbackPage() {
             displayName: profile.displayName || displayName,
             role: resolvedRole,
           },
-          true,
+          remember,
         )
 
+        const requestedNext = consumePendingAuthRedirect()
         if (flow === 'adm') {
           if (resolvedRole !== 'admin' && resolvedRole !== 'narrator') {
+            await sb.auth.signOut().catch(() => undefined)
             useAuthStore.getState().logout()
             if (active) {
               setError('Esta conta Google não tem permissão de narrador ou administrador no portal ADM.')
             }
             return
           }
-          navigate('/admin', { replace: true })
+          navigate(resolvePostAuthDestination(resolvedRole, requestedNext), { replace: true })
           return
         }
 
-        navigate('/user', { replace: true })
+        navigate(resolvePostAuthDestination(resolvedRole, requestedNext), { replace: true })
       } catch (err) {
+        await sb.auth.signOut().catch(() => undefined)
         useAuthStore.getState().clearSession()
         if (active) {
           setError(err instanceof Error ? err.message : 'Falha ao concluir autenticação com o provedor.')

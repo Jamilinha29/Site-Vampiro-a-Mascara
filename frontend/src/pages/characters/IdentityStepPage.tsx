@@ -112,12 +112,14 @@ export default function IdentityStepPage() {
             label="Nome de Batismo ou Nome de Guerra"
             required
             value={store.name}
+            maxLength={120}
             onChange={(v) => store.setIdentity({ name: v })}
             placeholder="Ex.: Aldric von Carstein"
           />
           <Field
             label="Título Nobiliárquico ou Epíteto Medieval"
             value={store.title}
+            maxLength={80}
             onChange={(v) => store.setIdentity({ title: v })}
             placeholder="Ex.: Cavaleiro da Ordem de São Tiago"
           />
@@ -163,6 +165,7 @@ export default function IdentityStepPage() {
               label="Senhor Feudal / Sire de Sangue"
               required
               value={store.sire}
+              maxLength={160}
               onChange={(v) => store.setIdentity({ sire: v })}
               placeholder="Ex.: Conde Vencel Rikard de Buda"
             />
@@ -172,6 +175,7 @@ export default function IdentityStepPage() {
             <Field
               label="Conceito Primordial Sintético"
               value={store.concept}
+              maxLength={240}
               onChange={(v) => store.setIdentity({ concept: v })}
               placeholder="Ex.: Diplomata Cruzado Rejeitado"
             />
@@ -188,12 +192,14 @@ function Field({
   onChange,
   placeholder,
   required,
+  maxLength,
 }: {
   label: string
   value: string
   onChange: (v: string) => void
   placeholder?: string
   required?: boolean
+  maxLength?: number
 }) {
   return (
     <label className="block">
@@ -204,6 +210,7 @@ function Field({
       <input
         className="input-feudal mt-1 pl-4 normal-case"
         value={value}
+        maxLength={maxLength}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
       />

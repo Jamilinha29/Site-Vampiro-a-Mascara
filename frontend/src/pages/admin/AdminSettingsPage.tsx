@@ -17,7 +17,7 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
 function AdminSettingsForm({ profile }: { profile: UserProfile }) {
   const qc = useQueryClient()
   const session = useAuthStore((s) => s.session)
-  const setSession = useAuthStore((s) => s.setSession)
+  const updateSession = useAuthStore((s) => s.updateSession)
 
   const p = profile.preferences
   const [displayName, setDisplayName] = useState(profile.displayName)
@@ -45,7 +45,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
         setDisplayName(updatedAccount.displayName)
         setHandle(updatedAccount.handle)
         if (session && updatedAccount.displayName) {
-          setSession({ ...session, displayName: updatedAccount.displayName })
+          updateSession({ displayName: updatedAccount.displayName })
         }
       }
       await api.patchMePreferences({

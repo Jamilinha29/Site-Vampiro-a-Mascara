@@ -97,7 +97,7 @@ export function AdminAchievementsPanel() {
                   const target = friend.id || friend.handle || friend.email || friend.displayName
                   return (
                     <option key={target} value={target}>
-                      {friend.displayName} ({friend.handle})
+                      {friend.displayName} · {friend.handle}
                     </option>
                   )
                 })}

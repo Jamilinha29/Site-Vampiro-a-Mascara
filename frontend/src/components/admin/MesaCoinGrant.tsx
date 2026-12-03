@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { api, type CoinCode } from '../../services/api'
+import { api, ApiError, type CoinCode } from '../../services/api'
 import { useToast } from '../ui/useToast'
 
 const COINS: { id: CoinCode; label: string }[] = [
@@ -42,7 +42,12 @@ export function MesaCoinGrant({ sessionId, participant, live }: Props) {
       push('Moedas enviadas ao jogador.', 'success')
       void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
     },
-    onError: (e: Error) => push(e.message, 'error'),
+    onError: (e: Error) => {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+        opIdRef.current = null
+      }
+      push(e.message, 'error')
+    },
   })
 
   return (

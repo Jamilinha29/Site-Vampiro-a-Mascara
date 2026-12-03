@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { CharacterArmorClassBar } from '../../components/characters/CharacterArmorClassBar'
+import { mergeCharacterIntoProfileCache } from '../../components/characters/useCharacterPortraitEditor'
 import { resolveSheetKind } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../../components/ui/useToast'
@@ -94,7 +95,8 @@ export default function PlayerCharactersPage() {
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: { isPrimary?: boolean; showOnHome?: boolean } }) =>
       api.patchMeCharacter(id, body),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      mergeCharacterIntoProfileCache(qc, updated)
       void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
       void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
     },

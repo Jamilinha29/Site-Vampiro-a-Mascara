@@ -15,6 +15,20 @@ export type AuthSession = {
   role: 'player' | 'narrator' | 'admin'
 }
 
+export function sessionExpiresAtMs(expiresAt?: number): number | null {
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0) return null
+  return expiresAt < 1e12 ? expiresAt * 1000 : expiresAt
+}
+
+export function isSessionExpired(
+  session: Pick<AuthSession, 'expiresAt'> | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!session) return true
+  const expMs = sessionExpiresAtMs(session.expiresAt)
+  return expMs !== null && expMs <= nowMs
+}
+
 function getStorageMode(): 'local' | 'session' {
   if (typeof window === 'undefined') return 'local'
   if (window.sessionStorage.getItem(STORAGE_KEY) && !window.localStorage.getItem(STORAGE_KEY)) {
@@ -94,6 +108,11 @@ export const useAuthStore = create<AuthState>()(
           clearAuthSideEffects()
           set({ session: null })
           return
+        }
+        const prevEmail = get().session?.email?.trim().toLowerCase()
+        const nextEmail = session.email.trim().toLowerCase()
+        if (prevEmail && prevEmail !== nextEmail) {
+          queryClient.clear()
         }
         set((state) => ({
           session,

@@ -3,7 +3,27 @@ import { useRef, useState } from 'react'
 import { readProfileImageFile } from '../../lib/profileMedia'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { ApiError, api } from '../../services/api'
-import type { UserProfile } from '../../types/profile'
+import type { ProfileCharacterSummary, UserProfile } from '../../types/profile'
+
+export function mergeCharacterIntoProfileCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  updated: ProfileCharacterSummary,
+) {
+  queryClient.setQueryData<UserProfile>(playerQueryKeys.profile, (prev) => {
+    if (!prev) return prev
+    const exists = prev.characters.some((c) => c.id === updated.id)
+    const nextChars = exists
+      ? prev.characters.map((c) =>
+          c.id === updated.id
+            ? updated
+            : updated.isPrimary
+              ? { ...c, isPrimary: false }
+              : c,
+        )
+      : [...prev.characters, updated]
+    return { ...prev, characters: nextChars }
+  })
+}
 
 export function useCharacterPortraitEditor(characterId: string) {
   const queryClient = useQueryClient()
@@ -21,7 +41,12 @@ export function useCharacterPortraitEditor(characterId: string) {
         ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       })
     },
-    onSuccess: () => {
+    onMutate: () => {
+      setError(null)
+      setConflict(false)
+    },
+    onSuccess: (updated) => {
+      mergeCharacterIntoProfileCache(queryClient, updated)
       setError(null)
       setConflict(false)
       void queryClient.invalidateQueries({ queryKey: playerQueryKeys.profile })

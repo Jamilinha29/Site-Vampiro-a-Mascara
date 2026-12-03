@@ -348,7 +348,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
             ) : null}
             {liveCount > 1 ? (
               <Link to="/admin/mesa?select=1" className="btn-secondary text-xs">
-                Trocar mesa ({liveCount})
+                Trocar mesa · {liveCount}
               </Link>
             ) : null}
             <Link to="/admin" className="btn-secondary text-xs">

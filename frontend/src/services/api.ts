@@ -81,7 +81,7 @@ type BackupReport = {
 type RefreshResult = { token: string | null; unauthorized: boolean }
 let refreshInFlight: Promise<RefreshResult> | null = null
 
-async function refreshAccessToken(): Promise<RefreshResult> {
+export async function refreshAccessToken(): Promise<RefreshResult> {
   if (refreshInFlight) return refreshInFlight
   refreshInFlight = (async (): Promise<RefreshResult> => {
     const store = useAuthStore.getState()
@@ -126,6 +126,14 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
   const headers = new Headers(init?.headers)
   if (!headers.has('Content-Type') && init?.body) {
     headers.set('Content-Type', 'application/json')
+  }
+  if (!headers.has('X-Timezone')) {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+      if (tz) headers.set('X-Timezone', tz)
+    } catch {
+      // ignora se Intl não informar fuso
+    }
   }
 
   const access = useAuthStore.getState().session?.accessToken
@@ -532,7 +540,8 @@ export const api = {
   createCharacter: (body: {
     name: string
     species: string
-    clan?: string
+    clan?: string | null
+    faith?: string | null
     level?: number
     isPrimary?: boolean
     hp: { current: number; max: number }
@@ -543,8 +552,20 @@ export const api = {
     vitals?: { hpDie?: string; manaDie?: string; caDie?: string; caValue?: number; locked?: boolean }
     balanceStats?: Record<string, number>
     characterClass?: string | null
+    identityPatch?: Partial<{
+      house: string | null
+      nature: string | null
+      demeanor: string | null
+      concept: string | null
+      residence: string | null
+      sire: string | null
+      ambition: string | null
+      secretWeakness: string | null
+      sireRelation: string | null
+    }>
+    createdSkills?: import('../types/profile').CreatedSkill[]
   }) =>
-    request<{ id: string; name: string }>('/api/v1/me/characters', {
+    request<import('../types/profile').ProfileCharacterSummary>('/api/v1/me/characters', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

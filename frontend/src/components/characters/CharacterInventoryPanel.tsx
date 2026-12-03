@@ -152,7 +152,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, busy }: 
                   }`}
                   onClick={() => setCategory(c.id)}
                 >
-                  {c.label} ({count})
+                  {c.label} · {count}
                 </button>
               )
             })}

@@ -226,4 +226,67 @@ describe('compra na mesa', () => {
     expect(getProfile('terceiro@ci.local')?.characters).toHaveLength(1)
     expect(getProfile('terceiro@ci.local')?.characters[0]?.id).toBe(c2.id)
   })
+
+  it('grantEntityToCharacter atribui categoria e slot corporal corretos para armaduras, elmos, anéis e armas', async () => {
+    const { grantEntityToCharacter } = await import('../../backend/src/services/itemGrant.js')
+    const ch = await upsertCharacter(email, {
+      name: 'Armeiro',
+      species: 'Vampiro',
+      level: 2,
+      isPrimary: true,
+      hp: { current: 20, max: 20 },
+    })
+
+    const baseEntity = {
+      visibility: 'published' as const,
+      rarity: 'raro' as const,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    }
+
+    await grantEntityToCharacter(email, ch.id, {
+      ...baseEntity,
+      id: 'e-armor',
+      kind: 'equipment',
+      shopCategory: 'gear',
+      name: 'Cota de Malha Negra',
+      description: 'Protege o torso.',
+      equipmentType: 'Armadura',
+      attributeMods: [{ attr: 'defesa', value: 3 }],
+    })
+    await grantEntityToCharacter(email, ch.id, {
+      ...baseEntity,
+      id: 'e-helm',
+      kind: 'equipment',
+      shopCategory: 'gear',
+      name: 'Elmo do Guardião',
+      description: 'Protege a cabeça.',
+      equipmentType: 'Elmo',
+    })
+    await grantEntityToCharacter(email, ch.id, {
+      ...baseEntity,
+      id: 'e-ring',
+      kind: 'equipment',
+      shopCategory: 'gear',
+      classification: 'relic',
+      relicAmuletType: 'Anel ancestral',
+      name: 'Anel de Rubi',
+      description: 'Relíquia.',
+    })
+    await grantEntityToCharacter(email, ch.id, {
+      ...baseEntity,
+      id: 'e-sword',
+      kind: 'equipment',
+      shopCategory: 'gear',
+      name: 'Espada Longa',
+      description: 'Arma.',
+      equipmentType: 'Espada longa',
+    })
+
+    const inv = getCharacter(email, ch.id)?.inventory ?? []
+    expect(inv.find((i) => i.name === 'Cota de Malha Negra')).toMatchObject({ category: 'armor', slot: 'torso' })
+    expect(inv.find((i) => i.name === 'Elmo do Guardião')).toMatchObject({ category: 'armor', slot: 'head' })
+    expect(inv.find((i) => i.name === 'Anel de Rubi')).toMatchObject({ category: 'trinket', slot: 'rings' })
+    expect(inv.find((i) => i.name === 'Espada Longa')).toMatchObject({ category: 'weapon', slot: 'hands' })
+  })
 })

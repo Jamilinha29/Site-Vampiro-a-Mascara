@@ -116,7 +116,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-on-surface-variant">
-          Nome, dado, atributo (+/−) e como funciona — salvas na ficha e usáveis na sessão.
+          Nome, dado, atributo e como funciona — salvas na ficha e usáveis na sessão.
         </p>
         <button type="button" className="btn-secondary text-[10px]" disabled={busy || formOpen} onClick={startCreate}>
           + Habilidade

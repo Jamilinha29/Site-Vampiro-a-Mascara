@@ -7,6 +7,14 @@ export const RECOVERY_PUBLIC_MESSAGE =
 function appOrigin() {
   const explicit = process.env.PUBLIC_APP_URL?.trim()
   if (explicit) return explicit.replace(/\/$/, '')
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+  if (vercelProd) {
+    return vercelProd.startsWith('http') ? vercelProd.replace(/\/$/, '') : `https://${vercelProd.replace(/\/$/, '')}`
+  }
+  const vercelUrl = process.env.VERCEL_URL?.trim()
+  if (vercelUrl) {
+    return vercelUrl.startsWith('http') ? vercelUrl.replace(/\/$/, '') : `https://${vercelUrl.replace(/\/$/, '')}`
+  }
   const cors = process.env.CORS_ORIGIN?.split(',')[0]?.trim()
   return (cors || 'http://localhost:5173').replace(/\/$/, '')
 }

@@ -69,4 +69,20 @@ describe('password recovery routes', () => {
     expect(bad.status).toBe(400)
     expect(bad.body.error.code).toBe('RECOVERY_INVALID')
   })
+
+  it('rejects template Supabase placeholders in isSupabaseAuthConfigured', async () => {
+    const { isSupabaseAuthConfigured } = await import('../../backend/src/services/supabaseAuth.js')
+    const prevUrl = process.env.SUPABASE_URL
+    const prevKey = process.env.SUPABASE_ANON_KEY
+    try {
+      process.env.SUPABASE_URL = 'https://YOUR_PROJECT.supabase.co'
+      process.env.SUPABASE_ANON_KEY = 'your-publishable-anon-key'
+      expect(isSupabaseAuthConfigured()).toBe(false)
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL
+      else process.env.SUPABASE_URL = prevUrl
+      if (prevKey === undefined) delete process.env.SUPABASE_ANON_KEY
+      else process.env.SUPABASE_ANON_KEY = prevKey
+    }
+  })
 })

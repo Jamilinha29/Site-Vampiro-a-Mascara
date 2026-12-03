@@ -5,7 +5,7 @@ import { StatBar } from '../../components/domain/StatBar'
 import { CharacterSheetPanel } from '../../components/characters/CharacterSheetPanel'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
-import { useCharacterPortraitEditor } from '../../components/characters/useCharacterPortraitEditor'
+import { mergeCharacterIntoProfileCache, useCharacterPortraitEditor } from '../../components/characters/useCharacterPortraitEditor'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import {
@@ -234,7 +234,8 @@ export default function CharacterHubPage() {
               onClick={() => {
                 void api
                   .submitCharacter(character.id)
-                  .then(() => {
+                  .then((updated) => {
+                    mergeCharacterIntoProfileCache(qc, updated)
                     push('Ficha enviada ao mestre.', 'success')
                     void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
                   })

@@ -27,6 +27,13 @@ import AdminDownloadsPage from '../../frontend/src/pages/admin/AdminDownloadsPag
 import AdminCharactersPage from '../../frontend/src/pages/admin/AdminCharactersPage'
 import AdminCharactersNewPage from '../../frontend/src/pages/admin/AdminCharactersNewPage'
 import { AdminShopEditor } from '../../frontend/src/components/admin/AdminShopEditor'
+import { NotificationBell } from '../../frontend/src/components/domain/NotificationBell'
+import { RequireAuth } from '../../frontend/src/app/guards'
+import AuthPortalPage from '../../frontend/src/features/auth/AuthPortalPage'
+import { mergeCharacterIntoProfileCache } from '../../frontend/src/components/characters/useCharacterPortraitEditor'
+import { formatNotificationDateTime } from '../../frontend/src/lib/mesaSession'
+import { playerQueryKeys } from '../../frontend/src/lib/queryKeys'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import SessionsPage from '../../frontend/src/pages/user/SessionsPage'
 import RecoverPage from '../../frontend/src/features/auth/RecoverPage'
 import CodexHelpPage from '../../frontend/src/pages/public/CodexHelpPage'
@@ -501,8 +508,22 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(within(ravnosBlock).getAllByRole('link', { name: /Baixar PDF/i })).toHaveLength(3)
   })
 
-  it('SessionsPage places private table code input below session search and above public/friend tables', () => {
-    vi.spyOn(api, 'getScheduledSessions').mockResolvedValue([])
+  it('SessionsPage hides default public/friend boxes and renders Privada/Pública badge beside Próxima sessão', async () => {
+    vi.spyOn(api, 'getScheduledSessions').mockResolvedValue([
+      {
+        id: 'sess-priv-1',
+        title: 'Mesa Privada',
+        chronicleName: 'mimi',
+        scheduledAt: '2099-11-28T18:00:00.000Z',
+        accessCode: '',
+        listing: 'private',
+        status: 'scheduled',
+        activeDurationMs: 0,
+        presence: [],
+        seats: [],
+        createdAt: '2026-11-28T00:00:00.000Z',
+      },
+    ])
     vi.spyOn(api, 'getMeProfile').mockResolvedValue({
       id: 'p1',
       email: 'jog@ci.local',
@@ -518,7 +539,6 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       lineageStats: {},
       characters: [],
     } as never)
-    vi.spyOn(api, 'getSessionBoard').mockResolvedValue({ publicTables: [], friendTables: [] })
 
     const { container } = render(
       <QueryClientProvider client={queryClient}>
@@ -530,13 +550,49 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       </QueryClientProvider>,
     )
 
+    expect(await screen.findByText('Próxima sessão')).toBeInTheDocument()
+    const nextHeader = screen.getByText('Próxima sessão').parentElement!
+    expect(within(nextHeader).getByText('Privada')).toBeInTheDocument()
+    expect(screen.queryByText('Abertas ao público')).toBeNull()
+    expect(screen.queryByText('Mesas de amigos')).toBeNull()
+    expect(screen.queryByText('Nenhuma mesa pública.')).toBeNull()
+
     const text = container.textContent ?? ''
     const searchIdx = text.indexOf('Procurar sessão')
     const privateIdx = text.indexOf('Mesa privada · código')
-    const publicIdx = text.indexOf('Abertas ao público')
     expect(searchIdx).toBeGreaterThanOrEqual(0)
     expect(privateIdx).toBeGreaterThan(searchIdx)
-    expect(publicIdx).toBeGreaterThan(privateIdx)
+
+    cleanup()
+    queryClient.clear()
+    vi.spyOn(api, 'getScheduledSessions').mockResolvedValue([
+      {
+        id: 'sess-pub-1',
+        title: 'Mesa Aberta',
+        chronicleName: 'Beladona Aberta',
+        scheduledAt: '2099-11-29T18:00:00.000Z',
+        accessCode: '',
+        listing: 'public',
+        status: 'scheduled',
+        activeDurationMs: 0,
+        presence: [],
+        seats: [],
+        createdAt: '2026-11-28T00:00:00.000Z',
+      },
+    ])
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ToastProvider>
+            <SessionsPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Próxima sessão')).toBeInTheDocument()
+    expect(within(screen.getByText('Próxima sessão').parentElement!).getByText('Pública')).toBeInTheDocument()
   })
 
   it('AdminCharactersPage moves abilities and weapons into a floating dice/combat sheet modal and AdminCharactersNewPage includes weapons input', async () => {
@@ -859,5 +915,306 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         narratorScope: 'valerius@corte.local',
       }),
     )
+  })
+
+  it('HomePage routes Alianças to /auth/login when unauthenticated or expired and AuthPortalPage returns to requested destination', async () => {
+    // 1) Unauthenticated HomePage routes Alianças through /auth/login with state.from
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    )
+    const alliancesLinks = screen.getAllByRole('link', { name: 'Alianças' })
+    expect(alliancesLinks.length).toBeGreaterThan(0)
+    for (const link of alliancesLinks) {
+      expect(link).toHaveAttribute('href', '/auth/login')
+    }
+
+    cleanup()
+
+    // 2) Expired session (Unix seconds in past, no refreshToken) cannot enter /user/friends directly
+    useAuthStore.setState({
+      session: {
+        accessToken: 'expired-tok',
+        expiresAt: Math.floor(Date.now() / 1000) - 120,
+        userId: 'u-exp',
+        email: 'exp@ci.local',
+        displayName: 'Expirado',
+        role: 'player',
+      },
+      rememberSession: true,
+    })
+
+    function LoginProbe() {
+      const loc = useLocation()
+      const from = (loc.state as { from?: string } | null)?.from ?? ''
+      return <div data-testid="login-screen" data-from={from} />
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/user/friends']}>
+        <Routes>
+          <Route element={<RequireAuth />}>
+            <Route path="/user/friends" element={<div data-testid="friends-screen" />} />
+          </Route>
+          <Route path="/auth/login" element={<LoginProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByTestId('friends-screen')).toBeNull()
+    expect(screen.getByTestId('login-screen')).toHaveAttribute('data-from', '/user/friends')
+
+    cleanup()
+
+    // 3) AuthPortalPage defaults remember=false and navigates to state.from after login
+    vi.spyOn(api, 'login').mockResolvedValue({
+      accessToken: 'fresh-tok',
+      userId: 'u2',
+      email: 'jog@ci.local',
+      displayName: 'Jogador',
+      role: 'player',
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[{ pathname: '/auth/login', state: { from: '/user/friends' } }]}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/auth/login" element={<AuthPortalPage mode="login" />} />
+              <Route path="/user/friends" element={<div data-testid="friends-after-login" />} />
+              <Route path="/user" element={<div data-testid="user-home" />} />
+            </Routes>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const rememberCheckbox = screen.getByLabelText('Lembrar sessão') as HTMLInputElement
+    expect(rememberCheckbox.checked).toBe(false)
+
+    fireEvent.change(screen.getByLabelText(/E-mail de acesso/i), { target: { value: 'jog@ci.local' } })
+    fireEvent.change(screen.getByLabelText(/^Senha/i), { target: { value: 'senha1234' } })
+    fireEvent.click(screen.getByRole('button', { name: /Entrar na crônica/i }))
+
+    expect(await screen.findByTestId('friends-after-login')).toBeInTheDocument()
+  })
+
+  it('NotificationBell formats session scheduledAt locally so notice time matches Próxima sessão, and profile cache updates sheetRevision synchronously', async () => {
+    const iso = '2026-11-28T18:00:00.000Z'
+    vi.spyOn(api, 'getUnreadNotificationCount').mockResolvedValue({ count: 1 })
+    vi.spyOn(api, 'getNotifications').mockResolvedValue([
+      {
+        id: 'session-1',
+        kind: 'session',
+        title: 'Sessão de RPG marcada',
+        message: 'mimi · texto-desatualizado',
+        createdAt: iso,
+        href: '/user/sessions/1/table',
+        unread: true,
+        scheduledAt: iso,
+        sessionLabel: 'mimi',
+      },
+    ])
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <NotificationBell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /1 notificações não lidas/i }))
+    const expectedLine = `mimi · ${formatNotificationDateTime(iso)}`
+    expect(await screen.findByText(expectedLine)).toBeInTheDocument()
+
+    // Profile cache sync prevents stale expectedRevision on consecutive character patches
+    queryClient.setQueryData(playerQueryKeys.profile, {
+      userId: 'u1',
+      email: 'jog@ci.local',
+      displayName: 'Jog',
+      handle: '@jog',
+      role: 'player',
+      memberSince: iso,
+      avatarUrl: null,
+      bannerUrl: null,
+      badges: [],
+      preferences: { visibility: 'court', notifySessions: true, notifyChronicle: true },
+      accountMetrics: { activeSessions: 0, unreadNotifications: 0 },
+      lineageStats: { friendsCount: 0, completedActs: 0 },
+      characters: [
+        {
+          id: 'ch-1',
+          name: 'Aldric',
+          species: 'Vampiro',
+          level: 1,
+          isPrimary: true,
+          hp: { current: 10, max: 10 },
+          sheetRevision: 4,
+          xp: { current: 0, toNext: 50 },
+          inventory: [],
+        },
+      ],
+    })
+    mergeCharacterIntoProfileCache(queryClient, {
+      id: 'ch-1',
+      name: 'Aldric',
+      species: 'Vampiro',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 10, max: 10 },
+      sheetRevision: 5,
+      xp: { current: 0, toNext: 50 },
+      inventory: [],
+    })
+    const cached = queryClient.getQueryData<{ characters: Array<{ sheetRevision?: number }> }>(playerQueryKeys.profile)
+    expect(cached?.characters[0]?.sheetRevision).toBe(5)
+  })
+
+  it('Google OAuth button appears on register and login, AuthCallbackPage enforces stored adm flow and surfaces provider errors, and AppErrorBoundary resets on home link', async () => {
+    const supabaseMod = await import('../../frontend/src/lib/supabaseBrowser')
+    const { AuthCallbackPage } = await import('../../frontend/src/features/auth/AuthCallbackPage')
+    const { AppErrorBoundary } = await import('../../frontend/src/components/ui/AppErrorBoundary')
+    const { savePendingAuthFlow } = await import('../../frontend/src/lib/authRedirect')
+
+    // 1) Configured Supabase client: register mode shows Google button, sends clean redirectTo, and saves flow
+    const signInWithOAuth = vi.fn().mockResolvedValue({ data: { provider: 'google', url: 'https://accounts.google.com/o/oauth2/auth' }, error: null })
+    const sbSpy = vi.spyOn(supabaseMod, 'getSupabaseBrowser').mockReturnValue({
+      auth: { signInWithOAuth, signOut: vi.fn().mockResolvedValue({ error: null }) },
+    } as never)
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/auth/register']}>
+          <ToastProvider>
+            <AuthPortalPage mode="register" />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const googleBtns = screen.getAllByRole('button', { name: /Google/i })
+    expect(googleBtns.length).toBeGreaterThanOrEqual(1)
+    fireEvent.click(googleBtns[0]!)
+    await waitFor(() => expect(signInWithOAuth).toHaveBeenCalledTimes(1))
+    expect(signInWithOAuth).toHaveBeenCalledWith({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
+    })
+    expect(window.sessionStorage.getItem('beladona-auth-flow')).toBe('player')
+    cleanup()
+
+    // 2) Missing/placeholder Supabase config: warns cleanly instead of crashing
+    sbSpy.mockReturnValue(null)
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/auth/login']}>
+          <ToastProvider>
+            <AuthPortalPage mode="login" />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: /Google/i })[0]!)
+    expect(await screen.findByText(/Google não está configurada/i)).toBeInTheDocument()
+    cleanup()
+
+    // 3) AuthCallbackPage surfaces cancelled/provider errors cleanly without throwing
+    sbSpy.mockReturnValue({ auth: { signOut: vi.fn().mockResolvedValue({ error: null }) } } as never)
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/auth/callback?error=access_denied&error_description=User+denied']}>
+          <Routes>
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            <Route path="/auth/login" element={<div />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/A autorização com o Google foi cancelada/i)).toBeInTheDocument()
+    cleanup()
+    sbSpy.mockRestore()
+
+    // 4) Pending adm flow persisted via authRedirect works without URL query string
+    savePendingAuthFlow('adm')
+    expect(window.sessionStorage.getItem('beladona-auth-flow')).toBe('adm')
+
+    // 5) AppErrorBoundary resets when clicking "Voltar ao início"
+    let shouldThrow = true
+    function FragileChild() {
+      if (shouldThrow) throw new Error('render boom')
+      return <div data-testid="recovered-home">Início recuperado</div>
+    }
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <MemoryRouter initialEntries={['/broken']}>
+        <AppErrorBoundary>
+          <Routes>
+            <Route path="/broken" element={<FragileChild />} />
+            <Route path="/" element={<div data-testid="home-target">Home ok</div>} />
+          </Routes>
+        </AppErrorBoundary>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Falha no conclave/i)).toBeInTheDocument()
+    shouldThrow = false
+    fireEvent.click(screen.getByRole('link', { name: /Voltar ao início/i }))
+    expect(await screen.findByTestId('home-target')).toBeInTheDocument()
+    errSpy.mockRestore()
+  })
+
+  it('ShopPage enforces exact coin denominations matching backend debit and displays full gold/silver/copper balance', async () => {
+    const ShopPage = (await import('../../frontend/src/pages/user/ShopPage')).default
+    vi.spyOn(api, 'getSavedFilters').mockResolvedValue({})
+    vi.spyOn(api, 'saveFilters').mockResolvedValue({})
+    vi.spyOn(api, 'getMeProfile').mockResolvedValue({
+      userId: 'u1',
+      email: 'jog@ci.local',
+      displayName: 'Jog',
+      handle: '@jog',
+      role: 'player',
+      memberSince: '2026-11-01T00:00:00.000Z',
+      avatarUrl: null,
+      bannerUrl: null,
+      badges: [],
+      preferences: { visibility: 'court', notifySessions: true, notifyChronicle: true },
+      accountMetrics: { activeSessions: 0, unreadNotifications: 0 },
+      lineageStats: { friendsCount: 0, completedActs: 0 },
+      characters: [{ id: 'ch-1', name: 'Aldric', species: 'Vampiro', level: 2, isPrimary: true, hp: { current: 10, max: 10 } }],
+    })
+    vi.spyOn(api, 'getActiveWallet').mockResolvedValue({ gold: 1, silver: 0, copper: 0 })
+    vi.spyOn(api, 'getShopContent').mockResolvedValue([
+      {
+        id: 'gear-1',
+        kind: 'equipment',
+        name: 'Espada de Prata',
+        description: 'Exige 5 moedas de prata.',
+        visibility: 'published',
+        shopCategory: 'gear',
+        rarity: 'raro',
+        priceGold: 0,
+        priceSilver: 5,
+        priceCopper: 0,
+        stockTotal: 3,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+    ])
+    vi.spyOn(api, 'getShopStock').mockResolvedValue({ remaining: 3, ownedByYou: 0 })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ToastProvider>
+            <ShopPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /Ver detalhes/i }))
+    expect(await screen.findByText(/1 ouro · 0 prata · 0 bronze/i)).toBeInTheDocument()
+    expect(screen.getByText(/Faltam 5 prata/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar compra/i })).toBeDisabled()
   })
 })

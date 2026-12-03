@@ -1,12 +1,19 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { PageLoader } from '../components/ui/PageLoader'
+import { useValidatedSession } from '../hooks/useValidatedSession'
 import { useAuthStore } from '../stores/authStore'
 
 export function RequireAuth() {
-  const session = useAuthStore((s) => s.session)
+  const { session, expired, refreshing } = useValidatedSession()
   const location = useLocation()
+  const from = `${location.pathname}${location.search}${location.hash}`
 
-  if (!session) {
-    return <Navigate to="/auth/login" replace state={{ from: location.pathname }} />
+  if (refreshing) {
+    return <PageLoader />
+  }
+
+  if (!session || expired) {
+    return <Navigate to="/auth/login" replace state={{ from }} />
   }
 
   return <Outlet />

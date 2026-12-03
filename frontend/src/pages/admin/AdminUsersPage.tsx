@@ -299,7 +299,7 @@ export default function AdminUsersPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-baseline gap-2">
                 <h2 className="font-headline-sm text-base text-on-surface">{listTitle}</h2>
-                <span className="text-xs text-on-surface-variant">({filteredRows.length})</span>
+                <span className="text-xs text-on-surface-variant">· {filteredRows.length}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -355,7 +355,9 @@ export default function AdminUsersPage() {
                                 Jogador
                               </span>
                             )}
-                            <span className="text-xs text-on-surface-variant">· {player.characters} ficha(s)</span>
+                            <span className="text-xs text-on-surface-variant">
+                              · {player.characters} {player.characters === 1 ? 'ficha' : 'fichas'}
+                            </span>
                           </div>
                           <p className="mt-0.5 truncate font-mono text-[11px] text-outline">
                             {player.handle} · ID: {player.id}
@@ -401,7 +403,9 @@ export default function AdminUsersPage() {
                           <p className="mt-0.5 truncate font-mono text-[11px] text-outline">
                             {player.handle} · ID: {player.id}
                           </p>
-                          <p className="mt-1 text-xs text-on-surface-variant">{player.characters} ficha(s)</p>
+                          <p className="mt-1 text-xs text-on-surface-variant">
+                            {player.characters} {player.characters === 1 ? 'ficha' : 'fichas'}
+                          </p>
                         </div>
                       </div>
                       <div className="flex justify-end border-t border-outline-variant/20 pt-2.5">

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 
 function roleSubtitle(role: string | undefined) {
@@ -14,6 +16,12 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
   const session = useAuthStore((s) => s.session)
   const logout = useAuthStore((s) => s.logout)
   const navigate = useNavigate()
+  const { data: profile } = useQuery({
+    queryKey: ['me-profile'],
+    queryFn: () => api.getMeProfile(),
+    enabled: !!session,
+  })
+  const shownName = profile?.displayName ?? session?.displayName ?? 'Perfil'
 
   useEffect(() => {
     if (!open) return
@@ -43,12 +51,16 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
       >
         <div className="relative shrink-0">
           <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-secondary/70 bg-surface-container-high shadow-sm">
-            <span className="material-symbols-outlined text-lg text-outline">person</span>
+            {profile?.avatarUrl ? (
+              <img src={profile.avatarUrl} alt={shownName} className="h-full w-full object-cover" />
+            ) : (
+              <span className="material-symbols-outlined text-lg text-outline">person</span>
+            )}
           </div>
           <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-surface" title="Online" />
         </div>
         <div className="hidden min-w-0 flex-col leading-tight sm:flex">
-          <span className="max-w-[9rem] truncate text-sm font-semibold text-on-surface">{session?.displayName ?? 'Perfil'}</span>
+          <span className="max-w-[9rem] truncate text-sm font-semibold text-on-surface">{shownName}</span>
           <span className="font-label-sm text-[11px] tracking-wide text-secondary uppercase">
             {roleSubtitle(session?.role)}
           </span>

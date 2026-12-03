@@ -24,6 +24,30 @@ export function formatScheduledDateTime(scheduledAt: string) {
   })
 }
 
+export function formatScheduledDateTimeLong(scheduledAt: string) {
+  const d = new Date(scheduledAt)
+  if (Number.isNaN(d.getTime())) return scheduledAt
+  return d.toLocaleString('pt-BR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+export function formatNotificationDateTime(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('pt-BR', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 export function hasConfirmedPresenceOnSession(
   session: Pick<ScheduledSession, 'hasConfirmedPresence' | 'myPresenceConfirmed' | 'presence'>,
   userEmail?: string,

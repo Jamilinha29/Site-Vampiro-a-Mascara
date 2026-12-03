@@ -46,6 +46,16 @@ function jwtExpMs(token: string): number | null {
   }
 }
 
+function isPlaceholderEnv(value: string) {
+  const lower = value.toLowerCase()
+  return (
+    lower.includes('your_project') ||
+    lower.includes('your-publishable') ||
+    lower.includes('placeholder') ||
+    lower === 'changeme'
+  )
+}
+
 export function isSupabaseAuthConfigured() {
   const url = process.env.SUPABASE_URL?.trim()
   const anon = process.env.SUPABASE_ANON_KEY?.trim()
@@ -53,6 +63,10 @@ export function isSupabaseAuthConfigured() {
     console.warn(
       '[auth] SUPABASE_URL definido mas falta SUPABASE_ANON_KEY (chave pública). O login do Supabase fica desligado até corrigir o .env.',
     )
+    return false
+  }
+  if ((url && isPlaceholderEnv(url)) || (anon && isPlaceholderEnv(anon))) {
+    console.warn('[auth] SUPABASE_URL ou SUPABASE_ANON_KEY contém valor de exemplo. Auth Supabase desligado.')
     return false
   }
   if (anon?.startsWith('sb_secret_')) {

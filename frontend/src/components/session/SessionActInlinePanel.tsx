@@ -77,7 +77,7 @@ export function SessionActInlinePanel({ sessionId, mode }: Props) {
           <ul className="text-xs text-on-surface-variant">
             {c.participants.map((p) => (
               <li key={`${p.displayName}-${p.characterName}`}>
-                {p.characterName} ({p.displayName})
+                {p.characterName} · {p.displayName}
               </li>
             ))}
           </ul>

@@ -85,19 +85,24 @@ export default function ArchivePage() {
   })
 
   useEffect(() => {
-    void api.getSavedFilters().then((saved) => {
-      if (typeof saved.archiveQuery === 'string') setQuery(saved.archiveQuery)
-      if (saved.archiveRarity) setRarity(saved.archiveRarity)
-      setPage(1)
-      setSelectedId(null)
-      filtersReady.current = true
-    })
+    void api
+      .getSavedFilters()
+      .then((saved) => {
+        if (typeof saved.archiveQuery === 'string') setQuery(saved.archiveQuery)
+        if (saved.archiveRarity) setRarity(saved.archiveRarity)
+        setPage(1)
+        setSelectedId(null)
+        filtersReady.current = true
+      })
+      .catch(() => {
+        filtersReady.current = true
+      })
   }, [])
 
   useEffect(() => {
     if (!filtersReady.current) return
     const timer = window.setTimeout(() => {
-      void api.saveFilters({ archiveQuery: query, archiveRarity: rarity })
+      void api.saveFilters({ archiveQuery: query, archiveRarity: rarity }).catch(() => undefined)
     }, 400)
     return () => window.clearTimeout(timer)
   }, [query, rarity])
@@ -345,7 +350,7 @@ export default function ArchivePage() {
             }`}
             onClick={() => selectTab(t.id)}
           >
-            {t.label} ({counts[t.id]})
+            {t.label} · {counts[t.id]}
           </button>
         ))}
       </div>

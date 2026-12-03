@@ -1,9 +1,10 @@
 import { useId, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useAuthStore, type AuthSession } from '../../stores/authStore'
 import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
+import { resolvePostAuthDestination, savePendingAuthFlow, savePendingAuthRedirect } from '../../lib/authRedirect'
 import { useToast } from '../../components/ui/useToast'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
@@ -38,6 +39,10 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
   const [overrideMode, setOverrideMode] = useState<{ base: Mode; mode: Mode } | null>(null)
   const mode = overrideMode && overrideMode.base === initialMode ? overrideMode.mode : initialMode
   const setMode = (next: Mode) => setOverrideMode({ base: initialMode, mode: next })
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const requestedFrom =
+    (location.state as { from?: unknown } | null)?.from ?? searchParams.get('next') ?? undefined
   const navigate = useNavigate()
   const setSession = useAuthStore((s) => s.setSession)
   const { push } = useToast()
@@ -48,8 +53,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
     onSuccess: (data, vars) => {
       setSession(sessionFromLogin(data), vars.remember)
       push('Santuário aberto. Boa caçada.', 'success')
-      const dest = data.role === 'narrator' || data.role === 'admin' ? '/admin' : '/user'
-      navigate(dest)
+      navigate(resolvePostAuthDestination(data.role, requestedFrom), { replace: true })
     },
     onError: (err: Error) => push(err.message || 'Selo ou correio feudal recusados.', 'error'),
   })
@@ -62,9 +66,9 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
         push('Este correio não possui selo de narrador. Use narrador@… ou mestre@…', 'error')
         return
       }
-      setSession(sessionFromLogin({ ...data, role }), true)
+      setSession(sessionFromLogin({ ...data, role }), false)
       push('Conclave aberto. Bem-vindo, mestre.', 'success')
-      navigate('/admin')
+      navigate(resolvePostAuthDestination(role, requestedFrom), { replace: true })
     },
     onError: (err: Error) => push(err.message || 'Login do mestre recusado.', 'error'),
   })
@@ -72,10 +76,9 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
   const registerMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => api.register(payload),
     onSuccess: (data) => {
-      setSession(sessionFromLogin(data), true)
+      setSession(sessionFromLogin(data), false)
       push('Linhagem registrada. Boa caçada.', 'success')
-      const dest = data.role === 'narrator' || data.role === 'admin' ? '/admin' : '/user'
-      navigate(dest)
+      navigate(resolvePostAuthDestination(data.role, requestedFrom), { replace: true })
     },
     onError: (err: Error) => {
       const msg = err.message || 'Não foi possível forjar a linhagem.'
@@ -179,7 +182,7 @@ function LoginColumn({
   const passId = useId()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [remember, setRemember] = useState(true)
+  const [remember, setRemember] = useState(false)
   const [showPass, setShowPass] = useState(false)
   const [adminMode, setAdminMode] = useState(false)
 
@@ -399,6 +402,8 @@ function AuthOuDivider() {
 
 function GoogleAuthButton({ context, className = '' }: { context: 'login' | 'register' | 'admin'; className?: string }) {
   const { push } = useToast()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
   const [busy, setBusy] = useState(false)
 
   async function handleGoogle() {
@@ -409,15 +414,25 @@ function GoogleAuthButton({ context, className = '' }: { context: 'login' | 'reg
     }
     setBusy(true)
     try {
+      const requestedFrom =
+        (location.state as { from?: unknown } | null)?.from ?? searchParams.get('next') ?? undefined
+      savePendingAuthRedirect(requestedFrom)
       const flow = context === 'admin' ? 'adm' : 'player'
-      const redirectTo = `${window.location.origin}/auth/callback?flow=${flow}`
-      const { error } = await sb.auth.signInWithOAuth({
+      savePendingAuthFlow(flow)
+      const redirectTo = `${window.location.origin}/auth/callback`
+      const { data, error } = await sb.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo },
       })
       if (error) {
         push(error.message || 'Falha ao iniciar autenticação com Google.', 'error')
+        return
       }
+      if (!data?.url) {
+        push('Não foi possível abrir o login do Google. Confira as URLs de retorno no Supabase.', 'error')
+      }
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Falha ao conectar ao provedor Google.', 'error')
     } finally {
       setBusy(false)
     }
@@ -510,6 +525,12 @@ function RegisterColumn({
             {loading ? 'Criando…' : 'Criar conta'}
           </button>
         </form>
+        <div className="mt-4 flex items-center gap-3 text-xs text-outline">
+          <span className="h-px flex-1 bg-outline-variant/40" aria-hidden />
+          <span>ou</span>
+          <span className="h-px flex-1 bg-outline-variant/40" aria-hidden />
+        </div>
+        <GoogleAuthButton context="register" className="mt-4" />
       </div>
     </div>
   )

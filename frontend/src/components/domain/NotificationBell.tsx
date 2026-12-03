@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { formatNotificationDateTime } from '../../lib/mesaSession'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import type { AppNotification, NotificationKind } from '../../types/notifications'
@@ -167,6 +168,11 @@ function NotificationRow({
       : 'border-l-[3px] border-l-transparent opacity-75 hover:bg-surface-container/60 hover:opacity-100',
   ].join(' ')
 
+  const displayMessage =
+    item.kind === 'session' && item.scheduledAt
+      ? `${item.sessionLabel ? `${item.sessionLabel} · ` : ''}${formatNotificationDateTime(item.scheduledAt)}`
+      : item.message
+
   const inner = (
     <>
       <span
@@ -180,7 +186,7 @@ function NotificationRow({
           {item.title}
         </p>
         <p className={`mt-1 text-xs leading-relaxed ${unread ? 'text-on-surface-variant' : 'text-outline'}`}>
-          {item.message}
+          {displayMessage}
         </p>
         <time className="mt-1.5 block text-[10px] tabular-nums text-outline" dateTime={item.createdAt}>
           {formatWhen(item.createdAt)}

@@ -10,7 +10,7 @@ import {
   OTHER_SPECIES_OPTIONS,
 } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
-import { useCharacterWizardStore, type WizardStepId } from '../../stores/characterWizardStore'
+import { useCharacterWizardStore, wizardHasFaith, type WizardStepId } from '../../stores/characterWizardStore'
 
 const steps: {
   path: string
@@ -174,7 +174,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
       : species === 'mortal'
         ? 'Mortal'
         : otherLabelForProfile
-          ? `Outras espécies · ${otherLabelForProfile}${otherSpeciesType ? ` (${otherSpeciesType})` : ''}`
+          ? `Outras espécies · ${otherLabelForProfile}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
           : 'Outras espécies'
 
   const resources = resolveResourceProfile(previewSpeciesFinal)
@@ -209,13 +209,35 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
       const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === state.otherSpeciesKind)?.label
       const speciesFinal =
         species === 'outros' && otherLabel
-          ? `${speciesLabel} · ${otherLabel}${state.otherSpeciesType ? ` (${state.otherSpeciesType})` : ''}`
+          ? `${speciesLabel} · ${otherLabel}${state.otherSpeciesType ? ` · ${state.otherSpeciesType}` : ''}`
           : speciesLabel
       const finalResources = resolveResourceProfile(speciesFinal)
 
       const willValue = Math.max(0, state.virtues.courage)
       const hp = Math.max(1, state.hpValue ?? 1)
       const mana = Math.max(1, state.manaValue ?? 1)
+      let faith: string | null = null
+      if (wizardHasFaith(state) && (state.faithPath === 'luz' || state.faithPath === 'trevas')) {
+        const path = MORTAL_FAITH_PATHS.find((p) => p.id === state.faithPath)
+        if (path && state.cathedralName) {
+          faith = formatMortalFaithValue(path.label, state.cathedralName, '')
+        } else if (path) {
+          faith = path.label
+        }
+      }
+
+      const identityPatch = {
+        concept: state.concept.trim() || null,
+        nature: state.archetype,
+        demeanor: state.demeanor,
+        house: [state.title, state.socialRank, state.characterClass].filter(Boolean).join(' · ') || null,
+        residence: state.origin.trim() || null,
+        sire: state.sire.trim() || null,
+        ambition: state.ambition.trim() || null,
+        secretWeakness: state.secretWeakness.trim() || null,
+        sireRelation: state.sireRelation.trim() || null,
+      }
+
       const createdId =
         createdIdRef.current ??
         (
@@ -223,6 +245,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
             name: name.trim(),
             species: speciesFinal,
             clan: state.clanName ?? undefined,
+            faith,
             level: 1,
             isPrimary: true,
             hp: { current: hp, max: hp },
@@ -248,37 +271,10 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
               autocontrole: state.virtues.selfControl,
               coragem: state.virtues.courage,
             },
+            identityPatch,
+            createdSkills: state.createdSkills,
           })
         ).id
-      createdIdRef.current = createdId
-
-      let faith: string | null = null
-      if (state.faithPath === 'luz' || state.faithPath === 'trevas') {
-        const path = MORTAL_FAITH_PATHS.find((p) => p.id === state.faithPath)
-        if (path && state.cathedralName) {
-          faith = formatMortalFaithValue(path.label, state.cathedralName, '')
-        } else if (path) {
-          faith = path.label
-        }
-      }
-
-      await api.patchMeCharacter(createdId, {
-        faith,
-        identityPatch: {
-          concept: state.concept.trim() || null,
-          nature: state.archetype,
-          demeanor: state.demeanor,
-          house: [state.title, state.socialRank, state.characterClass].filter(Boolean).join(' · ') || null,
-          residence: state.origin.trim() || null,
-          sire: state.sire.trim() || null,
-          ambition: state.ambition.trim() || null,
-          secretWeakness: state.secretWeakness.trim() || null,
-          sireRelation: state.sireRelation.trim() || null,
-        },
-        createdSkills: state.createdSkills,
-        characterClass: state.characterClass,
-        subclass: null,
-      })
 
       createdIdRef.current = null
       reset()

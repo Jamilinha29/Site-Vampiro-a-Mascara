@@ -7,6 +7,7 @@ import { playerQueryKeys } from '../../lib/queryKeys'
 import {
   evaluateClientLiveGate,
   formatScheduledDateTime,
+  formatScheduledDateTimeLong,
   isScheduledTimeReached,
 } from '../../lib/mesaSession'
 import { useAuthStore } from '../../stores/authStore'
@@ -77,6 +78,7 @@ export default function SessionsPage() {
   const { data: board } = useQuery({
     queryKey: ['session-board', boardSearch],
     queryFn: () => api.getSessionBoard(boardSearch),
+    enabled: boardSearch.trim().length > 0,
   })
 
   const characters = profile?.characters ?? []
@@ -198,7 +200,7 @@ export default function SessionsPage() {
           </button>
         </form>
         <form
-          className="flex flex-wrap items-end gap-2 border-b border-outline-variant/30 pb-3"
+          className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault()
             const code = privateCode.trim()
@@ -250,161 +252,118 @@ export default function SessionsPage() {
             Achar sala
           </button>
         </form>
-        <div className="grid gap-3 md:grid-cols-2 md:items-stretch">
-          <div className="flex h-full flex-col rounded-lg border border-outline-variant/30 bg-surface-container-lowest/35 p-3.5">
-            <p className="text-xs font-semibold uppercase text-secondary">Abertas ao público</p>
-            <ul className="mt-2 space-y-2">
-              {(board?.publicTables ?? []).length === 0 ? (
-                <li className="text-sm text-on-surface-variant">Nenhuma mesa pública.</li>
-              ) : null}
-              {(board?.publicTables ?? []).map((table) => {
-                const gate = evaluateClientLiveGate(
-                  {
-                    status: table.status,
-                    scheduledAt: table.scheduledAt,
-                    hasConfirmedPresence: table.hasConfirmedPresence,
-                    presence: [],
-                  },
-                  auth?.email,
-                  nowMs,
-                )
-                return (
-                  <li key={table.id} className="rounded border border-outline-variant/30 px-3 py-2 text-sm">
-                    <p className="font-serif text-on-surface">{table.title}</p>
-                    <p className="text-xs text-on-surface-variant">
-                      {table.narratorName} · {formatScheduledDateTime(table.scheduledAt)} ·{' '}
-                      {gate.canEnterLive ? 'Ao vivo' : gate.confirmed ? 'Confirmada' : 'Agendada'}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {!gate.confirmed && canConfirmPresence ? (
-                        <button
-                          type="button"
-                          className="btn-secondary text-[10px]"
-                          disabled={confirm.isPending}
-                          onClick={() => confirm.mutate({ sessionId: table.id })}
+        {boardSearch.trim().length > 0 ? (
+          <div className="space-y-2 border-t border-outline-variant/30 pt-3">
+            <p className="text-xs font-semibold uppercase text-secondary">
+              Resultados para “{boardSearch.trim()}”
+            </p>
+            {[...(board?.publicTables ?? []), ...(board?.friendTables ?? [])].length === 0 ? (
+              <p className="text-sm text-on-surface-variant">Nenhuma mesa encontrada para essa busca.</p>
+            ) : (
+              <ul className="grid gap-2 md:grid-cols-2">
+                {[...(board?.publicTables ?? []), ...(board?.friendTables ?? [])].map((table) => {
+                  const isPublic = table.listing === 'public'
+                  const gate = evaluateClientLiveGate(
+                    {
+                      status: table.status,
+                      scheduledAt: table.scheduledAt,
+                      hasConfirmedPresence: table.hasConfirmedPresence,
+                      presence: [],
+                    },
+                    auth?.email,
+                    nowMs,
+                  )
+                  return (
+                    <li key={table.id} className="rounded border border-outline-variant/30 px-3 py-2 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-serif text-on-surface">{table.title}</p>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            isPublic
+                              ? 'border-secondary/45 bg-secondary/10 text-secondary'
+                              : 'border-primary/45 bg-primary-container/20 text-primary'
+                          }`}
                         >
-                          Confirmar participação
-                        </button>
-                      ) : null}
-                      {gate.canEnterLive ? (
-                        <button
-                          type="button"
-                          className="btn-primary text-[10px]"
-                          onClick={() => {
-                            setPublicJoin(true)
-                            setAccessCode('')
-                            setJoinSessionId(table.id)
-                            setCharacterId(characters.find((c) => c.isPrimary)?.id ?? characters[0]?.id ?? '')
-                          }}
-                        >
-                          Entrar ao vivo
-                        </button>
-                      ) : gate.confirmed ? (
-                        <span className="text-[11px] text-secondary">
-                          {!gate.timeReached
-                            ? `Confirmada · Abre em ${formatScheduledDateTime(table.scheduledAt)}`
-                            : 'Confirmada · Aguardando o mestre abrir'}
+                          {isPublic ? 'Pública' : 'Privada'}
                         </span>
-                      ) : null}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
+                      </div>
+                      <p className="text-xs text-on-surface-variant">
+                        {table.narratorName} · {formatScheduledDateTime(table.scheduledAt)} ·{' '}
+                        {gate.canEnterLive ? 'Ao vivo' : gate.confirmed ? 'Confirmada' : 'Agendada'}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {!gate.confirmed && canConfirmPresence ? (
+                          <button
+                            type="button"
+                            className="btn-secondary text-[10px]"
+                            disabled={confirm.isPending}
+                            onClick={() =>
+                              isPublic
+                                ? confirm.mutate({ sessionId: table.id })
+                                : setConfirmModal({
+                                    sessionId: table.id,
+                                    title: table.title,
+                                    scheduledAt: table.scheduledAt,
+                                    listing: 'private',
+                                    code: '',
+                                  })
+                            }
+                          >
+                            Confirmar participação
+                          </button>
+                        ) : null}
+                        {gate.canEnterLive ? (
+                          <button
+                            type="button"
+                            className="btn-primary text-[10px]"
+                            onClick={() => {
+                              setPublicJoin(isPublic)
+                              setAccessCode('')
+                              setJoinSessionId(table.id)
+                              setCharacterId(characters.find((c) => c.isPrimary)?.id ?? characters[0]?.id ?? '')
+                            }}
+                          >
+                            {isPublic ? 'Entrar ao vivo' : 'Entrar com código'}
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </div>
-          <div className="flex h-full flex-col rounded-lg border border-outline-variant/30 bg-surface-container-lowest/35 p-3.5">
-            <p className="text-xs font-semibold uppercase text-secondary">Mesas de amigos</p>
-            <ul className="mt-2 space-y-2">
-              {(board?.friendTables ?? []).length === 0 ? (
-                <li className="text-sm text-on-surface-variant">Nenhuma mesa privada de amigos.</li>
-              ) : null}
-              {(board?.friendTables ?? []).map((table) => {
-                const gate = evaluateClientLiveGate(
-                  {
-                    status: table.status,
-                    scheduledAt: table.scheduledAt,
-                    hasConfirmedPresence: table.hasConfirmedPresence,
-                    presence: [],
-                  },
-                  auth?.email,
-                  nowMs,
-                )
-                return (
-                  <li key={table.id} className="rounded border border-outline-variant/30 px-3 py-2 text-sm">
-                    <p className="font-serif text-on-surface">{table.title}</p>
-                    <p className="text-xs text-on-surface-variant">
-                      {table.narratorName} · {formatScheduledDateTime(table.scheduledAt)}
-                      {table.seatedNames.length ? ` · ${table.seatedNames.join(', ')}` : ''} · código de sala
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {!gate.confirmed && canConfirmPresence ? (
-                        <button
-                          type="button"
-                          className="btn-secondary text-[10px]"
-                          onClick={() =>
-                            setConfirmModal({
-                              sessionId: table.id,
-                              title: table.title,
-                              scheduledAt: table.scheduledAt,
-                              listing: 'private',
-                              code: '',
-                            })
-                          }
-                        >
-                          Confirmar participação
-                        </button>
-                      ) : null}
-                      {gate.canEnterLive ? (
-                        <button
-                          type="button"
-                          className="btn-primary text-[10px]"
-                          onClick={() => {
-                            setPublicJoin(false)
-                            setAccessCode('')
-                            setJoinSessionId(table.id)
-                            setCharacterId(characters.find((c) => c.isPrimary)?.id ?? characters[0]?.id ?? '')
-                          }}
-                        >
-                          Entrar com código
-                        </button>
-                      ) : gate.confirmed ? (
-                        <span className="text-[11px] text-secondary">
-                          {!gate.timeReached
-                            ? `Confirmada · Abre em ${formatScheduledDateTime(table.scheduledAt)}`
-                            : 'Confirmada · Aguardando o mestre abrir'}
-                        </span>
-                      ) : null}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-        </div>
+        ) : null}
       </section>
 
       {next && nextGate ? (
         <section className="mesa-panel overflow-hidden">
           <div className="bg-gradient-to-r from-primary-container/40 to-surface-container-high px-4 py-4 sm:px-5">
-            <p className="font-label-sm text-[0.65rem] text-secondary uppercase">
-              Próxima sessão · {statusLabel(next, auth?.email, nowMs)}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-label-sm text-[0.65rem] text-secondary uppercase">Próxima sessão</span>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase ${
+                  (next.listing ?? 'private') === 'public'
+                    ? 'border-secondary/45 bg-secondary/10 text-secondary'
+                    : 'border-primary/45 bg-primary-container/20 text-primary'
+                }`}
+              >
+                {(next.listing ?? 'private') === 'public' ? 'Pública' : 'Privada'}
+              </span>
+              <span className="font-label-sm text-[0.65rem] text-secondary uppercase">
+                · {statusLabel(next, auth?.email, nowMs)}
+              </span>
+            </div>
             <h2 className="font-headline-lg mt-1 text-lg text-on-surface sm:text-xl">
               {next.chronicleName ?? next.title}
             </h2>
             <p className="mt-2 text-sm text-on-surface-variant">
-              {new Date(next.scheduledAt).toLocaleString('pt-BR', {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              {formatScheduledDateTimeLong(next.scheduledAt)}
             </p>
             {next.startedAt ? (
               <p className="mt-1 text-xs text-on-surface-variant">
-                Início registrado: {new Date(next.startedAt).toLocaleString('pt-BR')}
-                {next.endedAt ? ` · Término: ${new Date(next.endedAt).toLocaleString('pt-BR')}` : ''}
+                Início registrado: {formatScheduledDateTime(next.startedAt)}
+                {next.endedAt ? ` · Término: ${formatScheduledDateTime(next.endedAt)}` : ''}
                 {next.activeDurationMs ? ` · Ativa: ${formatDuration(next.activeDurationMs)}` : ''}
               </p>
             ) : null}
@@ -481,7 +440,7 @@ export default function SessionsPage() {
                   </p>
                   <h3 className="mt-1 font-serif text-lg text-on-surface">{s.chronicleName ?? s.title}</h3>
                   <p className="mt-2 text-sm text-on-surface-variant">
-                    {new Date(s.scheduledAt).toLocaleString('pt-BR')}
+                    {formatScheduledDateTime(s.scheduledAt)}
                     {s.startedAt ? ` · Início ${new Date(s.startedAt).toLocaleDateString('pt-BR')}` : ''}
                     {s.endedAt ? ` · Fim ${new Date(s.endedAt).toLocaleDateString('pt-BR')}` : ''}
                     {s.activeDurationMs ? ` · ${formatDuration(s.activeDurationMs)}` : ''}

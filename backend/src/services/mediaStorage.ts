@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { PersistenceError, ValidationError } from './errors.js'
-import { getSupabaseAdmin } from './supabaseClient.js'
+import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 
 /** Foto e banner. O endereço público não leva o e-mail. */
 export const PROFILE_BUCKET = 'perfil'
@@ -360,6 +360,9 @@ export async function storeProfileImage(slot: 'avatar' | 'banner', value: string
     return value
   }
   const parsed = inspectImage(value)
+  if (!getSupabaseAdmin() && !isSharedDeploymentEnvironment()) {
+    return value
+  }
   return uploadPublic(PROFILE_BUCKET, profileObjectPath(slot, parsed.ext), parsed)
 }
 

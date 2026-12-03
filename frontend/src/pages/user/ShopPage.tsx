@@ -32,18 +32,23 @@ export default function ShopPage() {
   const { push } = useToast()
 
   useEffect(() => {
-    void api.getSavedFilters().then((saved) => {
-      if (saved.shopCategory) setCategory(saved.shopCategory)
-      if (typeof saved.shopQuery === 'string') setQuery(saved.shopQuery)
-      setPage(1)
-      filtersReady.current = true
-    })
+    void api
+      .getSavedFilters()
+      .then((saved) => {
+        if (saved.shopCategory) setCategory(saved.shopCategory)
+        if (typeof saved.shopQuery === 'string') setQuery(saved.shopQuery)
+        setPage(1)
+        filtersReady.current = true
+      })
+      .catch(() => {
+        filtersReady.current = true
+      })
   }, [])
 
   useEffect(() => {
     if (!filtersReady.current) return
     const timer = window.setTimeout(() => {
-      void api.saveFilters({ shopCategory: category, shopQuery: query })
+      void api.saveFilters({ shopCategory: category, shopQuery: query }).catch(() => undefined)
     }, 400)
     return () => window.clearTimeout(timer)
   }, [category, query])
@@ -115,10 +120,11 @@ export default function ShopPage() {
     },
   })
 
-  const costCopper = (selected?.priceGold ?? 0) * 100 + (selected?.priceSilver ?? 0) * 10 + (selected?.priceCopper ?? 0)
-  const balanceCopper = (wallet?.gold ?? 0) * 100 + (wallet?.silver ?? 0) * 10 + (wallet?.copper ?? 0)
-  const costSilver = Math.ceil(costCopper / 10)
-  const remaining = Math.floor((balanceCopper - costCopper) / 10)
+  const canAfford =
+    !selected ||
+    ((selected.priceGold ?? 0) <= (wallet?.gold ?? 0) &&
+      (selected.priceSilver ?? 0) <= (wallet?.silver ?? 0) &&
+      (selected.priceCopper ?? 0) <= (wallet?.copper ?? 0))
   const soldOut =
     (stock?.remaining != null && stock.remaining <= 0) ||
     (selected != null &&
@@ -198,13 +204,12 @@ export default function ShopPage() {
               primaryName={primary ? `${primary.name}${primary.clan ? ` [${primary.clan}]` : ''}` : null}
               walletGold={wallet?.gold ?? 0}
               walletSilver={wallet?.silver ?? 0}
-              costSilver={costSilver}
-              remaining={remaining}
+              walletCopper={wallet?.copper ?? 0}
               stockRemaining={stock?.remaining}
               owned={stock?.ownedByYou ?? 0}
               soldOut={soldOut}
               pending={buy.isPending}
-              canBuy={!!primary && remaining >= 0 && !soldOut && !buy.isPending}
+              canBuy={!!primary && canAfford && !soldOut && !buy.isPending}
               onBuy={() => buy.mutate()}
               onClose={() => setSelectedId(null)}
             />
@@ -321,8 +326,7 @@ function PurchasePanel({
   primaryName,
   walletGold,
   walletSilver,
-  costSilver,
-  remaining,
+  walletCopper,
   stockRemaining,
   owned,
   soldOut,
@@ -336,8 +340,7 @@ function PurchasePanel({
   primaryName: string | null
   walletGold: number
   walletSilver: number
-  costSilver: number
-  remaining: number
+  walletCopper: number
   stockRemaining: number | null | undefined
   owned: number
   soldOut: boolean
@@ -349,8 +352,19 @@ function PurchasePanel({
   const rarity = rarityLabel[item.rarity ?? 'comum'] ?? 'Comum'
   const kind = categoryLabel(item.shopCategory ?? category)
   const type = item.equipmentType || item.serviceType || item.relicAmuletType || kind
-  const requirement = item.attributeMods?.map((m) => `${m.attr} ${m.value}`).join(', ') || null
+  const modifiers = item.attributeMods?.map((m) => `${m.value > 0 ? '+' : ''}${m.value} ${m.attr}`).join(', ') || null
   const shownStock = stockRemaining ?? item.stockTotal
+  const needGold = item.priceGold ?? 0
+  const needSilver = item.priceSilver ?? 0
+  const needCopper = item.priceCopper ?? 0
+  const missingCoins = [
+    needGold > walletGold ? `${needGold - walletGold} ouro` : null,
+    needSilver > walletSilver ? `${needSilver - walletSilver} prata` : null,
+    needCopper > walletCopper ? `${needCopper - walletCopper} bronze` : null,
+  ].filter(Boolean) as string[]
+  const nextGold = walletGold - needGold
+  const nextSilver = walletSilver - needSilver
+  const nextCopper = walletCopper - needCopper
 
   return (
     <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#121212] text-white">
@@ -404,14 +418,20 @@ function PurchasePanel({
             {primaryName ? ` — ${primaryName} é o ativo nesta conta` : ''}.
           </p>
           <p className="mt-1">
-            Saldo: {walletSilver} prata · {walletGold} ouro
+            Saldo: {walletGold} ouro · {walletSilver} prata · {walletCopper} bronze
           </p>
           <p className="mt-1">
-            Débito: −{costSilver} prata · Previsto:{' '}
-            <span className={remaining >= 0 ? 'text-emerald-300' : 'text-primary'}>{remaining} prata</span>
+            Custo: {priceLong(item)} ·{' '}
+            {missingCoins.length === 0 ? (
+              <span className="text-emerald-300">
+                Após compra: {nextGold} ouro · {nextSilver} prata · {nextCopper} bronze
+              </span>
+            ) : (
+              <span className="text-primary">Faltam {missingCoins.join(' e ')}</span>
+            )}
           </p>
           <p className="mt-1">Já possui: {owned}</p>
-          {requirement ? <p className="mt-1">Requisito: {requirement}</p> : null}
+          {modifiers ? <p className="mt-1">Atributos: {modifiers}</p> : null}
         </div>
 
         <button type="button" className="btn-primary w-full text-xs" disabled={!canBuy} onClick={onBuy}>

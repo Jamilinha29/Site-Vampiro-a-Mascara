@@ -78,7 +78,7 @@ export function AdminCharacterPieChart({ series }: { series: Slice[] }) {
         <p className="mt-2 border-t border-outline-variant/30 pt-2 text-[10px] text-on-surface-variant">Nenhum personagem criado por jogadores ainda.</p>
       ) : (
         <p className="mt-auto border-t border-outline-variant/30 pt-2 text-[10px] text-on-surface-variant">
-          Total: <span className="font-medium text-on-surface">{total}</span> personagem(ns) · contas com role jogador
+          Total: <span className="font-medium text-on-surface">{total}</span> {total === 1 ? 'personagem' : 'personagens'} · contas com role jogador
         </p>
       )}
     </div>
