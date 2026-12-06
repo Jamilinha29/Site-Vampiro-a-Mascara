@@ -480,9 +480,11 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <DownloadsPage />
-        </MemoryRouter>
+        <ToastProvider>
+          <MemoryRouter>
+            <DownloadsPage />
+          </MemoryRouter>
+        </ToastProvider>
       </QueryClientProvider>,
     )
 
@@ -494,7 +496,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const vampiroHeading = screen.getByRole('heading', { name: 'Vampiro' })
     const vampiroBlock = vampiroHeading.closest('article')!
     expect(within(vampiroBlock).getByText('Ficha Vampiro Oficial')).toBeInTheDocument()
-    expect(within(vampiroBlock).getByRole('link', { name: /Baixar PDF/i })).toBeInTheDocument()
+    expect(within(vampiroBlock).getByRole('button', { name: /Baixar PDF/i })).toBeInTheDocument()
 
     expect(screen.getByRole('heading', { name: 'Mortal' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Outras espécies' })).toBeInTheDocument()
@@ -505,7 +507,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(within(ravnosBlock).getByText('Livro Ravnos I')).toBeInTheDocument()
     expect(within(ravnosBlock).getByText('Livro Ravnos II')).toBeInTheDocument()
     expect(within(ravnosBlock).getByText('Livro Ravnos III')).toBeInTheDocument()
-    expect(within(ravnosBlock).getAllByRole('link', { name: /Baixar PDF/i })).toHaveLength(3)
+    expect(within(ravnosBlock).getAllByRole('button', { name: /Baixar PDF/i })).toHaveLength(3)
   })
 
   it('SessionsPage hides default public/friend boxes and renders Privada/Pública badge beside Próxima sessão', async () => {
