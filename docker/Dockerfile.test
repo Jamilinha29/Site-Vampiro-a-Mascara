@@ -7,6 +7,9 @@ RUN npm ci
 COPY backend backend
 COPY frontend frontend
 COPY api api
+# api/index.ts importa backend/dist. O .dockerignore não envia dist do host;
+# o bundle precisa ser gerado dentro da imagem, senão o teste da Vercel responde 503.
+RUN npm run build -w backend
 COPY test test
 COPY docker/nginx.conf docker/nginx.conf
 COPY vercel.json ./
