@@ -46,6 +46,8 @@ export type CharacterInventoryItem = {
   statsLabel?: string
   durability?: { current: number; max: number }
   charges?: number
+  quantity?: number
+  sourceEntityId?: string
 }
 
 export type CharacterIdentity = {
@@ -59,6 +61,11 @@ export type CharacterIdentity = {
   ambition?: string | null
   secretWeakness?: string | null
   sireRelation?: string | null
+  craftKey?: string | null
+  craftName?: string | null
+  socialRank?: string | null
+  specialties?: Record<string, string[]>
+  backgroundsNote?: string | null
   patrons: string[]
   chronicleName?: string | null
   editCounts: {
@@ -78,6 +85,8 @@ export type CreatedSkill = {
   attributeMod: number
   howItWorks: string
   manaCost?: number
+  bloodCost?: number
+  prerequisiteKey?: string
 }
 
 export type CharacterVitalsMeta = {
@@ -86,6 +95,15 @@ export type CharacterVitalsMeta = {
   caDie?: string | null
   caValue?: number | null
   locked?: boolean
+}
+
+export type CharacterHistoryEvent = {
+  id: string
+  at: string
+  kind: 'creation' | 'session' | 'reward' | 'humanity' | 'condition' | 'system'
+  title: string
+  detail?: string
+  sessionId?: string
 }
 
 export type ProfileCharacter = {
@@ -101,6 +119,7 @@ export type ProfileCharacter = {
   blood?: { current: number; max: number }
   mana?: { current: number; max: number }
   will?: { current: number; max: number }
+  dreamEssence?: { current: number; max: number }
   xp: { current: number; toNext: number }
   /** Subclasse I (desbloqueada no nível 5). */
   subclass?: string | null
@@ -119,14 +138,20 @@ export type ProfileCharacter = {
   balanceStats?: Record<string, number> | null
   vitals?: CharacterVitalsMeta | null
   effects?: ActiveEffect[]
+  history?: CharacterHistoryEvent[]
   sheetRevision?: number
 }
 
 export type ActiveEffect = {
   id: string
-  itemId: string
+  itemId?: string
+  conditionKey?: string
   pausedAt?: string | null
   name: string
+  source?: string
+  effectText?: string
+  removalRule?: string
+  visibility?: 'public' | 'private'
   startedAt: string
   remainingTurns: number | null
   endsAt: string | null
@@ -689,30 +714,44 @@ export async function patchCharacter(
       | 'name'
       | 'clan'
       | 'portraitUrl'
-      | 'hp'
-      | 'blood'
-      | 'mana'
-      | 'will'
-      | 'subclass'
-      | 'secondarySubclass'
-      | 'characterClass'
-      | 'inventory'
-      | 'carryCapacityKg'
-      | 'isPrimary'
-      | 'showOnHome'
-      | 'createdSkills'
-      | 'balanceStats'
-    >
-  > & {
-    faith?: string | null
-    expectedRevision?: number
-    identityPatch?: Partial<
-      Pick<
-        CharacterIdentity,
-        'house' | 'nature' | 'demeanor' | 'concept' | 'residence' | 'sire' | 'ambition' | 'secretWeakness' | 'sireRelation'
+        | 'hp'
+        | 'blood'
+        | 'mana'
+        | 'will'
+        | 'dreamEssence'
+        | 'subclass'
+        | 'secondarySubclass'
+        | 'characterClass'
+        | 'inventory'
+        | 'carryCapacityKg'
+        | 'isPrimary'
+        | 'showOnHome'
+        | 'createdSkills'
+        | 'balanceStats'
       >
-    >
-  },
+    > & {
+      faith?: string | null
+      expectedRevision?: number
+      identityPatch?: Partial<
+        Pick<
+          CharacterIdentity,
+          | 'house'
+          | 'nature'
+          | 'demeanor'
+          | 'concept'
+          | 'residence'
+          | 'sire'
+          | 'ambition'
+          | 'secretWeakness'
+          | 'sireRelation'
+          | 'craftKey'
+          | 'craftName'
+          | 'socialRank'
+          | 'specialties'
+          | 'backgroundsNote'
+        >
+      >
+    },
 ) {
   return runProfileMutation(async () => {
     const p = getProfile(email)
@@ -745,9 +784,12 @@ export async function patchCharacter(
         identity[key] = next
         identity.editCounts[key] = (identity.editCounts[key] ?? 0) + 1
       }
-      for (const key of ['sire', 'ambition', 'secretWeakness', 'sireRelation'] as const) {
+      for (const key of ['sire', 'ambition', 'secretWeakness', 'sireRelation', 'craftKey', 'craftName', 'socialRank', 'backgroundsNote'] as const) {
         const next = patch.identityPatch[key]
         if (next !== undefined) identity[key] = next
+      }
+      if (patch.identityPatch.specialties !== undefined) {
+        identity.specialties = patch.identityPatch.specialties
       }
     }
 
@@ -795,6 +837,27 @@ export async function patchCharacter(
       } else if (rest.will && !current.will) {
         delete (rest as { will?: unknown }).will
       }
+      if (rest.dreamEssence) {
+        const maxEssence = current.dreamEssence?.max ?? 10
+        const nextCurrent = Math.max(0, Math.floor(rest.dreamEssence.current))
+        rest.dreamEssence = { current: Math.min(nextCurrent, maxEssence), max: maxEssence }
+      }
+    }
+
+    const prevHumanidade = current.balanceStats?.humanidade
+    const nextHumanidade = rest.balanceStats?.humanidade
+    const nextHistory = [...(current.history ?? [])]
+    if (
+      prevHumanidade !== undefined &&
+      nextHumanidade !== undefined &&
+      prevHumanidade !== nextHumanidade
+    ) {
+      nextHistory.unshift({
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'humanity',
+        title: `Humanidade alterada (${prevHumanidade} → ${nextHumanidade})`,
+      })
     }
 
     const nextInventory = rest.inventory
@@ -810,6 +873,7 @@ export async function patchCharacter(
       createdSkills: guardApprovedSkills(current, rest.createdSkills),
       vitals: current.vitals,
       effects: effectsAfterUse(current, nextInventory),
+      history: nextHistory.slice(0, 100),
       sheetRevision: nextRevision,
     }
 
@@ -889,12 +953,23 @@ export async function applyCharacterXp(
       : ch.mana
 
     const nextRevision = (ch.sheetRevision ?? 0) + 1
+    const xpHistoryEntry: CharacterHistoryEvent = {
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      kind: 'reward',
+      title:
+        levelsGained > 0
+          ? `Recebeu ${amount >= 0 ? `+${amount}` : amount} XP e avançou para o nível ${level}`
+          : `Recebeu ${amount >= 0 ? `+${amount}` : amount} XP`,
+      sessionId: meta?.sessionId,
+    }
     const updatedChar: ProfileCharacter = {
       ...ch,
       level,
       xp: { current, toNext },
       hp,
       mana,
+      history: [xpHistoryEntry, ...(ch.history ?? [])].slice(0, 100),
       sheetRevision: nextRevision,
     }
     p.characters[idx] = updatedChar
@@ -1102,7 +1177,20 @@ export async function upsertCharacter(
     identityPatch?: Partial<
       Pick<
         CharacterIdentity,
-        'house' | 'nature' | 'demeanor' | 'concept' | 'residence' | 'sire' | 'ambition' | 'secretWeakness' | 'sireRelation'
+        | 'house'
+        | 'nature'
+        | 'demeanor'
+        | 'concept'
+        | 'residence'
+        | 'sire'
+        | 'ambition'
+        | 'secretWeakness'
+        | 'sireRelation'
+        | 'craftKey'
+        | 'craftName'
+        | 'socialRank'
+        | 'specialties'
+        | 'backgroundsNote'
       >
     >
     inventory?: CharacterInventoryItem[]
@@ -1116,9 +1204,19 @@ export async function upsertCharacter(
     const profile = getProfile(p.email)!
     const id = character.id ?? randomUUID()
     const idx = profile.characters.findIndex((c) => c.id === id)
+    const rules = readRules()
+    const levelCap = Math.min(MAX_CHARACTER_LEVEL, rules.maxLevel ?? MAX_CHARACTER_LEVEL)
     const rawLevel = Number.isFinite(character.level) ? Math.floor(character.level) : 1
-    const level = Math.min(MAX_CHARACTER_LEVEL, Math.max(MIN_CHARACTER_LEVEL, rawLevel))
-    const toNext = xpRequiredToAdvance(level)
+    let level = Math.min(levelCap, Math.max(MIN_CHARACTER_LEVEL, rawLevel))
+    let xpCurrent = Math.max(0, Math.floor(character.xp?.current ?? rules.startingXp ?? STARTING_CHARACTER_XP))
+    let toNext = xpRequiredToAdvance(level)
+    while (level < levelCap && toNext > 0 && xpCurrent >= toNext) {
+      xpCurrent -= toNext
+      level += 1
+      toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level)
+    }
+    if (level >= levelCap) toNext = 0
+
     const prevRev = idx >= 0 ? (profile.characters[idx].sheetRevision ?? 0) : 0
     const nextRev = idx >= 0 ? prevRev + 1 : 0
     const baseIdentity: CharacterIdentity = {
@@ -1138,11 +1236,40 @@ export async function upsertCharacter(
         'ambition',
         'secretWeakness',
         'sireRelation',
+        'craftKey',
+        'craftName',
+        'socialRank',
+        'backgroundsNote',
       ] as const) {
         const val = character.identityPatch[key]
         if (val !== undefined) baseIdentity[key] = val
       }
+      if (character.identityPatch.specialties !== undefined) {
+        baseIdentity.specialties = character.identityPatch.specialties
+      }
     }
+    const normSpecies = character.species.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const isFae = normSpecies.includes('feer') || normSpecies.includes('fada') || normSpecies.includes('changeling')
+    const creationStamp = new Date().toISOString()
+    const initialHistory: CharacterHistoryEvent[] =
+      character.history ??
+      (idx >= 0
+        ? (profile.characters[idx].history ?? [])
+        : [
+            {
+              id: randomUUID(),
+              at: creationStamp,
+              kind: 'creation',
+              title: `Inscrito nos registros de Beladona como ${character.species}`,
+              detail: [
+                character.clan ? `Linhagem: ${character.clan}` : null,
+                character.characterClass ? `Classe: ${character.characterClass}` : null,
+                baseIdentity.craftName ? `Ofício: ${baseIdentity.craftName}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || undefined,
+            },
+          ])
     const row: ProfileCharacter = {
       id,
       name: character.name,
@@ -1156,7 +1283,8 @@ export async function upsertCharacter(
       blood: character.blood,
       mana: character.mana,
       will: character.will,
-      xp: character.xp ?? { current: readRules().startingXp ?? STARTING_CHARACTER_XP, toNext },
+      dreamEssence: character.dreamEssence ?? (isFae ? { current: 10, max: 10 } : undefined),
+      xp: { current: xpCurrent, toNext },
       subclass: character.subclass ?? null,
       secondarySubclass: character.secondarySubclass ?? null,
       characterClass: character.characterClass ?? null,
@@ -1167,6 +1295,7 @@ export async function upsertCharacter(
       balanceStats: character.balanceStats ?? null,
       vitals: character.vitals ?? null,
       effects: character.effects,
+      history: initialHistory,
       approval: character.approval,
       reviewNote: character.reviewNote,
       needsRuleReview: character.needsRuleReview,
@@ -1288,6 +1417,7 @@ function durationOf(item: CharacterInventoryItem) {
 
 function liveEffects(effects: ActiveEffect[] | undefined, now = Date.now()) {
   return (effects ?? []).filter((effect) => {
+    if (effect.pausedAt) return true
     if (effect.endsAt && Date.parse(effect.endsAt) <= now) return false
     if (effect.remainingTurns != null && effect.remainingTurns <= 0) return false
     return true
@@ -1355,6 +1485,7 @@ export async function advanceTurnEffects(targets: Array<{ email: string; charact
 
 export async function pauseEffectsForSeats(
   seats: Array<{ email: string; characterId: string; leftAt?: string | null }>,
+  options?: { expireTurnBased?: boolean },
 ) {
   return runProfileMutation(async () => {
     const stamp = new Date().toISOString()
@@ -1365,9 +1496,46 @@ export async function pauseEffectsForSeats(
       const profile = getProfile(seat.email)
       const character = profile?.characters.find((item) => item.id === seat.characterId)
       if (!profile || !character?.effects?.length) continue
+      const nextEffects: ActiveEffect[] = []
       for (const effect of character.effects) {
+        if (options?.expireTurnBased && effect.remainingTurns != null && !effect.endsAt) {
+          changed += 1
+          if (!dirtyProfiles.includes(profile)) dirtyProfiles.push(profile)
+          continue
+        }
         if (!effect.pausedAt) {
           effect.pausedAt = stamp
+          changed += 1
+          if (!dirtyProfiles.includes(profile)) dirtyProfiles.push(profile)
+        }
+        nextEffects.push(effect)
+      }
+      character.effects = nextEffects
+    }
+    if (changed > 0) await commitProfiles(dirtyProfiles)
+    return changed
+  })
+}
+
+export async function resumeEffectsForSeats(
+  seats: Array<{ email: string; characterId: string; leftAt?: string | null }>,
+) {
+  return runProfileMutation(async () => {
+    const now = Date.now()
+    let changed = 0
+    const dirtyProfiles: UserProfile[] = []
+    for (const seat of seats) {
+      if (seat.leftAt) continue
+      const profile = getProfile(seat.email)
+      const character = profile?.characters.find((item) => item.id === seat.characterId)
+      if (!profile || !character?.effects?.length) continue
+      for (const effect of character.effects) {
+        if (effect.pausedAt) {
+          const pausedMs = Math.max(0, now - Date.parse(effect.pausedAt))
+          if (effect.endsAt && Number.isFinite(pausedMs)) {
+            effect.endsAt = new Date(Date.parse(effect.endsAt) + pausedMs).toISOString()
+          }
+          effect.pausedAt = null
           changed += 1
           if (!dirtyProfiles.includes(profile)) dirtyProfiles.push(profile)
         }
@@ -1375,6 +1543,360 @@ export async function pauseEffectsForSeats(
     }
     if (changed > 0) await commitProfiles(dirtyProfiles)
     return changed
+  })
+}
+
+export async function appendCharacterHistoryEvent(
+  email: string,
+  characterId: string,
+  entry: Omit<CharacterHistoryEvent, 'id' | 'at'> & { at?: string },
+) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(email)
+    const character = profile?.characters.find((c) => c.id === characterId)
+    if (!profile || !character) return null
+    character.history = [
+      {
+        id: randomUUID(),
+        at: entry.at ?? new Date().toISOString(),
+        kind: entry.kind,
+        title: entry.title,
+        detail: entry.detail,
+        sessionId: entry.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    await commitProfiles([profile])
+    return character
+  })
+}
+
+export async function applyConditionToCharacter(params: {
+  email: string
+  characterId: string
+  conditionKey: string
+  name: string
+  effectText?: string
+  removalRule?: string
+  source?: string
+  visibility?: 'public' | 'private'
+  remainingTurns?: number | null
+  durationMinutes?: number | null
+  actorEmail: string
+  sessionId?: string
+}) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const nowIso = new Date().toISOString()
+    const endsAt =
+      params.durationMinutes && params.durationMinutes > 0
+        ? new Date(Date.now() + params.durationMinutes * 60_000).toISOString()
+        : null
+    const existing = (character.effects ?? []).filter((e) => e.conditionKey !== params.conditionKey)
+    const nextEffect: ActiveEffect = {
+      id: randomUUID(),
+      conditionKey: params.conditionKey,
+      name: params.name,
+      source: params.source || 'Narrador',
+      effectText: params.effectText,
+      removalRule: params.removalRule,
+      visibility: params.visibility ?? 'public',
+      startedAt: nowIso,
+      remainingTurns: params.remainingTurns ?? null,
+      endsAt,
+    }
+    character.effects = [nextEffect, ...existing]
+    character.history = [
+      {
+        id: randomUUID(),
+        at: nowIso,
+        kind: 'condition' as const,
+        title: `Condição aplicada: ${params.name}`,
+        detail: params.effectText || undefined,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    await recordOperationStrict({
+      email: profile.email,
+      actorEmail: params.actorEmail,
+      kind: 'action',
+      summary: `Condição ${params.name} aplicada em ${character.name}`,
+      characterId: character.id,
+      sessionId: params.sessionId,
+    })
+    return { character, effect: nextEffect }
+  })
+}
+
+export async function removeConditionFromCharacter(params: {
+  email: string
+  characterId: string
+  effectIdOrKey: string
+  actorEmail: string
+  sessionId?: string
+}) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const target = (character.effects ?? []).find(
+      (e) => e.id === params.effectIdOrKey || e.conditionKey === params.effectIdOrKey,
+    )
+    if (!target) return { character, removed: false }
+    character.effects = (character.effects ?? []).filter((e) => e.id !== target.id)
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'condition' as const,
+        title: `Condição encerrada: ${target.name}`,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    await recordOperationStrict({
+      email: profile.email,
+      actorEmail: params.actorEmail,
+      kind: 'action',
+      summary: `Condição ${target.name} removida de ${character.name}`,
+      characterId: character.id,
+      sessionId: params.sessionId,
+    })
+    return { character, removed: true }
+  })
+}
+
+export async function performInventoryItemAction(params: {
+  email: string
+  characterId: string
+  itemId: string
+  action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
+  slot?: CharacterInventoryItem['slot']
+  sessionId?: string
+  operationId?: string
+}) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const itemIdx = (character.inventory ?? []).findIndex((i) => i.id === params.itemId)
+    if (itemIdx < 0) throw new NotFoundError('Item não encontrado no inventário.')
+    const item = character.inventory[itemIdx]
+    const nowIso = new Date().toISOString()
+
+    if (params.action === 'equip') {
+      if (item.status === 'broken') {
+        throw new ValidationError('Item quebrado precisa ser reparado antes de equipar.')
+      }
+      const targetSlot = params.slot ?? item.slot ?? 'accessory'
+      if (targetSlot !== 'rings' && targetSlot !== 'accessory') {
+        for (const other of character.inventory) {
+          if (other.id !== item.id && other.equipped && other.slot === targetSlot) {
+            other.equipped = false
+          }
+        }
+      }
+      item.equipped = true
+      item.slot = targetSlot
+    } else if (params.action === 'unequip') {
+      item.equipped = false
+    } else if (params.action === 'discard') {
+      character.inventory.splice(itemIdx, 1)
+    } else if (params.action === 'use' || params.action === 'consume') {
+      if (item.status === 'broken') {
+        throw new ValidationError('Item quebrado não pode ser ativado.')
+      }
+      if (item.status === 'cooldown') {
+        throw new ValidationError('Item em recarga neste momento.')
+      }
+      const duration = durationOf(item)
+      if (duration.turns || duration.minutes) {
+        const active = liveEffects(character.effects)
+        active.unshift({
+          id: randomUUID(),
+          itemId: item.id,
+          name: item.name,
+          source: params.action === 'consume' ? 'Consumível' : 'Item ativado',
+          effectText: item.statsLabel || item.description,
+          startedAt: nowIso,
+          remainingTurns: duration.turns,
+          endsAt: duration.minutes ? new Date(Date.now() + duration.minutes * 60_000).toISOString() : null,
+        })
+        character.effects = active
+      }
+
+      // Recuperação simples descrita em statsLabel (ex.: +5 HP, +3 Mana, +2 Sangue)
+      const labelText = `${item.statsLabel ?? ''} ${item.description ?? ''}`
+      const fullText = `${item.name} ${labelText}`
+      const hpMatch = /\+\s*(\d{1,3})\s*(?:hp|vida|vitalidade)/i.exec(labelText)
+      if (hpMatch) {
+        character.hp.current = Math.min(character.hp.max, character.hp.current + Number(hpMatch[1]))
+      } else if (params.action === 'consume' && /cura|vitalidade|vida|\bhp\b/i.test(fullText)) {
+        character.hp.current = Math.min(character.hp.max, character.hp.current + 10)
+      }
+      const manaMatch = /\+\s*(\d{1,3})\s*(?:mana|glamour)/i.exec(labelText)
+      if (manaMatch && character.mana) {
+        character.mana.current = Math.min(character.mana.max, character.mana.current + Number(manaMatch[1]))
+      } else if (params.action === 'consume' && character.mana && /mana|energia|glamour/i.test(fullText)) {
+        character.mana.current = Math.min(character.mana.max, character.mana.current + 10)
+      }
+      const bloodMatch = /\+\s*(\d{1,3})\s*(?:sangue)/i.exec(labelText)
+      if (bloodMatch && character.blood) {
+        character.blood.current = Math.min(character.blood.max, character.blood.current + Number(bloodMatch[1]))
+      }
+
+      if (params.action === 'consume') {
+        if (item.charges != null && item.charges > 1) {
+          item.charges -= 1
+        } else if (item.quantity != null && item.quantity > 1) {
+          item.quantity -= 1
+        } else {
+          character.inventory.splice(itemIdx, 1)
+        }
+      } else {
+        // action === 'use' (ex.: relíquia, ferramenta, ritual com cargas)
+        if (item.charges != null) {
+          if (item.charges <= 0) {
+            throw new ValidationError('Este item está sem cargas disponíveis.')
+          }
+          item.charges -= 1
+          if (item.charges === 0) item.status = 'cooldown'
+        }
+      }
+    }
+
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    await recordOperationStrict({
+      email: profile.email,
+      actorEmail: profile.email,
+      kind: 'action',
+      summary: `${params.action.toUpperCase()}: ${item.name} (${character.name})`,
+      characterId: character.id,
+      sessionId: params.sessionId,
+      operationId: params.operationId,
+    })
+    return character
+  })
+}
+
+export async function linkPublishedArchiveItemToCharacter(params: {
+  email: string
+  characterId: string
+  entity: {
+    id: string
+    name: string
+    description?: string
+    rarity?: CharacterInventoryItem['rarity']
+    weightKg?: number
+    statsText?: string
+    classification?: string
+  }
+}) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    if (params.entity.classification === 'grimoire') {
+      const skills = character.createdSkills ?? []
+      if (skills.some((skill) => skill.name.trim().toLowerCase() === params.entity.name.trim().toLowerCase())) {
+        throw new ConflictError(`“${params.entity.name}” já está nas habilidades de ${character.name}.`)
+      }
+      if (character.approval === 'approved') {
+        throw new ForbiddenError('Ficha aprovada não recebe habilidade nova sem revisão do mestre.')
+      }
+      const cap = Math.max(skills.length, 8 + Math.max(1, character.level))
+      if (skills.length >= cap) {
+        throw new ValidationError('Esta ficha já está no limite de habilidades.')
+      }
+      const skill: CreatedSkill = {
+        id: randomUUID(),
+        name: params.entity.name,
+        die: '1d10',
+        attribute: 'Inteligência',
+        attributeMod: 0,
+        howItWorks: params.entity.description || params.entity.statsText || 'Grimório vinculado pelo Glossário.',
+        manaCost: 1,
+      }
+      character.createdSkills = [...skills, skill]
+      character.history = [
+        {
+          id: randomUUID(),
+          at: new Date().toISOString(),
+          kind: 'reward' as const,
+          title: `Grimório vinculado à ficha: ${params.entity.name}`,
+        },
+        ...(character.history ?? []),
+      ].slice(0, 100)
+      character.sheetRevision = (character.sheetRevision ?? 0) + 1
+      await commitProfiles([profile])
+      await recordOperationStrict({
+        email: profile.email,
+        actorEmail: profile.email,
+        kind: 'adjustment',
+        summary: `Vinculou o grimório ${params.entity.name} a ${character.name}`,
+        characterId: character.id,
+        entityId: params.entity.id,
+      })
+      return { character, item: null, skill }
+    }
+    const already = (character.inventory ?? []).some(
+      (it) => it.sourceEntityId === params.entity.id || it.id === params.entity.id || it.name.toLowerCase() === params.entity.name.toLowerCase(),
+    )
+    if (already) {
+      throw new ConflictError(`“${params.entity.name}” já está vinculado ao inventário de ${character.name}.`)
+    }
+    const newItem: CharacterInventoryItem = {
+      id: randomUUID(),
+      sourceEntityId: params.entity.id,
+      name: params.entity.name,
+      description: params.entity.description ?? '',
+      category: params.entity.classification === 'grimoire' ? 'ritual' : 'trinket',
+      rarity: params.entity.rarity ?? 'raro',
+      weightKg: params.entity.weightKg ?? 0.5,
+      equipped: false,
+      slot: 'accessory',
+      status: 'ok',
+      statsLabel: params.entity.statsText,
+    }
+    character.inventory = [...(character.inventory ?? []), newItem]
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'reward' as const,
+        title: `Relíquia / tomo vinculado à ficha: ${params.entity.name}`,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    await persistRevisionRecord({
+      id: randomUUID(),
+      characterId: character.id,
+      profileEmail: profile.email,
+      revision: character.sheetRevision,
+      reason: `link_archive:${params.entity.id}`,
+      actorEmail: profile.email,
+      createdAt: new Date().toISOString(),
+      snapshot: clone(character),
+    })
+    await recordOperationStrict({
+      email: profile.email,
+      actorEmail: profile.email,
+      kind: 'adjustment',
+      summary: `Vinculou ${params.entity.name} a ${character.name}`,
+      characterId: character.id,
+      entityId: params.entity.id,
+    })
+    return { character, item: newItem }
   })
 }
 

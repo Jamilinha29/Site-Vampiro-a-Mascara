@@ -79,7 +79,7 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
           <Link
             to={context === 'admin' ? '/admin/profile' : '/user/profile'}
             role="menuitem"
-            className="flex items-center gap-2 px-3 py-2 text-sm text-on-surface hover:bg-surface-container"
+            className="flex items-center gap-2 px-3 py-1.5 text-xs text-on-surface hover:bg-surface-container"
             onClick={() => setOpen(false)}
           >
             <span className="material-symbols-outlined text-base text-secondary">person</span>
@@ -88,7 +88,7 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
           <Link
             to={context === 'admin' ? '/admin/settings' : '/user/settings'}
             role="menuitem"
-            className="flex items-center gap-2 px-3 py-2 text-sm text-on-surface hover:bg-surface-container"
+            className="flex items-center gap-2 px-3 py-1.5 text-xs text-on-surface hover:bg-surface-container"
             onClick={() => setOpen(false)}
           >
             <span className="material-symbols-outlined text-base text-secondary">tune</span>
@@ -98,7 +98,7 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
             <Link
               to="/admin"
               role="menuitem"
-              className="flex items-center gap-2 px-3 py-2 text-sm text-on-surface hover:bg-surface-container"
+              className="flex items-center gap-2 px-3 py-1.5 text-xs text-on-surface hover:bg-surface-container"
               onClick={() => setOpen(false)}
             >
               <span className="material-symbols-outlined text-base text-secondary">home</span>
@@ -109,7 +109,7 @@ export function UserProfileMenu({ context = 'player' }: { context?: 'player' | '
           <button
             type="button"
             role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface-variant hover:bg-surface-container hover:text-primary"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-on-surface-variant hover:bg-surface-container hover:text-primary"
             onClick={() => {
               setOpen(false)
               logout()

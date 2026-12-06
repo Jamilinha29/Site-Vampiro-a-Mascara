@@ -7,6 +7,7 @@ import {
   getPlayerSessionActSummary,
   getSessionBagForPlayer,
   getSessionLiveBrief,
+  getEntity,
   listHandouts,
   listPublishedDownloads,
   listPublishedForArchive,
@@ -23,7 +24,8 @@ import {
   syncSessionsIfStale,
 } from '../services/chronicleStore.js'
 import { errorPayload } from '../services/errors.js'
-import { withReadableImages } from '../services/mediaStorage.js'
+import { readableImageUrl, withReadableImages } from '../services/mediaStorage.js'
+import { getProfile } from '../services/profileStore.js'
 import { listRolls, rollForSession } from '../services/sessionRolls.js'
 
 export const contentRouter = Router()
@@ -101,6 +103,36 @@ contentRouter.get('/downloads', async (req, res, next) => {
   }
 })
 
+contentRouter.get('/downloads/:entityId/link', async (req, res, next) => {
+  try {
+    await refreshEntitiesFromDatabase()
+    const entity = getEntity(req.params.entityId)
+    if (!entity || entity.kind !== 'download' || entity.visibility !== 'published' || !entity.downloadCategory) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Arquivo não publicado.', { requestId: req.requestId }))
+      return
+    }
+    const { sessionId } = optionalSession.parse(req.query)
+    if (sessionId) requireSessionParticipant(sessionId, req.user!)
+    const pack = listPublishedDownloads(entity.downloadCategory, req.user?.email, sessionId, req.user?.role)
+    if (!pack.files.some((file) => file.id === entity.id)) {
+      res.status(403).json(errorPayload('FORBIDDEN', 'Este arquivo não está liberado para você.', { requestId: req.requestId }))
+      return
+    }
+    if (!entity.fileUrl) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Este material ainda não tem arquivo.', { requestId: req.requestId }))
+      return
+    }
+    const url = await readableImageUrl(entity.fileUrl, entity.fileName || true)
+    if (!url) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Não foi possível renovar o link deste arquivo.', { requestId: req.requestId }))
+      return
+    }
+    res.json({ url, fileName: entity.fileName ?? entity.name })
+  } catch (e) {
+    next(e)
+  }
+})
+
 contentRouter.get('/session-handouts', (req, res) => {
   const rows = listHandouts(false).filter((handout) => {
     if (handout.status !== 'closed') return false
@@ -147,10 +179,25 @@ contentRouter.get('/sessions/:sessionId/live-state', (req, res) => {
     return
   }
   const sid = req.params.sessionId
+  const mySeat = (access.session.seats ?? []).find(
+    (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+  )
+  const myChar = mySeat
+    ? getProfile(req.user!.email)?.characters.find((c) => c.id === mySeat.characterId)
+    : undefined
+  const myEffects = (myChar?.effects ?? []).filter((eff) => eff.visibility !== 'private')
   res.json({
+    serverNow: new Date().toISOString(),
+    sessionTiming: {
+      startedAt: access.session.startedAt ?? null,
+      lastOpenedAt: access.session.lastOpenedAt ?? null,
+      activeDurationMs: access.session.activeDurationMs ?? 0,
+      status: access.session.status,
+    },
     threats: listSceneThreatsForSession(sid) ?? [],
     liveBrief: getSessionLiveBrief(sid),
     myBag: getSessionBagForPlayer(sid, req.user!.email) ?? { rewards: [] },
+    myEffects,
     actions: listSessionActions(sid, 60),
     rolls: listRolls(sid, req.user!) ?? [],
   })

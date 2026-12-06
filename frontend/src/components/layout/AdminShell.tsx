@@ -27,7 +27,7 @@ const ADMIN_NAV_GROUPS: readonly SidebarNavGroup[] = [
     label: 'Comunidade',
     items: [
       { to: '/admin/users', label: 'Alianças', icon: 'group' },
-      { to: '/admin/rewards', label: 'Conquistas e Recompensas', icon: 'workspace_premium' },
+      { to: '/admin/rewards', label: 'Recompensas', icon: 'workspace_premium' },
     ],
   },
 ]

@@ -16,6 +16,8 @@ export type ChronicleEntity = {
   downloadCategory?: 'rules' | 'sheets' | 'handouts'
   clan?: string
   sheetType?: string
+  craftKey?: string
+  craftName?: string
   bestiaryTier?: 'known' | 'classified' | 'rumors'
   /** Glossário: grimório | amuleto | relíquia | monstro */
   classification?: 'grimoire' | 'amulet' | 'relic' | 'monster'
@@ -91,9 +93,23 @@ export type SessionHandout = {
   sceneNpcs?: SceneNpc[]
   chronicleAmbience?: ChronicleAmbience
   restMode?: boolean
+  round?: number
+  activeTurnIndex?: number
+  initiativeOrder?: string[]
   publishedToPlayers: boolean
   createdAt: string
   closedAt?: string
+}
+
+export type SceneCondition = {
+  id: string
+  conditionKey: string
+  name: string
+  effectText?: string
+  removalRule?: string
+  remainingTurns: number | null
+  visibility?: 'public' | 'private'
+  startedAt: string
 }
 
 export type SessionPresence = {
@@ -150,6 +166,7 @@ export type ScheduledSession = {
   mySeat?: SessionSeat | null
   myPresenceConfirmed?: boolean
   hasConfirmedPresence?: boolean
+  hasUnlockedCode?: boolean
   scheduledTimeReached?: boolean
   canEnterLive?: boolean
   tableMeta?: SessionTableMeta
@@ -195,6 +212,7 @@ export type SceneThreat = {
   hpMax: number
   manaCurrent: number
   manaMax: number
+  conditions?: SceneCondition[]
 }
 
 export type SceneNpc = {
@@ -202,6 +220,7 @@ export type SceneNpc = {
   entityId: string
   name: string
   description: string
+  conditions?: SceneCondition[]
 }
 
 export type ChronicleAmbience = {
@@ -229,6 +248,8 @@ export type CreateEntityPayload = {
   downloadCategory?: ChronicleEntity['downloadCategory']
   clan?: string
   sheetType?: string
+  craftKey?: string
+  craftName?: string
   bestiaryTier?: ChronicleEntity['bestiaryTier']
   classification?: ChronicleEntity['classification']
   creatureType?: string

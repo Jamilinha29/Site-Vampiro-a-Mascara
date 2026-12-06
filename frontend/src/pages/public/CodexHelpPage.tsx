@@ -1,6 +1,9 @@
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { ViewportPageShell } from '../../components/layout/ViewportPageShell'
+import { FALLBACK_COMPENDIUM } from '../../hooks/useCompendium'
+import { api, type CompendiumPayload } from '../../services/api'
 
 const CODEX_SECTIONS = [
   {
@@ -34,8 +37,8 @@ const CODEX_SECTIONS = [
     icon: 'storefront',
     title: '4. Moedas, Mercado e Ferreiro',
     items: [
-      'Sua carteira acompanha saldos em ouro, prata e bronze com histórico completo das recompensas recebidas e compras efetuadas.',
-      'No Mercado da crônica você adquire equipamentos, consumíveis e serviços que seguem direto para a mochila do seu personagem.',
+      'Sua carteira acompanha saldos em ouro, prata e bronze (registrado contabilmente como copper no livro-razão) com histórico completo das recompensas recebidas e compras efetuadas.',
+      'No Mercado da crônica você adquire equipamentos, consumíveis e serviços de ofício que seguem direto para a mochila do seu personagem sentado na mesa aberta.',
       'Dentro da mesa ao vivo, o Ferreiro oferece itens exclusivos da sessão e leilões em tempo real onde você disputa relíquias.',
     ],
   },
@@ -45,7 +48,7 @@ const CODEX_SECTIONS = [
     items: [
       'O Glossário reúne grimórios, amuletos e relíquias publicados; o Bestiário revela criaturas por camadas: Conhecidas, Classificado e Rumores.',
       'Em Arquivos ficam os Acontecimentos Passados com resumo narrativo, ameaças derrotadas e feitos de cada ato encerrado.',
-      'Também em Arquivos você encontra fichas prontas para impressão por espécie e os livros de cada clã no Compêndio.',
+      'Ttambém em Arquivos você encontra fichas prontas para impressão por espécie e os livros de cada clã no Compêndio.',
     ],
   },
   {
@@ -59,7 +62,56 @@ const CODEX_SECTIONS = [
   },
 ] as const
 
+const PRACTICAL_EXAMPLES = [
+  {
+    title: 'Exemplo 1 · Caçada Noturna',
+    detail:
+      'O vampiro combina Percepção + Investigação ou Furtividade na parada d10 para localizar uma presa discreta. Ao vencer, recupera Pontos de Sangue; falhas críticas podem aplicar condições como Exposto ou Fome Intensa na cena.',
+  },
+  {
+    title: 'Exemplo 2 · Intriga na Corte',
+    detail:
+      'Em audiência feudal, o jogador soma Manipulação ou Carisma + Etiqueta (ou Especialização em Nobreza) e rola os d10 na mesa ao vivo. Posição social e Ofício registrado na Identidade concedem contexto narrativo direto ao mestre.',
+  },
+  {
+    title: 'Exemplo 3 · Encerramento de Ato',
+    detail:
+      'Quando o narrador fecha a sessão, condições temporárias de combate/cena expiram automaticamente, efeitos medidos em minutos reais ficam pausados até a reabertura da mesa e o ato entra no Histórico permanente de cada personagem sentado.',
+  },
+] as const
+
 export default function CodexHelpPage() {
+  const [compendium, setCompendium] = useState<CompendiumPayload>(FALLBACK_COMPENDIUM)
+  const [cat, setCat] = useState<'attributes' | 'abilities' | 'crafts' | 'resources' | 'conditions'>('attributes')
+  const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void api
+      .getCompendium()
+      .then((res) => {
+        if (active && res?.attributes?.length) setCompendium(res)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const visibleEntries = useMemo(() => {
+    const list = compendium[cat] ?? []
+    const q = search.trim().toLowerCase()
+    if (!q) return list.slice(0, 24)
+    return list
+      .filter(
+        (e) =>
+          e.name.toLowerCase().includes(q) ||
+          e.description.toLowerCase().includes(q) ||
+          (e.groupName ?? '').toLowerCase().includes(q),
+      )
+      .slice(0, 36)
+  }, [cat, compendium, search])
+
   return (
     <ViewportPageShell>
       <div className="flex w-full flex-1 flex-col justify-between gap-6 py-2 text-on-surface">
@@ -104,6 +156,77 @@ export default function CodexHelpPage() {
             </section>
           ))}
         </div>
+
+        <section className="card-surface space-y-4 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-label-sm text-xs tracking-[0.18em] text-secondary uppercase">
+                Referência Rápida Aprovada
+              </p>
+              <h2 className="font-serif text-xl text-on-surface">Compêndio de Regras &amp; Exemplos de Mesa</h2>
+            </div>
+            <input
+              className="input-feudal w-full max-w-xs pl-3 text-xs normal-case"
+              placeholder="Filtrar termo no compêndio…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            {PRACTICAL_EXAMPLES.map((ex) => (
+              <article
+                key={ex.title}
+                className="rounded-lg border border-secondary/30 bg-surface-container-lowest/50 p-3.5 text-xs leading-relaxed"
+              >
+                <h3 className="font-serif text-sm font-semibold text-secondary">{ex.title}</h3>
+                <p className="mt-1.5 text-on-surface-variant">{ex.detail}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            {(
+              [
+                { id: 'attributes', label: `Atributos (${compendium.attributes.length})` },
+                { id: 'abilities', label: `Habilidades (${compendium.abilities.length})` },
+                { id: 'crafts', label: `Ofícios (${compendium.crafts.length})` },
+                { id: 'resources', label: `Recursos (${compendium.resources.length})` },
+                { id: 'conditions', label: `Condições (${compendium.conditions.length})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setCat(tab.id)}
+                className={`rounded border px-3 py-1 text-xs font-semibold uppercase ${
+                  cat === tab.id
+                    ? 'border-secondary bg-secondary/15 text-secondary'
+                    : 'border-outline-variant/40 text-on-surface-variant'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleEntries.map((entry) => (
+              <div
+                key={entry.id}
+                className="rounded border border-outline-variant/35 bg-surface-container-low/40 p-3 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-serif text-sm text-on-surface">{entry.name}</span>
+                  <span className="rounded border border-secondary/30 px-1.5 py-0.5 text-[10px] uppercase text-secondary">
+                    {entry.groupName || 'geral'}
+                  </span>
+                </div>
+                <p className="mt-1 text-on-surface-variant">{entry.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-outline">
           <span>Pronto para iniciar sua jornada? Clique no brasão para voltar ao início ou acesse sua conta.</span>

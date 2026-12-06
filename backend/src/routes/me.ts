@@ -5,15 +5,20 @@ import { readSavedFilters, syncFiltersIfStale, syncRulesIfStale, writeSavedFilte
 import {
   confirmSessionPresence,
   getScheduledSession,
+  getEntity,
   joinSessionWithCode,
   leaveSessionSeat,
+  listEntities,
   listPublishedSessionsForPlayers,
+  recordSessionAction,
   replaceSessionCharacter,
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
+import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
-import { errorPayload } from '../services/errors.js'
+import { errorPayload, ValidationError } from '../services/errors.js'
+import { runIdempotent } from '../services/idempotencyStore.js'
 import { deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { listOperationsFor } from '../services/operationLog.js'
 import {
@@ -22,7 +27,9 @@ import {
   getCharacter,
   getCharacterBalanceStats,
   getProfile,
+  linkPublishedArchiveItemToCharacter,
   patchCharacter,
+  performInventoryItemAction,
   publicPlayerId,
   refreshEffects,
   submitCharacter,
@@ -158,6 +165,11 @@ const identityPatchSchema = z.object({
   ambition: z.string().max(240).nullable().optional(),
   secretWeakness: z.string().max(240).nullable().optional(),
   sireRelation: z.string().max(240).nullable().optional(),
+  craftKey: z.string().max(120).nullable().optional(),
+  craftName: z.string().max(160).nullable().optional(),
+  socialRank: z.string().max(120).nullable().optional(),
+  specialties: z.record(z.string(), z.array(z.string().max(120)).max(12)).optional(),
+  backgroundsNote: z.string().max(2000).nullable().optional(),
 })
 
 const createdSkillSchema = z.object({
@@ -168,7 +180,15 @@ const createdSkillSchema = z.object({
   attributeMod: z.number().int().min(-10).max(10),
   howItWorks: z.string().max(2000),
   manaCost: z.number().int().min(0).max(100).optional(),
+  bloodCost: z.number().int().min(0).max(10).optional(),
+  prerequisiteKey: z.string().max(120).optional(),
 })
+
+function parseDieSides(die?: string | null): number | null {
+  if (!die) return null
+  const m = /^D(\d+)$/i.exec(die.trim())
+  return m ? Number(m[1]) : null
+}
 
 const createCharacterSchema = z.object({
   name: z.string().min(1).max(120),
@@ -181,6 +201,8 @@ const createCharacterSchema = z.object({
   blood: poolSchema.optional(),
   mana: poolSchema.optional(),
   will: poolSchema.optional(),
+  dreamEssence: poolSchema.optional(),
+  startingXp: z.number().int().min(0).max(100_000).optional(),
   vitals: z
     .object({
       hpDie: z.string().max(10).optional(),
@@ -190,7 +212,7 @@ const createCharacterSchema = z.object({
       locked: z.boolean().optional(),
     })
     .optional(),
-  balanceStats: z.record(z.string(), z.number()).optional(),
+  balanceStats: z.record(z.string(), z.number().min(0).max(10)).optional(),
   characterClass: z.string().min(1).max(80).nullable().optional(),
   identityPatch: identityPatchSchema.optional(),
   createdSkills: z.array(createdSkillSchema).max(20).optional(),
@@ -198,8 +220,30 @@ const createCharacterSchema = z.object({
 
 meRouter.post('/characters', async (req, res, next) => {
   try {
+    await syncRulesIfStale()
+    const rules = readRules()
     const body = createCharacterSchema.parse(req.body)
+
+    const hpSides = parseDieSides(body.vitals?.hpDie)
+    if (hpSides && (body.hp.max < 1 || body.hp.max > hpSides)) {
+      throw new ValidationError(`O HP inicial (${body.hp.max}) deve ficar entre 1 e ${hpSides} (${body.vitals?.hpDie}).`)
+    }
+    const manaSides = parseDieSides(body.vitals?.manaDie)
+    if (body.mana && manaSides && (body.mana.max < 1 || body.mana.max > manaSides)) {
+      throw new ValidationError(
+        `A reserva inicial (${body.mana.max}) deve ficar entre 1 e ${manaSides} (${body.vitals?.manaDie}).`,
+      )
+    }
+    const caSides = parseDieSides(body.vitals?.caDie)
+    if (body.vitals?.caValue != null && caSides && (body.vitals.caValue < 1 || body.vitals.caValue > caSides)) {
+      throw new ValidationError(`A CA rolada (${body.vitals.caValue}) deve ficar entre 1 e ${caSides} (${body.vitals?.caDie}).`)
+    }
+    if (body.identityPatch?.socialRank === 'Nobre' && !body.identityPatch.sire?.trim()) {
+      throw new ValidationError('Personagens de condição Nobre precisam informar o Senhor Feudal ou Sire.')
+    }
+
     const startLevel = body.level === 0 ? 0 : 1
+    const startingXp = rules.startingXp ?? STARTING_CHARACTER_XP
     const created = await upsertCharacter(req.user!.email, {
       name: body.name,
       species: body.species,
@@ -213,7 +257,8 @@ meRouter.post('/characters', async (req, res, next) => {
       blood: body.blood,
       mana: body.mana,
       will: body.will,
-      xp: { current: STARTING_CHARACTER_XP, toNext: xpRequiredToAdvance(startLevel) },
+      dreamEssence: body.dreamEssence,
+      xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel) },
       subclass: null,
       secondarySubclass: null,
       characterClass: body.characterClass ?? null,
@@ -252,6 +297,7 @@ const patchCharacterSchema = z.object({
   blood: poolSchema.optional(),
   mana: poolSchema.optional(),
   will: poolSchema.optional(),
+  dreamEssence: poolSchema.optional(),
   subclass: z.string().min(1).max(120).nullable().optional(),
   secondarySubclass: z.string().min(1).max(120).nullable().optional(),
   characterClass: z.string().min(1).max(80).nullable().optional(),
@@ -271,6 +317,8 @@ const patchCharacterSchema = z.object({
         statsLabel: z.string().optional(),
         durability: z.object({ current: z.number(), max: z.number() }).optional(),
         charges: z.number().int().min(0).max(999).optional(),
+        quantity: z.number().int().min(1).max(9999).optional(),
+        sourceEntityId: z.string().optional(),
       }),
     )
     .optional(),
@@ -389,6 +437,124 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
   }
 })
 
+meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        action: z.enum(['equip', 'unequip', 'use', 'consume', 'discard']),
+        slot: z.enum(['head', 'torso', 'hands', 'feet', 'rings', 'accessory']).nullable().optional(),
+        sessionId: z.string().max(80).optional(),
+        operationId: z.string().min(4).max(120).optional(),
+      })
+      .parse(req.body)
+
+    const exec = async () => {
+      const updated = await performInventoryItemAction({
+        email: req.user!.email,
+        characterId: req.params.characterId,
+        itemId: req.params.itemId,
+        action: body.action,
+        slot: body.slot,
+        sessionId: body.sessionId,
+        operationId: body.operationId,
+      })
+      if (body.sessionId) {
+        const sess = getScheduledSession(body.sessionId)
+        if (sess && sess.status === 'open') {
+          await recordSessionAction({
+            sessionId: body.sessionId,
+            actorEmail: req.user!.email,
+            characterId: updated.id,
+            characterName: updated.name,
+            kind: body.action === 'consume' || body.action === 'use' ? 'potion' : 'declaration',
+            summary: `${updated.name} executou ${body.action} em item do inventário.`,
+          })
+        }
+      }
+      return updated
+    }
+
+    if (body.operationId) {
+      const result = await runIdempotent({
+        actorEmail: req.user!.email,
+        operationId: body.operationId,
+        kind: `inv:${body.action}`,
+        requestPayload: { characterId: req.params.characterId, itemId: req.params.itemId, action: body.action, slot: body.slot },
+        execute: async () => ({ status: 200, body: (await exec()) as unknown as Record<string, unknown> }),
+      })
+      res.status(result.status).json(result.body)
+      return
+    }
+    res.json(await exec())
+  } catch (e) {
+    next(e)
+  }
+})
+
+meRouter.post('/characters/:characterId/link-archive', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        entityId: z.string().min(1).max(120),
+        operationId: z.string().min(4).max(120).optional(),
+      })
+      .parse(req.body)
+
+    const exec = async () => {
+      let entity = getEntity(body.entityId)
+      if (!entity) {
+        const archiveList = listEntities({ kind: 'archive' })
+        entity = archiveList.find((e) => e.id === body.entityId) ?? null
+      }
+      if (!entity) {
+        const spells = await dbLoadGrimoireSpells()
+        entity = spells.find((e) => e.id === body.entityId) ?? null
+      }
+      if (!entity || entity.visibility !== 'published' || entity.kind !== 'archive') {
+        throw new ValidationError('Este registro do Glossário não está publicado para vínculo à ficha.')
+      }
+      if (entity.classification !== 'relic' && entity.classification !== 'amulet' && entity.classification !== 'grimoire') {
+        throw new ValidationError('Apenas relíquias, amuletos e grimórios publicados podem ser vinculados à ficha.')
+      }
+      const ch = getCharacter(req.user!.email, req.params.characterId)
+      if (!ch) {
+        throw new ValidationError('Personagem não encontrado.')
+      }
+      if (entity.clan && ch.clan && entity.clan.trim().toLowerCase() !== ch.clan.trim().toLowerCase()) {
+        throw new ValidationError(`Este artefato é restrito ao clã ${entity.clan}.`)
+      }
+      return linkPublishedArchiveItemToCharacter({
+        email: req.user!.email,
+        characterId: req.params.characterId,
+        entity: {
+          id: entity.id,
+          name: entity.name,
+          description: entity.description,
+          rarity: entity.rarity,
+          weightKg: entity.weightKg,
+          statsText: entity.statsText,
+          classification: entity.classification,
+        },
+      })
+    }
+
+    if (body.operationId) {
+      const result = await runIdempotent({
+        actorEmail: req.user!.email,
+        operationId: body.operationId,
+        kind: 'link_archive',
+        requestPayload: { characterId: req.params.characterId, entityId: body.entityId },
+        execute: async () => ({ status: 201, body: (await exec()) as unknown as Record<string, unknown> }),
+      })
+      res.status(result.status).json(result.body)
+      return
+    }
+    res.status(201).json(await exec())
+  } catch (e) {
+    next(e)
+  }
+})
+
 /** Jogador não concede XP a si mesmo — somente o narrador na mesa. */
 meRouter.post('/characters/:characterId/submit', async (req, res, next) => {
   try {
@@ -424,6 +590,7 @@ meRouter.put('/filters', async (req, res, next) => {
         shopQuery: z.string().max(80).optional(),
         archiveQuery: z.string().max(80).optional(),
         archiveRarity: z.string().max(40).optional(),
+        savedGrimoireIds: z.array(z.string().min(1).max(120)).max(200).optional(),
       })
       .parse(req.body)
     res.json(await writeSavedFilters(req.user!.email, body))

@@ -21,7 +21,7 @@ export function CurrencyVault({ variant = 'default' }: Props) {
       <button
         type="button"
         className="hidden items-center gap-2 rounded border border-outline-variant/80 bg-surface-container-low px-2 py-1 text-[11px] transition hover:border-secondary/50 md:flex"
-        aria-label={`Carteira: ${display(gold)} ouro, ${display(silver)} prata, ${display(copper)} cobre`}
+        aria-label={`Carteira: ${display(gold)} ouro, ${display(silver)} prata, ${display(copper)} bronze`}
       >
         <span className="flex items-center gap-0.5 text-secondary">
           <span className="material-symbols-outlined text-[15px]" style={{ fontVariationSettings: "'FILL' 1" }}>
@@ -48,7 +48,7 @@ export function CurrencyVault({ variant = 'default' }: Props) {
       <div className="flex flex-wrap gap-4" aria-label="Carteira do personagem ativo">
         <Coin label="Ouro imperial" value={display(gold)} tone="gold" />
         <Coin label="Prata" value={display(silver)} tone="silver" />
-        <Coin label="Cobre" value={display(copper)} tone="copper" />
+        <Coin label="Bronze" value={display(copper)} tone="copper" />
       </div>
     )
   }
@@ -60,7 +60,7 @@ export function CurrencyVault({ variant = 'default' }: Props) {
     >
       <Coin label="Ouro" value={display(gold)} tone="gold" />
       <Coin label="Prata" value={display(silver)} tone="silver" />
-      <Coin label="Cobre" value={display(copper)} tone="copper" />
+      <Coin label="Bronze" value={display(copper)} tone="copper" />
     </div>
   )
 }

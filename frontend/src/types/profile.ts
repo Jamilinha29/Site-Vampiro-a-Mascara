@@ -51,6 +51,8 @@ export type CharacterInventoryItem = {
   statsLabel?: string
   durability?: { current: number; max: number }
   charges?: number
+  quantity?: number
+  sourceEntityId?: string
 }
 
 /** Habilidades criadas pelo jogador (ficha + uso na sessão). */
@@ -61,8 +63,12 @@ export type CreatedSkill = {
   attribute: string
   attributeMod: number
   howItWorks: string
-  /** Custo de mana ao usar na sessão (0 = sem custo). */
+  /** Custo de mana/glamour ao usar na sessão (0 = sem custo). */
   manaCost?: number
+  /** Custo de pontos de Sangue para disciplinas vampíricas. */
+  bloodCost?: number
+  /** Chave de pré-requisito no catálogo (atributo, habilidade ou ofício). */
+  prerequisiteKey?: string
 }
 
 export type CharacterIdentity = {
@@ -76,6 +82,11 @@ export type CharacterIdentity = {
   ambition?: string | null
   secretWeakness?: string | null
   sireRelation?: string | null
+  craftKey?: string | null
+  craftName?: string | null
+  socialRank?: string | null
+  specialties?: Record<string, string[]>
+  backgroundsNote?: string | null
   patrons: string[]
   chronicleName?: string | null
   editCounts: {
@@ -96,6 +107,32 @@ export type CharacterVitalsMeta = {
   locked?: boolean
 }
 
+export type CharacterActiveEffect = {
+  id: string
+  itemId?: string
+  conditionKey?: string
+  name: string
+  source?: string
+  effectText?: string
+  removalRule?: string
+  visibility?: 'public' | 'private'
+  startedAt?: string
+  pausedAt?: string | null
+  remainingTurns: number | null
+  endsAt: string | null
+}
+
+export type ActiveEffect = CharacterActiveEffect
+
+export type CharacterHistoryEvent = {
+  id: string
+  at: string
+  kind: 'creation' | 'session' | 'reward' | 'humanity' | 'condition' | 'system'
+  title: string
+  detail?: string
+  sessionId?: string
+}
+
 export type ProfileCharacterSummary = {
   id: string
   name: string
@@ -109,6 +146,7 @@ export type ProfileCharacterSummary = {
   blood?: { current: number; max: number }
   mana?: { current: number; max: number }
   will?: { current: number; max: number }
+  dreamEssence?: { current: number; max: number }
   xp?: { current: number; toNext: number }
   subclass?: string | null
   secondarySubclass?: string | null
@@ -116,7 +154,8 @@ export type ProfileCharacterSummary = {
   ruleReviewNote?: string | null
   approval?: 'draft' | 'submitted' | 'changes' | 'approved'
   reviewNote?: string | null
-  effects?: Array<{ id: string; name: string; remainingTurns: number | null; endsAt: string | null }>
+  effects?: CharacterActiveEffect[]
+  history?: CharacterHistoryEvent[]
   characterClass?: string | null
   identity?: CharacterIdentity
   inventory?: CharacterInventoryItem[]

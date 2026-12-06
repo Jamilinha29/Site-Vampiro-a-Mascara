@@ -37,7 +37,7 @@ Esta tabela descreve **o que o repositório faz de fato** em cada ambiente — u
 | **Local** `npm run dev:all` | Idem | Idem | Idem | `.env` na raiz |
 | **Docker dev** `npm run docker:dev` | `localhost:5173` | `localhost:4000` | Container `api` → `npm run dev -w backend` (`compose.yaml`) | `compose.yaml` (mínimo); estenda com `.env` se precisar Supabase |
 | **Docker prod** `npm run docker:prod` | `localhost:8080` (nginx) | `localhost:4000` | Container `api` → `node dist/index.js` (`Dockerfile.backend.prod`) | `compose.prod.yaml` → `env_file: .env` |
-| **Produção A** Vercel (raiz do repo) | `https://seu-dominio/` (arquivos em `frontend/dist`) | **Mesmo domínio**, serverless | `api/index.ts` + `serverless-http`; **não** abre porta (`VERCEL` → sem `listen` em `backend/src/index.ts`) | Vercel → **Environment Variables** (servem build **e** função `api/`) |
+| **Produção A** Vercel (raiz do repo) | `https://seu-dominio/` (arquivos em `frontend/dist`) | **Mesmo domínio**, serverless | `api/index.ts` → Express direto (`VERCEL` → sem `listen` em `backend/src/index.ts`) | Vercel → **Environment Variables** (servem build **e** função `api/`) |
 | **Produção B** Render | Continua na **Vercel** (só estático) | `https://beladona-api.onrender.com` | Imagem Docker `docker/Dockerfile.backend.prod` → `RUN_STANDALONE=true`, porta `4000`, `/health` | Render → **Environment** do serviço `beladona-api` |
 | **Testes** `npm run test:ci` | Vitest (jsdom) | App em memória | `NODE_ENV=test` → não escuta rede; Supertest chama `app` direto | Não precisa `.env` para passar CI |
 
@@ -581,7 +581,7 @@ Variáveis vêm do `.env` na raiz ou do `compose` — mesmas chaves `SUPABASE_*`
 | Arquivo | Função |
 |---------|--------|
 | `backend/src/index.ts` | App Express, rotas `/api/v1/*`, `/health`; `listen` só em standalone |
-| `api/index.ts` | Entrada **Vercel** (`serverless-http` + `ready`) |
+| `api/index.ts` | Entrada **Vercel** (Express + `ensureReady`) |
 | `vercel.json` | Build SPA + rewrites `/api` e `/health` → `api/` |
 | `frontend/src/services/api.ts` | `VITE_API_URL` + chamadas `/api/v1/...` |
 | `frontend/vite.config.ts` | Proxy `/api` → `:4000` só em **dev** |

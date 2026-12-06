@@ -365,4 +365,114 @@ describe('unified live session state endpoint', () => {
     expect(earlyJoin.body.error.message).toContain('15:00')
     expect(earlyJoin.body.error.message).not.toMatch(/[()]/)
   })
+
+  it('finds private sessions by name or exact code without leaking accessCode, requires code once, and invalidates unlock on code rotation', async () => {
+    await ensureProfile('narrador.priv@test.local', 'Mestre Oculto', 'narrator')
+    await ensureProfile('estranho.priv@test.local', 'Visitante', 'player')
+
+    const narTok = `dev-${Buffer.from('narrador.priv@test.local').toString('base64url')}`
+    const playerTok = `dev-${Buffer.from('estranho.priv@test.local').toString('base64url')}`
+
+    const charRes = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ name: 'Corvus', species: 'Vampiro', hp: { current: 10, max: 10 } })
+      .expect(201)
+
+    const privSess = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', `Bearer ${narTok}`)
+      .send({
+        title: 'Conclave Secreto da Cripta',
+        scheduledAt: '2026-01-01T18:00:00.000Z',
+        listing: 'private',
+      })
+      .expect(201)
+
+    const secretCode: string = privSess.body.accessCode
+    expect(secretCode).toBeTruthy()
+
+    await request(app)
+      .post(`/api/v1/admin/chronicle/scheduled-sessions/${privSess.body.id}/open`)
+      .set('Authorization', `Bearer ${narTok}`)
+      .expect(200)
+
+    // Without search query, non-friend does not see private room
+    const emptyBoard = await request(app)
+      .get('/api/v1/court/session-board?q=')
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+    expect(emptyBoard.body.friendTables.some((t: { id: string }) => t.id === privSess.body.id)).toBe(false)
+
+    // Searching by partial session name returns the private room WITHOUT exposing accessCode
+    const byName = await request(app)
+      .get('/api/v1/court/session-board?q=Cripta')
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+    const matchedByName = byName.body.friendTables.find((t: { id: string }) => t.id === privSess.body.id)
+    expect(matchedByName).toBeTruthy()
+    expect(matchedByName.listing).toBe('private')
+    expect(matchedByName.accessCode).toBeUndefined()
+    expect(matchedByName.hasUnlockedCode).toBe(false)
+
+    // Searching by exact room code (case-insensitive) also surfaces the private room
+    const byCode = await request(app)
+      .get(`/api/v1/court/session-board?q=${encodeURIComponent(secretCode.toLowerCase())}`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+    expect(byCode.body.friendTables.some((t: { id: string }) => t.id === privSess.body.id)).toBe(true)
+
+    // Confirming presence on private room still requires valid room code
+    await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/presence`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ accessCode: '' })
+      .expect(403)
+
+    // Confirming presence with valid code unlocks persistent entry
+    const confirmed = await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/presence`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ accessCode: secretCode })
+      .expect(200)
+    expect(confirmed.body.hasUnlockedCode).toBe(true)
+
+    // Enter with valid code, then leave seat explicitly
+    await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/join`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ accessCode: secretCode, characterId: charRes.body.id })
+      .expect(200)
+
+    await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/leave`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+
+    // Re-entering later without providing accessCode again succeeds!
+    const rejoin = await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/join`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ accessCode: '', characterId: charRes.body.id })
+      .expect(200)
+    expect(rejoin.body.mySeat?.characterId).toBe(charRes.body.id)
+    expect(rejoin.body.hasUnlockedCode).toBe(true)
+
+    // Rotating the access code invalidates prior persistent unlocks
+    await request(app)
+      .post(`/api/v1/admin/chronicle/scheduled-sessions/${privSess.body.id}/rotate-code`)
+      .set('Authorization', `Bearer ${narTok}`)
+      .expect(200)
+
+    await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/leave`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .expect(200)
+
+    await request(app)
+      .post(`/api/v1/me/sessions/${privSess.body.id}/join`)
+      .set('Authorization', `Bearer ${playerTok}`)
+      .send({ accessCode: '', characterId: charRes.body.id })
+      .expect(403)
+  })
 })

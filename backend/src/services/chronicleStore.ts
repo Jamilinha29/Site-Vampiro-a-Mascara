@@ -16,7 +16,16 @@ import {
   zonedMondayWeekStart,
   zonedMonthStart,
 } from './dateFormat.js'
-import { getProfile, pauseEffectsForSeats } from './profileStore.js'
+import {
+  advanceTurnEffects,
+  appendCharacterHistoryEvent,
+  applyConditionToCharacter,
+  getProfile,
+  pauseEffectsForSeats,
+  removeConditionFromCharacter,
+  resumeEffectsForSeats,
+} from './profileStore.js'
+import { listEffectiveReference } from './referenceCatalog.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { ForbiddenError, NotFoundError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
@@ -42,6 +51,8 @@ export type ChronicleEntity = {
   downloadCategory?: DownloadCategory
   clan?: string
   sheetType?: string
+  craftKey?: string
+  craftName?: string
   bestiaryTier?: BestiaryTier
   classification?: 'grimoire' | 'amulet' | 'relic' | 'monster'
   creatureType?: string
@@ -121,9 +132,21 @@ export type SessionHandout = {
   restMode: boolean
   round?: number
   activeTurnIndex?: number
+  initiativeOrder?: string[]
   publishedToPlayers: boolean
   createdAt: string
   closedAt?: string
+}
+
+export type SceneCondition = {
+  id: string
+  conditionKey: string
+  name: string
+  effectText?: string
+  removalRule?: string
+  remainingTurns: number | null
+  visibility?: 'public' | 'private'
+  startedAt: string
 }
 
 export type SceneThreat = {
@@ -134,6 +157,7 @@ export type SceneThreat = {
   hpMax: number
   manaCurrent: number
   manaMax: number
+  conditions?: SceneCondition[]
 }
 
 export type SceneNpc = {
@@ -141,6 +165,7 @@ export type SceneNpc = {
   entityId: string
   name: string
   description: string
+  conditions?: SceneCondition[]
 }
 
 export type ChronicleAmbience = {
@@ -195,6 +220,7 @@ export type ScheduledSession = {
   tableMeta?: SessionTableMeta
   accessCode: string
   accessCodeRotatedAt?: string
+  unlockedUsers?: string[]
   listing?: 'public' | 'private'
   status: 'scheduled' | 'open' | 'closed'
   startedAt?: string
@@ -240,6 +266,7 @@ export type PublicSessionDTO = {
 export type ParticipantSessionDTO = PublicSessionDTO & {
   mySeat: { characterId: string; characterName: string; joinedAt: string } | null
   hasConfirmedPresence: boolean
+  hasUnlockedCode: boolean
   scheduledTimeReached: boolean
   canEnterLive: boolean
   seats: Array<{
@@ -359,6 +386,29 @@ export function hasConfirmedSessionPresence(
   return (session.presence ?? []).some((p) => sameEmail(p.email, email))
 }
 
+function withUnlockedEmail(existing: string[] | undefined, email: string): string[] {
+  const key = email.trim().toLowerCase()
+  const list = existing ?? []
+  if (!key || list.some((e) => sameEmail(e, key))) return list
+  return [...list, key]
+}
+
+export function hasUnlockedSession(
+  row: Pick<
+    ScheduledSession,
+    'listing' | 'unlockedUsers' | 'seats' | 'narratorEmail' | 'allowCoNarrator' | 'coNarratorEmails'
+  >,
+  email?: string,
+): boolean {
+  if (!email) return false
+  if ((row.listing ?? 'private') === 'public') return true
+  const target = email.trim().toLowerCase()
+  if (row.narratorEmail && sameEmail(row.narratorEmail, target)) return true
+  if (row.allowCoNarrator && (row.coNarratorEmails ?? []).some((e) => sameEmail(e, target))) return true
+  if ((row.unlockedUsers ?? []).some((e) => sameEmail(e, target))) return true
+  return (row.seats ?? []).some((seat) => !seat.leftAt && sameEmail(seat.email, target))
+}
+
 export function evaluatePlayerLiveAccess(
   session: ScheduledSession,
   email?: string,
@@ -378,6 +428,7 @@ export function toParticipantSessionDTO(row: ScheduledSession, viewerEmail?: str
   const activeSeats = (s.seats ?? []).filter((seat) => !seat.leftAt)
   const myActiveSeat = viewer ? activeSeats.find((seat) => sameEmail(seat.email, viewer)) ?? null : null
   const hasConfirmedPresence = hasConfirmedSessionPresence(s, viewer)
+  const hasUnlockedCode = Boolean(viewer && hasUnlockedSession(s, viewer))
   const scheduledTimeReached = isScheduledTimeReached(s)
   const canEnterLive = evaluatePlayerLiveAccess(s, viewer).allowed
   return {
@@ -390,6 +441,7 @@ export function toParticipantSessionDTO(row: ScheduledSession, viewerEmail?: str
         }
       : null,
     hasConfirmedPresence,
+    hasUnlockedCode,
     scheduledTimeReached,
     canEnterLive,
     seats: activeSeats.map((seat) => ({
@@ -858,6 +910,8 @@ async function glossaryMirrorForNpcOrMonster(row: ChronicleEntity) {
     statsText: row.statsText,
     imageUrl: row.imageUrl,
     creatureType: row.creatureType,
+    craftKey: row.craftKey,
+    craftName: row.craftName,
     threatLevel: row.threatLevel,
     hpMax: row.hpMax,
     manaMax: row.manaMax,
@@ -909,8 +963,9 @@ function ensureSessionDefaults(row: ScheduledSession): ScheduledSession {
     activeDurationMs: row.activeDurationMs ?? 0,
     presence: row.presence ?? [],
     seats: row.seats ?? [],
+    unlockedUsers: row.unlockedUsers ?? [],
   }
-  if (!row.accessCode || !row.status || !row.presence || !row.seats) {
+  if (!row.accessCode || !row.status || !row.presence || !row.seats || !row.unlockedUsers) {
     scheduledSessions.set(row.id, next)
   }
   return next
@@ -1045,13 +1100,14 @@ export async function joinSessionAsCoNarrator(
     return { ok: false as const, reason: 'co_narrator_disabled' as const }
   }
   const listing = row.listing ?? 'private'
-  if (listing !== 'public' && row.accessCode.toUpperCase() !== (accessCode ?? '').trim().toUpperCase()) {
+  if (listing !== 'public' && !hasUnlockedSession(row, user.email) && row.accessCode.toUpperCase() !== (accessCode ?? '').trim().toUpperCase()) {
     return { ok: false as const, reason: 'bad_code' as const }
   }
   const email = user.email.trim().toLowerCase()
   const existing = row.coNarratorEmails ?? []
   const coNarratorEmails = existing.some((e) => sameEmail(e, email)) ? existing : [...existing, email]
-  const next = await updateScheduledSession(sessionId, { coNarratorEmails })
+  const unlockedUsers = withUnlockedEmail(row.unlockedUsers, email)
+  const next = await updateScheduledSession(sessionId, { coNarratorEmails, unlockedUsers })
   return { ok: true as const, session: next! }
 }
 
@@ -1132,6 +1188,7 @@ export async function createScheduledSession(input: {
       activeDurationMs: 0,
       presence: [],
       seats: [],
+      unlockedUsers: [],
       createdAt: now(),
     }
     scheduledSessions.set(id, row)
@@ -1165,6 +1222,7 @@ export async function rotateSessionAccessCode(sessionId: string, user: { email: 
   return updateScheduledSession(session.id, {
     accessCode: generateAccessCode(),
     accessCodeRotatedAt: now(),
+    unlockedUsers: [],
   })
 }
 
@@ -1199,6 +1257,7 @@ export async function openScheduledSession(sessionId: string, user: { email: str
     lastOpenedAt: stamp,
     endedAt: undefined,
   })
+  await resumeEffectsForSeats((row.seats ?? []).filter((seat) => !seat.leftAt))
   return { ok: true as const, session: next! }
 }
 
@@ -1251,7 +1310,20 @@ export async function closeScheduledSession(sessionId: string, user: { email: st
   })
   const handout = findHandoutByScheduledSession(sessionId)
   if (handout && handout.status !== 'closed') {
-    await updateHandout(handout.id, { status: 'closed', closedAt: endedAt })
+    const cleanedThreats = (handout.sceneThreats ?? []).map((t) => ({
+      ...t,
+      conditions: (t.conditions ?? []).filter((c) => c.remainingTurns == null),
+    }))
+    const cleanedNpcs = (handout.sceneNpcs ?? []).map((n) => ({
+      ...n,
+      conditions: (n.conditions ?? []).filter((c) => c.remainingTurns == null),
+    }))
+    await updateHandout(handout.id, {
+      status: 'closed',
+      closedAt: endedAt,
+      sceneThreats: cleanedThreats,
+      sceneNpcs: cleanedNpcs,
+    })
     for (const slain of handout.monstersSlain ?? []) {
       const target = getEntity(slain.entityId)
       if (target && (target.kind === 'monster' || target.kind === 'npc') && target.lifeStatus !== 'dead') {
@@ -1259,7 +1331,21 @@ export async function closeScheduledSession(sessionId: string, user: { email: st
       }
     }
   }
-  await pauseEffectsForSeats((row.seats ?? []).filter((seat) => !seat.leftAt))
+  const activeSeats = (row.seats ?? []).filter((seat) => !seat.leftAt)
+  await pauseEffectsForSeats(activeSeats, { expireTurnBased: true })
+  const actTitle = handout?.title || row.title
+  const actDetail = handout?.narrativeSummary?.trim()
+    ? handout.narrativeSummary.trim().slice(0, 240)
+    : `Sessão encerrada na rodada ${handout?.round ?? 1}.`
+  for (const seat of activeSeats) {
+    await appendCharacterHistoryEvent(seat.email, seat.characterId, {
+      kind: 'session',
+      title: `Ato encerrado: ${actTitle}`,
+      detail: actDetail,
+      sessionId,
+      at: endedAt,
+    })
+  }
   return { ok: true as const, session: next! }
 }
 
@@ -1278,6 +1364,7 @@ export async function confirmSessionPresence(
     const isParticipant =
       (row.seats ?? []).some((s) => !s.leftAt && sameEmail(s.email, user.email)) ||
       (row.presence ?? []).some((p) => sameEmail(p.email, user.email)) ||
+      hasUnlockedSession(row, user.email) ||
       (user.role ? canManageSessionObj(row, { email: user.email, role: user.role }) : false)
 
     if (listing === 'private' && !isParticipant) {
@@ -1292,10 +1379,25 @@ export async function confirmSessionPresence(
     const entry = { email: user.email, displayName: user.displayName, confirmedAt: now() }
     if (idx >= 0) presence[idx] = entry
     else presence.push(entry)
-    const updated = { ...row, presence }
+    const unlockedUsers = withUnlockedEmail(row.unlockedUsers, user.email)
+    const updated = { ...row, presence, unlockedUsers }
     scheduledSessions.set(sessionId, updated)
     await commitSessions()
     return { ok: true as const, session: updated, confirmedAt: entry.confirmedAt }
+  })
+}
+
+export async function unlockSessionForUser(sessionId: string, email: string) {
+  return runSessionMutation(async () => {
+    const raw = scheduledSessions.get(sessionId)
+    if (!raw) return null
+    const row = ensureSessionDefaults(raw)
+    const unlockedUsers = withUnlockedEmail(row.unlockedUsers, email)
+    if (unlockedUsers === row.unlockedUsers) return row
+    const updated = { ...row, unlockedUsers }
+    scheduledSessions.set(sessionId, updated)
+    await commitSessions()
+    return updated
   })
 }
 
@@ -1313,8 +1415,16 @@ export async function joinSessionWithCode(
       return { ok: false as const, reason: 'not_open' as const }
     }
     const listing = row.listing ?? 'private'
-    if (listing !== 'public' && row.accessCode.toUpperCase() !== accessCode.trim().toUpperCase()) {
-      return { ok: false as const, reason: 'bad_code' as const }
+    const provided = accessCode.trim().toUpperCase()
+    const alreadyUnlocked = hasUnlockedSession(row, user.email)
+    if (listing !== 'public') {
+      if (provided) {
+        if (row.accessCode.toUpperCase() !== provided) {
+          return { ok: false as const, reason: 'bad_code' as const }
+        }
+      } else if (!alreadyUnlocked) {
+        return { ok: false as const, reason: 'bad_code' as const }
+      }
     }
     if (!hasConfirmedSessionPresence(row, user.email)) {
       return { ok: false as const, reason: 'presence_required' as const }
@@ -1333,7 +1443,8 @@ export async function joinSessionWithCode(
       characterName: character.name,
       joinedAt: now(),
     })
-    const next = { ...row, seats }
+    const unlockedUsers = withUnlockedEmail(row.unlockedUsers, user.email)
+    const next = { ...row, seats, unlockedUsers }
     scheduledSessions.set(sessionId, next)
     await commitSessions()
     return { ok: true as const, session: next }
@@ -1475,10 +1586,15 @@ function canManageMesa(sessionId: string, user: { email: string; role: string } 
   return { ok: true as const, session }
 }
 
-export function listSceneThreatsForSession(sessionId: string) {
+export function listSceneThreatsForSession(sessionId: string, includePrivate = false) {
   const handout = findHandoutByScheduledSession(sessionId)
   if (!handout) return null
-  return handout.sceneThreats ?? []
+  return (handout.sceneThreats ?? []).map((threat) => ({
+    ...threat,
+    conditions: (threat.conditions ?? []).filter(
+      (cond) => includePrivate || cond.visibility !== 'private',
+    ),
+  }))
 }
 
 export async function addSceneThreat(
@@ -1654,25 +1770,333 @@ export type SessionLiveBrief = {
   restMode: boolean
   round: number
   activeTurnIndex: number
+  initiativeOrder: string[]
+  serverNow: string
+  startedAt?: string
+  lastOpenedAt?: string
+  activeDurationMs: number
   chronicleAmbience: ChronicleAmbience
-  sceneNpcs: Array<{ id: string; name: string; description: string }>
+  missions: SessionHandout['missions']
+  sceneNpcs: Array<{ id: string; name: string; description: string; conditions?: SceneCondition[] }>
 }
 
 export function getSessionLiveBrief(sessionId: string): SessionLiveBrief | null {
   const handout = findHandoutByScheduledSession(sessionId)
   if (!handout) return null
+  const session = getScheduledSession(sessionId)
   return {
     narrativeSummary: handout.narrativeSummary,
     restMode: handout.restMode ?? false,
     round: handout.round ?? 1,
     activeTurnIndex: handout.activeTurnIndex ?? 0,
+    initiativeOrder: handout.initiativeOrder ?? [],
+    serverNow: now(),
+    startedAt: session?.startedAt,
+    lastOpenedAt: session?.lastOpenedAt,
+    activeDurationMs: session?.activeDurationMs ?? 0,
     chronicleAmbience: handout.chronicleAmbience ?? DEFAULT_CHRONICLE_AMBIENCE,
+    missions: handout.missions ?? [],
     sceneNpcs: (handout.sceneNpcs ?? []).map((n) => ({
       id: n.id,
       name: n.name,
       description: n.description,
+      conditions: (n.conditions ?? []).filter((c) => c.visibility !== 'private'),
     })),
   }
+}
+
+export async function advanceMesaTurnOrRound(
+  sessionId: string,
+  user: { email: string; role: string },
+  input?: {
+    advanceRound?: boolean
+    activeTurnIndex?: number
+    round?: number
+    initiativeOrder?: string[]
+    tickEffects?: boolean
+    actorLabel?: string
+  },
+) {
+  const session = requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const currentRound = ensured.round ?? 1
+  const currentTurn = ensured.activeTurnIndex ?? 0
+  const isLegacyCall =
+    input === undefined ||
+    (input.advanceRound === undefined &&
+      input.activeTurnIndex === undefined &&
+      input.round === undefined &&
+      input.initiativeOrder === undefined)
+
+  const shouldAdvanceRound = Boolean(input?.advanceRound)
+  const shouldTickEffects = input?.tickEffects ?? (isLegacyCall || shouldAdvanceRound)
+
+  const nextRound =
+    typeof input?.round === 'number' && input.round >= 1
+      ? Math.round(input.round)
+      : shouldAdvanceRound
+        ? currentRound + 1
+        : currentRound
+  const nextTurnIndex =
+    typeof input?.activeTurnIndex === 'number' && input.activeTurnIndex >= 0
+      ? Math.round(input.activeTurnIndex)
+      : shouldAdvanceRound
+        ? 0
+        : currentTurn
+
+  let sceneChanged = 0
+  const tickConditions = (list?: SceneCondition[]) => {
+    if (!shouldTickEffects || !list?.length) return list ?? []
+    return list.flatMap((cond) => {
+      if (cond.remainingTurns == null) return [cond]
+      sceneChanged += 1
+      const remaining = cond.remainingTurns - 1
+      return remaining > 0 ? [{ ...cond, remainingTurns: remaining }] : []
+    })
+  }
+
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const next: SessionHandout = {
+      ...row,
+      round: nextRound,
+      activeTurnIndex: nextTurnIndex,
+      ...(input?.initiativeOrder ? { initiativeOrder: input.initiativeOrder } : {}),
+      sceneThreats: (row.sceneThreats ?? []).map((t) => ({
+        ...t,
+        conditions: tickConditions(t.conditions),
+      })),
+      sceneNpcs: (row.sceneNpcs ?? []).map((n) => ({
+        ...n,
+        conditions: tickConditions(n.conditions),
+      })),
+    }
+    handouts.set(row.id, next)
+    await commitSessions()
+    return next
+  })
+
+  let seatsChanged = 0
+  if (shouldTickEffects) {
+    const targets = openSeats(session.id).map((seat) => ({
+      email: seat.email,
+      characterId: seat.characterId,
+    }))
+    seatsChanged = await advanceTurnEffects(targets)
+  }
+
+  if (!isLegacyCall) {
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: 'Narrador',
+      kind: shouldAdvanceRound ? 'round_end' : 'turn_end',
+      summary: shouldAdvanceRound
+        ? `Rodada ${nextRound} iniciada na mesa`
+        : `Turno avançado${input?.actorLabel ? ` · vez de ${input.actorLabel}` : ` (#${nextTurnIndex + 1})`}`,
+      detail:
+        seatsChanged + sceneChanged > 0
+          ? `${seatsChanged + sceneChanged} condição(ões) de cena atualizadas.`
+          : '',
+    })
+  }
+
+  return {
+    changed: seatsChanged + sceneChanged,
+    round: updatedHandout.round ?? nextRound,
+    activeTurnIndex: updatedHandout.activeTurnIndex ?? nextTurnIndex,
+    handout: updatedHandout,
+  }
+}
+
+export async function applyMesaSceneCondition(
+  sessionId: string,
+  user: { email: string; role: string },
+  input: {
+    targetType: 'character' | 'threat' | 'npc'
+    targetId: string
+    conditionKey: string
+    name?: string
+    effectText?: string
+    removalRule?: string
+    visibility?: 'public' | 'private'
+    remainingTurns?: number | null
+    durationMinutes?: number | null
+  },
+) {
+  const session = requireSessionManager(sessionId, user)
+  const catalogEntry = listEffectiveReference('condition', { includeProposed: true }).find(
+    (entry) => entry.itemKey === input.conditionKey || entry.id === input.conditionKey,
+  )
+  const resolvedKey = catalogEntry?.itemKey || input.conditionKey.trim()
+  const resolvedName = (input.name?.trim() || catalogEntry?.name || resolvedKey).slice(0, 120)
+  const resolvedEffect =
+    input.effectText?.trim() ||
+    catalogEntry?.description ||
+    undefined
+  const resolvedRemoval =
+    input.removalRule?.trim() ||
+    (typeof catalogEntry?.metadata?.removal === 'string' ? catalogEntry.metadata.removal : undefined)
+  const visibility = input.visibility ?? 'public'
+
+  if (input.targetType === 'character') {
+    const seat = openSeats(session.id).find(
+      (s) => s.characterId === input.targetId || `${s.email}:${s.characterId}` === input.targetId,
+    )
+    if (!seat) throw new NotFoundError('Personagem selecionado não está sentado nesta mesa.')
+    const applied = await applyConditionToCharacter({
+      email: seat.email,
+      characterId: seat.characterId,
+      conditionKey: resolvedKey,
+      name: resolvedName,
+      effectText: resolvedEffect,
+      removalRule: resolvedRemoval,
+      source: `Mesa · ${session.title}`,
+      visibility,
+      remainingTurns: input.remainingTurns ?? null,
+      durationMinutes: input.durationMinutes ?? null,
+      actorEmail: user.email,
+      sessionId,
+    })
+    if (visibility !== 'private') {
+      await recordSessionAction({
+        sessionId,
+        actorEmail: user.email,
+        characterId: seat.characterId,
+        characterName: seat.characterName,
+        kind: 'system',
+        summary: `${seat.characterName} recebeu a condição ${resolvedName}`,
+        detail: resolvedEffect ?? '',
+      })
+    }
+    return { targetType: 'character' as const, effect: applied.effect, character: applied.character }
+  }
+
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const cond: SceneCondition = {
+    id: randomUUID(),
+    conditionKey: resolvedKey,
+    name: resolvedName,
+    effectText: resolvedEffect,
+    removalRule: resolvedRemoval,
+    remainingTurns: input.remainingTurns ?? null,
+    visibility,
+    startedAt: now(),
+  }
+
+  let targetLabel = ''
+  const handout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    if (input.targetType === 'threat') {
+      const threats = row.sceneThreats ?? []
+      const idx = threats.findIndex((t) => t.id === input.targetId)
+      if (idx < 0) throw new NotFoundError('Ameaça não encontrada em cena.')
+      targetLabel = threats[idx].name
+      const nextThreat: SceneThreat = {
+        ...threats[idx],
+        conditions: [
+          cond,
+          ...(threats[idx].conditions ?? []).filter((c) => c.conditionKey !== resolvedKey),
+        ],
+      }
+      const nextThreats = [...threats]
+      nextThreats[idx] = nextThreat
+      const updated: SessionHandout = { ...row, sceneThreats: nextThreats }
+      handouts.set(row.id, updated)
+      await commitSessions()
+      return updated
+    }
+    const npcs = row.sceneNpcs ?? []
+    const idx = npcs.findIndex((n) => n.id === input.targetId)
+    if (idx < 0) throw new NotFoundError('NPC não encontrado em cena.')
+    targetLabel = npcs[idx].name
+    const nextNpc: SceneNpc = {
+      ...npcs[idx],
+      conditions: [
+        cond,
+        ...(npcs[idx].conditions ?? []).filter((c) => c.conditionKey !== resolvedKey),
+      ],
+    }
+    const nextNpcs = [...npcs]
+    nextNpcs[idx] = nextNpc
+    const updated: SessionHandout = { ...row, sceneNpcs: nextNpcs }
+    handouts.set(row.id, updated)
+    await commitSessions()
+    return updated
+  })
+
+  if (visibility !== 'private' && targetLabel) {
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: targetLabel,
+      kind: 'system',
+      summary: `${targetLabel} recebeu a condição ${resolvedName}`,
+      detail: resolvedEffect ?? '',
+    })
+  }
+
+  return { targetType: input.targetType, effect: cond, handout }
+}
+
+export async function removeMesaSceneCondition(
+  sessionId: string,
+  user: { email: string; role: string },
+  input: {
+    targetType: 'character' | 'threat' | 'npc'
+    targetId: string
+    effectId: string
+  },
+) {
+  const session = requireSessionManager(sessionId, user)
+  if (input.targetType === 'character') {
+    const seat = openSeats(session.id).find(
+      (s) => s.characterId === input.targetId || `${s.email}:${s.characterId}` === input.targetId,
+    )
+    if (!seat) throw new NotFoundError('Personagem não está sentado nesta mesa.')
+    const res = await removeConditionFromCharacter({
+      email: seat.email,
+      characterId: seat.characterId,
+      effectIdOrKey: input.effectId,
+      actorEmail: user.email,
+      sessionId,
+    })
+    return { removed: res.removed, character: res.character }
+  }
+
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  let removed = false
+  const handout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    if (input.targetType === 'threat') {
+      const nextThreats = (row.sceneThreats ?? []).map((t) => {
+        if (t.id !== input.targetId) return t
+        const before = t.conditions ?? []
+        const after = before.filter((c) => c.id !== input.effectId && c.conditionKey !== input.effectId)
+        if (after.length !== before.length) removed = true
+        return { ...t, conditions: after }
+      })
+      const updated = { ...row, sceneThreats: nextThreats }
+      handouts.set(row.id, updated)
+      await commitSessions()
+      return updated
+    }
+    const nextNpcs = (row.sceneNpcs ?? []).map((n) => {
+      if (n.id !== input.targetId) return n
+      const before = n.conditions ?? []
+      const after = before.filter((c) => c.id !== input.effectId && c.conditionKey !== input.effectId)
+      if (after.length !== before.length) removed = true
+      return { ...n, conditions: after }
+    })
+    const updated = { ...row, sceneNpcs: nextNpcs }
+    handouts.set(row.id, updated)
+    await commitSessions()
+    return updated
+  })
+  return { removed, handout }
 }
 
 export function getSessionBagForPlayer(sessionId: string, email: string) {
@@ -1921,6 +2345,7 @@ export function listPublishedSessionsForPlayers(
         return true
       }
       if ((s.presence ?? []).some((p) => p.email.toLowerCase() === viewer)) return true
+      if ((s.unlockedUsers ?? []).some((e) => sameEmail(e, viewer))) return true
       return false
     })
     .map((s) => toParticipantSessionDTO(s, viewerEmail))

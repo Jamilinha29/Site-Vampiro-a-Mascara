@@ -9,7 +9,15 @@ import {
   SUBCLASS_CHOICE_LEVEL,
   VITALS_PER_LEVEL,
 } from '../services/progressionRules.js'
-import { listReference, REFERENCE_KINDS, refreshReferenceFromDatabase } from '../services/referenceCatalog.js'
+import {
+  isCompendiumKind,
+  listCompendiumScreens,
+  listEffectiveReference,
+  listReference,
+  REFERENCE_KINDS,
+  refreshReferenceFromDatabase,
+  type ReferenceStatus,
+} from '../services/referenceCatalog.js'
 import { syncRulesIfStale } from '../services/campaignExtras.js'
 import { readRules } from '../services/rulesState.js'
 import { listSubclassesForClass } from '../services/subclassCatalog.js'
@@ -43,14 +51,54 @@ export const catalogRouter = Router()
 catalogRouter.get('/progression', async (_req, res, next) => {
   try {
     await syncRulesIfStale()
+    const rules = readRules()
     res.json({
-      minLevel: MIN_CHARACTER_LEVEL,
-      maxLevel: MAX_CHARACTER_LEVEL,
-      subclassLevel: SUBCLASS_CHOICE_LEVEL,
-      secondarySubclassLevel: SECOND_SUBCLASS_CHOICE_LEVEL,
-      startingXp: STARTING_CHARACTER_XP,
+      minLevel: rules.allowLevelZero ? 0 : MIN_CHARACTER_LEVEL,
+      maxLevel: rules.maxLevel ?? MAX_CHARACTER_LEVEL,
+      subclassLevel: rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL,
+      secondarySubclassLevel: rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL,
+      startingXp: rules.startingXp ?? STARTING_CHARACTER_XP,
       vitalsPerLevel: VITALS_PER_LEVEL,
-      rules: readRules(),
+      rules,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+catalogRouter.get('/compendium', async (req, res, next) => {
+  try {
+    await Promise.all([syncRulesIfStale(), refreshReferenceFromDatabase()])
+    const rules = readRules()
+    const includeProposed = req.query.includeProposed === '1' || req.query.includeProposed === 'true'
+    const eraFilter = (rules.era ?? 'fantasia_medieval') as 'medieval' | 'fantasia_medieval' | 'moderna' | 'todas'
+    const allowEpochDependent = Boolean(rules.allowEpochDependent)
+    const enabledGroups = new Set((rules.enabledOptionalGroups ?? []).map((g) => g.toLowerCase()))
+
+    const filterOptionalByCampaign = <T extends { status?: ReferenceStatus; groupName?: string }>(rows: T[]) => {
+      if (includeProposed) return rows
+      return rows.filter((r) => {
+        const st = r.status ?? 'approved'
+        if (st === 'approved' || st === 'specialty' || st === 'partial') return true
+        if (r.groupName && enabledGroups.has(r.groupName.toLowerCase())) return true
+        return false
+      })
+    }
+
+    res.json({
+      rules,
+      attributes: listEffectiveReference('attribute', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      abilities: filterOptionalByCampaign(
+        listEffectiveReference('ability', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      ),
+      crafts: listEffectiveReference('craft', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      resources: filterOptionalByCampaign(
+        listEffectiveReference('resource', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      ),
+      conditions: filterOptionalByCampaign(
+        listEffectiveReference('condition', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      ),
+      screens: listCompendiumScreens(),
     })
   } catch (e) {
     next(e)
@@ -64,7 +112,21 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
       res.status(400).json(errorPayload('VALIDATION_ERROR', 'Catálogo desconhecido.', { requestId: req.requestId }))
       return
     }
-    await refreshReferenceFromDatabase()
+    await Promise.all([syncRulesIfStale(), refreshReferenceFromDatabase()])
+    if (isCompendiumKind(kind.data)) {
+      const rules = readRules()
+      const includeProposed = req.query.includeProposed === '1' || req.query.includeProposed === 'true'
+      const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim() : undefined
+      res.json(
+        listEffectiveReference(kind.data, {
+          era: rules.era ?? 'fantasia_medieval',
+          allowEpochDependent: Boolean(rules.allowEpochDependent),
+          group,
+          includeProposed,
+        }),
+      )
+      return
+    }
     res.json(listReference(kind.data))
   } catch (e) {
     next(e)

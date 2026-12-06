@@ -10,9 +10,6 @@ export function AchievementMural() {
   return (
     <section className="mesa-panel p-4">
       <h2 className="font-headline-sm text-lg text-on-surface">Mural de conquistas</h2>
-      <p className="mt-1 text-xs text-on-surface-variant">
-        O mestre define como cada feito é conquistado e marca quando você o cumpre.
-      </p>
       {isLoading ? <p className="mt-3 text-sm text-on-surface-variant">Abrindo o mural…</p> : null}
       {!isLoading && items.length === 0 ? (
         <p className="mt-3 text-sm text-on-surface-variant">Nenhuma conquista publicada ainda.</p>

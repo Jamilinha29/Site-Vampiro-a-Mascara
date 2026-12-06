@@ -315,7 +315,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Mestre de Mesa')).toBeInTheDocument()
     expect(screen.getByText('Compêndio')).toBeInTheDocument()
     expect(screen.getByText('Alianças')).toBeInTheDocument()
-    expect(screen.getByText('Conquistas e Recompensas')).toBeInTheDocument()
+    expect(screen.getByText('Recompensas')).toBeInTheDocument()
     expect(screen.getByText('Mercado')).toBeInTheDocument()
     const aside = shellContainer.querySelector('aside')
     expect(aside?.className).toContain('border-outline-variant/30')
@@ -324,7 +324,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const asideText = aside?.textContent ?? ''
     expect(asideText.indexOf('Gestão da crônica')).toBeLessThan(asideText.indexOf('Mercado'))
     expect(asideText.indexOf('Mercado')).toBeLessThan(asideText.indexOf('Biblioteca'))
-    expect(asideText.indexOf('Ajuda & Suporte')).toBeLessThan(asideText.indexOf('Configurações'))
+    expect(asideText.indexOf('Suporte')).toBeLessThan(asideText.indexOf('Configurações'))
     expect(asideText.indexOf('Configurações')).toBeLessThan(asideText.indexOf('Sair'))
 
     cleanup()
@@ -346,7 +346,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(within(desktopNav).getByRole('link', { name: 'Ritual' })).toHaveAttribute('href', '#jornada')
     expect(screen.queryByText('Criar minha conta')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Suporte de acesso' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Conclave & Mesas' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Conclave' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Central de contato' })).toBeNull()
     expect(screen.queryByText('Projeto oficial')).toBeNull()
     expect(screen.queryByText('Mesa Segura')).toBeNull()
@@ -898,7 +898,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     expect(await screen.findByRole('option', { name: 'Queda de Beladona · mesa ativa' })).toBeInTheDocument()
     expect(await screen.findByRole('option', { name: 'Mestre Valerius · Narrador' })).toBeInTheDocument()
-    expect(screen.getByText(/apenas para exibir o item na mesa ativa; no mercado global ele não aparece/i)).toBeInTheDocument()
+    expect(screen.queryByText(/apenas para exibir o item na mesa ativa; no mercado global ele não aparece/i)).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Espada Lunar' } })
     fireEvent.change(chronicleSelect, { target: { value: 'Queda de Beladona' } })
@@ -1216,5 +1216,174 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(await screen.findByText(/1 ouro · 0 prata · 0 bronze/i)).toBeInTheDocument()
     expect(screen.getByText(/Faltam 5 prata/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirmar compra/i })).toBeDisabled()
+  })
+
+  it('aligns register Google button with login sizing, renames wizard steps cleanly, remembers seated table entry, and shows XP on live session sheet', async () => {
+    const { CharacterWizardLayout } = await import('../../frontend/src/pages/characters/CharacterWizardLayout')
+    const { PlayerSessionWorkbench } = await import('../../frontend/src/components/session/PlayerSessionWorkbench')
+
+    // 1) AuthPortalPage register keeps equal portal height/width grid and centered full-width Google button
+    const { container: regContainer } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/auth/register']}>
+          <ToastProvider>
+            <AuthPortalPage mode="register" />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const regGoogleBtn = screen.getByRole('button', { name: 'Google' })
+    expect(regGoogleBtn.className).toContain('w-full')
+    expect(regContainer.innerHTML).toContain('lg:min-h-[37.5rem]')
+    cleanup()
+
+    // 2) Wizard steps use single RPG names without dual "&" phrasing
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/lineage']}>
+          <ToastProvider>
+            <CharacterWizardLayout>
+              <div>Conteúdo etapa</div>
+            </CharacterWizardLayout>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Linhagem')).toBeInTheDocument()
+    expect(screen.getByText('Identidade')).toBeInTheDocument()
+    expect(screen.getByText('Arquétipo')).toBeInTheDocument()
+    expect(screen.getByText('Atributos')).toBeInTheDocument()
+    expect(screen.getByText('Consagração')).toBeInTheDocument()
+    expect(screen.queryByText(/Linhagem & Clã/i)).toBeNull()
+    cleanup()
+
+    // 3) Seated player re-entering via SessionsPage navigates directly without re-entering code & PlayerSessionWorkbench renders XP
+    useAuthStore.setState({
+      session: {
+        accessToken: 'tok-live',
+        userId: 'u-live',
+        email: 'jog@ci.local',
+        displayName: 'Aldric Player',
+        role: 'player',
+      },
+      rememberSession: true,
+    })
+    const liveSession = {
+      id: 'sess-live-xp',
+      title: 'Vigília Eterna',
+      scheduledAt: '2026-01-01T18:00:00.000Z',
+      listing: 'private' as const,
+      status: 'open' as const,
+      activeDurationMs: 60_000,
+      hasConfirmedPresence: true,
+      hasUnlockedCode: true,
+      scheduledTimeReached: true,
+      canEnterLive: true,
+      mySeat: {
+        characterId: 'ch-xp',
+        characterName: 'Aldric',
+        joinedAt: '2026-01-01T18:05:00.000Z',
+      },
+      presence: [{ displayName: 'Aldric Player', confirmedAt: '2026-01-01T17:00:00.000Z', isMe: true }],
+      seats: [
+        {
+          displayName: 'Aldric Player',
+          characterId: 'ch-xp',
+          characterName: 'Aldric',
+          joinedAt: '2026-01-01T18:05:00.000Z',
+          isMe: true,
+        },
+      ],
+      createdAt: '2026-01-01T12:00:00.000Z',
+    }
+    vi.spyOn(api, 'getScheduledSessions').mockResolvedValue([liveSession])
+    vi.spyOn(api, 'getMeProfile').mockResolvedValue({
+      userId: 'u-live',
+      email: 'jog@ci.local',
+      displayName: 'Aldric Player',
+      handle: '@aldric',
+      role: 'player',
+      memberSince: '2026-01-01T00:00:00.000Z',
+      avatarUrl: null,
+      bannerUrl: null,
+      badges: [],
+      preferences: {
+        fiefOrigin: null,
+        narrativePreference: null,
+        bio: null,
+        visibility: 'court',
+        notifySessions: true,
+        notifyChronicle: true,
+        courtTitle: null,
+        chronicleSlogan: null,
+        archiveFocus: null,
+        defaultRpgTitle: null,
+      },
+      accountMetrics: { characters: 1, sessions: 1, chronicles: 1, totalXp: 75 },
+      lineageStats: {
+        charactersCreated: 1,
+        sessionsParticipated: 1,
+        hoursPlayed: 1,
+        chronicleWins: 0,
+        xpAccumulated: 75,
+        favoriteClass: 'Cavaleiro',
+      },
+      characters: [
+        {
+          id: 'ch-xp',
+          name: 'Aldric',
+          species: 'Vampiro',
+          clan: 'Ventrue',
+          level: 2,
+          isPrimary: true,
+          hp: { current: 18, max: 20 },
+          blood: { current: 8, max: 10 },
+          will: { current: 5, max: 5 },
+          xp: { current: 75, toNext: 100 },
+        },
+      ],
+    })
+    vi.spyOn(api, 'getSessionLiveState').mockResolvedValue({
+      threats: [],
+      liveBrief: {
+        narrativeSummary: 'Névoa na ponte.',
+        restMode: false,
+        chronicleAmbience: {
+          environment: 'Interior urbano',
+          climate: 'Névoa espessa',
+          moon: 'Lua minguante',
+          atmosphere: 'Máscara rígida',
+        },
+        missions: [{ title: 'Proteger o relicário', priority: 'alta' }],
+        sceneNpcs: [],
+      },
+      myBag: { rewards: [] },
+      actions: [],
+      rolls: [],
+    })
+    vi.spyOn(api, 'getActiveWallet').mockResolvedValue({ gold: 0, silver: 0, copper: 0 })
+    vi.spyOn(api, 'getFerreiro').mockResolvedValue({ level: 2, commerce: [], auctions: [] })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/sessions']}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/user/sessions" element={<SessionsPage />} />
+              <Route path="/user/sessions/:sessionId/table" element={<PlayerSessionWorkbench sessionId="sess-live-xp" />} />
+            </Routes>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const backToTableButtons = await screen.findAllByRole('button', { name: 'Voltar à mesa' })
+    expect(backToTableButtons.length).toBeGreaterThan(0)
+    fireEvent.click(backToTableButtons[0]!)
+
+    expect(await screen.findByText('Experiência · XP')).toBeInTheDocument()
+    expect(screen.getByText('75/100')).toBeInTheDocument()
+    expect(await screen.findByText('Proteger o relicário')).toBeInTheDocument()
+    expect(screen.queryByText(/Objetivos e consequências sincronizam/i)).toBeNull()
   })
 })

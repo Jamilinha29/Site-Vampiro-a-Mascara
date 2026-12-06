@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { MORTAL_CLAN_OPTIONS, OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
+import { CLAN_STATUS_OPTIONS, MORTAL_CLAN_OPTIONS, OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
 import { api } from '../../services/api'
 import {
   useCharacterWizardStore,
@@ -131,7 +131,7 @@ export default function LineageStepPage() {
                     key={opt.id}
                     type="button"
                     onClick={() => setOtherSpecies(opt.id, null)}
-                    className={`rounded-lg border px-3 py-3 text-left transition ${
+                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
                       selected
                         ? 'border-primary-container bg-primary-container/10'
                         : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'
@@ -156,7 +156,7 @@ export default function LineageStepPage() {
                         key={type}
                         type="button"
                         onClick={() => setOtherSpecies(selectedOther.id, type)}
-                        className={`rounded-lg border px-3 py-2.5 text-left text-sm transition ${
+                        className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
                           selected
                             ? 'border-secondary bg-secondary/10 text-on-surface'
                             : 'border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-outline-variant'
@@ -200,7 +200,7 @@ export default function LineageStepPage() {
                   key={clan.id}
                   type="button"
                   onClick={() => setClan(clan.id, clan.name)}
-                  className={`rounded-lg border px-4 py-3 text-left transition ${
+                  className={`rounded-lg border px-3.5 py-2 text-left text-xs transition ${
                     selected
                       ? 'border-primary-container bg-primary-container/10'
                       : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'
@@ -217,6 +217,31 @@ export default function LineageStepPage() {
               <p className="text-sm text-on-surface-variant sm:col-span-2">Carregando clãs do catálogo…</p>
             ) : null}
           </div>
+
+          <div className="mt-4">
+            <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
+              Condições especiais de linhagem
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {CLAN_STATUS_OPTIONS.map((statusLabel) => {
+                const selected = clanName === statusLabel
+                return (
+                  <button
+                    key={statusLabel}
+                    type="button"
+                    onClick={() => setClan(`status:${statusLabel.toLowerCase()}`, statusLabel)}
+                    className={`rounded-lg border px-3 py-2 text-xs transition ${
+                      selected
+                        ? 'border-primary-container bg-primary-container/15 text-primary'
+                        : 'border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-outline-variant'
+                    }`}
+                  >
+                    {statusLabel}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </Section>
       ) : null}
 
@@ -226,7 +251,7 @@ export default function LineageStepPage() {
         </Section>
       ) : null}
 
-      <Section number="03" title="Orientação Espiritual & Crença" hint="Define se a fé aparece na etapa seguinte.">
+      <Section number="03" title="Credo" hint="Define se a fé aparece na etapa seguinte.">
         <div className="grid gap-3 md:grid-cols-3">
           {FAITH_ORIENTATIONS.map((f) => {
             const selected = faithOrientation === f.id
@@ -271,7 +296,7 @@ function MortalOrderPicker({ clanName, onPick }: { clanName: string | null; onPi
             key={order.id}
             type="button"
             onClick={() => onPick(order.name)}
-            className={`rounded-lg border px-4 py-3 text-left transition ${
+            className={`rounded-lg border px-3.5 py-2 text-left text-xs transition ${
               selected
                 ? 'border-primary-container bg-primary-container/10'
                 : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'

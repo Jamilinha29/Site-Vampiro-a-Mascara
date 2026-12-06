@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { THREAT_LEVELS } from '../../lib/glossaryCatalog'
+import { useCompendium } from '../../hooks/useCompendium'
 import { readDownloadFile, readProfileImageFile } from '../../lib/profileMedia'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { ChronicleEntity, CreateEntityPayload, EntityKind } from '../../types/chronicle'
@@ -72,7 +73,7 @@ export function AdminEntityPanel(props: Props) {
 function AdminEntityPanelForm({
   kind,
   title,
-  description,
+  description: _description,
   showArchiveCategory,
   showShopCategory,
   showDownloadCategory,
@@ -103,8 +104,11 @@ function AdminEntityPanelForm({
   initialEditItem: ChronicleEntity | null
 }) {
   const qc = useQueryClient()
+  const { compendium } = useCompendium({ includeProposed: true })
   const [name, setName] = useState(initialEditItem?.name ?? '')
   const [desc, setDesc] = useState(initialEditItem?.description ?? '')
+  const [craftKey, setCraftKey] = useState(initialEditItem?.craftKey ?? '')
+  const [craftName, setCraftName] = useState(initialEditItem?.craftName ?? '')
   const [hpMax, setHpMax] = useState<number | ''>(initialEditItem?.hpMax ?? '')
   const [manaMax, setManaMax] = useState<number | ''>(initialEditItem?.manaMax ?? '')
   const [defense, setDefense] = useState<number | ''>(initialEditItem?.defense ?? '')
@@ -151,6 +155,8 @@ function AdminEntityPanelForm({
     setThreatLevel(item.threatLevel ?? 'comum')
     setLifeStatus(item.lifeStatus ?? 'alive')
     setLocation(item.location ?? '')
+    setCraftKey(item.craftKey ?? '')
+    setCraftName(item.craftName ?? '')
     setStatsText(item.statsText ?? '')
     setCreatureType(item.creatureType ?? creatureTypeOptions[0] ?? '')
     if (item.archiveCategory) setArchiveCategory(item.archiveCategory)
@@ -178,6 +184,8 @@ function AdminEntityPanelForm({
     setThreatLevel('comum')
     setLifeStatus('alive')
     setLocation('')
+    setCraftKey('')
+    setCraftName('')
     setStatsText('')
     setFileName('')
     setFileUrl(undefined)
@@ -199,6 +207,8 @@ function AdminEntityPanelForm({
       setThreatLevel(saved.threatLevel ?? 'comum')
       setLifeStatus(saved.lifeStatus ?? 'alive')
       setLocation(saved.location ?? '')
+      setCraftKey(saved.craftKey ?? '')
+      setCraftName(saved.craftName ?? '')
       if (saved.creatureType) setCreatureType(saved.creatureType)
       if (saved.bestiaryTier) setBestiaryTier(saved.bestiaryTier)
       setImageUrl(saved.imageUrl)
@@ -236,6 +246,8 @@ function AdminEntityPanelForm({
       setThreatLevel('comum')
       setLifeStatus('alive')
       setLocation('')
+      setCraftKey('')
+      setCraftName('')
       setStatsText('')
       setFileName('')
       setFileUrl(undefined)
@@ -305,6 +317,8 @@ function AdminEntityPanelForm({
       body.threatLevel = threatLevel
       body.lifeStatus = lifeStatus
       body.location = location.trim()
+      if (craftKey) body.craftKey = craftKey
+      if (craftName) body.craftName = craftName
       const hp = hpMax === '' ? 0 : hpMax
       const mana = manaMax === '' ? 0 : manaMax
       const def = defense === '' ? 0 : defense
@@ -332,7 +346,6 @@ function AdminEntityPanelForm({
         <h2 className="font-label-sm text-xs text-secondary uppercase">
           {editingId ? `Editar ${title}` : title}
         </h2>
-        <p className="mt-1 text-sm text-on-surface-variant">{description}</p>
       </header>
 
       <div className="grid gap-3 md:grid-cols-2">
@@ -528,284 +541,325 @@ function AdminEntityPanelForm({
               />
             </label>
           </div>
-        </div>
-      ) : null}
-
-      <label className="block text-xs uppercase text-on-surface-variant">
-        Descrição
-        <textarea className="input-feudal textarea-compact mt-1 pl-4" value={desc} onChange={(e) => setDesc(e.target.value)} />
-      </label>
-
-      {canUploadImage ? (
-        <div className="space-y-2">
-          <label className="block text-xs uppercase text-on-surface-variant">
-            Foto / ilustração
-            <input
-              type="file"
-              accept="image/*"
-              className="mt-2 block w-full text-xs text-on-surface-variant file:mr-3 file:rounded file:border file:border-secondary/40 file:bg-secondary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary hover:file:bg-secondary/20"
-              onChange={async (e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                try {
-                  setImageUrl(await readProfileImageFile(file))
-                  setError(null)
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Falha ao importar imagem')
-                }
-              }}
-            />
-          </label>
-          {imageUrl ? (
-            <div className="flex items-center gap-3">
-              <img src={imageUrl} alt="" className="h-20 w-20 rounded border border-outline-variant/40 object-cover" />
-              <button
-                type="button"
-                className="text-xs text-on-surface-variant underline hover:text-primary"
-                onClick={() => setImageUrl(undefined)}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs uppercase text-on-surface-variant">
+              Ofício do compêndio
+              <select
+                className="input-feudal mt-1 pl-4 normal-case"
+                value={craftKey}
+                onChange={(e) => {
+                  const key = e.target.value
+                  setCraftKey(key)
+                  const found = compendium.crafts.find((c) => (c.itemKey || c.id) === key)
+                  setCraftName(found?.name ?? '')
+                }}
               >
-                Limpar imagem
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+                <option value="">Sem ofício vinculado</option>
+                {compendium.crafts.map((c) => (
+                  <option key={c.itemKey || c.id} value={c.itemKey || c.id}>
+                    {c.name} ({c.groupName || 'geral'})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs uppercase text-on-surface-variant">
+              Inserir traço do compêndio
+              <select
+                className="input-feudal mt-1 pl-4 normal-case"
+                value=""
+                onChange={(e) => {
+                  const val = e.target.value
+                  if (!val) return
+                  setAbilitiesText((prev) => (prev.trim() ? `${prev.trim()}\n${val}` : val))
+ }}
+ >
+ <option value="">Escolher perícia ou condição para anexar…</option>
+ <optgroup label="Perícias do compêndio">
+ {compendium.abilities
+ .filter((a) => !a.parentKey)
+ .map((a) => (
+ <option key={`tab-${a.itemKey || a.id}`} value={a.name}>
+ {a.name}
+ </option>
+ ))}
+ </optgroup>
+ <optgroup label="Condições que aplica/resiste">
+ {compendium.conditions.slice(0, 40).map((c) => (
+ <option key={`co-${c.itemKey || c.id}`} value={`Condição: ${c.name}`}>
+ Condição: {c.name}
+ </option>
+ ))}
+ </optgroup>
+ </select>
+ </label>
+ </div>
+ </div>
+ ) : null}
 
-      {showFileUpload ? (
-        <label className="block text-xs uppercase text-on-surface-variant">
-          Arquivo em PDF ou imagem
-          <input
-            type="file"
-            className="mt-2 block text-sm"
-            accept="application/pdf,image/*"
-            onChange={async (e) => {
-              const input = e.currentTarget
-              const file = input.files?.[0]
-              if (!file) return
-              try {
-                const dataUrl = await readDownloadFile(file)
-                setFileName(file.name)
-                setFileUrl(dataUrl)
-                setError(null)
-              } catch (err) {
-                setError(err instanceof Error ? err.message : 'Falha no upload')
-              } finally {
-                input.value = ''
-              }
-            }}
-          />
-          {fileName ? <span className="mt-1 block text-xs text-secondary">{fileName}</span> : null}
-        </label>
-      ) : null}
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Descrição
+ <textarea className="input-feudal textarea-compact mt-1 pl-4" value={desc} onChange={(e) => setDesc(e.target.value)} />
+ </label>
 
-      <div className="mt-auto space-y-2.5 pt-2">
-        {error ? <p className="text-sm text-primary">{error}</p> : null}
-        {notice ? <p className="text-sm text-secondary">{notice}</p> : null}
+ {canUploadImage ? (
+ <div className="space-y-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Foto / ilustração
+ <input
+ type="file"
+ accept="image/*"
+ className="mt-2 block w-full text-xs text-on-surface-variant file:mr-3 file:rounded file:border file:border-secondary/40 file:bg-secondary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary hover:file:bg-secondary/20"
+ onChange={async (e) => {
+ const file = e.target.files?.[0]
+ if (!file) return
+ try {
+ setImageUrl(await readProfileImageFile(file))
+ setError(null)
+ } catch (err) {
+ setError(err instanceof Error ? err.message : 'Falha ao importar imagem')
+ }
+ }}
+ />
+ </label>
+ {imageUrl ? (
+ <div className="flex items-center gap-3">
+ <img src={imageUrl} alt="" className="h-20 w-20 rounded border border-outline-variant/40 object-cover" />
+ <button
+ type="button"
+ className="text-xs text-on-surface-variant underline hover:text-primary"
+ onClick={() => setImageUrl(undefined)}
+ >
+ Limpar imagem
+ </button>
+ </div>
+ ) : null}
+ </div>
+ ) : null}
 
-        <p className="text-[11px] text-on-surface-variant">
-          Salvar cria um <strong className="font-normal text-secondary">rascunho</strong>. Use{' '}
-          <strong className="font-normal text-secondary">Publicar</strong> na lista abaixo para o jogador ver na mesa, glossário ou bestiário.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn-primary text-sm"
-            disabled={create.isPending || update.isPending}
-            onClick={submit}
-          >
-            {editingId ? 'Salvar alterações' : 'Salvar rascunho'}
-          </button>
-          {editingId ? (
-            <button
-              type="button"
-              className="btn-secondary text-sm"
-              onClick={resetForm}
-            >
-              Novo cadastro
-            </button>
-          ) : null}
-        </div>
-      </div>
+ {showFileUpload ? (
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Arquivo em PDF ou imagem
+ <input
+ type="file"
+ className="mt-2 block text-sm"
+ accept="application/pdf,image/*"
+ onChange={async (e) => {
+ const input = e.currentTarget
+ const file = input.files?.[0]
+ if (!file) return
+ try {
+ const dataUrl = await readDownloadFile(file)
+ setFileName(file.name)
+ setFileUrl(dataUrl)
+ setError(null)
+ } catch (err) {
+ setError(err instanceof Error ? err.message : 'Falha no upload')
+ } finally {
+ input.value = ''
+ }
+ }}
+ />
+ {fileName ? <span className="mt-1 block text-xs text-secondary">{fileName}</span> : null}
+ </label>
+ ) : null}
 
-      {hideRegistry ? null : (
-        <div className="border-t border-outline-variant/40 pt-4">
-          <h3 className="font-label-sm text-xs text-secondary uppercase">
-            {registryVariant === 'npc'
-              ? 'Elenco cadastrado'
-              : registryVariant === 'monster'
-                ? 'Ameaças do bestiário'
-                : 'Acervo · glossário'}
-          </h3>
-          {registryVariant === 'list' || registryVariant === 'cards' ? (
-            <p className="mt-1 text-[11px] text-on-surface-variant">
-              Publicados aparecem no glossário; use o glossário para completar foto e campos extras.
-            </p>
-          ) : (
-            <p className="mt-1 text-[11px] text-on-surface-variant">
-              {registryVariant === 'npc'
-                ? 'NPCs publicados entram no glossário — use o glossário também para notas narrativas extras.'
-                : 'Monstros publicados alimentam o glossário — use o glossário também para camadas e golpes avançados.'}
-            </p>
-          )}
-          {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando…</p> : null}
-          {registryVariant === 'npc' ? (
-            <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className={`flex items-center justify-between gap-2 rounded border px-3 py-2 ${
-                    editingId === item.id
-                      ? 'border-secondary/50 bg-secondary/10'
-                      : 'border-outline-variant/35 bg-surface-container-lowest/40'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-serif text-sm text-on-surface">{item.name}</p>
-                    <p className="truncate text-[10px] text-on-surface-variant">
-                      {item.creatureType ? `${item.creatureType} · ` : ''}
-                      {formatThreatLabel(item.threatLevel)} · HP {item.hpMax ?? '—'} · Mana {item.manaMax ?? '—'} · Def{' '}
-                      {item.defense ?? '—'} · {item.lifeStatus === 'dead' ? 'Morto' : 'Vivo'} ·{' '}
-                      {item.visibility === 'published' ? 'No glossário' : 'Rascunho'}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-1.5">
-                    <button type="button" className="btn-secondary px-2 py-1 text-[10px]" onClick={() => loadEntity(item)}>
-                      Editar
-                    </button>
-                    {item.visibility === 'draft' ? (
-                      <button type="button" className="btn-secondary px-2 py-1 text-[10px]" onClick={() => publish.mutate(item.id)}>
-                        Publicar
-                      </button>
-                    ) : null}
-                    <button type="button" className="px-1 text-[10px] text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
-                      Excluir
-                    </button>
-                  </div>
-                </li>
-              ))}
-              {items.length === 0 && !isLoading ? (
-                <li className="text-sm text-on-surface-variant">Nenhum NPC ainda.</li>
-              ) : null}
-            </ul>
-          ) : registryVariant === 'monster' ? (
-            <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className={`flex items-center justify-between gap-2 rounded border px-3 py-2 ${
-                    editingId === item.id
-                      ? 'border-secondary/50 bg-secondary/10'
-                      : 'border-primary/25 bg-surface-container-lowest/40'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-serif text-sm text-on-surface">{item.name}</p>
-                    <p className="truncate text-[10px] text-on-surface-variant">
-                      {formatThreatLabel(item.threatLevel)} · HP {item.hpMax ?? '—'} · Mana {item.manaMax ?? '—'} · Def{' '}
-                      {item.defense ?? '—'} · {item.lifeStatus === 'dead' ? 'Morto' : 'Vivo'} ·{' '}
-                      {item.bestiaryTier === 'known'
-                        ? 'Conhecido'
-                        : item.bestiaryTier === 'rumors'
-                          ? 'Rumores'
-                          : 'Classificado'}{' '}
-                      · {item.visibility === 'published' ? 'No glossário' : 'Rascunho'}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-1.5">
-                    <button type="button" className="btn-secondary px-2 py-1 text-[10px]" onClick={() => loadEntity(item)}>
-                      Editar
-                    </button>
-                    {item.visibility === 'draft' ? (
-                      <button type="button" className="btn-secondary px-2 py-1 text-[10px]" onClick={() => publish.mutate(item.id)}>
-                        Publicar
-                      </button>
-                    ) : null}
-                    <button type="button" className="px-1 text-[10px] text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
-                      Excluir
-                    </button>
-                  </div>
-                </li>
-              ))}
-              {items.length === 0 && !isLoading ? (
-                <li className="text-sm text-on-surface-variant">Nenhuma ameaça ainda.</li>
-              ) : null}
-            </ul>
-          ) : registryVariant === 'cards' ? (
-            <ul className="mt-3 grid auto-rows-fr gap-2 sm:grid-cols-2">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className={`flex h-full flex-col justify-between gap-2 rounded border p-3 ${
-                    editingId === item.id
-                      ? 'border-secondary/50 bg-secondary/10'
-                      : 'border-outline-variant/40 bg-surface-container-lowest/50'
-                  }`}
-                >
-                  <div>
-                    <p className="font-serif text-sm text-on-surface">{item.name}</p>
-                    <p className="mt-0.5 text-[10px] text-on-surface-variant">
-                      {item.creatureType ?? '—'} · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn-secondary text-[10px]" onClick={() => loadEntity(item)}>
-                      Editar
-                    </button>
-                    {item.visibility === 'draft' ? (
-                      <button type="button" className="btn-secondary text-[10px]" onClick={() => publish.mutate(item.id)}>
-                        Publicar
-                      </button>
-                    ) : null}
-                    <button type="button" className="text-[10px] text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
-                      Excluir
-                    </button>
-                  </div>
-                </li>
-              ))}
-              {items.length === 0 && !isLoading ? (
-                <li className="text-sm text-on-surface-variant sm:col-span-2">Nenhum registro ainda.</li>
-              ) : null}
-            </ul>
-          ) : (
-            <ul className="mt-3 space-y-2">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-sm ${
-                    editingId === item.id
-                      ? 'border-secondary/50 bg-secondary/10'
-                      : 'border-outline-variant/40 bg-surface-container-lowest/40'
-                  }`}
-                >
-                  <div>
-                    <span className="font-serif text-on-surface">{item.name}</span>
-                    <span className="ml-2 text-xs text-on-surface-variant">
-                      {item.creatureType ? `${item.creatureType} · ` : ''}
-                      {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
-                    </span>
-                  </div>
-                  <div className="flex gap-2">
-                    <button type="button" className="btn-secondary text-xs" onClick={() => loadEntity(item)}>
-                      Editar
-                    </button>
-                    {item.visibility === 'draft' ? (
-                      <button type="button" className="btn-secondary text-xs" onClick={() => publish.mutate(item.id)}>
-                        Publicar
-                      </button>
-                    ) : null}
-                    <button type="button" className="text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
-                      Excluir
-                    </button>
-                  </div>
-                </li>
-              ))}
-              {items.length === 0 && !isLoading ? (
-                <li className="text-sm text-on-surface-variant">Nenhum registro ainda.</li>
-              ) : null}
-            </ul>
-          )}
-        </div>
-      )}
-    </section>
-  )
+ <div className="mt-auto space-y-2.5 pt-2">
+ {error ? <p className="text-sm text-primary">{error}</p> : null}
+ {notice ? <p className="text-sm text-secondary">{notice}</p> : null}
+
+ <p className="text-[11px] text-on-surface-variant">
+ Salvar cria um <strong className="font-normal text-secondary">rascunho</strong>. Use{' '}
+ <strong className="font-normal text-secondary">Publicar</strong> na lista abaixo para o jogador ver na mesa, glossário ou bestiário.
+ </p>
+ <div className="flex flex-wrap gap-2">
+ <button
+ type="button"
+ className="btn-primary"
+ disabled={create.isPending || update.isPending}
+ onClick={submit}
+ >
+ {editingId ? 'Salvar alterações' : 'Salvar rascunho'}
+ </button>
+ {editingId ? (
+ <button
+ type="button"
+ className="btn-secondary"
+ onClick={resetForm}
+ >
+ Novo cadastro
+ </button>
+ ) : null}
+ </div>
+ </div>
+
+ {hideRegistry ? null : (
+ <div className="border-t border-outline-variant/40 pt-4">
+ <h3 className="font-label-sm text-xs text-secondary uppercase">
+ {registryVariant === 'npc'
+ ? 'Elenco cadastrado'
+ : registryVariant === 'monster'
+ ? 'Ameaças do bestiário'
+ : 'Acervo · glossário'}
+ </h3>
+ {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando…</p> : null}
+ {registryVariant === 'npc' ? (
+ <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
+ {items.map((item) => (
+ <li
+ key={item.id}
+ className={`flex items-center justify-between gap-2 rounded border px-3 py-2 ${
+ editingId === item.id
+ ? 'border-secondary/50 bg-secondary/10'
+ : 'border-outline-variant/35 bg-surface-container-lowest/40'
+ }`}
+ >
+ <div className="min-w-0">
+ <p className="truncate font-serif text-sm text-on-surface">{item.name}</p>
+ <p className="truncate text-[10px] text-on-surface-variant">
+ {item.creatureType ? `${item.creatureType} · ` : ''}
+ {formatThreatLabel(item.threatLevel)} · HP {item.hpMax ?? '—'} · Mana {item.manaMax ?? '—'} · Def{' '}
+ {item.defense ?? '—'} · {item.lifeStatus === 'dead' ? 'Morto' : 'Vivo'} ·{' '}
+ {item.visibility === 'published' ? 'No glossário' : 'Rascunho'}
+ </p>
+ </div>
+ <div className="flex shrink-0 gap-1.5">
+ <button type="button" className="btn-secondary px-2 py-1" onClick={() => loadEntity(item)}>
+ Editar
+ </button>
+ {item.visibility === 'draft' ? (
+ <button type="button" className="btn-secondary px-2 py-1" onClick={() => publish.mutate(item.id)}>
+ Publicar
+ </button>
+ ) : null}
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ Excluir
+ </button>
+ </div>
+ </li>
+ ))}
+ {items.length === 0 && !isLoading ? (
+ <li className="text-sm text-on-surface-variant">Nenhum NPC ainda.</li>
+ ) : null}
+ </ul>
+ ) : registryVariant === 'monster' ? (
+ <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
+ {items.map((item) => (
+ <li
+ key={item.id}
+ className={`flex items-center justify-between gap-2 rounded border px-3 py-2 ${
+ editingId === item.id
+ ? 'border-secondary/50 bg-secondary/10'
+ : 'border-primary/25 bg-surface-container-lowest/40'
+ }`}
+ >
+ <div className="min-w-0">
+ <p className="truncate font-serif text-sm text-on-surface">{item.name}</p>
+ <p className="truncate text-[10px] text-on-surface-variant">
+ {formatThreatLabel(item.threatLevel)} · HP {item.hpMax ?? '—'} · Mana {item.manaMax ?? '—'} · Def{' '}
+ {item.defense ?? '—'} · {item.lifeStatus === 'dead' ? 'Morto' : 'Vivo'} ·{' '}
+ {item.bestiaryTier === 'known'
+ ? 'Conhecido'
+ : item.bestiaryTier === 'rumors'
+ ? 'Rumores'
+ : 'Classificado'}{' '}
+ · {item.visibility === 'published' ? 'No glossário' : 'Rascunho'}
+ </p>
+ </div>
+ <div className="flex shrink-0 gap-1.5">
+ <button type="button" className="btn-secondary px-2 py-1" onClick={() => loadEntity(item)}>
+ Editar
+ </button>
+ {item.visibility === 'draft' ? (
+ <button type="button" className="btn-secondary px-2 py-1" onClick={() => publish.mutate(item.id)}>
+ Publicar
+ </button>
+ ) : null}
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ Excluir
+ </button>
+ </div>
+ </li>
+ ))}
+ {items.length === 0 && !isLoading ? (
+ <li className="text-sm text-on-surface-variant">Nenhuma ameaça ainda.</li>
+ ) : null}
+ </ul>
+ ) : registryVariant === 'cards' ? (
+ <ul className="mt-3 grid auto-rows-fr gap-2 sm:grid-cols-2">
+ {items.map((item) => (
+ <li
+ key={item.id}
+ className={`flex h-full flex-col justify-between gap-2 rounded border p-3 ${
+ editingId === item.id
+ ? 'border-secondary/50 bg-secondary/10'
+ : 'border-outline-variant/40 bg-surface-container-lowest/50'
+ }`}
+ >
+ <div>
+ <p className="font-serif text-sm text-on-surface">{item.name}</p>
+ <p className="mt-0.5 text-[10px] text-on-surface-variant">
+ {item.creatureType ?? '—'} · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </p>
+ </div>
+ <div className="flex flex-wrap gap-2">
+ <button type="button" className="btn-secondary" onClick={() => loadEntity(item)}>
+ Editar
+ </button>
+ {item.visibility === 'draft' ? (
+ <button type="button" className="btn-secondary" onClick={() => publish.mutate(item.id)}>
+ Publicar
+ </button>
+ ) : null}
+ <button type="button" className="text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ Excluir
+ </button>
+ </div>
+ </li>
+ ))}
+ {items.length === 0 && !isLoading ? (
+ <li className="text-sm text-on-surface-variant sm:col-span-2">Nenhum registro ainda.</li>
+ ) : null}
+ </ul>
+ ) : (
+ <ul className="mt-3 space-y-2">
+ {items.map((item) => (
+ <li
+ key={item.id}
+ className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-sm ${
+ editingId === item.id
+ ? 'border-secondary/50 bg-secondary/10'
+ : 'border-outline-variant/40 bg-surface-container-lowest/40'
+ }`}
+ >
+ <div>
+ <span className="font-serif text-on-surface">{item.name}</span>
+ <span className="ml-2 text-xs text-on-surface-variant">
+ {item.creatureType ? `${item.creatureType} · ` : ''}
+ {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </span>
+ </div>
+ <div className="flex gap-2">
+ <button type="button" className="btn-secondary text-xs" onClick={() => loadEntity(item)}>
+ Editar
+ </button>
+ {item.visibility === 'draft' ? (
+ <button type="button" className="btn-secondary text-xs" onClick={() => publish.mutate(item.id)}>
+ Publicar
+ </button>
+ ) : null}
+ <button type="button" className="text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ Excluir
+ </button>
+ </div>
+ </li>
+ ))}
+ {items.length === 0 && !isLoading ? (
+ <li className="text-sm text-on-surface-variant">Nenhum registro ainda.</li>
+ ) : null}
+ </ul>
+ )}
+ </div>
+ )}
+ </section>
+ )
 }

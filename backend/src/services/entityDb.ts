@@ -84,10 +84,55 @@ export function entityFromDbRow(row: Record<string, unknown>): ChronicleEntity |
     cooldownText: firstText(payload.cooldownText, row.cooldown_text) || undefined,
     relicAmuletType: firstText(payload.relicAmuletType, row.relic_amulet_type) || undefined,
     equipmentType: firstText(payload.equipmentType, row.equipment_type) || undefined,
+    serviceType: firstText(payload.serviceType, row.service_type) || undefined,
+    consumableKind: (firstText(payload.consumableKind, row.consumable_kind) || undefined) as ChronicleEntity['consumableKind'],
     creatureType: firstText(payload.creatureType, row.creature_type) || undefined,
     statsText: firstText(payload.statsText, row.stats_text) || undefined,
+    stockTotal:
+      typeof payload.stockTotal === 'number'
+        ? payload.stockTotal
+        : typeof row.stock_total === 'number'
+          ? row.stock_total
+          : undefined,
+    priceGold:
+      typeof payload.priceGold === 'number'
+        ? payload.priceGold
+        : typeof row.price_gold === 'number'
+          ? row.price_gold
+          : undefined,
+    priceSilver:
+      typeof payload.priceSilver === 'number'
+        ? payload.priceSilver
+        : typeof row.price_silver === 'number'
+          ? row.price_silver
+          : undefined,
+    priceCopper:
+      typeof payload.priceCopper === 'number'
+        ? payload.priceCopper
+        : typeof row.price_copper === 'number'
+          ? row.price_copper
+          : undefined,
+    hpMax:
+      typeof payload.hpMax === 'number'
+        ? payload.hpMax
+        : typeof row.hp_max === 'number'
+          ? row.hp_max
+          : undefined,
+    manaMax:
+      typeof payload.manaMax === 'number'
+        ? payload.manaMax
+        : typeof row.mana_max === 'number'
+          ? row.mana_max
+          : undefined,
+    weightKg:
+      typeof payload.weightKg === 'number'
+        ? payload.weightKg
+        : typeof row.weight_kg === 'number'
+          ? Number(row.weight_kg)
+          : undefined,
     imageUrl: firstText(payload.imageUrl, row.image_url) || undefined,
     fileUrl: firstText(payload.fileUrl, row.file_url) || undefined,
+    fileName: firstText(payload.fileName, row.file_name) || undefined,
     chronicleScope: payload.chronicleScope ?? (typeof row.chronicle_scope === 'string' ? row.chronicle_scope : null),
     narratorScope: payload.narratorScope ?? (typeof row.narrator_scope === 'string' ? row.narrator_scope : null),
     createdAt: firstText(payload.createdAt, row.created_at) || new Date().toISOString(),

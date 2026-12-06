@@ -35,17 +35,45 @@ export type ReferenceEntry = {
   description: string
   className: string
   faithPath: '' | 'luz' | 'trevas'
+  itemKey?: string
+  groupName?: string
+  status?: 'approved' | 'specialty' | 'candidate' | 'partial' | 'proposed'
+  parentKey?: string
+  era?: 'medieval' | 'fantasia' | 'moderna' | 'depende_epoca'
+  metadata?: Record<string, unknown>
   sortOrder: number
 }
 
-type CampaignRules = {
+export type CampaignRules = {
   version: number
   maxLevel: number
   subclassLevel: number
   secondarySubclassLevel?: number
   startingXp: number
   shopBudgetCopper: number
+  era?: 'medieval' | 'fantasia_medieval' | 'moderna' | 'todas'
+  allowEpochDependent?: boolean
+  allowLevelZero?: boolean
+  enabledOptionalGroups?: string[]
   updatedAt: string
+}
+
+export type CompendiumPayload = {
+  rules: CampaignRules
+  attributes: ReferenceEntry[]
+  abilities: ReferenceEntry[]
+  crafts: ReferenceEntry[]
+  resources: ReferenceEntry[]
+  conditions: ReferenceEntry[]
+  screens: Array<{
+    key: string
+    title: string
+    route: string
+    placement: string
+    currentBehavior: string
+    dataGroups: string
+    codeRef: string
+  }>
 }
 type BoardCard = {
   id: string
@@ -235,9 +263,18 @@ export const api = {
       '/api/v1/wallets/ledger',
     ),
   getShopStock: (entityId: string) =>
-    request<{ remaining: number | null; ownedByYou: number }>(
-      `/api/v1/wallets/shop-stock/${encodeURIComponent(entityId)}`,
-    ),
+    request<{
+      remaining: number | null
+      ownedByYou: number
+      requiredLevel?: number
+      openSeatCount?: number
+      openSessionId?: string | null
+      openSessionTitle?: string | null
+      seatedCharacterId?: string | null
+      seatedCharacterName?: string | null
+      seatedCharacterLevel?: number | null
+      restMode?: boolean
+    }>(`/api/v1/wallets/shop-stock/${encodeURIComponent(entityId)}`),
   buyShopItem: (body: { entityId: string; characterId?: string; sessionId?: string; quantity?: number; operationId?: string }) =>
     request<{ remaining: number | null; ownedByYou: number; itemName: string; replayed?: boolean }>('/api/v1/wallets/shop/buy', {
       method: 'POST',
@@ -287,6 +324,10 @@ export const api = {
     secondarySubclassLevel?: number
     startingXp?: number
     shopBudgetCopper?: number
+    era?: 'medieval' | 'fantasia_medieval' | 'moderna' | 'todas'
+    allowEpochDependent?: boolean
+    allowLevelZero?: boolean
+    enabledOptionalGroups?: string[]
     decision: 'keep-existing' | 'mark-review'
   }) =>
     request<{ rules: CampaignRules; affected: Array<{ name: string; reason: string }> }>('/api/v1/admin/chronicle/rules', {
@@ -299,16 +340,84 @@ export const api = {
     ),
   adminAddSecret: (body: { sessionId: string; entityId: string; audienceEmail?: string | null; text: string }) =>
     request<{ id: string }>('/api/v1/admin/chronicle/secrets', { method: 'POST', body: JSON.stringify(body) }),
-  adminAdvanceTurn: (sessionId: string) =>
-    request<{ changed: number }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/advance-turn`, {
+  adminAdvanceTurn: (
+    sessionId: string,
+    body?: {
+      advanceRound?: boolean
+      activeTurnIndex?: number
+      round?: number
+      initiativeOrder?: string[]
+      tickEffects?: boolean
+      actorLabel?: string
+    },
+  ) =>
+    request<{
+      changed: number
+      round: number
+      activeTurnIndex: number
+      handout: import('../types/chronicle').SessionHandout
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/advance-turn`, {
       method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
     }),
-  getSavedFilters: () =>
-    request<{ shopCategory?: 'gear' | 'consumables' | 'services'; shopQuery?: string; archiveQuery?: string; archiveRarity?: string }>(
-      '/api/v1/me/filters',
+  adminListSeatedConditions: (sessionId: string) =>
+    request<
+      Array<{
+        characterId: string
+        characterName: string
+        displayName: string
+        species: string
+        hp: { current: number; max: number } | null
+        effects: import('../types/profile').ActiveEffect[]
+      }>
+    >(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/seated-conditions`),
+  adminApplySceneCondition: (
+    sessionId: string,
+    body: {
+      targetType: 'character' | 'threat' | 'npc'
+      targetId: string
+      conditionKey: string
+      name?: string
+      effectText?: string
+      removalRule?: string
+      visibility?: 'public' | 'private'
+      remainingTurns?: number | null
+      durationMinutes?: number | null
+    },
+  ) =>
+    request<{
+      targetType: 'character' | 'threat' | 'npc'
+      effect: import('../types/chronicle').SceneCondition | import('../types/profile').ActiveEffect
+      handout?: import('../types/chronicle').SessionHandout
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/conditions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminRemoveSceneCondition: (
+    sessionId: string,
+    effectId: string,
+    targetType: 'character' | 'threat' | 'npc',
+    targetId: string,
+  ) =>
+    request<{ removed: boolean; handout?: import('../types/chronicle').SessionHandout }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/conditions/${encodeURIComponent(effectId)}?targetType=${encodeURIComponent(targetType)}&targetId=${encodeURIComponent(targetId)}`,
+      { method: 'DELETE' },
     ),
-  saveFilters: (body: { shopCategory?: 'gear' | 'consumables' | 'services'; shopQuery?: string; archiveQuery?: string; archiveRarity?: string }) =>
-    request<Record<string, string>>('/api/v1/me/filters', { method: 'PUT', body: JSON.stringify(body) }),
+  getSavedFilters: () =>
+    request<{
+      shopCategory?: 'gear' | 'consumables' | 'services'
+      shopQuery?: string
+      archiveQuery?: string
+      archiveRarity?: string
+      savedGrimoireIds?: string[]
+    }>('/api/v1/me/filters'),
+  saveFilters: (body: {
+    shopCategory?: 'gear' | 'consumables' | 'services'
+    shopQuery?: string
+    archiveQuery?: string
+    archiveRarity?: string
+    savedGrimoireIds?: string[]
+  }) => request<Record<string, unknown>>('/api/v1/me/filters', { method: 'PUT', body: JSON.stringify(body) }),
   adminListCharacterReviews: () =>
     request<
       Array<{
@@ -376,18 +485,87 @@ export const api = {
       status?: 'scheduled' | 'open' | 'closed'
       listing?: 'public' | 'private'
       hasConfirmedPresence?: boolean
+      hasUnlockedCode?: boolean
       scheduledTimeReached?: boolean
       canEnterLive?: boolean
+      mySeat?: { characterId: string; characterName: string; joinedAt: string } | null
     }>('/api/v1/sessions/join-by-code', {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
   getCatalogClans: () => request<{ id: string; name: string; slug: string }[]>('/api/v1/catalog/clans'),
-  listReferenceCatalog: (kind: string) =>
-    request<ReferenceEntry[]>(`/api/v1/catalog/reference/${kind}`),
+  getCatalogProgression: () =>
+    request<{
+      minLevel: number
+      maxLevel: number
+      subclassLevel: number
+      secondarySubclassLevel: number
+      startingXp: number
+      vitalsPerLevel: number
+      rules: CampaignRules
+    }>('/api/v1/catalog/progression'),
+  getCompendium: (opts?: { includeProposed?: boolean }) =>
+    request<CompendiumPayload>(`/api/v1/catalog/compendium${opts?.includeProposed ? '?includeProposed=1' : ''}`),
+  listReferenceCatalog: (kind: string, opts?: { includeProposed?: boolean; group?: string }) => {
+    const q = new URLSearchParams()
+    if (opts?.includeProposed) q.set('includeProposed', '1')
+    if (opts?.group) q.set('group', opts.group)
+    const qs = q.toString()
+    return request<ReferenceEntry[]>(`/api/v1/catalog/reference/${encodeURIComponent(kind)}${qs ? `?${qs}` : ''}`)
+  },
   adminListReference: (kind: string) => request<ReferenceEntry[]>(`/api/v1/admin/reference/${kind}`),
+  adminPreviewReference: (kind: string, rows: Array<Partial<ReferenceEntry>>) =>
+    request<{
+      preview: true
+      kind: string
+      added: number
+      updated: number
+      skipped: number
+      rejected: number
+      rejections: Array<{ line: number; key?: string; name?: string; message: string }>
+    }>(`/api/v1/admin/reference/${encodeURIComponent(kind)}?preview=1`, {
+      method: 'PUT',
+      body: JSON.stringify(rows),
+    }),
+  adminSeedCompendium: () =>
+    request<{
+      total: number
+      added: number
+      updated: number
+      skipped: number
+      byKind: Record<string, { added: number; updated: number; skipped: number }>
+    }>('/api/v1/admin/reference/seed-compendium', { method: 'POST' }),
+  adminImportWorkbook: (body: { preview?: boolean; sheets: Record<string, Array<Partial<ReferenceEntry>>> }) =>
+    request<{
+      preview: boolean
+      added: number
+      updated: number
+      skipped: number
+      rejected: number
+      sheets: Record<
+        string,
+        {
+          kind: string
+          added: number
+          updated: number
+          skipped: number
+          rejected: number
+          rejections: Array<{ line: number; key?: string; name?: string; message: string }>
+        }
+      >
+    }>('/api/v1/admin/reference/import-workbook', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   adminSaveReference: (kind: string, rows: Array<Partial<ReferenceEntry> & { name: string }>) =>
-    request<{ added: number; updated: number; skipped: number; items: ReferenceEntry[] }>(
+    request<{
+      added: number
+      updated: number
+      skipped: number
+      rejected?: number
+      rejections?: Array<{ line: number; key?: string; name?: string; message: string }>
+      items: ReferenceEntry[]
+    }>(
       `/api/v1/admin/reference/${kind}`,
       {
         method: 'PUT',
@@ -484,6 +662,27 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  getPublicUserProfile: (userId: string) =>
+    request<{
+      publicId: string
+      displayName: string
+      handle: string
+      memberSince: string
+      avatarUrl: string | null
+      bannerUrl: string | null
+      badges: string[]
+      courtTitle: string | null
+      bio: string | null
+      isFriend: boolean
+      primaryCharacter: {
+        name: string
+        species: string
+        clan: string | null
+        level: number
+        craftName: string | null
+        portraitUrl: string | null
+      } | null
+    }>(`/api/v1/court/users/${encodeURIComponent(userId)}`),
   getCharacterBalanceStats: (characterId: string) =>
     request<import('../types/profile').BalanceStatsResponse>(
       `/api/v1/me/characters/${encodeURIComponent(characterId)}/balance-stats`,
@@ -501,6 +700,7 @@ export const api = {
       blood?: { current: number; max: number }
       mana?: { current: number; max: number }
       will?: { current: number; max: number }
+      dreamEssence?: { current: number; max: number }
       subclass?: string | null
       secondarySubclass?: string | null
       characterClass?: string | null
@@ -515,6 +715,11 @@ export const api = {
         ambition: string | null
         secretWeakness: string | null
         sireRelation: string | null
+        craftKey: string | null
+        craftName: string | null
+        socialRank: string | null
+        specialties: Record<string, string[]>
+        backgroundsNote: string | null
       }>
       inventory?: import('../types/profile').CharacterInventoryItem[]
       createdSkills?: import('../types/profile').CreatedSkill[]
@@ -548,6 +753,7 @@ export const api = {
     blood?: { current: number; max: number }
     mana?: { current: number; max: number }
     will?: { current: number; max: number }
+    dreamEssence?: { current: number; max: number }
     startingXp?: number
     vitals?: { hpDie?: string; manaDie?: string; caDie?: string; caValue?: number; locked?: boolean }
     balanceStats?: Record<string, number>
@@ -562,12 +768,43 @@ export const api = {
       ambition: string | null
       secretWeakness: string | null
       sireRelation: string | null
+      craftKey: string | null
+      craftName: string | null
+      socialRank: string | null
+      specialties: Record<string, string[]>
+      backgroundsNote: string | null
     }>
     createdSkills?: import('../types/profile').CreatedSkill[]
   }) =>
     request<import('../types/profile').ProfileCharacterSummary>('/api/v1/me/characters', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  performInventoryItemAction: (
+    characterId: string,
+    itemId: string,
+    body: {
+      action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
+      slot?: import('../types/profile').CharacterInventoryItem['slot']
+      sessionId?: string
+      operationId?: string
+    },
+  ) =>
+    request<import('../types/profile').ProfileCharacterSummary>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/items/${encodeURIComponent(itemId)}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }),
+      },
+    ),
+  linkArchiveEntityToCharacter: (characterId: string, entityId: string, operationId?: string) =>
+    request<{
+      character: import('../types/profile').ProfileCharacterSummary
+      item: import('../types/profile').CharacterInventoryItem | null
+      skill?: import('../types/profile').CreatedSkill
+    }>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/link-archive`, {
+      method: 'POST',
+      body: JSON.stringify({ entityId, operationId: operationId ?? crypto.randomUUID() }),
     }),
   /** Somente ADM — jogador não concede XP a si mesmo. */
   adminAwardCharacterXp: (body: {
@@ -797,18 +1034,43 @@ export const api = {
     request<{ files: import('../types/chronicle').ChronicleEntity[]; handouts: import('../types/chronicle').SessionHandout[] }>(
       `/api/v1/content/downloads?category=${category}`,
     ),
+  refreshDownloadLink: (entityId: string) =>
+    request<{ url: string; fileName: string }>(
+      `/api/v1/content/downloads/${encodeURIComponent(entityId)}/link`,
+    ),
   getScheduledSessions: () =>
     request<import('../types/chronicle').ScheduledSession[]>('/api/v1/content/scheduled-sessions'),
   getSessionLiveState: (sessionId: string) =>
     request<{
+      serverNow?: string
+      sessionTiming?: {
+        startedAt: string | null
+        lastOpenedAt: string | null
+        activeDurationMs: number
+        status: 'scheduled' | 'open' | 'closed'
+      }
       threats: import('../types/chronicle').SceneThreat[]
       liveBrief: {
         narrativeSummary: string
         restMode: boolean
+        round?: number
+        activeTurnIndex?: number
+        initiativeOrder?: string[]
+        serverNow?: string
+        startedAt?: string
+        lastOpenedAt?: string
+        activeDurationMs?: number
         chronicleAmbience: import('../types/chronicle').ChronicleAmbience
-        sceneNpcs: Array<{ id: string; name: string; description: string }>
+        missions?: import('../types/chronicle').SessionHandout['missions']
+        sceneNpcs: Array<{
+          id: string
+          name: string
+          description: string
+          conditions?: import('../types/chronicle').SceneCondition[]
+        }>
       } | null
       myBag: { rewards: import('../types/chronicle').HandoutReward[] }
+      myEffects?: import('../types/profile').ActiveEffect[]
       actions: import('../types/chronicle').SessionActionRecord[]
       rolls: Array<{ id: string; at: string; characterName: string; formula: string; total: number; secret: boolean }>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/live-state`),
@@ -819,6 +1081,7 @@ export const api = {
       narrativeSummary: string
       restMode: boolean
       chronicleAmbience: import('../types/chronicle').ChronicleAmbience
+      missions?: import('../types/chronicle').SessionHandout['missions']
       sceneNpcs: Array<{ id: string; name: string; description: string }>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/live-brief`),
   getSessionMyBag: (sessionId: string) =>
@@ -992,8 +1255,10 @@ export type SessionBoardCard = {
   narratorName: string
   seatedNames: string[]
   hasConfirmedPresence?: boolean
+  hasUnlockedCode?: boolean
   scheduledTimeReached?: boolean
   canEnterLive?: boolean
+  mySeat?: { characterId: string; characterName: string; joinedAt: string } | null
 }
 
 export type AuctionCard = {
@@ -1047,8 +1312,10 @@ export type DashboardPayload = {
     scheduledAt: string
     status?: string
     hasConfirmedPresence?: boolean
+    hasUnlockedCode?: boolean
     scheduledTimeReached?: boolean
     canEnterLive?: boolean
+    mySeat?: { characterId: string; characterName: string; joinedAt: string } | null
   } | null
   characters: Array<{
     id: string

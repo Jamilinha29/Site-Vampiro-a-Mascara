@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useCompendium } from '../../hooks/useCompendium'
 import {
   CHARACTER_CLASS_OPTIONS,
   SOCIAL_RANK_BY_SPECIES,
@@ -25,10 +26,61 @@ const FAITH_CARDS: Record<FaithPathChoice, { label: string; desc: string }> = {
 
 export default function IdentityStepPage() {
   const store = useCharacterWizardStore()
+  const { compendium } = useCompendium()
   const showFaithSection = store.faithOrientation !== 'depois' && store.faithOrientation !== null
   const hasFaith = wizardHasFaith(store)
-  const ranks = SOCIAL_RANK_BY_SPECIES[store.species ?? ''] ?? []
   const isNoble = store.socialRank === 'Nobre'
+
+  const [craftFamily, setCraftFamily] = useState('')
+  const [craftQuery, setCraftQuery] = useState('')
+
+  // Mescla condições sociais padrão da espécie com condições do grupo Social aprovadas no catálogo
+  const ranks = useMemo(() => {
+    const base = [...(SOCIAL_RANK_BY_SPECIES[store.species ?? ''] ?? [])]
+    const seen = new Set(base.map((s) => s.toLowerCase()))
+    for (const cond of compendium.conditions) {
+      if ((cond.groupName ?? '').toLowerCase() !== 'social') continue
+      if (cond.status && cond.status !== 'approved') continue
+      const target = String(cond.metadata?.targetScope ?? '').toLowerCase()
+      const matchesSpecies =
+        !target ||
+        target.includes('aprovad') ||
+        (store.species === 'mortal' && target.includes('mortal')) ||
+        (store.species === 'vampiro' && target.includes('vampiro')) ||
+        (store.species === 'outros' && target.includes('outros'))
+      if (matchesSpecies && !seen.has(cond.name.toLowerCase())) {
+        seen.add(cond.name.toLowerCase())
+        base.push(cond.name)
+      }
+    }
+    return base
+  }, [store.species, compendium.conditions])
+
+  const craftFamilies = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of compendium.crafts) {
+      if (c.groupName) set.add(c.groupName)
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [compendium.crafts])
+
+  const filteredCrafts = useMemo(() => {
+    const q = craftQuery.trim().toLowerCase()
+    return compendium.crafts.filter((c) => {
+      if (craftFamily && (c.groupName ?? '') !== craftFamily) return false
+      if (!q) return true
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.groupName ?? '').toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+      )
+    })
+  }, [compendium.crafts, craftFamily, craftQuery])
+
+  const selectedCraftObj = useMemo(
+    () => compendium.crafts.find((c) => (c.itemKey ?? c.name) === store.craftKey || c.name === store.craftName) ?? null,
+    [compendium.crafts, store.craftKey, store.craftName],
+  )
 
   const faithPath = useCharacterWizardStore((s) => s.faithPath)
   const setFaithPath = useCharacterWizardStore((s) => s.setFaithPath)
@@ -54,7 +106,7 @@ export default function IdentityStepPage() {
   return (
     <CharacterWizardLayout>
       {showFaithSection && lockedPath ? (
-        <Section number="01" title="Orientação de Fé & Dogma Espiritual">
+        <Section number="01" title="Dogma Espiritual">
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-lg border border-secondary bg-secondary/10 px-4 py-4">
               <span className="font-serif text-base text-on-surface">{FAITH_CARDS[lockedPath].label}</span>
@@ -83,7 +135,7 @@ export default function IdentityStepPage() {
                       <button
                         type="button"
                         onClick={() => store.setCathedral(c.id, c.name)}
-                        className={`w-full rounded border px-3 py-3 text-left transition ${
+                        className={`w-full rounded border px-3 py-2 text-left text-xs transition ${
                           selected
                             ? 'border-primary-container bg-primary-container/10'
                             : 'border-outline-variant/30 bg-surface-container-lowest/40 hover:border-outline-variant'
@@ -103,10 +155,7 @@ export default function IdentityStepPage() {
         </Section>
       ) : null}
 
-      <Section
-        number={showFaithSection ? '02' : '01'}
-        title="Identidade & Registro do Personagem"
-      >
+      <Section number={showFaithSection ? '02' : '01'} title="Registro">
         <div className="grid gap-4 md:grid-cols-2">
           <Field
             label="Nome de Batismo ou Nome de Guerra"
@@ -160,6 +209,22 @@ export default function IdentityStepPage() {
             </select>
           </label>
 
+          {compendium.rules.allowLevelZero ? (
+            <label className="block">
+              <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
+                Nível inicial na crônica
+              </span>
+              <select
+                className="input-feudal mt-1 pl-4 normal-case"
+                value={store.startLevel}
+                onChange={(e) => store.setStartLevel(Number(e.target.value) === 0 ? 0 : 1)}
+              >
+                <option value={1}>Nível 1 (Padrão)</option>
+                <option value={0}>Nível 0 (Aprendiz / Iniciante)</option>
+              </select>
+            </label>
+          ) : null}
+
           {isNoble ? (
             <Field
               label="Senhor Feudal / Sire de Sangue"
@@ -180,7 +245,100 @@ export default function IdentityStepPage() {
               placeholder="Ex.: Diplomata Cruzado Rejeitado"
             />
           ) : null}
+
+          <Field
+            label="Feudo / Origem ou Residência"
+            value={store.origin}
+            maxLength={160}
+            onChange={(v) => store.setIdentity({ origin: v })}
+            placeholder="Ex.: Abadia de Beladona, Valáquia"
+          />
         </div>
+      </Section>
+
+      <Section
+        number={showFaithSection ? '03' : '02'}
+        title="Ofício Principal"
+      >
+        <p className="mb-3 text-xs text-on-surface-variant">
+          Escolha a ocupação ou profissão do personagem por família e nome, independente da Classe e da Condição social.
+        </p>
+        <div className="grid gap-3 md:grid-cols-3">
+          <label className="block">
+            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
+              Família do ofício
+            </span>
+            <select
+              className="input-feudal mt-1 pl-3 normal-case"
+              value={craftFamily}
+              onChange={(e) => setCraftFamily(e.target.value)}
+            >
+              <option value="">Todas as famílias ({compendium.crafts.length})</option>
+              {craftFamilies.map((fam) => (
+                <option key={fam} value={fam}>
+                  {fam}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block">
+            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
+              Buscar ofício
+            </span>
+            <input
+              className="input-feudal mt-1 pl-3 normal-case"
+              placeholder="Ex.: Ferreiro, Boticário, Escriba…"
+              value={craftQuery}
+              onChange={(e) => setCraftQuery(e.target.value)}
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
+              Ofício selecionado
+            </span>
+            <select
+              className="input-feudal mt-1 pl-3 normal-case"
+              aria-label="Ofício principal"
+              value={store.craftKey ?? ''}
+              onChange={(e) => {
+                const key = e.target.value
+                if (!key) {
+                  store.setCraft(null, null)
+                  return
+                }
+                const found = compendium.crafts.find((c) => (c.itemKey ?? c.name) === key)
+                store.setCraft(key, found?.name ?? key)
+              }}
+            >
+              <option value="">Sem ofício declarado…</option>
+              {filteredCrafts.map((c) => {
+                const k = c.itemKey ?? c.name
+                return (
+                  <option key={c.id} value={k}>
+                    {c.name} ({c.groupName})
+                  </option>
+                )
+              })}
+            </select>
+          </label>
+        </div>
+
+        {selectedCraftObj ? (
+          <div className="mt-3 rounded border border-secondary/35 bg-secondary/5 px-4 py-3 text-xs">
+            <p className="font-serif text-sm text-on-surface">
+              {selectedCraftObj.name}{' '}
+              <span className="text-secondary">· {selectedCraftObj.groupName}</span>
+            </p>
+            <p className="mt-1 text-on-surface-variant">{selectedCraftObj.description}</p>
+            {selectedCraftObj.parentKey ? (
+              <p className="mt-1 text-[11px] text-secondary">
+                Competência associada em Habilidades: <code>{selectedCraftObj.parentKey}</code>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </Section>
     </CharacterWizardLayout>
   )

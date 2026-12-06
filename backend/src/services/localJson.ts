@@ -4,12 +4,17 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isSharedDeploymentEnvironment } from './supabaseClient.js'
 
-const defaultDataDir = join(dirname(fileURLToPath(import.meta.url)), '../../data')
+function getDefaultDataDir() {
+  if (typeof import.meta?.url === 'string' && import.meta.url.startsWith('file:')) {
+    return join(dirname(fileURLToPath(import.meta.url)), '../../data')
+  }
+  return join(process.cwd(), 'backend/data')
+}
 
 export function resolveLocalDataDir() {
   const configured = process.env.BELADONA_DATA_DIR?.trim()
   if (configured) return configured
-  return defaultDataDir
+  return getDefaultDataDir()
 }
 
 export function isLocalDiskPersistenceEnabled() {

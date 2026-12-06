@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
-import { app } from '../../backend/src/index.js'
+import { app, ensureReady } from '../../backend/src/index.js'
+import { resolveLocalDataDir } from '../../backend/src/services/localJson.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { allowDevAuth, resolveUserFromAuthHeader, roleFromSupabaseUser } from '../../backend/src/services/supabaseAuth.js'
@@ -73,6 +74,9 @@ describe('security, auth bypass & environment checks (T01-T04, T18)', () => {
     const readyRes = await request(app).get('/ready')
     expect(readyRes.status).toBe(200)
     expect(readyRes.body.ok).toBe(true)
+
+    await expect(ensureReady()).resolves.toBeUndefined()
+    expect(resolveLocalDataDir()).toMatch(/data$/)
 
     const malformed = await request(app)
       .post('/api/v1/auth/login')

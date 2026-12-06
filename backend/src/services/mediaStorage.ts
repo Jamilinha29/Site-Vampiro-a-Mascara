@@ -253,41 +253,46 @@ export async function ensureMediaBuckets() {
   if (bucketsChecked) return
   const sb = getSupabaseAdmin()
   if (!sb) return
-  bucketsChecked = true
   const requiredBuckets = [
     { id: PROFILE_BUCKET, isPublic: true, mimes: [...ALLOWED_IMAGES] },
     { id: CATALOG_BUCKET, isPublic: true, mimes: [...ALLOWED_IMAGES] },
     { id: PRIVATE_BUCKET, isPublic: false, mimes: [...ALLOWED_DOWNLOADS] },
   ]
-  const { data: existing, error: listError } = await sb.storage.listBuckets()
-  const existingById = new Map((existing ?? []).map((b) => [b.id, b]))
-  for (const bucket of requiredBuckets) {
-    const found = existingById.get(bucket.id)
-    if (found) {
-      if (bucket.id === PRIVATE_BUCKET) {
-        const allowed = (found as { allowed_mime_types?: string[] | null }).allowed_mime_types ?? []
-        if (allowed.length > 0 && !allowed.includes('application/pdf')) {
-          const { error: updErr } = await sb.storage.updateBucket(bucket.id, {
-            public: bucket.isPublic,
-            fileSizeLimit: MAX_BYTES,
-            allowedMimeTypes: bucket.mimes,
-          })
-          if (updErr) console.warn(`[storage] updateBucket ${bucket.id}:`, updErr.message)
+  try {
+    const { data: existing, error: listError } = await sb.storage.listBuckets()
+    const existingById = new Map((existing ?? []).map((b) => [b.id, b]))
+    for (const bucket of requiredBuckets) {
+      const found = existingById.get(bucket.id)
+      if (found) {
+        if (bucket.id === PRIVATE_BUCKET) {
+          const allowed = (found as { allowed_mime_types?: string[] | null }).allowed_mime_types ?? []
+          if (allowed.length > 0 && !allowed.includes('application/pdf')) {
+            const { error: updErr } = await sb.storage.updateBucket(bucket.id, {
+              public: bucket.isPublic,
+              fileSizeLimit: MAX_BYTES,
+              allowedMimeTypes: bucket.mimes,
+            })
+            if (updErr) console.warn(`[storage] updateBucket ${bucket.id}:`, updErr.message)
+          }
         }
+        continue
       }
-      continue
+      if (listError) {
+        // Ainda tenta criar caso listBuckets tenha falhado por permissão parcial
+      }
+      const { error } = await sb.storage.createBucket(bucket.id, {
+        public: bucket.isPublic,
+        fileSizeLimit: MAX_BYTES,
+        allowedMimeTypes: bucket.mimes,
+      })
+      if (error && !/already exists|duplicate/i.test(error.message)) {
+        console.warn(`[storage] bucket ${bucket.id}:`, error.message)
+      }
     }
-    if (listError) {
-      // Ainda tenta criar caso listBuckets tenha falhado por permissão parcial
-    }
-    const { error } = await sb.storage.createBucket(bucket.id, {
-      public: bucket.isPublic,
-      fileSizeLimit: MAX_BYTES,
-      allowedMimeTypes: bucket.mimes,
-    })
-    if (error && !/already exists|duplicate/i.test(error.message)) {
-      console.warn(`[storage] bucket ${bucket.id}:`, error.message)
-    }
+    bucketsChecked = true
+  } catch (err) {
+    bucketsChecked = false
+    console.warn('[storage] falha ao verificar buckets:', err instanceof Error ? err.message : err)
   }
 }
 

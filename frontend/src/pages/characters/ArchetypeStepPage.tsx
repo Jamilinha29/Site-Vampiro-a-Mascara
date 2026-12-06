@@ -7,7 +7,7 @@ const NATURES = [
     id: 'autocrata',
     name: 'Autocrata',
     desc: 'Comanda e exige obediência.',
-    willpower: 'Recupera Força de Vontade ao impor sua vontade sobre outros.',
+    willpower: 'Recupera Força de Vontade ao import sua vontade sobre outros.',
   },
   {
     id: 'penitente',
@@ -56,6 +56,8 @@ export default function ArchetypeStepPage() {
   const ambition = useCharacterWizardStore((s) => s.ambition)
   const secretWeakness = useCharacterWizardStore((s) => s.secretWeakness)
   const sireRelation = useCharacterWizardStore((s) => s.sireRelation)
+  const concept = useCharacterWizardStore((s) => s.concept)
+  const craftName = useCharacterWizardStore((s) => s.craftName)
   const species = useCharacterWizardStore((s) => s.species)
   const faithOrientation = useCharacterWizardStore((s) => s.faithOrientation)
   const faithPath = useCharacterWizardStore((s) => s.faithPath)
@@ -112,10 +114,39 @@ export default function ArchetypeStepPage() {
             )
           })}
         </div>
+
+        <div className="mt-4 rounded-lg border border-outline-variant/35 bg-surface-container-lowest/40 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase" htmlFor="wizard-concept-input">
+              Conceito do personagem
+            </label>
+            {craftName ? (
+              <button
+                type="button"
+                className="text-xs text-secondary underline hover:text-primary"
+                onClick={() =>
+                  setIdentity({
+                    concept: archetype ? `${craftName} ${archetype.toLowerCase()}` : craftName,
+                  })
+                }
+              >
+                Refletir ofício ({craftName})
+              </button>
+            ) : null}
+          </div>
+          <input
+            id="wizard-concept-input"
+            className="input-feudal mt-1 w-full pl-4 normal-case"
+            value={concept}
+            maxLength={240}
+            onChange={(e) => setIdentity({ concept: e.target.value })}
+            placeholder={craftName ? `Ex.: ${craftName} marcado pela vigília` : 'Ex.: Erudito errante em busca de relíquias'}
+          />
+        </div>
       </Section>
 
       {showMotivation ? (
-        <Section number="03" title="Motivação Feudal & Juramento de Sangue">
+        <Section number="03" title="Juramento de Sangue">
           <div className="grid gap-4">
             <label className="block">
               <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">

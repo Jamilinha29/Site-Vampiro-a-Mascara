@@ -9,9 +9,11 @@ import {
   getEntity,
   getScheduledSession,
   hasConfirmedSessionPresence,
+  hasUnlockedSession,
   isScheduledTimeReached,
   listEntities,
   listScheduledSessionsForManager,
+  refreshEntitiesFromDatabase,
   requireSessionManager,
   requireSessionParticipant,
   resolveCatalogScopeForViewer,
@@ -57,12 +59,13 @@ import {
   getProfile as loadProfile,
   listCharacters,
   publicPlayerId,
+  syncProfilesIfStale,
 } from '../services/profileStore.js'
 
 export const courtRouter = Router()
 courtRouter.use(requireUser)
 courtRouter.use((_req, _res, next) => {
-  void Promise.all([syncCourtIfStale(), syncSessionsIfStale()])
+  void Promise.all([syncCourtIfStale(), syncSessionsIfStale(), syncProfilesIfStale()])
     .then(() => next())
     .catch(() => next())
 })
@@ -97,6 +100,44 @@ courtRouter.get('/players', (req, res) => {
     return
   }
   res.json(searchPlayers(q, req.user!.email))
+})
+
+courtRouter.get('/users/:userId', (req, res) => {
+  const target = findProfileByPublicId(req.params.userId)
+  if (!target) {
+    res.status(404).json(errorPayload('NOT_FOUND', 'Perfil público não encontrado.', { requestId: req.requestId }))
+    return
+  }
+  const vis = target.preferences?.visibility ?? 'court'
+  const isMe = target.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase()
+  const isFriend = areFriends(req.user!.email, target.email)
+  if (vis === 'private' && !isMe && req.user!.role !== 'admin') {
+    res.status(403).json(errorPayload('FORBIDDEN', 'Este jogador reservou seu perfil de forma privada.', { requestId: req.requestId }))
+    return
+  }
+  const primary = target.characters.find((c) => c.isPrimary) ?? target.characters[0] ?? null
+  res.json({
+    publicId: publicPlayerId(target.email),
+    displayName: target.displayName,
+    handle: target.handle,
+    memberSince: target.memberSince,
+    avatarUrl: target.avatarUrl,
+    bannerUrl: target.bannerUrl,
+    badges: target.badges ?? [],
+    courtTitle: target.preferences?.courtTitle ?? null,
+    bio: vis === 'open' || isFriend || isMe ? target.preferences?.bio ?? null : null,
+    isFriend,
+    primaryCharacter: primary
+      ? {
+          name: primary.name,
+          species: primary.species,
+          clan: primary.clan ?? null,
+          level: primary.level,
+          craftName: primary.identity?.craftName ?? null,
+          portraitUrl: primary.portraitUrl ?? null,
+        }
+      : null,
+  })
 })
 
 const friendTargetSchema = z
@@ -155,7 +196,9 @@ courtRouter.get('/session-board', (req, res) => {
   const card = (s: (typeof rows)[number]) => {
     const narrator = s.narratorEmail ? loadProfile(s.narratorEmail) : null
     const seated = (s.seats ?? []).filter((seat) => !seat.leftAt)
+    const myActiveSeat = seated.find((seat) => seat.email.toLowerCase() === me.toLowerCase()) ?? null
     const hasConfirmedPresence = hasConfirmedSessionPresence(s, me)
+    const hasUnlockedCode = hasUnlockedSession(s, me)
     const scheduledTimeReached = isScheduledTimeReached(s)
     const canEnterLive = evaluatePlayerLiveAccess(s, me).allowed
     return {
@@ -167,32 +210,54 @@ courtRouter.get('/session-board', (req, res) => {
       narratorName: narrator?.displayName ?? 'Narrador',
       seatedNames: seated.map((seat) => seat.displayName),
       hasConfirmedPresence,
+      hasUnlockedCode,
       scheduledTimeReached,
       canEnterLive,
+      mySeat: myActiveSeat
+        ? {
+            characterId: myActiveSeat.characterId,
+            characterName: myActiveSeat.characterName,
+            joinedAt: myActiveSeat.joinedAt,
+          }
+        : null,
     }
   }
-  const matches = (s: ReturnType<typeof card>) => {
+  const matches = (s: (typeof rows)[number], dto: ReturnType<typeof card>) => {
     if (!q) return true
-    const blob = [s.title, s.narratorName, ...s.seatedNames].join(' ').toLowerCase()
-    return blob.includes(q)
+    const blob = [
+      s.title,
+      s.chronicleName ?? '',
+      s.tableMeta?.campaignName ?? '',
+      dto.title,
+      dto.narratorName,
+      ...dto.seatedNames,
+    ]
+      .join(' ')
+      .toLowerCase()
+    if (blob.includes(q)) return true
+    return Boolean(s.accessCode && s.accessCode.trim().toLowerCase() === q)
   }
   const publicTables = rows
     .filter((s) => (s.listing ?? 'private') === 'public')
-    .map(card)
-    .filter(matches)
+    .map((s) => ({ raw: s, dto: card(s) }))
+    .filter(({ raw, dto }) => matches(raw, dto))
+    .map(({ dto }) => dto)
   const friendTables = rows
     .filter((s) => (s.listing ?? 'private') !== 'public')
     .filter((s) => {
+      if (q) return true
       if (s.narratorEmail && friends.has(s.narratorEmail.toLowerCase())) return true
       return (s.seats ?? []).some((seat) => !seat.leftAt && friends.has(seat.email.toLowerCase()))
     })
-    .map(card)
-    .filter(matches)
+    .map((s) => ({ raw: s, dto: card(s) }))
+    .filter(({ raw, dto }) => matches(raw, dto))
+    .map(({ dto }) => dto)
   res.json({ publicTables, friendTables })
 })
 
 courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
   try {
+    await refreshEntitiesFromDatabase()
     const session = requireSessionParticipant(req.params.sessionId, req.user!)
     const characterId = typeof req.query.characterId === 'string' ? req.query.characterId : undefined
     const level = playerLevel(req.user!.email, characterId)
@@ -469,6 +534,7 @@ admin.get('/shop-levels', (_req, res) => {
 
 admin.put('/shop-levels/:entityId', async (req, res, next) => {
   try {
+    await refreshEntitiesFromDatabase()
     const body = z.object({ requiredLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL) }).parse(req.body)
     if (!getEntity(req.params.entityId)) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado', { requestId: req.requestId }))
@@ -483,6 +549,7 @@ admin.put('/shop-levels/:entityId', async (req, res, next) => {
 
 admin.post('/sessions/:sessionId/auctions', async (req, res, next) => {
   try {
+    await refreshEntitiesFromDatabase()
     requireSessionManager(req.params.sessionId, req.user!)
     const body = z
       .object({

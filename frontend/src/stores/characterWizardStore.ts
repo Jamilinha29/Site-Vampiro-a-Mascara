@@ -35,6 +35,9 @@ type WizardState = {
   title: string
   socialRank: string | null
   characterClass: string | null
+  craftKey: string | null
+  craftName: string | null
+  startLevel: 0 | 1
   sire: string
   concept: string
   origin: string
@@ -45,6 +48,7 @@ type WizardState = {
   sireRelation: string
   attributes: Record<string, number>
   abilities: Record<string, number>
+  specialties: Record<string, string[]>
   createdSkills: CreatedSkill[]
   virtues: { conscience: number; selfControl: number; courage: number }
   hpDie: string
@@ -63,6 +67,9 @@ type WizardState = {
   setCathedral: (id: string | null, name: string | null) => void
   setSocialRank: (v: string | null) => void
   setCharacterClass: (v: string | null) => void
+  setCraft: (key: string | null, name: string | null) => void
+  setStartLevel: (lv: 0 | 1) => void
+  toggleSpecialty: (baseAbilityKey: string, specialtyName: string) => void
   setIdentity: (
     patch: Partial<
       Pick<WizardState, 'name' | 'title' | 'sire' | 'concept' | 'origin' | 'ambition' | 'secretWeakness' | 'sireRelation'>
@@ -149,6 +156,9 @@ const initial = {
   title: '',
   socialRank: null as string | null,
   characterClass: null as string | null,
+  craftKey: null as string | null,
+  craftName: null as string | null,
+  startLevel: 1 as 0 | 1,
   sire: '',
   concept: '',
   origin: '',
@@ -159,6 +169,7 @@ const initial = {
   sireRelation: '',
   attributes: { ...defaultAttributes },
   abilities: { ...defaultAbilities },
+  specialties: {} as Record<string, string[]>,
   createdSkills: [] as CreatedSkill[],
   virtues: { ...defaultVirtues },
   hpDie: 'D10',
@@ -229,13 +240,31 @@ export const useCharacterWizardStore = create<WizardState>()(
           sire: socialRank === 'Nobre' ? get().sire : '',
         }),
       setCharacterClass: (characterClass) => set({ characterClass, caValue: null }),
+      setCraft: (craftKey, craftName) => set({ craftKey, craftName }),
+      setStartLevel: (startLevel) => set({ startLevel }),
+      toggleSpecialty: (baseAbilityKey, specialtyName) => {
+        const cur = get().specialties[baseAbilityKey] ?? []
+        const exists = cur.includes(specialtyName)
+        const nextList = exists ? cur.filter((s) => s !== specialtyName) : [...cur, specialtyName].slice(0, 3)
+        const nextMap = { ...get().specialties }
+        if (nextList.length > 0) nextMap[baseAbilityKey] = nextList
+        else delete nextMap[baseAbilityKey]
+        set({ specialties: nextMap })
+      },
       setIdentity: (patch) => set(patch),
       setArchetype: (archetype) => set({ archetype }),
       setDemeanor: (demeanor) => set({ demeanor }),
       setAttribute: (key, value) =>
         set({ attributes: { ...get().attributes, [key]: Math.max(0, Math.min(5, value)) } }),
-      setAbility: (key, value) =>
-        set({ abilities: { ...get().abilities, [key]: Math.max(0, Math.min(5, value)) } }),
+      setAbility: (key, value) => {
+        const clamped = Math.max(0, Math.min(5, value))
+        const nextAbilities = { ...get().attributes ? get().abilities : {}, [key]: clamped }
+        const nextSpecs = { ...get().specialties }
+        if (clamped === 0 && nextSpecs[key]) {
+          delete nextSpecs[key]
+        }
+        set({ abilities: nextAbilities, specialties: nextSpecs })
+      },
       setCreatedSkills: (createdSkills) => set({ createdSkills }),
       setVirtue: (key, value) =>
         set({ virtues: { ...get().virtues, [key]: Math.max(0, Math.min(5, value)) } }),
@@ -246,6 +275,7 @@ export const useCharacterWizardStore = create<WizardState>()(
           ...initial,
           attributes: { ...defaultAttributes },
           abilities: { ...defaultAbilities },
+          specialties: {},
           virtues: { ...defaultVirtues },
           createdSkills: [],
           hpValue: null,

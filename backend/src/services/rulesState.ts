@@ -1,5 +1,7 @@
 import { MAX_CHARACTER_LEVEL, SUBCLASS_CHOICE_LEVEL, SECOND_SUBCLASS_CHOICE_LEVEL } from './progressionRules.js'
 
+export type CampaignEra = 'medieval' | 'fantasia_medieval' | 'moderna' | 'todas'
+
 export type CampaignRules = {
   version: number
   maxLevel: number
@@ -7,6 +9,10 @@ export type CampaignRules = {
   secondarySubclassLevel: number
   startingXp: number
   shopBudgetCopper: number
+  era: CampaignEra
+  allowEpochDependent: boolean
+  allowLevelZero: boolean
+  enabledOptionalGroups: string[]
   updatedAt: string
 }
 
@@ -17,18 +23,23 @@ const fallback: CampaignRules = {
   secondarySubclassLevel: SECOND_SUBCLASS_CHOICE_LEVEL,
   startingXp: 0,
   shopBudgetCopper: 0,
+  era: 'fantasia_medieval',
+  allowEpochDependent: false,
+  allowLevelZero: false,
+  enabledOptionalGroups: ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
   updatedAt: '',
 }
 
 let rules: CampaignRules = { ...fallback }
 
 export function readRules(): CampaignRules {
-  return { ...rules }
+  return { ...rules, enabledOptionalGroups: [...rules.enabledOptionalGroups] }
 }
 
 export function writeRules(next: Partial<CampaignRules> & Pick<CampaignRules, 'version' | 'maxLevel' | 'subclassLevel'>) {
   rules = {
     ...fallback,
+    ...rules,
     ...next,
     maxLevel: Math.min(MAX_CHARACTER_LEVEL, Math.max(1, next.maxLevel)),
     subclassLevel: Math.min(MAX_CHARACTER_LEVEL, Math.max(1, next.subclassLevel)),
@@ -36,9 +47,15 @@ export function writeRules(next: Partial<CampaignRules> & Pick<CampaignRules, 'v
       MAX_CHARACTER_LEVEL,
       Math.max(1, next.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL),
     ),
+    era: next.era ?? rules.era ?? fallback.era,
+    allowEpochDependent: next.allowEpochDependent ?? rules.allowEpochDependent ?? fallback.allowEpochDependent,
+    allowLevelZero: next.allowLevelZero ?? rules.allowLevelZero ?? fallback.allowLevelZero,
+    enabledOptionalGroups: Array.isArray(next.enabledOptionalGroups)
+      ? [...new Set(next.enabledOptionalGroups.map((s) => s.trim()).filter(Boolean))]
+      : [...rules.enabledOptionalGroups],
   }
 }
 
 export function resetRulesForTests() {
-  rules = { ...fallback }
+  rules = { ...fallback, enabledOptionalGroups: [...fallback.enabledOptionalGroups] }
 }

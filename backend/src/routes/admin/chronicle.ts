@@ -26,6 +26,8 @@ import {
   addSceneNpc,
   addSceneThreat,
   adminMesaActivityStats,
+  advanceMesaTurnOrRound,
+  applyMesaSceneCondition,
   applySceneThreatDelta,
   closeScheduledSession,
   createEntity,
@@ -51,6 +53,7 @@ import {
   patchMesaHandoutWhisper,
   publishEntity,
   refreshEntitiesFromDatabase,
+  removeMesaSceneCondition,
   removeSceneNpc,
   removeSceneThreat,
   requireSessionManager,
@@ -83,8 +86,8 @@ import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateL
 import {
   MAX_CHARACTER_LEVEL,
   adminPlayerCharactersByUser,
-  advanceTurnEffects,
   applyCharacterXp,
+  getProfile,
   listCharacterRevisions,
   listProfiles,
   listRegisteredPlayers,
@@ -170,6 +173,8 @@ const entitySchema = z.object({
   downloadCategory: z.enum(['rules', 'sheets', 'handouts']).optional(),
   clan: z.string().trim().max(80).optional(),
   sheetType: z.string().trim().max(80).optional(),
+  craftKey: z.string().trim().max(120).optional(),
+  craftName: z.string().trim().max(120).optional(),
   bestiaryTier: z.enum(['known', 'classified', 'rumors']).optional(),
   classification: z.enum(['grimoire', 'amulet', 'relic', 'monster']).optional(),
   creatureType: z.string().max(120).optional(),
@@ -1412,6 +1417,10 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
         secondarySubclassLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL).optional(),
         startingXp: z.number().int().min(0).max(10_000).optional(),
         shopBudgetCopper: z.number().int().min(0).max(1_000_000).optional(),
+        era: z.enum(['medieval', 'fantasia_medieval', 'moderna', 'todas']).optional(),
+        allowEpochDependent: z.boolean().optional(),
+        allowLevelZero: z.boolean().optional(),
+        enabledOptionalGroups: z.array(z.string().max(60)).max(40).optional(),
         decision: z.enum(['keep-existing', 'mark-review']),
       })
       .parse(req.body)
@@ -1423,6 +1432,10 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
           secondarySubclassLevel: body.secondarySubclassLevel,
           startingXp: body.startingXp ?? 0,
           shopBudgetCopper: body.shopBudgetCopper ?? 0,
+          era: body.era,
+          allowEpochDependent: body.allowEpochDependent,
+          allowLevelZero: body.allowLevelZero,
+          enabledOptionalGroups: body.enabledOptionalGroups,
         },
         body.decision,
       ),
@@ -1493,12 +1506,81 @@ adminChronicleRouter.delete('/secrets/:id', async (req, res, next) => {
 
 adminChronicleRouter.post('/sessions/:sessionId/advance-turn', async (req, res, next) => {
   try {
+    const body = z
+      .object({
+        advanceRound: z.boolean().optional(),
+        activeTurnIndex: z.number().int().min(0).optional(),
+        round: z.number().int().min(1).optional(),
+        initiativeOrder: z.array(z.string().min(1).max(160)).max(40).optional(),
+        tickEffects: z.boolean().optional(),
+        actorLabel: z.string().max(120).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+    res.json(await advanceMesaTurnOrRound(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.get('/sessions/:sessionId/seated-conditions', (req, res, next) => {
+  try {
     requireSessionManager(req.params.sessionId, req.user!)
-    const targets = openSeats(req.params.sessionId).map((seat) => ({
-      email: seat.email,
-      characterId: seat.characterId,
-    }))
-    res.json({ changed: await advanceTurnEffects(targets) })
+    const seats = openSeats(req.params.sessionId)
+    const rows = seats.map((seat) => {
+      const profile = getProfile(seat.email)
+      const character = profile?.characters.find((c) => c.id === seat.characterId)
+      return {
+        characterId: seat.characterId,
+        characterName: seat.characterName,
+        displayName: seat.displayName,
+        species: character?.species ?? 'Mortal',
+        hp: character?.hp ?? null,
+        effects: character?.effects ?? [],
+      }
+    })
+    res.json(rows)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/conditions', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        targetType: z.enum(['character', 'threat', 'npc']),
+        targetId: z.string().min(1).max(200),
+        conditionKey: z.string().min(1).max(120),
+        name: z.string().max(120).optional(),
+        effectText: z.string().max(1000).optional(),
+        removalRule: z.string().max(500).optional(),
+        visibility: z.enum(['public', 'private']).optional(),
+        remainingTurns: z.number().int().min(1).max(100).nullable().optional(),
+        durationMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+      })
+      .parse(req.body)
+    res.status(201).json(await applyMesaSceneCondition(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.delete('/sessions/:sessionId/conditions/:effectId', async (req, res, next) => {
+  try {
+    const query = z
+      .object({
+        targetType: z.enum(['character', 'threat', 'npc']),
+        targetId: z.string().min(1).max(200),
+      })
+      .parse(req.query)
+    res.json(
+      await removeMesaSceneCondition(req.params.sessionId, req.user!, {
+        targetType: query.targetType,
+        targetId: query.targetId,
+        effectId: req.params.effectId,
+      }),
+    )
   } catch (e) {
     next(e)
   }

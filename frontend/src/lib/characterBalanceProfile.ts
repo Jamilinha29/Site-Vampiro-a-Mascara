@@ -67,8 +67,21 @@ function dotToPercent(dot: number): number {
   return Math.round((dot / 5) * 100)
 }
 
+const CANDIDATE_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
+  combate: ['arqueiria', 'arremesso'],
+  social: [],
+  investigacao: ['prestidigitacao'],
+  ocultismo: [],
+  estrategia: ['estrategia', 'improviso'],
+  exploracao: ['navegacao', 'prestidigitacao'],
+  sobrevivencia: ['arqueiria', 'navegacao'],
+  interpretacao: ['improviso'],
+}
+
 function axisFromSheet(stats: Record<string, number> | null | undefined, axis: BalanceAxisKey): number {
-  const keys = AXIS_CONTRIBUTORS[axis]
+  const baseKeys = AXIS_CONTRIBUTORS[axis]
+  const activeCandidateKeys = CANDIDATE_CONTRIBUTORS[axis].filter((k) => readDot(stats, k) > 0)
+  const keys = activeCandidateKeys.length > 0 ? [...baseKeys, ...activeCandidateKeys] : baseKeys
   const percents = keys.map((k) => dotToPercent(readDot(stats, k)))
   if (percents.length === 0) return 0
   return Math.round(percents.reduce((s, v) => s + v, 0) / percents.length)

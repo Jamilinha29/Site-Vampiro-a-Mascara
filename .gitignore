@@ -13,6 +13,9 @@ node_modules/
 *.key
 *.p12
 *.pfx
+credentials.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
 beladona-backup.json
 **/beladona-backup*.json
 backups/

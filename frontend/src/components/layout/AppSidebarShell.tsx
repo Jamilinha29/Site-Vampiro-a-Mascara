@@ -203,7 +203,7 @@ export function AppSidebarShell({
           className="flex items-center gap-2 rounded-md px-2 py-1 text-on-surface-variant transition hover:bg-surface-container-low hover:text-on-surface"
         >
           <span className="material-symbols-outlined text-[16px] text-outline">help</span>
-          <span>Ajuda &amp; Suporte</span>
+          <span>Suporte</span>
         </Link>
         <NavLink
           to={settingsPath}

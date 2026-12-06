@@ -59,6 +59,7 @@ type SavedFilter = {
   shopQuery?: string
   archiveQuery?: string
   archiveRarity?: string
+  savedGrimoireIds?: string[]
 }
 
 export type BackupMetadataEntry = {
@@ -236,6 +237,10 @@ export async function removeBoardCard(id: string) {
 export async function proposeRules(
   next: Pick<CampaignRules, 'maxLevel' | 'subclassLevel' | 'startingXp' | 'shopBudgetCopper'> & {
     secondarySubclassLevel?: number
+    era?: CampaignRules['era']
+    allowEpochDependent?: boolean
+    allowLevelZero?: boolean
+    enabledOptionalGroups?: string[]
   },
   decision: 'keep-existing' | 'mark-review',
 ) {
@@ -256,6 +261,10 @@ export async function proposeRules(
       secondarySubclassLevel,
       startingXp: Math.max(0, Math.floor(next.startingXp ?? prevRules.startingXp ?? 0)),
       shopBudgetCopper: Math.max(0, Math.floor(next.shopBudgetCopper ?? prevRules.shopBudgetCopper ?? 0)),
+      era: next.era ?? prevRules.era ?? 'fantasia_medieval',
+      allowEpochDependent: next.allowEpochDependent ?? prevRules.allowEpochDependent ?? false,
+      allowLevelZero: next.allowLevelZero ?? prevRules.allowLevelZero ?? false,
+      enabledOptionalGroups: next.enabledOptionalGroups ?? prevRules.enabledOptionalGroups ?? [],
       updatedAt: new Date().toISOString(),
     }
     writeRules(saved)

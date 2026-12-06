@@ -1,15 +1,21 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { DotRating } from '../../components/domain/DotRating'
+import { useCompendium } from '../../hooks/useCompendium'
 import { dieMax, VITAL_DICE } from '../../lib/characterAbilityRules'
-import { classArmorDie } from '../../lib/characterOptions'
+import { classArmorDie, OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import { xpRequiredToAdvance } from '../../lib/characterProgression'
 import { ATTRIBUTE_GROUPS, useCharacterWizardStore } from '../../stores/characterWizardStore'
 import { CharacterWizardLayout } from './CharacterWizardLayout'
 
 export default function AttributesStepPage() {
+  const { compendium } = useCompendium()
   const attributes = useCharacterWizardStore((s) => s.attributes)
   const virtues = useCharacterWizardStore((s) => s.virtues)
   const species = useCharacterWizardStore((s) => s.species)
+  const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
+  const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const startLevel = useCharacterWizardStore((s) => s.startLevel)
   const hpDie = useCharacterWizardStore((s) => s.hpDie)
   const hpValue = useCharacterWizardStore((s) => s.hpValue)
   const manaDie = useCharacterWizardStore((s) => s.manaDie)
@@ -20,43 +26,82 @@ export default function AttributesStepPage() {
   const setVirtue = useCharacterWizardStore((s) => s.setVirtue)
   const setVitals = useCharacterWizardStore((s) => s.setVitals)
 
-  const resources = resolveResourceProfile(
-    species === 'vampiro' ? 'Vampiro' : species === 'mortal' ? 'Mortal' : 'Outras espécies',
-  )
+  const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label
+  const speciesResolved =
+    species === 'vampiro'
+      ? 'Vampiro'
+      : species === 'mortal'
+        ? 'Mortal'
+        : otherLabel
+          ? `Outras espécies · ${otherLabel}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
+          : 'Outras espécies'
+
+  const resources = resolveResourceProfile(speciesResolved)
   const humanity = virtues.conscience + virtues.selfControl
   const willpower = virtues.courage
+  const startingXp = compendium.rules.startingXp ?? 0
+  const effectiveLevel = compendium.rules.allowLevelZero ? startLevel : 1
+  const xpToNext = xpRequiredToAdvance(effectiveLevel)
   const hpMaxAllowed = dieMax(hpDie)
   const manaMaxAllowed = dieMax(manaDie)
   const caDie = classArmorDie(characterClass)
   const caMaxAllowed = caDie ? dieMax(caDie) : 0
 
+  const attrMetaByKey = useMemo(() => {
+    const map = new Map<string, { label: string; desc: string; example?: string }>()
+    for (const row of compendium.attributes) {
+      if (!row.itemKey) continue
+      map.set(row.itemKey, {
+        label: row.name,
+        desc: row.description,
+        example: typeof row.metadata?.example === 'string' ? row.metadata.example : undefined,
+      })
+    }
+    return map
+  }, [compendium.attributes])
+
   return (
     <CharacterWizardLayout>
-      <Section number="01" title="Atributos Fundamentais">
+      <Section
+        number="01"
+        title="Atributos Fundamentais"
+        hint="Nove atributos de 0 a 5 pontos, com definição e exemplo da crônica."
+      >
         <div className="grid gap-6 lg:grid-cols-3">
           {ATTRIBUTE_GROUPS.map((group) => (
             <div key={group.category} className="rounded-lg border border-outline-variant/35 p-4">
               <h3 className="mb-3 font-label-sm text-xs tracking-wider text-secondary uppercase">
                 {group.category}
               </h3>
-              <ul className="space-y-3">
-                {group.items.map((a) => (
-                  <li key={a.key} className="flex items-center justify-between gap-2">
-                    <span className="text-sm text-on-surface">{a.label}</span>
-                    <DotRating
-                      value={attributes[a.key] ?? 0}
-                      min={0}
-                      onChange={(v) => setAttribute(a.key, v)}
-                    />
-                  </li>
-                ))}
+              <ul className="space-y-4">
+                {group.items.map((a) => {
+                  const meta = attrMetaByKey.get(a.key)
+                  return (
+                    <li key={a.key} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-on-surface">{meta?.label ?? a.label}</span>
+                        <DotRating
+                          value={attributes[a.key] ?? 0}
+                          min={0}
+                          onChange={(v) => setAttribute(a.key, v)}
+                        />
+                      </div>
+                      {meta?.desc ? (
+                        <p className="text-[11px] leading-snug text-on-surface-variant">{meta.desc}</p>
+                      ) : null}
+                      {meta?.example ? (
+                        <p className="text-[10px] italic text-secondary/90">Ex.: {meta.example}</p>
+                      ) : null}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           ))}
         </div>
       </Section>
 
-      <Section number="02" title="Virtudes & Alma" hint="Bolinhas começam vazias.">
+      <Section number="02" title="Virtudes" hint="Bolinhas começam vazias.">
         <div className="grid gap-3">
           {(
             [
@@ -83,14 +128,18 @@ export default function AttributesStepPage() {
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
           <StatBox label="Humanidade" value={humanity} formula="Consciência + Autocontrole" />
           <StatBox label="Vontade Base" value={willpower} formula="Igual à Coragem" />
-          <StatBox label="XP" value={0} formula="Começa 0/50 · só o narrador concede" />
+          <StatBox
+            label="XP Inicial"
+            value={startingXp}
+            formula={`Começa ${startingXp}/${xpToNext} · regra v${compendium.rules.version}`}
+          />
         </div>
       </Section>
 
       <Section
         number="03"
-        title="Vitalidade & Energia"
-        hint="Escolha o dado de HP e Mana, role fora da tela e informe o resultado. A CA usa o dado da classe, sem escolha. Depois de criar, HP, Mana e CA ficam travados."
+        title="Vitalidade e Reservas da Espécie"
+        hint="Escolha o dado de HP e da reserva mágica quando aplicável, role fora da tela e informe o resultado. A CA usa o dado da classe. Depois de criar, HP, Mana/Glamour e CA ficam travados."
       >
         <div className={`grid gap-4 ${resources.showMana ? 'lg:grid-cols-3' : 'md:grid-cols-2'}`}>
           <VitalField
@@ -112,7 +161,11 @@ export default function AttributesStepPage() {
             />
           ) : (
             <div className="rounded-lg border border-outline-variant/30 bg-surface-container-lowest/40 p-4 text-sm text-on-surface-variant">
-              Esta espécie usa sangue / vontade em vez de mana — só o HP é definido aqui.
+              <p className="font-serif text-on-surface">Reservas de Sangue e Vontade</p>
+              <p className="mt-1 text-xs">
+                Pontos de Sangue iniciam em <strong>10/10</strong> e Força de Vontade segue a Coragem ({willpower}/
+                {Math.max(5, willpower || 5)}).
+              </p>
             </div>
           )}
           {caDie ? (
@@ -131,6 +184,13 @@ export default function AttributesStepPage() {
             </div>
           )}
         </div>
+
+        {resources.showDreamEssence ? (
+          <div className="mt-4 rounded border border-secondary/35 bg-secondary/5 px-4 py-3 text-xs text-on-surface-variant">
+            <strong className="text-secondary">Perfil Feérico:</strong> usa <strong>Glamour</strong> como reserva rolada
+            acima e recebe <strong>Essência dos Sonhos (10/10)</strong> com saldo próprio na ficha e na mesa.
+          </div>
+        ) : null}
       </Section>
     </CharacterWizardLayout>
   )

@@ -1,9 +1,17 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { requireUser, type RequestUser } from '../middlewares/optionalUser.js'
-import { getCourtWallet, listCourtLedger, syncCourtIfStale } from '../services/courtStore.js'
+import {
+  getEntity,
+  getScheduledSession,
+  getSessionLiveBrief,
+  refreshEntitiesFromDatabase,
+  syncSessionsIfStale,
+} from '../services/chronicleStore.js'
+import { getCourtWallet, listCourtLedger, shopLevelOf, syncCourtIfStale } from '../services/courtStore.js'
 import { errorPayload } from '../services/errors.js'
-import { buyAtTable } from '../services/shopPurchase.js'
+import { getCharacter, syncProfilesIfStale } from '../services/profileStore.js'
+import { buyAtTable, openSeatsFor } from '../services/shopPurchase.js'
 import { getPurchaseCount, remainingStock, syncShopIfStale } from '../services/shopStore.js'
 
 export const walletsRouter = Router()
@@ -50,10 +58,30 @@ walletsRouter.get(
   requireUser,
   wrapAsync(async (req, res, _next, user) => {
     const { entityId } = z.object({ entityId: z.string().trim().min(1).max(160) }).parse(req.params)
-    await syncShopIfStale()
+    await Promise.all([
+      syncShopIfStale(),
+      syncCourtIfStale(),
+      syncSessionsIfStale(),
+      syncProfilesIfStale(),
+      refreshEntitiesFromDatabase(),
+    ])
+    const seats = openSeatsFor(user.email.toLowerCase())
+    const activeSeat = seats.length === 1 ? seats[0] : undefined
+    const openSession = activeSeat ? getScheduledSession(activeSeat.sessionId) : null
+    const seatedChar = activeSeat ? getCharacter(user.email, activeSeat.characterId) : null
+    const brief = activeSeat ? getSessionLiveBrief(activeSeat.sessionId) : null
+    const entity = getEntity(entityId)
     res.json({
       remaining: remainingStock(entityId),
       ownedByYou: getPurchaseCount(user.email, entityId),
+      requiredLevel: entity ? shopLevelOf(entity) : 1,
+      openSeatCount: seats.length,
+      openSessionId: openSession?.id ?? null,
+      openSessionTitle: openSession?.title ?? null,
+      seatedCharacterId: seatedChar?.id ?? null,
+      seatedCharacterName: seatedChar?.name ?? null,
+      seatedCharacterLevel: seatedChar?.level ?? null,
+      restMode: brief?.restMode ?? false,
     })
   }),
 )

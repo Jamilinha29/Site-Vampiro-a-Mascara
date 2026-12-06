@@ -4,7 +4,9 @@ import {
   entityMatchesCatalogScope,
   getEntity,
   listScheduledSessions,
+  refreshEntitiesFromDatabase,
   resolveCatalogScopeForViewer,
+  syncSessionsIfStale,
 } from './chronicleStore.js'
 import {
   applyDebitInMemory,
@@ -19,7 +21,7 @@ import {
 import { runIdempotent } from './idempotencyStore.js'
 import { grantEntityToCharacter } from './itemGrant.js'
 import { recordOperationStrict } from './operationLog.js'
-import { getCharacter, getProfile, restoreSingleProfile } from './profileStore.js'
+import { getCharacter, getProfile, restoreSingleProfile, syncProfilesIfStale } from './profileStore.js'
 import { readRules } from './rulesState.js'
 import {
   purchaseItem,
@@ -69,7 +71,13 @@ async function executeAtomicBuy(input: {
     return fail(400, 'VALIDATION_ERROR', 'Quantidade inválida.')
   }
 
-  await Promise.all([syncCourtIfStale(), syncShopIfStale()])
+  await Promise.all([
+    syncCourtIfStale(),
+    syncShopIfStale(),
+    syncSessionsIfStale(),
+    syncProfilesIfStale(),
+    refreshEntitiesFromDatabase(),
+  ])
 
   const seats = openSeatsFor(email.toLowerCase())
   const seat = input.sessionId

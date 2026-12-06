@@ -1,6 +1,6 @@
 import './services/supabaseClient.js'
 import cors from 'cors'
-import express from 'express'
+import express, { type NextFunction, type Request, type Response } from 'express'
 import rateLimit from 'express-rate-limit'
 import helmet from 'helmet'
 import { errorHandler } from './middlewares/errorHandler.js'
@@ -51,10 +51,25 @@ app.use(
   }),
 )
 app.use(express.json({ limit: '4mb' }))
+app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
+  void ensureReady()
+    .then(() => next())
+    .catch((err) => {
+      console.warn('[api] indisponível durante inicialização:', err instanceof Error ? err.message : err)
+      if (res.headersSent) return
+      res.status(503).json({
+        ok: false,
+        ...errorPayload('SERVICE_UNAVAILABLE', 'Dependências temporariamente indisponíveis.', {
+          requestId: _req.requestId,
+        }),
+      })
+    })
+})
 app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 100 }), authRouter)
 app.use('/api/v1/registrations', rateLimit({ windowMs: 60 * 1000, max: 20 }), registrationsRouter)
 
-let readyError: unknown = null
+let readyInitialized = false
+let readyInFlight: Promise<void> | null = null
 
 const STARTUP_DOCUMENT_IDS = [
   'profiles',
@@ -103,11 +118,25 @@ async function initializeBackend() {
   ])
 }
 
-export const ready = initializeBackend().catch((err) => {
-  readyError = err
-  console.error('[startup] falha na inicialização:', err instanceof Error ? err.message : err)
-  throw err
-})
+export async function ensureReady(): Promise<void> {
+  if (readyInitialized) return
+  if (readyInFlight) return readyInFlight
+  readyInFlight = initializeBackend()
+    .then(() => {
+      readyInitialized = true
+    })
+    .catch((err) => {
+      readyInitialized = false
+      console.error('[startup] falha na inicialização:', err instanceof Error ? err.message : err)
+      throw err
+    })
+    .finally(() => {
+      readyInFlight = null
+    })
+  return readyInFlight
+}
+
+export const ready = ensureReady()
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'beladona-api' })
@@ -115,12 +144,14 @@ app.get('/health', (_req, res) => {
 
 app.get('/ready', async (req, res) => {
   try {
-    if (readyError) throw readyError
-    await ready
+    await ensureReady()
     const supabase = isSupabasePersistenceEnabled()
     if (supabase) {
       const admin = getSupabaseAdmin()
-      const checkPromise = admin!.from('EntidadesCronica').select('id').limit(1)
+      if (!admin) throw new Error('Cliente administrativo do Supabase indisponível.')
+      const checkPromise = Promise.resolve(admin.from('EntidadesCronica').select('id').limit(1)).catch(
+        (err: unknown) => ({ error: err }),
+      )
       let timer: ReturnType<typeof setTimeout> | undefined
       const timeoutPromise = new Promise<{ error: Error }>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Supabase readiness timeout')), 5000)
@@ -133,7 +164,8 @@ app.get('/ready', async (req, res) => {
       }
     }
     res.json({ ok: true, supabase })
-  } catch {
+  } catch (err) {
+    console.warn('[ready] verificação falhou:', err instanceof Error ? err.message : err)
     res.status(503).json({
       ok: false,
       ...errorPayload('SERVICE_UNAVAILABLE', 'Dependências temporariamente indisponíveis.', {
@@ -157,9 +189,10 @@ app.use('/api/v1/court', courtRouter)
 app.use(errorHandler)
 
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
-/** Em testes nunca abre porta (evita EADDRINUSE no CI e com `dev:api` local). */
+/** Em testes e serverless nunca abre porta nem encerra o processo com process.exit(1). */
 const standalone =
   process.env.NODE_ENV !== 'test' &&
+  !isServerless &&
   (process.env.RUN_STANDALONE === 'true' || !isServerless)
 
 if (standalone) {
@@ -173,6 +206,9 @@ if (standalone) {
       console.error('[startup] encerrando por configuração inválida:', err instanceof Error ? err.message : err)
       process.exit(1)
     })
+} else {
+  // Evita UnhandledPromiseRejection fatal em cold start serverless quando o Supabase oscila.
+  ready.catch(() => undefined)
 }
 
 export { app }
