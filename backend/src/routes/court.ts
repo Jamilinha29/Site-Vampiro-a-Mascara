@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../middlewares/optionalUser.js'
-import { requireNarrator } from '../middlewares/requireNarrator.js'
+import { requireAdmin, requireNarrator } from '../middlewares/requireNarrator.js'
 import {
   ensureHandoutForScheduledSession,
   entityMatchesCatalogScope,
@@ -17,6 +17,7 @@ import {
   requireSessionManager,
   requireSessionParticipant,
   resolveCatalogScopeForViewer,
+  sharesAnyManagedSession,
   syncSessionsIfStale,
   updateHandout,
 } from '../services/chronicleStore.js'
@@ -53,6 +54,7 @@ import {
 } from '../services/courtStore.js'
 import { errorPayload } from '../services/errors.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
+import { checkSharedRateLimit } from '../services/rateLimitStore.js'
 import {
   MAX_CHARACTER_LEVEL,
   findProfileByPublicId,
@@ -64,10 +66,18 @@ import {
 
 export const courtRouter = Router()
 courtRouter.use(requireUser)
-courtRouter.use((_req, _res, next) => {
-  void Promise.all([syncCourtIfStale(), syncSessionsIfStale(), syncProfilesIfStale()])
+courtRouter.use((req, _res, next) => {
+  const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
+  void Promise.all([
+    syncCourtIfStale({ fresh: isWrite }),
+    syncSessionsIfStale({ fresh: isWrite }),
+    syncProfilesIfStale({ fresh: isWrite }),
+  ])
     .then(() => next())
-    .catch(() => next())
+    .catch((err) => {
+      if (isWrite) next(err)
+      else next()
+    })
 })
 
 const coinSchema = z.enum(['gold', 'silver', 'copper'])
@@ -188,71 +198,87 @@ courtRouter.delete('/friends/:id', async (req, res, next) => {
   }
 })
 
-courtRouter.get('/session-board', (req, res) => {
-  const q = (typeof req.query.q === 'string' ? req.query.q : '').trim().toLowerCase()
-  const me = req.user!.email
-  const friends = new Set(friendEmails(me).map((e) => e.toLowerCase()))
-  const rows = listScheduledSessionsForManager({ email: me, role: 'admin' }).filter((s) => s.status !== 'closed')
-  const card = (s: (typeof rows)[number]) => {
-    const narrator = s.narratorEmail ? loadProfile(s.narratorEmail) : null
-    const seated = (s.seats ?? []).filter((seat) => !seat.leftAt)
-    const myActiveSeat = seated.find((seat) => seat.email.toLowerCase() === me.toLowerCase()) ?? null
-    const hasConfirmedPresence = hasConfirmedSessionPresence(s, me)
-    const hasUnlockedCode = hasUnlockedSession(s, me)
-    const scheduledTimeReached = isScheduledTimeReached(s)
-    const canEnterLive = evaluatePlayerLiveAccess(s, me).allowed
-    return {
-      id: s.id,
-      title: s.chronicleName ?? s.title,
-      scheduledAt: s.scheduledAt,
-      status: s.status,
-      listing: s.listing ?? 'private',
-      narratorName: narrator?.displayName ?? 'Narrador',
-      seatedNames: seated.map((seat) => seat.displayName),
-      hasConfirmedPresence,
-      hasUnlockedCode,
-      scheduledTimeReached,
-      canEnterLive,
-      mySeat: myActiveSeat
-        ? {
-            characterId: myActiveSeat.characterId,
-            characterName: myActiveSeat.characterName,
-            joinedAt: myActiveSeat.joinedAt,
-          }
-        : null,
+courtRouter.get('/session-board', async (req, res, next) => {
+  try {
+    const q = (typeof req.query.q === 'string' ? req.query.q : '').trim().toLowerCase()
+    const me = req.user!.email
+    if (q) {
+      const rate = await checkSharedRateLimit(`session-board:${me.toLowerCase()}`, 5 * 60_000, 40)
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec))
+        res.status(429).json(
+          errorPayload('RATE_LIMITED', 'Muitas buscas em sequência. Aguarde alguns instantes.', {
+            requestId: req.requestId,
+          }),
+        )
+        return
+      }
     }
+    const friends = new Set(friendEmails(me).map((e) => e.toLowerCase()))
+    const rows = listScheduledSessionsForManager({ email: me, role: 'admin' }).filter((s) => s.status !== 'closed')
+    const card = (s: (typeof rows)[number]) => {
+      const narrator = s.narratorEmail ? loadProfile(s.narratorEmail) : null
+      const seated = (s.seats ?? []).filter((seat) => !seat.leftAt)
+      const myActiveSeat = seated.find((seat) => seat.email.toLowerCase() === me.toLowerCase()) ?? null
+      const hasConfirmedPresence = hasConfirmedSessionPresence(s, me)
+      const hasUnlockedCode = hasUnlockedSession(s, me)
+      const scheduledTimeReached = isScheduledTimeReached(s)
+      const canEnterLive = evaluatePlayerLiveAccess(s, me).allowed
+      return {
+        id: s.id,
+        title: s.chronicleName ?? s.title,
+        scheduledAt: s.scheduledAt,
+        status: s.status,
+        listing: s.listing ?? 'private',
+        narratorName: narrator?.displayName ?? 'Narrador',
+        seatedNames: seated.map((seat) => seat.displayName),
+        hasConfirmedPresence,
+        hasUnlockedCode,
+        scheduledTimeReached,
+        canEnterLive,
+        mySeat: myActiveSeat
+          ? {
+              characterId: myActiveSeat.characterId,
+              characterName: myActiveSeat.characterName,
+              joinedAt: myActiveSeat.joinedAt,
+            }
+          : null,
+      }
+    }
+    const matches = (s: (typeof rows)[number], dto: ReturnType<typeof card>) => {
+      if (!q) return true
+      const blob = [
+        s.title,
+        s.chronicleName ?? '',
+        s.tableMeta?.campaignName ?? '',
+        dto.title,
+        dto.narratorName,
+        ...dto.seatedNames,
+      ]
+        .join(' ')
+        .toLowerCase()
+      if (blob.includes(q)) return true
+      return Boolean(s.accessCode && s.accessCode.trim().toLowerCase() === q)
+    }
+    const publicTables = rows
+      .filter((s) => (s.listing ?? 'private') === 'public')
+      .map((s) => ({ raw: s, dto: card(s) }))
+      .filter(({ raw, dto }) => matches(raw, dto))
+      .map(({ dto }) => dto)
+    const friendTables = rows
+      .filter((s) => (s.listing ?? 'private') !== 'public')
+      .filter((s) => {
+        if (s.narratorEmail && friends.has(s.narratorEmail.toLowerCase())) return true
+        if ((s.seats ?? []).some((seat) => !seat.leftAt && friends.has(seat.email.toLowerCase()))) return true
+        return q.length >= 2
+      })
+      .map((s) => ({ raw: s, dto: card(s) }))
+      .filter(({ raw, dto }) => matches(raw, dto))
+      .map(({ dto }) => dto)
+    res.json({ publicTables, friendTables })
+  } catch (e) {
+    next(e)
   }
-  const matches = (s: (typeof rows)[number], dto: ReturnType<typeof card>) => {
-    if (!q) return true
-    const blob = [
-      s.title,
-      s.chronicleName ?? '',
-      s.tableMeta?.campaignName ?? '',
-      dto.title,
-      dto.narratorName,
-      ...dto.seatedNames,
-    ]
-      .join(' ')
-      .toLowerCase()
-    if (blob.includes(q)) return true
-    return Boolean(s.accessCode && s.accessCode.trim().toLowerCase() === q)
-  }
-  const publicTables = rows
-    .filter((s) => (s.listing ?? 'private') === 'public')
-    .map((s) => ({ raw: s, dto: card(s) }))
-    .filter(({ raw, dto }) => matches(raw, dto))
-    .map(({ dto }) => dto)
-  const friendTables = rows
-    .filter((s) => (s.listing ?? 'private') !== 'public')
-    .filter((s) => {
-      if (q) return true
-      if (s.narratorEmail && friends.has(s.narratorEmail.toLowerCase())) return true
-      return (s.seats ?? []).some((seat) => !seat.leftAt && friends.has(seat.email.toLowerCase()))
-    })
-    .map((s) => ({ raw: s, dto: card(s) }))
-    .filter(({ raw, dto }) => matches(raw, dto))
-    .map(({ dto }) => dto)
-  res.json({ publicTables, friendTables })
 })
 
 courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
@@ -353,7 +379,7 @@ admin.get('/achievements', (_req, res) => {
   res.json(listAchievements())
 })
 
-admin.post('/achievements', async (req, res, next) => {
+admin.post('/achievements', requireAdmin, async (req, res, next) => {
   try {
     const body = z
       .object({
@@ -368,9 +394,9 @@ admin.post('/achievements', async (req, res, next) => {
   }
 })
 
-admin.delete('/achievements/:id', async (req, res, next) => {
+admin.delete('/achievements/:id', requireAdmin, async (req, res, next) => {
   try {
-    if (!(await deleteAchievement(req.params.id))) {
+    if (!(await deleteAchievement(String(req.params.id)))) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Conquista não encontrada', { requestId: req.requestId }))
       return
     }
@@ -417,8 +443,15 @@ admin.post('/achievements/:id/grant', async (req, res, next) => {
   }
 })
 
+function narratorDirectoryFor(user: { email: string; role: string }) {
+  return narratorFriendDirectory(user.email, {
+    isAdmin: user.role === 'admin',
+    canSeeEmail: (email) => sharesAnyManagedSession(user.email, email),
+  })
+}
+
 admin.get('/players', (req, res) => {
-  res.json(narratorFriendDirectory(req.user!.email))
+  res.json(narratorDirectoryFor(req.user!))
 })
 
 admin.post('/friends', async (req, res, next) => {
@@ -429,7 +462,7 @@ admin.post('/friends', async (req, res, next) => {
       res.status(400).json(errorPayload('VALIDATION_ERROR', result.error, { requestId: req.requestId }))
       return
     }
-    res.status(201).json(narratorFriendDirectory(req.user!.email))
+    res.status(201).json(narratorDirectoryFor(req.user!))
   } catch (e) {
     next(e)
   }
@@ -437,12 +470,12 @@ admin.post('/friends', async (req, res, next) => {
 
 admin.delete('/friends/:id', async (req, res, next) => {
   try {
-    const removed = await removeFriend(req.user!.email, decodeURIComponent(req.params.id))
+    const removed = await removeFriend(req.user!.email, req.params.id)
     if (!removed) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Amizade não encontrada', { requestId: req.requestId }))
       return
     }
-    res.json(narratorFriendDirectory(req.user!.email))
+    res.json(narratorDirectoryFor(req.user!))
   } catch (e) {
     next(e)
   }
@@ -536,8 +569,23 @@ admin.put('/shop-levels/:entityId', async (req, res, next) => {
   try {
     await refreshEntitiesFromDatabase()
     const body = z.object({ requiredLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL) }).parse(req.body)
-    if (!getEntity(req.params.entityId)) {
+    const entity = getEntity(req.params.entityId)
+    if (!entity) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const viewerEmail = req.user!.email.trim().toLowerCase()
+    const canEdit =
+      req.user!.role === 'admin' ||
+      (entity.narratorScope
+        ? entity.narratorScope.trim().toLowerCase() === viewerEmail
+        : Boolean(entity.ownerEmail && entity.ownerEmail.trim().toLowerCase() === viewerEmail))
+    if (!canEdit) {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Sem permissão para alterar o nível mínimo deste item.', {
+          requestId: req.requestId,
+        }),
+      )
       return
     }
     const level = await setShopLevel(req.params.entityId, body.requiredLevel)

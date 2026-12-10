@@ -47,9 +47,9 @@ Browser (React 19 + Vite) ──► /api/v1/* (Express :4000 / Vercel Serverless
 | Camada | Tecnologias |
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router 7, TanStack Query v5, Zustand, Zod |
-| **Backend** | Node.js 22, Express 4, TypeScript (`tsx` / `tsc`), Helmet, CORS, `express-rate-limit`, `serverless-http` |
+| **Backend** | Node.js 22, Express 4, TypeScript (`tsx` / `tsc`), Helmet, CORS, `express-rate-limit` |
 | **Dados & Cloud** | Supabase (PostgreSQL, Auth, Storage), Resend, Vercel (SPA + Serverless) |
-| **Qualidade & Infra** | Vitest (15 suítes / 63 testes), Supertest, Oxlint (0 warnings), Docker Compose (`dev` / `prod` / `test`), GitHub Actions |
+| **Qualidade & Infra** | Vitest (18 suítes / 106 testes), Supertest, Oxlint (0 warnings), Docker Compose (`dev` / `prod` / `test`), GitHub Actions |
 
 ---
 
@@ -65,7 +65,7 @@ Site-Vampiro-a-Mascara/
 ├── docker/                    # Dockerfiles (dev, prod, test) e Nginx
 ├── scripts/                   # Higiene de segredos e backup criptografado
 ├── docs/                      # Guias de deploy e recuperação de desastres
-└── .github/workflows/         # CI em DAG (ci.yml), monitoramento (ops.yml) e backup (disaster-backup.yml)
+└── .github/workflows/         # CI em DAG (ci.yml), ops (ops.yml), backup (disaster-backup.yml) e auto-update (auto-update.yml)
 ```
 
 ---
@@ -94,7 +94,7 @@ npm run dev:all
 ```bash
 npm run docker:dev     # Ambiente local em containers (API :4000 + Vite :5173)
 npm run docker:prod    # Build de produção local com Nginx (:8080) e .env
-npm run test:ci        # Suíte completa (15 arquivos / 63 testes)
+npm run test:ci        # Suíte completa (18 arquivos / 106 testes)
 npm run lint           # Type-check backend + Oxlint frontend
 ```
 

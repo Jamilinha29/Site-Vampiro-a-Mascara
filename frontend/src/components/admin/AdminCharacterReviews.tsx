@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 import { useToast } from '../ui/useToast'
 
@@ -24,6 +25,9 @@ export function AdminCharacterReviews() {
  api.adminReviewCharacter(input.email, input.characterId, { status: input.status, note: input.note }),
  onSuccess: async (_row, input) => {
  await queryClient.invalidateQueries({ queryKey: ['admin-character-reviews'] })
+ void queryClient.invalidateQueries({ queryKey: adminQueryKeys.playerCharacters })
+ void queryClient.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void queryClient.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  push(input.status === 'approved' ? 'Ficha aprovada.' : 'Pedido de ajuste enviado.', 'success')
  },
  onError: (err: Error) => push(err.message || 'Não foi possível revisar a ficha.', 'error'),
@@ -102,7 +106,7 @@ export function AdminCharacterReviews() {
  <label className="mt-3 block text-xs text-on-surface-variant">
  Nota para o jogador
  <input
- className="input-feudal mt-1 w-full"
+ className="input-feudal mt-1 w-full pl-3"
  value={notes[key] ?? ''}
  maxLength={500}
  onChange={(event) => setNotes((current) => ({ ...current, [key]: event.target.value }))}

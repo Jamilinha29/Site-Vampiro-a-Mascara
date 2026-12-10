@@ -10,7 +10,8 @@ import { ApiError, api } from '../../services/api'
 import type { ChronicleEntity } from '../../types/chronicle'
 
 const TABS = [
- { id: 'all', label: 'Todos os omos' },
+ { id: 'all', label: 'Todos os tomos' },
+ { id: 'saved', label: 'Salvos no grimório' },
  { id: 'rituals', label: 'Grimório' },
  { id: 'charms', label: 'Amuletos e relíquias' },
  { id: 'bestiary', label: 'Bestiário' },
@@ -74,6 +75,7 @@ export default function ArchivePage() {
  const [query, setQuery] = useState('')
  const [rarity, setRarity] = useState('all')
  const filtersReady = useRef(false)
+ const userEditedFilters = useRef(false)
  const [sort, setSort] = useState<'recent' | 'name' | 'rarity'>('recent')
  const [selectedId, setSelectedId] = useState<string | null>(null)
  const [page, setPage] = useState(1)
@@ -83,11 +85,15 @@ export default function ArchivePage() {
  const [savedGrimoireIds, setSavedGrimoireIds] = useState<string[]>([])
 
  useEffect(() => {
+ let active = true
  void api
  .getSavedFilters()
  .then((saved) => {
+ if (!active) return
+ if (!userEditedFilters.current) {
  if (typeof saved.archiveQuery === 'string') setQuery(saved.archiveQuery)
  if (saved.archiveRarity) setRarity(saved.archiveRarity)
+ }
  if (Array.isArray(saved.savedGrimoireIds) && saved.savedGrimoireIds.length > 0) {
  setSavedGrimoireIds(saved.savedGrimoireIds)
  } else {
@@ -104,13 +110,18 @@ export default function ArchivePage() {
  /* marca local ilegível */
  }
  }
+ if (!userEditedFilters.current) {
  setPage(1)
  setSelectedId(null)
+ }
  filtersReady.current = true
  })
  .catch(() => {
  filtersReady.current = true
  })
+ return () => {
+ active = false
+ }
  }, [])
 
  useEffect(() => {
@@ -197,6 +208,7 @@ export default function ArchivePage() {
  : prev,
  )
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  push(
  res.mode === 'skill'
  ? `“${res.name}” adicionado às habilidades de ${res.character.name}.`
@@ -209,14 +221,18 @@ export default function ArchivePage() {
  })
 
  function toggleSavedGrimoire(item: ChronicleEntity) {
- setSavedGrimoireIds((prev) => {
+ const prev = savedGrimoireIds
  const exists = prev.includes(item.id)
  const next = exists ? prev.filter((id) => id !== item.id) : [...prev, item.id]
- void api.saveFilters({ savedGrimoireIds: next }).catch(() => {
- push('Não foi possível guardar o grimório nesta conta.', 'error')
- })
+ setSavedGrimoireIds(next)
+ void api
+ .saveFilters({ savedGrimoireIds: next })
+ .then(() => {
  push(exists ? `“${item.name}” removido do seu grimório.` : `“${item.name}” salvo no seu grimório.`, 'success')
- return next
+ })
+ .catch(() => {
+ setSavedGrimoireIds(prev)
+ push('Não foi possível guardar o grimório nesta conta.', 'error')
  })
  }
 
@@ -241,8 +257,14 @@ export default function ArchivePage() {
  compendium.resources.length +
  compendium.conditions.length
 
+ const savedItems = useMemo(
+ () => pools.all.filter((item) => savedGrimoireIds.includes(item.id)),
+ [pools.all, savedGrimoireIds],
+ )
+
  const counts = {
  all: pools.all.length,
+ saved: savedItems.length,
  rituals: pools.rituals.length,
  charms: pools.charms.length,
  bestiary: bestiaryKnown.length,
@@ -255,6 +277,8 @@ export default function ArchivePage() {
  const pool =
  tab === 'all'
  ? pools.all
+ : tab === 'saved'
+ ? savedItems
  : tab === 'rituals'
  ? pools.rituals
  : tab === 'charms'
@@ -281,7 +305,7 @@ export default function ArchivePage() {
  return b.updatedAt.localeCompare(a.updatedAt)
  })
  return list
- }, [tab, pools, query, rarity, sort])
+ }, [tab, pools, savedItems, query, rarity, sort])
 
  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
  const safePage = Math.min(page, pageCount)
@@ -300,14 +324,16 @@ export default function ArchivePage() {
 
  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_12rem_10.5rem] sm:items-center">
  <div className="relative min-w-0">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar no glossário"
  className="input-feudal w-full pl-10"
  placeholder="Buscar tomo, relíquia, ritual…"
  value={query}
  onChange={(e) => {
+ userEditedFilters.current = true
  setQuery(e.target.value)
  setPage(1)
  setSelectedId(null)
@@ -315,15 +341,17 @@ export default function ArchivePage() {
  />
  </div>
  <select
+ aria-label="Filtrar por raridade"
  className="input-feudal w-full pl-3.5"
  value={rarity}
  onChange={(e) => {
+ userEditedFilters.current = true
  setRarity(e.target.value)
  setPage(1)
  setSelectedId(null)
  }}
  >
- <option value="all">Raridade: odas</option>
+ <option value="all">Raridade: todas</option>
  <option value="ancestral">Raridade: Ancestral</option>
  <option value="raro">Raridade: Raro</option>
  <option value="incomum">Raridade: Incomum</option>
@@ -331,6 +359,7 @@ export default function ArchivePage() {
  <option value="proibido">Raridade: Proibido</option>
  </select>
  <select
+ aria-label="Ordenar registros do glossário"
  className="input-feudal w-full pl-3.5"
  value={sort}
  onChange={(e) => {
@@ -428,16 +457,16 @@ export default function ArchivePage() {
  return (
  <article
  key={item.id}
- className={`flex h-full flex-col overflow-hidden rounded-xl border bg-[#141414] transition ${
- active ? 'border-secondary/70' : 'border-white/10 hover:border-white/25'
+ className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface-container transition ${
+ active ? 'border-secondary/70' : 'border-outline-variant/40 hover:border-outline-variant/75'
  }`}
  >
- <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-black">
+ <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
  {item.imageUrl ? (
  <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
  ) : (
  <div className="flex h-full items-center justify-center bg-[radial-gradient(circle_at_center,#2a1810,#090909)]">
- <span className="material-symbols-outlined text-3xl text-white/25">auto_stories</span>
+ <span className="material-symbols-outlined text-3xl text-on-surface-variant/30" aria-hidden="true">auto_stories</span>
  </div>
  )}
  <span
@@ -447,21 +476,21 @@ export default function ArchivePage() {
  </span>
  </div>
  <div className="flex flex-1 flex-col px-4 pt-3.5 pb-3.5">
- <h2 className="font-serif text-base font-semibold text-white">{item.name}</h2>
+ <h2 className="font-serif text-base font-semibold text-on-surface">{item.name}</h2>
  <p className="mt-1 flex items-center gap-1 text-xs text-secondary">
- <span className="material-symbols-outlined text-sm">auto_awesome</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">auto_awesome</span>
  {classificationSubtitle(item)}
  </p>
- <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/60">
+ <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-on-surface-variant">
  {item.description || 'Sem descrição pública.'}
  </p>
  <div className="mt-auto flex items-center justify-end pt-3">
  <button
  type="button"
- className="inline-flex items-center gap-1 text-xs font-medium text-white/80 hover:text-secondary"
+ className="inline-flex items-center gap-1 text-xs font-medium text-on-surface/85 hover:text-secondary"
  onClick={() => setSelectedId(item.id)}
  >
- <span className="material-symbols-outlined text-base">visibility</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">visibility</span>
  Ver detalhes
  </button>
  </div>
@@ -477,22 +506,22 @@ export default function ArchivePage() {
  </div>
 
  {selected ? (
- <aside className="self-start overflow-hidden rounded-2xl border border-white/10 bg-[#121212] text-white lg:col-span-5">
- <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2">
+ <aside className="self-start overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container-low text-on-surface lg:col-span-5">
+ <div className="flex items-center justify-between gap-3 border-b border-outline-variant/35 px-4 py-2">
  <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
  {tomeCode(selected, selectedIndex >= 0 ? selectedIndex : 0)}
  </p>
  <button
  type="button"
- className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
+ className="flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
  aria-label="Fechar detalhe"
  onClick={() => setSelectedId(null)}
  >
- <span className="material-symbols-outlined text-lg">close</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
  </button>
  </div>
  <div className="relative">
- <div className="flex h-48 items-center justify-center bg-black">
+ <div className="flex h-48 items-center justify-center bg-surface-container-lowest">
  {selected.imageUrl ? (
  <img src={selected.imageUrl} alt="" className="h-full w-full object-cover" />
  ) : (
@@ -535,20 +564,26 @@ export default function ArchivePage() {
  label="Custo / recarga"
  value={
  selected.cooldownText ??
- (selected.priceGold || selected.priceSilver
- ? `${selected.priceGold ?? 0} ouro · ${selected.priceSilver ?? 0} prata`
+ (selected.priceGold || selected.priceSilver || selected.priceCopper
+ ? [
+ selected.priceGold ? `${selected.priceGold} ouro` : null,
+ selected.priceSilver ? `${selected.priceSilver} prata` : null,
+ selected.priceCopper ? `${selected.priceCopper} bronze` : null,
+ ]
+ .filter(Boolean)
+ .join(' · ')
  : '—')
  }
  />
  </div>
 
- <div className="rounded-lg border border-white/10 bg-black/30 p-3">
+ <div className="rounded-lg border border-outline-variant/40 bg-surface-container-lowest/70 p-3">
  <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
  Mecânica de jogo
  </p>
- <p className="mt-2 text-sm leading-relaxed text-white/70">
+ <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">
  {selected.statsText?.trim() ||
- 'Efeitos áticos sincronizam com a mesa quando o narrador libera este omo.'}
+ 'Efeitos táticos sincronizam com a mesa quando o narrador libera este tomo.'}
  </p>
  </div>
 
@@ -653,10 +688,10 @@ function GlossaryPager({
 
 function DetailStat({ icon, label, value }: { icon: string; label: string; value: string }) {
  return (
- <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-2">
- <span className="material-symbols-outlined text-base text-secondary">{icon}</span>
- <p className="mt-1 text-[9px] tracking-wider text-white/45 uppercase">{label}</p>
- <p className="mt-0.5 text-[11px] text-white/90">{value}</p>
+ <div className="rounded-lg border border-outline-variant/35 bg-surface-container-lowest/60 px-2 py-2">
+ <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">{icon}</span>
+ <p className="mt-1 text-[10px] tracking-wider text-on-surface-variant uppercase">{label}</p>
+ <p className="mt-0.5 text-[11px] text-on-surface">{value}</p>
  </div>
  )
 }

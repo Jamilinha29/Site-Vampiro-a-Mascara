@@ -38,8 +38,8 @@ async function commitShop() {
   await commitDocument(DOC_ID, serializeShop())
 }
 
-export async function syncShopIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision(DOC_ID)
+export async function syncShopIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision(DOC_ID, opts)
   if (remoteRev > getLoadedDocumentRevision(DOC_ID)) {
     await hydrateShop()
   }
@@ -108,6 +108,28 @@ export async function restoreShopSnapshotDurable(snapshot: ShopSerialized | Reco
   })
 }
 
+export async function revertPurchaseDelta(email: string, entityId: string, qty: number) {
+  const quantity = Math.floor(qty)
+  if (!Number.isFinite(quantity) || quantity < 1) return
+  return runExclusive('store:shop', async () => {
+    await syncShopIfStale({ fresh: true })
+    const backup = snapshotShopState()
+    const userBag = bag(email)
+    const nextOwned = (userBag.get(entityId) ?? 0) - quantity
+    if (nextOwned <= 0) userBag.delete(entityId)
+    else userBag.set(entityId, nextOwned)
+    const nextSold = (soldCounts.get(entityId) ?? 0) - quantity
+    if (nextSold <= 0) soldCounts.delete(entityId)
+    else soldCounts.set(entityId, nextSold)
+    try {
+      await commitShop()
+    } catch (err) {
+      restoreShopSnapshot(backup)
+      throw err
+    }
+  })
+}
+
 function bag(email: string) {
   const k = keyOf(email)
   if (!purchases.has(k)) purchases.set(k, new Map())
@@ -132,7 +154,7 @@ export function remainingStock(entityId: string) {
 
 export async function purchaseItem(email: string, entityId: string, qty = 1) {
   return runExclusive('store:shop', async () => {
-    await syncShopIfStale()
+    await syncShopIfStale({ fresh: true })
     const entity = getEntity(entityId)
     if (!entity || entity.visibility !== 'published') {
       return { ok: false as const, error: 'Item indisponível' }
@@ -166,7 +188,7 @@ export async function purchaseItem(email: string, entityId: string, qty = 1) {
 
 export async function consumeOwnedItem(email: string, entityId: string, qty = 1) {
   return runExclusive('store:shop', async () => {
-    await syncShopIfStale()
+    await syncShopIfStale({ fresh: true })
     const quantity = Math.floor(qty)
     if (!Number.isFinite(quantity) || quantity < 1) {
       return { ok: false as const, error: 'Quantidade inválida' }

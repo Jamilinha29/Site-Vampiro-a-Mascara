@@ -30,6 +30,7 @@ export function MesaSceneThreatsPanel({ sessionId, live, threats }: Props) {
  const invalidate = (handout: SessionHandout) => {
  setActionError(null)
  qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), handout)
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
  void qc.invalidateQueries({ queryKey: adminQueryKeys.sceneThreats(sessionId) })
  void qc.invalidateQueries({ queryKey: ['session-scene-threats', sessionId] })
  void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })

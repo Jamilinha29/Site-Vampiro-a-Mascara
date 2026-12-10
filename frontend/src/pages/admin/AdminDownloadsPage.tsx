@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { readDownloadFile } from '../../lib/profileMedia'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
@@ -56,6 +57,7 @@ export default function AdminDownloadsPage() {
  const [pendingFiles, setPendingFiles] = useState<PendingBatchFile[]>([])
  const [chronicleScope, setChronicleScope] = useState('')
  const [publishOnSave, setPublishOnSave] = useState(true)
+ const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null)
  const [error, setError] = useState<string | null>(null)
 
  const { data: items = [] } = useQuery({
@@ -148,11 +150,22 @@ export default function AdminDownloadsPage() {
 
  const saveBatch = useMutation({
  mutationFn: async (payloads: CreateEntityPayload[]) => {
+ let uploaded = 0
+ try {
  for (const body of payloads) {
  const created = await api.adminCreateEntity(body)
  if (publishOnSave && created.visibility === 'draft') {
  await api.adminPublishEntity(created.id)
  }
+ uploaded += 1
+ }
+ } catch (err) {
+ if (uploaded > 0) {
+ void qc.invalidateQueries({ queryKey: ['admin-entities', 'download'] })
+ invalidatePlayerPublishedContent(qc)
+ setPendingFiles((prev) => prev.slice(uploaded))
+ }
+ throw err
  }
  },
  onSuccess: () => {
@@ -193,11 +206,15 @@ export default function AdminDownloadsPage() {
  mutationFn: (id: string) => api.adminDeleteEntity(id),
  onSuccess: (_data, deletedId) => {
  setError(null)
+ setPendingDelete(null)
  void qc.invalidateQueries({ queryKey: ['admin-entities', 'download'] })
  invalidatePlayerPublishedContent(qc)
  if (editingId === deletedId) reset()
  },
- onError: (e: Error) => setError(e.message),
+ onError: (e: Error) => {
+ setPendingDelete(null)
+ setError(e.message)
+ },
  })
 
  function submit() {
@@ -366,7 +383,7 @@ export default function AdminDownloadsPage() {
  const files = Array.from(input.files ?? [])
  if (files.length === 0) return
  try {
- if (supportsBatch && files.length > 1) {
+ if (supportsBatch && (files.length > 1 || pendingFiles.length > 0)) {
  const loaded: PendingBatchFile[] = []
  for (const file of files) {
  const dataUrl = await readDownloadFile(file)
@@ -559,11 +576,7 @@ export default function AdminDownloadsPage() {
  type="button"
  className="text-xs text-on-surface-variant underline"
  disabled={remove.isPending}
- onClick={() => {
- if (window.confirm(`Excluir o arquivo "${file.name}"?`)) {
- remove.mutate(file.id)
- }
- }}
+ onClick={() => setPendingDelete({ id: file.id, name: file.name })}
  >
  Excluir
  </button>
@@ -604,11 +617,7 @@ export default function AdminDownloadsPage() {
  type="button"
  className="text-xs text-on-surface-variant underline"
  disabled={remove.isPending}
- onClick={() => {
- if (window.confirm(`Excluir o arquivo "${file.name}"?`)) {
- remove.mutate(file.id)
- }
- }}
+ onClick={() => setPendingDelete({ id: file.id, name: file.name })}
  >
  Excluir
  </button>
@@ -619,6 +628,21 @@ export default function AdminDownloadsPage() {
  </div>
  </section>
  </div>
+ <ConfirmDialog
+ open={Boolean(pendingDelete)}
+ title="Excluir arquivo"
+ description={
+ pendingDelete
+ ? `Excluir o arquivo "${pendingDelete.name}"? Esta ação não pode ser desfeita.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={remove.isPending}
+ onCancel={() => setPendingDelete(null)}
+ onConfirm={() => {
+ if (pendingDelete) remove.mutate(pendingDelete.id)
+ }}
+ />
  </div>
  )
 }

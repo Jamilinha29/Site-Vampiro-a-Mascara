@@ -62,7 +62,7 @@ export default function DashboardPage() {
  </p>
  </div>
  <Link to="/user/characters/new/lineage" className="btn-secondary text-xs">
- <span className="material-symbols-outlined text-base text-secondary">person_add</span>
+ <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">person_add</span>
  Novo personagem
  </Link>
  </div>
@@ -70,11 +70,11 @@ export default function DashboardPage() {
  <header className="mesa-panel overflow-hidden">
  <div className="border-b border-outline-variant/30 bg-surface-container-low/60 px-3.5 py-3 sm:px-4">
  <p className="font-label-sm text-[0.65rem] text-secondary uppercase tracking-[0.2em]">{chronicleTitle}</p>
- <h1 className="font-headline-lg mt-0.5 text-lg text-on-surface sm:text-xl">
+ <h2 className="font-headline-lg mt-0.5 text-lg text-on-surface sm:text-xl">
  {data.nextSession
  ? `Próximo encontro · ${new Date(data.nextSession.scheduledAt).toLocaleDateString('pt-BR')}`
  : (data.activeChronicle?.act ?? 'Início da crônica')}
- </h1>
+ </h2>
  <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-on-surface-variant">
  <span>
  Jogador · <span className="text-on-surface">{session?.displayName ?? '—'}</span>
@@ -107,7 +107,7 @@ export default function DashboardPage() {
  {activeFull?.portraitUrl ? (
  <img src={activeFull.portraitUrl} alt={active.name} className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-4xl text-outline">person</span>
+ <span className="material-symbols-outlined text-4xl text-outline" aria-hidden="true">person</span>
  )}
  </div>
  <div className="min-w-0 flex-1">
@@ -143,7 +143,7 @@ export default function DashboardPage() {
  ) : (
  <div className="flex min-h-[13.5rem] flex-col items-center justify-center gap-2 px-4 py-6 text-center">
  <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-secondary/35 bg-surface-container-high text-secondary">
- <span className="material-symbols-outlined text-2xl">person_add</span>
+ <span className="material-symbols-outlined text-2xl" aria-hidden="true">person_add</span>
  </span>
  <h2 className="font-serif text-lg text-on-surface">Nenhum personagem ativo</h2>
  <p className="max-w-sm text-xs leading-relaxed text-on-surface-variant">
@@ -159,7 +159,7 @@ export default function DashboardPage() {
  <aside className="grid h-full gap-3.5 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2">
  <div className="mesa-panel flex h-full flex-col justify-between p-4">
  <div>
- <h3 className="font-label-sm text-xs text-secondary uppercase">Carteira imperial</h3>
+ <h2 className="font-label-sm text-xs text-secondary uppercase">Carteira imperial</h2>
  <p className="mt-1 text-[11px] text-on-surface-variant">Recebimentos e gastos recentes</p>
  </div>
  <div className="mt-2.5">
@@ -168,7 +168,7 @@ export default function DashboardPage() {
  </div>
  <div className="mesa-panel flex h-full flex-col justify-between p-4">
  <div>
- <h3 className="font-label-sm text-xs text-secondary uppercase">Próxima sessão</h3>
+ <h2 className="font-label-sm text-xs text-secondary uppercase">Próxima sessão</h2>
  {data.nextSession ? (
  <>
  <p className="mt-2 font-serif text-lg text-on-surface">{data.nextSession.title}</p>
@@ -226,7 +226,7 @@ export default function DashboardPage() {
  {full?.portraitUrl ? (
  <img src={full.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-2xl text-outline">
+ <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
  face
  </span>
  )}
@@ -250,7 +250,7 @@ export default function DashboardPage() {
  onClick={() => navigate('/user/characters/new/lineage')}
  className="mesa-panel flex h-full min-h-[7.5rem] flex-col items-center justify-center border-dashed p-4 text-on-surface-variant hover:border-secondary/50"
  >
- <span className="material-symbols-outlined text-3xl">add</span>
+ <span className="material-symbols-outlined text-3xl" aria-hidden="true">add</span>
  <span className="mt-1.5 text-center text-xs">Criar novo personagem</span>
  </button>
  </div>

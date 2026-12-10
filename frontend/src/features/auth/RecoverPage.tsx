@@ -30,7 +30,7 @@ const CARD_CLASS =
  'relative w-full max-w-[34rem] shrink-0 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low/95 px-6 py-7 shadow-2xl backdrop-blur-md sm:px-10 sm:py-9'
 const LABEL_CLASS = 'block font-label-sm text-xs font-semibold tracking-wider text-on-surface uppercase'
 const INPUT_CLASS =
- 'input-feudal mt-2 h-11 w-full pl-11 text-sm placeholder:text-outline/55'
+ 'input-feudal mt-2 h-11 w-full pl-11 text-base sm:text-sm placeholder:text-outline/85'
 const SUBMIT_BUTTON_CLASS =
  'btn-primary mt-6 w-full justify-center rounded-md font-bold tracking-[0.1em]'
 
@@ -132,7 +132,10 @@ function PasswordField({
  {label}
  </label>
  <div className="relative flex items-center">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3.5 mt-1 -translate-y-1/2 text-lg text-outline">
+ <span
+ className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3.5 mt-1 -translate-y-1/2 text-lg text-outline"
+ aria-hidden="true"
+ >
  lock
  </span>
  <input
@@ -269,7 +272,7 @@ export default function RecoverPage() {
  footerNote="Após salvar, utilize sua nova senha para entrar na crônica."
  onSubmit={(event) => {
  event.preventDefault()
- if (!done) confirm.mutate()
+ if (!done && !confirm.isPending) confirm.mutate()
  }}
  >
  <div className="space-y-4">
@@ -311,7 +314,7 @@ export default function RecoverPage() {
  footerNote="Se não encontrar o e-mail, verifique sua caixa de spam."
  onSubmit={(event) => {
  event.preventDefault()
- if (!sent) request.mutate()
+ if (!sent && !request.isPending) request.mutate()
  }}
  >
  {urlError ? (
@@ -326,7 +329,10 @@ export default function RecoverPage() {
  E-mail
  </label>
  <div className="relative flex items-center">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3.5 mt-1 -translate-y-1/2 text-lg text-outline">
+ <span
+ className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3.5 mt-1 -translate-y-1/2 text-lg text-outline"
+ aria-hidden="true"
+ >
  mail
  </span>
  <input
@@ -337,7 +343,10 @@ export default function RecoverPage() {
  placeholder="seu@email.com"
  required
  value={email}
- onChange={(event) => setEmail(event.target.value)}
+ onChange={(event) => {
+ setEmail(event.target.value)
+ if (sent) setSent(false)
+ }}
  />
  </div>
  {sent ? (

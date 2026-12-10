@@ -17,6 +17,7 @@ import {
   removeBoardCard,
   removeSecret,
   restoreBackup,
+  syncBackupMetaIfStale,
   syncBoardIfStale,
   syncRulesIfStale,
   syncSecretsIfStale,
@@ -68,10 +69,12 @@ import {
   updateHandout,
   updateScheduledSession,
 } from '../../services/chronicleStore.js'
-import { areFriends } from '../../services/courtStore.js'
+import { areFriends, syncCourtIfStale } from '../../services/courtStore.js'
 import { errorPayload, ValidationError } from '../../services/errors.js'
 import { runIdempotent } from '../../services/idempotencyStore.js'
 import {
+  CATALOG_BUCKET,
+  PRIVATE_BUCKET,
   catalogImageFolder,
   catalogImageIsPrivate,
   deleteStoredMedia,
@@ -81,7 +84,7 @@ import {
   storeCatalogImage,
   withReadableImages,
 } from '../../services/mediaStorage.js'
-import { listOperationsForSession } from '../../services/operationLog.js'
+import { listOperationsForSession, syncOperationsIfStale } from '../../services/operationLog.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateLimitStore.js'
 import {
   MAX_CHARACTER_LEVEL,
@@ -100,10 +103,14 @@ import { forgetRollsForSession } from '../../services/sessionRolls.js'
 
 export const adminChronicleRouter = Router()
 adminChronicleRouter.use(requireUser, requireNarrator)
-adminChronicleRouter.use((_req, _res, next) => {
-  void Promise.all([syncSessionsIfStale(), syncProfilesIfStale()])
+adminChronicleRouter.use((req, _res, next) => {
+  const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
+  void Promise.all([syncSessionsIfStale({ fresh: isWrite }), syncProfilesIfStale({ fresh: isWrite })])
     .then(() => next())
-    .catch(() => next())
+    .catch((err) => {
+      if (isWrite) next(err)
+      else next()
+    })
 })
 
 function canManageEntity(entity: { narratorScope?: string | null }, user: { email: string; role: string }) {
@@ -319,7 +326,11 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
       rows.push(parsed.data)
     }
     if (req.query.preview === '1') {
-      const names = new Set(listEntities().map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`))
+      const names = new Set(
+        listEntities()
+          .filter((item) => canManageEntity(item, req.user!))
+          .map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`),
+      )
       let create = 0
       let duplicate = 0
       for (const row of rows) {
@@ -349,7 +360,11 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
       })
       return
     }
-    const names = new Set(listEntities().map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`))
+    const names = new Set(
+      listEntities()
+        .filter((item) => canManageEntity(item, req.user!))
+        .map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`),
+    )
     const created = []
     let skipped = 0
     for (const row of rows) {
@@ -451,11 +466,11 @@ adminChronicleRouter.patch('/entities/:id', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Registro não encontrado', { requestId: req.requestId }))
       return
     }
-    if (patch.imageUrl !== undefined && current.imageUrl && current.imageUrl !== updated.imageUrl) {
-      void deleteStoredMedia(current.imageUrl)
+    if (rawImageUrl !== undefined && current.imageUrl && current.imageUrl !== updated.imageUrl) {
+      void deleteStoredMedia(current.imageUrl, { allowedBuckets: [CATALOG_BUCKET, PRIVATE_BUCKET] })
     }
-    if (patch.fileUrl !== undefined && current.fileUrl && current.fileUrl !== updated.fileUrl) {
-      void deleteStoredMedia(current.fileUrl)
+    if (body.fileUrl !== undefined && current.fileUrl && current.fileUrl !== updated.fileUrl) {
+      void deleteStoredMedia(current.fileUrl, { allowedBuckets: [CATALOG_BUCKET, PRIVATE_BUCKET] })
     }
     res.json((await withReadableImages([updated]))[0])
   } catch (e) {
@@ -499,8 +514,8 @@ adminChronicleRouter.delete('/entities/:id', async (req, res, next) => {
       return
     }
     await deleteEntity(req.params.id)
-    void deleteStoredMedia(current.imageUrl)
-    void deleteStoredMedia(current.fileUrl)
+    void deleteStoredMedia(current.imageUrl, { allowedBuckets: [CATALOG_BUCKET, PRIVATE_BUCKET] })
+    void deleteStoredMedia(current.fileUrl, { allowedBuckets: [CATALOG_BUCKET, PRIVATE_BUCKET] })
     res.status(204).send()
   } catch (e) {
     next(e)
@@ -828,7 +843,8 @@ adminChronicleRouter.post('/scheduled-sessions/:sessionId/reschedule', async (re
             ? 'Só uma mesa encerrada pode ser remarcada.'
             : 'Mesa não encontrada'
       const status = result.reason === 'forbidden' ? 403 : result.reason === 'not_closed' ? 409 : 404
-      res.status(status).json(errorPayload('CONFLICT', message, { requestId: req.requestId }))
+      const code = status === 403 ? 'FORBIDDEN' : status === 409 ? 'CONFLICT' : 'NOT_FOUND'
+      res.status(status).json(errorPayload(code, message, { requestId: req.requestId }))
       return
     }
     res.status(201).json(toNarratorSessionDTO(result.session))
@@ -848,7 +864,8 @@ adminChronicleRouter.post('/scheduled-sessions/:sessionId/open', async (req, res
             ? 'Mesa encerrada. Remarque uma nova sessão nesta mesa.'
             : 'Mesa não encontrada'
       const status = result.reason === 'forbidden' ? 403 : result.reason === 'closed' ? 409 : 404
-      res.status(status).json(errorPayload('CONFLICT', message, { requestId: req.requestId }))
+      const code = status === 403 ? 'FORBIDDEN' : status === 409 ? 'CONFLICT' : 'NOT_FOUND'
+      res.status(status).json(errorPayload(code, message, { requestId: req.requestId }))
       return
     }
     res.json(toNarratorSessionDTO(result.session))
@@ -932,6 +949,7 @@ adminChronicleRouter.get('/scheduled-sessions/:sessionId/actions', (req, res, ne
 
 adminChronicleRouter.post('/scheduled-sessions/:sessionId/scene-threats', async (req, res, next) => {
   try {
+    await refreshEntitiesFromDatabase()
     requireSessionManager(req.params.sessionId, req.user!)
     const { entityId } = z.object({ entityId: z.string().min(1) }).parse(req.body)
     const result = await addSceneThreat(req.params.sessionId, entityId, req.user!)
@@ -1011,6 +1029,7 @@ adminChronicleRouter.delete('/scheduled-sessions/:sessionId/scene-threats/:threa
 
 adminChronicleRouter.post('/scheduled-sessions/:sessionId/scene-npcs', async (req, res, next) => {
   try {
+    await refreshEntitiesFromDatabase()
     requireSessionManager(req.params.sessionId, req.user!)
     const { entityId } = z.object({ entityId: z.string().min(1) }).parse(req.body)
     const result = await addSceneNpc(req.params.sessionId, entityId, req.user!)
@@ -1244,7 +1263,7 @@ adminChronicleRouter.get('/character-reviews', (req, res) => {
 
 adminChronicleRouter.post('/characters/:email/:characterId/review', async (req, res, next) => {
   try {
-    const targetEmail = decodeURIComponent(req.params.email)
+    const targetEmail = req.params.email
     if (!canInspectPlayer(req.user!, targetEmail)) {
       res.status(403).json(
         errorPayload('FORBIDDEN', 'Você só pode revisar personagens de jogadores da sua mesa ou corte.', {
@@ -1274,7 +1293,7 @@ adminChronicleRouter.post('/characters/:email/:characterId/review', async (req, 
 })
 
 adminChronicleRouter.get('/characters/:email/:characterId/revisions', (req, res) => {
-  const targetEmail = decodeURIComponent(req.params.email)
+  const targetEmail = req.params.email
   if (!canInspectPlayer(req.user!, targetEmail)) {
     res.status(403).json(
       errorPayload('FORBIDDEN', 'Sem permissão para consultar revisões deste personagem.', {
@@ -1296,7 +1315,7 @@ adminChronicleRouter.post('/characters/:email/:characterId/restore-revision', re
       })
       .parse(req.body)
     const out = await restoreCharacterRevision({
-      email: decodeURIComponent(String(req.params.email)),
+      email: String(req.params.email),
       characterId: String(req.params.characterId),
       revisionId: body.revisionId,
       actorEmail: req.user!.email,
@@ -1309,12 +1328,28 @@ adminChronicleRouter.post('/characters/:email/:characterId/restore-revision', re
   }
 })
 
-adminChronicleRouter.get('/backup', requireAdmin, (req, res) => {
-  res.json(campaignSnapshot(req.user!))
+adminChronicleRouter.get('/backup', requireAdmin, async (req, res, next) => {
+  try {
+    await Promise.all([
+      syncCourtIfStale(),
+      syncRulesIfStale(),
+      syncBoardIfStale(),
+      syncBackupMetaIfStale(),
+      refreshEntitiesFromDatabase(),
+    ])
+    res.json(campaignSnapshot(req.user!))
+  } catch (e) {
+    next(e)
+  }
 })
 
-adminChronicleRouter.get('/backup/metadata', requireAdmin, (_req, res) => {
-  res.json(listBackupMetadata())
+adminChronicleRouter.get('/backup/metadata', requireAdmin, async (_req, res, next) => {
+  try {
+    await syncBackupMetaIfStale()
+    res.json(listBackupMetadata())
+  } catch (e) {
+    next(e)
+  }
 })
 
 adminChronicleRouter.post('/backup/drill', requireAdmin, (req, res, next) => {
@@ -1325,8 +1360,9 @@ adminChronicleRouter.post('/backup/drill', requireAdmin, (req, res, next) => {
   }
 })
 
-adminChronicleRouter.post('/backup/validate-storage', requireAdmin, (req, res, next) => {
+adminChronicleRouter.post('/backup/validate-storage', requireAdmin, async (req, res, next) => {
   try {
+    await Promise.all([syncProfilesIfStale(), syncSessionsIfStale(), refreshEntitiesFromDatabase()])
     const body = z
       .object({ paths: z.array(z.string()).max(2000).optional() })
       .parse(req.body ?? {})
@@ -1360,7 +1396,7 @@ adminChronicleRouter.get('/board', async (_req, res, next) => {
   }
 })
 
-adminChronicleRouter.post('/board', async (req, res, next) => {
+adminChronicleRouter.post('/board', requireAdmin, async (req, res, next) => {
   try {
     const body = z
       .object({
@@ -1387,9 +1423,9 @@ adminChronicleRouter.post('/board', async (req, res, next) => {
   }
 })
 
-adminChronicleRouter.delete('/board/:id', async (req, res, next) => {
+adminChronicleRouter.delete('/board/:id', requireAdmin, async (req, res, next) => {
   try {
-    if (!(await removeBoardCard(req.params.id))) {
+    if (!(await removeBoardCard(String(req.params.id)))) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Cartão não encontrado', { requestId: req.requestId }))
       return
     }
@@ -1491,6 +1527,7 @@ adminChronicleRouter.post('/secrets', async (req, res, next) => {
 
 adminChronicleRouter.delete('/secrets/:id', async (req, res, next) => {
   try {
+    await syncSecretsIfStale()
     const existing = listSecrets().find((s) => s.id === req.params.id)
     if (!existing) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Segredo não encontrado', { requestId: req.requestId }))
@@ -1594,13 +1631,18 @@ adminChronicleRouter.get('/analytics/mesa-activity', (req, res) => {
   res.json(adminMesaActivityStats(req.user!))
 })
 
-adminChronicleRouter.get('/analytics/player-characters', (_req, res) => {
-  res.json(adminPlayerCharactersByUser())
+adminChronicleRouter.get('/analytics/player-characters', (req, res) => {
+  res.json(
+    adminPlayerCharactersByUser(
+      req.user!.role === 'admin' ? undefined : (email) => canInspectPlayer(req.user!, email),
+    ),
+  )
 })
 
-adminChronicleRouter.get('/sessions/:sessionId/operations', (req, res, next) => {
+adminChronicleRouter.get('/sessions/:sessionId/operations', async (req, res, next) => {
   try {
     requireSessionManager(req.params.sessionId, req.user!)
+    await syncOperationsIfStale()
     const query = z
       .object({
         limit: z.coerce.number().int().min(1).max(200).optional(),

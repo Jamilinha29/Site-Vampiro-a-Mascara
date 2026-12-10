@@ -60,8 +60,8 @@ export function resetIdempotencyStoreForTests() {
   records.clear()
 }
 
-async function syncIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision(DOC_ID)
+async function syncIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision(DOC_ID, opts)
   if (remoteRev > getLoadedDocumentRevision(DOC_ID)) {
     await hydrateIdempotencyStore()
   }
@@ -124,6 +124,66 @@ async function insertDb(op: StoredIdempotentOp): Promise<{ conflictWithExisting:
   throw new PersistenceError('Falha ao gravar registro de idempotência no banco.', error)
 }
 
+async function updateDb(op: StoredIdempotentOp): Promise<void> {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  if (Date.now() < idemTableUnavailableUntil) return
+  const sb = getSupabaseAdmin()
+  if (!sb) return
+  const { error } = await sb
+    .from(TABLE)
+    .update({
+      status_code: op.status,
+      response_body: op.body,
+      created_at: op.createdAt,
+    })
+    .eq('actor_email', op.actorEmail)
+    .eq('operation_id', op.operationId)
+  if (error) {
+    if (error.code === 'PGRST205' || /OperacoesIdempotentes|schema cache|does not exist/i.test(error.message)) {
+      idemTableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+      return
+    }
+    throw new PersistenceError('Falha ao atualizar registro de idempotência no banco.', error)
+  }
+}
+
+async function deletePendingDb(actorEmail: string, operationId: string): Promise<void> {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  if (Date.now() < idemTableUnavailableUntil) return
+  const sb = getSupabaseAdmin()
+  if (!sb) return
+  await sb
+    .from(TABLE)
+    .delete()
+    .eq('actor_email', actorEmail)
+    .eq('operation_id', operationId)
+    .eq('status_code', 0)
+}
+
+async function persistIdempotencyMirror(cacheKey: string, stored: StoredIdempotentOp): Promise<void> {
+  records.set(cacheKey, stored)
+  const list = [...records.values()].slice(-MAX_MEM)
+  try {
+    await commitDocument(DOC_ID, list)
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      const remoteDoc = await loadDocument<StoredIdempotentOp[]>(DOC_ID).catch(() => null)
+      if (remoteDoc && Array.isArray(remoteDoc.body)) {
+        records.clear()
+        for (const row of remoteDoc.body.slice(-MAX_MEM)) {
+          if (row?.actorEmail && row?.operationId) {
+            records.set(keyOf(row.actorEmail, row.operationId), row)
+          }
+        }
+        records.set(cacheKey, stored)
+        await commitDocument(DOC_ID, [...records.values()].slice(-MAX_MEM)).catch(() => undefined)
+      }
+      return
+    }
+    console.warn('[idempotency] Falha ao espelhar documento idempotency-ops:', err instanceof Error ? err.message : err)
+  }
+}
+
 export async function runIdempotent<T extends Record<string, unknown>>(params: {
   actorEmail: string
   operationId?: string
@@ -141,20 +201,59 @@ export async function runIdempotent<T extends Record<string, unknown>>(params: {
   const cacheKey = keyOf(actor, opId)
 
   return runExclusive(`idem:${cacheKey}`, async () => {
-    await syncIfStale()
+    await syncIfStale({ fresh: true })
     const existing = records.get(cacheKey) ?? (await lookupDb(actor, opId))
     if (existing) {
-      records.set(cacheKey, existing)
       if (existing.requestHash !== reqHash) {
         throw new ConflictError('Este operationId já foi utilizado com parâmetros diferentes.')
       }
+      if (existing.status === 0) {
+        throw new ConflictError('Operação idêntica já está em andamento. Aguarde um instante.')
+      }
+      records.set(cacheKey, existing)
       return {
         status: existing.status,
         body: { ...(existing.body as T), replayed: true },
       }
     }
 
-    const result = await params.execute()
+    // Reserva a chave ANTES de executar o efeito colateral para evitar execução dupla entre instâncias.
+    const reservation: StoredIdempotentOp = {
+      actorEmail: actor,
+      operationId: opId,
+      kind: params.kind,
+      requestHash: reqHash,
+      status: 0,
+      body: { __pending: true },
+      createdAt: new Date().toISOString(),
+    }
+    const { conflictWithExisting } = await insertDb(reservation)
+    if (conflictWithExisting) {
+      const concurrent = await lookupDb(actor, opId)
+      if (concurrent) {
+        if (concurrent.requestHash !== reqHash) {
+          throw new ConflictError('Este operationId já foi utilizado com parâmetros diferentes.')
+        }
+        if (concurrent.status === 0) {
+          throw new ConflictError('Operação idêntica já está em andamento. Aguarde um instante.')
+        }
+        records.set(cacheKey, concurrent)
+        return {
+          status: concurrent.status,
+          body: { ...(concurrent.body as T), replayed: true },
+        }
+      }
+      throw new ConflictError('Operação concorrente detectada para este operationId.')
+    }
+
+    let result: { status: number; body: T }
+    try {
+      result = await params.execute()
+    } catch (err) {
+      await deletePendingDb(actor, opId).catch(() => undefined)
+      throw err
+    }
+
     if (result.status >= 200 && result.status < 300) {
       const stored: StoredIdempotentOp = {
         actorEmail: actor,
@@ -165,30 +264,10 @@ export async function runIdempotent<T extends Record<string, unknown>>(params: {
         body: result.body,
         createdAt: new Date().toISOString(),
       }
-      const { conflictWithExisting } = await insertDb(stored)
-      if (conflictWithExisting) {
-        const concurrent = await lookupDb(actor, opId)
-        if (concurrent) {
-          records.set(cacheKey, concurrent)
-          if (concurrent.requestHash !== reqHash) {
-            throw new ConflictError('Este operationId já foi utilizado com parâmetros diferentes.')
-          }
-          return {
-            status: concurrent.status,
-            body: { ...(concurrent.body as T), replayed: true },
-          }
-        }
-      }
-      const prev = new Map(records)
-      records.set(cacheKey, stored)
-      try {
-        const list = [...records.values()].slice(-MAX_MEM)
-        await commitDocument(DOC_ID, list)
-      } catch (err) {
-        records.clear()
-        for (const [k, v] of prev) records.set(k, v)
-        throw err
-      }
+      await updateDb(stored)
+      await persistIdempotencyMirror(cacheKey, stored)
+    } else {
+      await deletePendingDb(actor, opId).catch(() => undefined)
     }
     return result
   })

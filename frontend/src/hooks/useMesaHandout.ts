@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useToast } from '../components/ui/useToast'
 import type { SessionHandout } from '../types/chronicle'
 import { api } from '../services/api'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../lib/queryKeys'
 
 export function useMesaHandout(sessionId: string) {
   const qc = useQueryClient()
+  const { push } = useToast()
   const [draftState, setDraftState] = useState<{ sessionId: string; text: string } | null>(null)
 
   const query = useQuery({
@@ -23,7 +25,14 @@ export function useMesaHandout(sessionId: string) {
     onSuccess: (updated) => {
       qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), updated)
       void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+      void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+      void qc.invalidateQueries({ queryKey: ['session-live-brief', sessionId] })
+      void qc.invalidateQueries({ queryKey: ['session-act-summary', sessionId] })
+      void qc.invalidateQueries({ queryKey: ['session-act-canon', sessionId] })
       setDraftState(null)
+    },
+    onError: (err: Error) => {
+      push(err.message || 'Não foi possível salvar o texto da cena.', 'error')
     },
   })
 
@@ -35,7 +44,12 @@ export function useMesaHandout(sessionId: string) {
     onSuccess: (updated) => {
       qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), updated)
       void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
-      if (updated.publishedToPlayers) invalidatePlayerPublishedContent(qc)
+      void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+      void qc.invalidateQueries({ queryKey: ['session-live-brief', sessionId] })
+      invalidatePlayerPublishedContent(qc)
+    },
+    onError: (err: Error) => {
+      push(err.message || 'Não foi possível atualizar o handout da mesa.', 'error')
     },
   })
 

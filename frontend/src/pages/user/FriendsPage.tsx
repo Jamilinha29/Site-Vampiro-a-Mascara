@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
@@ -53,6 +54,7 @@ export default function FriendsPage() {
  push('Pedido de amizade enviado.', 'success')
  void qc.invalidateQueries({ queryKey: ['court-player-search'] })
  void qc.invalidateQueries({ queryKey: ['court-friends'] })
+ void qc.invalidateQueries({ queryKey: ['public-profile'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -62,6 +64,8 @@ export default function FriendsPage() {
  push('Amizade aceita.', 'success')
  void qc.invalidateQueries({ queryKey: ['court-friends'] })
  void qc.invalidateQueries({ queryKey: ['court-player-search'] })
+ void qc.invalidateQueries({ queryKey: ['session-board'] })
+ void qc.invalidateQueries({ queryKey: ['public-profile'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -72,6 +76,8 @@ export default function FriendsPage() {
  push('Vínculo removido.', 'info')
  void qc.invalidateQueries({ queryKey: ['court-friends'] })
  void qc.invalidateQueries({ queryKey: ['court-player-search'] })
+ void qc.invalidateQueries({ queryKey: ['session-board'] })
+ void qc.invalidateQueries({ queryKey: ['public-profile'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -338,7 +344,10 @@ export default function FriendsPage() {
  <select
  className="input-feudal w-auto py-1 pl-2.5 text-xs"
  value={sortBy}
- onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+ onChange={(e) => {
+ setSortBy(e.target.value as typeof sortBy)
+ setPage(1)
+ }}
  >
  <option value="name">Nome A–Z</option>
  <option value="characters">Mais fichas</option>
@@ -384,7 +393,7 @@ export default function FriendsPage() {
  ) : pageRows.length === 0 ? (
  <p className="py-4 text-sm text-on-surface-variant">
  {tab === 'friends'
- ? 'Você ainda não em amigos vinculados na corte.'
+ ? 'Você ainda não tem amigos vinculados na corte.'
  : tab === 'incoming'
  ? 'Nenhuma solicitação recebida no momento.'
  : tab === 'outgoing'
@@ -403,7 +412,13 @@ export default function FriendsPage() {
  </div>
  <div className="min-w-0">
  <div className="flex flex-wrap items-center gap-2">
+ {row.id ? (
+ <Link to={`/user/users/${encodeURIComponent(row.id)}`} className="font-serif text-on-surface hover:text-secondary hover:underline">
+ {row.displayName}
+ </Link>
+ ) : (
  <span className="font-serif text-on-surface">{row.displayName}</span>
+ )}
  {row.role === 'narrator' || row.role === 'admin' ? (
  <span className="rounded border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-[10px] text-secondary uppercase">
  Narrador
@@ -450,7 +465,13 @@ export default function FriendsPage() {
  </div>
  <div className="min-w-0 flex-1">
  <div className="flex flex-wrap items-center gap-1.5">
+ {row.id ? (
+ <Link to={`/user/users/${encodeURIComponent(row.id)}`} className="font-serif text-on-surface hover:text-secondary hover:underline">
+ {row.displayName}
+ </Link>
+ ) : (
  <span className="font-serif text-on-surface">{row.displayName}</span>
+ )}
  {row.role === 'narrator' || row.role === 'admin' ? (
  <span className="rounded border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-[10px] text-secondary uppercase">
  Narrador
@@ -604,7 +625,7 @@ export default function FriendsPage() {
  className="btn-secondary w-full justify-center text-xs"
  onClick={() => {
  const idText = profile?.publicId ? `Meu Código ID na corte: ${profile.publicId}` : window.location.origin
- void copyText(idText, 'Convite copiado para a área de ransferência.')
+ void copyText(idText, 'Convite copiado para a área de transferência.')
  }}
  >
  <span className="material-symbols-outlined text-sm">share</span>

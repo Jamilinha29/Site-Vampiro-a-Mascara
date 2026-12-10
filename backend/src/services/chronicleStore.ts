@@ -563,7 +563,7 @@ async function commitSessions(): Promise<void> {
 
 async function runSessionMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   return runExclusive('store:sessions', async () => {
-    await syncSessionsIfStale()
+    await syncSessionsIfStale({ fresh: true })
     const prevSessions = clone([...scheduledSessions.entries()])
     const prevHandouts = clone([...handouts.entries()])
     try {
@@ -578,9 +578,15 @@ async function runSessionMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   })
 }
 
-export async function syncSessionsIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision(SESSIONS_DOC)
-  if (remoteRev > getLoadedDocumentRevision(SESSIONS_DOC)) {
+export async function syncSessionsIfStale(opts?: { fresh?: boolean }) {
+  const [remoteSessionsRev, remoteActionsRev] = await Promise.all([
+    checkRemoteDocumentRevision(SESSIONS_DOC, opts),
+    checkRemoteDocumentRevision(ACTIONS_DOC, opts),
+  ])
+  if (
+    remoteSessionsRev > getLoadedDocumentRevision(SESSIONS_DOC) ||
+    remoteActionsRev > getLoadedDocumentRevision(ACTIONS_DOC)
+  ) {
     await hydrateSessions()
   }
 }
@@ -590,16 +596,19 @@ export async function hydrateSessions() {
     loadDocument<{ sessions: ScheduledSession[]; handouts: SessionHandout[] }>(SESSIONS_DOC),
     loadDocument<SessionActionEntry[]>(ACTIONS_DOC),
   ])
-  if (doc && documentWeight(doc.body) > 0) {
-    if (doc.body.sessions?.length || doc.body.handouts?.length) {
+  if (doc && doc.body && (Array.isArray(doc.body.sessions) || Array.isArray(doc.body.handouts))) {
+    const hasRecords = Boolean(doc.body.sessions?.length || doc.body.handouts?.length)
+    if (hasRecords || Number(doc.revision ?? 0) > 1) {
       scheduledSessions.clear()
       handouts.clear()
       for (const session of doc.body.sessions ?? []) scheduledSessions.set(session.id, session)
       for (const handout of doc.body.handouts ?? []) handouts.set(handout.id, handout)
     }
   }
-  if (actionsDoc && documentWeight(actionsDoc.body) > 0) {
-    sessionActions.splice(0, sessionActions.length, ...actionsDoc.body.slice(-600))
+  if (actionsDoc && Array.isArray(actionsDoc.body)) {
+    if (actionsDoc.body.length > 0 || Number(actionsDoc.revision ?? 0) > 1) {
+      sessionActions.splice(0, sessionActions.length, ...actionsDoc.body.slice(-600))
+    }
   }
 }
 
@@ -897,13 +906,46 @@ export async function updateHandout(id: string, patch: Partial<SessionHandout>) 
   })
 }
 
+function normalizeOptEmail(value?: string | null) {
+  return value?.trim().toLowerCase() ?? ''
+}
+
+function canUseEntityInScene(entity: ChronicleEntity, user: { email: string; role: string }) {
+  if (user.role === 'admin') return true
+  const viewer = normalizeOptEmail(user.email)
+  const scope = normalizeOptEmail(entity.narratorScope)
+  const owner = normalizeOptEmail(entity.ownerEmail)
+  if (scope) return scope === viewer
+  if (entity.visibility !== 'published') {
+    return Boolean(owner && owner === viewer)
+  }
+  return true
+}
+
+function canEditCatalogEntity(entity: ChronicleEntity, user: { email: string; role: string }) {
+  if (user.role === 'admin') return true
+  const viewer = normalizeOptEmail(user.email)
+  const scope = normalizeOptEmail(entity.narratorScope)
+  if (scope) return scope === viewer
+  const owner = normalizeOptEmail(entity.ownerEmail)
+  if (owner) return owner === viewer
+  return false
+}
+
 async function glossaryMirrorForNpcOrMonster(row: ChronicleEntity) {
   if (row.kind !== 'npc' && row.kind !== 'monster') return
   const archiveCategory: ArchiveCategory =
     row.archiveCategory ?? (row.kind === 'monster' ? 'relics' : 'chronicles')
   const classification = row.kind === 'monster' ? ('monster' as const) : undefined
+  const rowScope = normalizeOptEmail(row.narratorScope)
+  const rowOwner = normalizeOptEmail(row.ownerEmail)
   const twin = [...entities.values()].find(
-    (e) => e.kind === 'archive' && e.name === row.name && e.archiveCategory === archiveCategory,
+    (e) =>
+      e.kind === 'archive' &&
+      e.name === row.name &&
+      e.archiveCategory === archiveCategory &&
+      normalizeOptEmail(e.narratorScope) === rowScope &&
+      normalizeOptEmail(e.ownerEmail) === rowOwner,
   )
   const patch = {
     description: row.description,
@@ -936,6 +978,7 @@ async function glossaryMirrorForNpcOrMonster(row: ChronicleEntity) {
     attributeMods: row.attributeMods,
     chronicleScope: row.chronicleScope,
     narratorScope: row.narratorScope,
+    ownerEmail: row.ownerEmail,
     visibility: 'published' as const,
   }
   if (twin) {
@@ -1053,7 +1096,7 @@ export function listLiveMesasForNarrator(user: { email: string; role: string }):
   const viewer = user.email.trim().toLowerCase()
   return listScheduledSessions()
     .filter((s) => s.status === 'open')
-    .map((s) => {
+    .flatMap((s): LiveMesaSummaryDTO[] => {
       const narrator = s.narratorEmail ? getProfile(s.narratorEmail) : null
       const activeSeats = (s.seats ?? []).filter((seat) => !seat.leftAt)
       const isOwner = user.role === 'admin' || Boolean(s.narratorEmail && sameEmail(s.narratorEmail, viewer))
@@ -1062,26 +1105,38 @@ export function listLiveMesasForNarrator(user: { email: string; role: string }):
       )
       const isSeated = activeSeats.some((seat) => sameEmail(seat.email, viewer))
       const hasConfirmedPresence = hasConfirmedSessionPresence(s, viewer)
+      const hasUnlockedCode = hasUnlockedSession(s, viewer)
       const scheduledTimeReached = isScheduledTimeReached(s)
       const canEnterLive = evaluatePlayerLiveAccess(s, viewer).allowed
-      return {
-        id: s.id,
-        title: s.title,
-        chronicleName: s.chronicleName,
-        scheduledAt: s.scheduledAt,
-        listing: s.listing ?? 'private',
-        status: s.status,
-        narratorName: narrator?.displayName ?? 'Narrador',
-        isOwner,
-        isCoNarrator,
-        allowCoNarrator: Boolean(s.allowCoNarrator),
-        isSeated,
-        hasConfirmedPresence,
-        scheduledTimeReached,
-        canEnterLive,
-        seatedCount: activeSeats.length,
-        presenceCount: (s.presence ?? []).length,
-      }
+      const visible =
+        isOwner ||
+        isCoNarrator ||
+        isSeated ||
+        hasConfirmedPresence ||
+        hasUnlockedCode ||
+        (s.listing ?? 'private') === 'public' ||
+        Boolean(s.allowCoNarrator)
+      if (!visible) return []
+      return [
+        {
+          id: s.id,
+          title: s.title,
+          chronicleName: s.chronicleName,
+          scheduledAt: s.scheduledAt,
+          listing: s.listing ?? 'private',
+          status: s.status,
+          narratorName: narrator?.displayName ?? 'Narrador',
+          isOwner,
+          isCoNarrator,
+          allowCoNarrator: Boolean(s.allowCoNarrator),
+          isSeated,
+          hasConfirmedPresence,
+          scheduledTimeReached,
+          canEnterLive,
+          seatedCount: activeSeats.length,
+          presenceCount: (s.presence ?? []).length,
+        },
+      ]
     })
 }
 
@@ -1326,7 +1381,12 @@ export async function closeScheduledSession(sessionId: string, user: { email: st
     })
     for (const slain of handout.monstersSlain ?? []) {
       const target = getEntity(slain.entityId)
-      if (target && (target.kind === 'monster' || target.kind === 'npc') && target.lifeStatus !== 'dead') {
+      if (
+        target &&
+        (target.kind === 'monster' || target.kind === 'npc') &&
+        target.lifeStatus !== 'dead' &&
+        canEditCatalogEntity(target, user)
+      ) {
         await updateEntity(target.id, { lifeStatus: 'dead' })
       }
     }
@@ -1363,7 +1423,6 @@ export async function confirmSessionPresence(
     const listing = row.listing ?? 'private'
     const isParticipant =
       (row.seats ?? []).some((s) => !s.leftAt && sameEmail(s.email, user.email)) ||
-      (row.presence ?? []).some((p) => sameEmail(p.email, user.email)) ||
       hasUnlockedSession(row, user.email) ||
       (user.role ? canManageSessionObj(row, { email: user.email, role: user.role }) : false)
 
@@ -1575,7 +1634,7 @@ export function requireSessionManager(sessionId: string, user: { email: string; 
   return session
 }
 
-function canManageMesa(sessionId: string, user: { email: string; role: string } | string) {
+export function canManageMesa(sessionId: string, user: { email: string; role: string } | string) {
   const resolved =
     typeof user === 'string'
       ? { email: user, role: getProfile(user)?.role === 'admin' ? 'admin' : 'narrator' }
@@ -1608,7 +1667,9 @@ export async function addSceneThreat(
     const handout = findHandoutByScheduledSession(sessionId)
     if (!handout) return { ok: false as const, reason: 'not_found' as const }
     const entity = getEntity(entityId)
-    if (!entity || entity.kind !== 'monster') return { ok: false as const, reason: 'bad_entity' as const }
+    if (!entity || entity.kind !== 'monster' || !canUseEntityInScene(entity, user)) {
+      return { ok: false as const, reason: 'bad_entity' as const }
+    }
     const parsed = parseVitalsFromStats(entity.statsText)
     const hpMax = typeof entity.hpMax === 'number' && entity.hpMax > 0 ? Math.round(entity.hpMax) : parsed.hpMax
     const manaMax = typeof entity.manaMax === 'number' && entity.manaMax >= 0 ? Math.round(entity.manaMax) : parsed.manaMax
@@ -1657,7 +1718,7 @@ export async function applySceneThreatDelta(
     await commitSessions()
     if (next.hpCurrent === 0) {
       const entity = getEntity(next.entityId)
-      if (entity && entity.lifeStatus !== 'dead') {
+      if (entity && entity.lifeStatus !== 'dead' && canEditCatalogEntity(entity, user)) {
         await updateEntity(entity.id, { lifeStatus: 'dead' })
       }
     }
@@ -1696,7 +1757,9 @@ export async function addSceneNpc(
     const handout = findHandoutByScheduledSession(sessionId)
     if (!handout) return { ok: false as const, reason: 'not_found' as const }
     const entity = getEntity(entityId)
-    if (!entity || entity.kind !== 'npc') return { ok: false as const, reason: 'bad_entity' as const }
+    if (!entity || entity.kind !== 'npc' || !canUseEntityInScene(entity, user)) {
+      return { ok: false as const, reason: 'bad_entity' as const }
+    }
     const npc: SceneNpc = {
       id: randomUUID(),
       entityId,
@@ -2127,7 +2190,7 @@ export async function recordSessionAction(input: {
   detail?: string
 }) {
   return runExclusive('store:session-actions', async () => {
-    const remoteRev = await checkRemoteDocumentRevision(ACTIONS_DOC)
+    const remoteRev = await checkRemoteDocumentRevision(ACTIONS_DOC, { fresh: true })
     if (remoteRev > getLoadedDocumentRevision(ACTIONS_DOC)) {
       const doc = await loadDocument<SessionActionEntry[]>(ACTIONS_DOC)
       if (doc && Array.isArray(doc.body)) {
@@ -2144,6 +2207,15 @@ export async function recordSessionAction(input: {
       summary: input.summary.trim(),
       detail: (input.detail ?? '').trim(),
       createdAt: now(),
+    }
+    const backup = [...sessionActions]
+    sessionActions.push(entry)
+    if (sessionActions.length > 600) sessionActions.splice(0, sessionActions.length - 600)
+    try {
+      await commitDocument(ACTIONS_DOC, sessionActions.slice(-600))
+    } catch (err) {
+      sessionActions.splice(0, sessionActions.length, ...backup)
+      throw err
     }
     const sb = getSupabaseAdmin()
     if (
@@ -2170,16 +2242,7 @@ export async function recordSessionAction(input: {
         }
       }
     }
-    const backup = [...sessionActions]
-    sessionActions.push(entry)
-    if (sessionActions.length > 600) sessionActions.splice(0, sessionActions.length - 600)
-    try {
-      await commitDocument(ACTIONS_DOC, sessionActions.slice(-600))
-      return entry
-    } catch (err) {
-      sessionActions.splice(0, sessionActions.length, ...backup)
-      throw err
-    }
+    return entry
   })
 }
 

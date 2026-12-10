@@ -19,14 +19,11 @@ export function RequireAuth() {
   return <Outlet />
 }
 
-/** Área /user — apenas jogadores. Narrador e admin usam /admin. */
+/** Área /user — acessível a jogadores, narradores e admins autenticados (permite jogar em outras mesas). */
 export function RequirePlayer() {
   const session = useAuthStore((s) => s.session)
-  const role = session?.role
-
-  if (role === 'narrator' || role === 'admin') {
-    return <Navigate to="/admin" replace />
+  if (!session) {
+    return <Navigate to="/auth/login" replace />
   }
-
   return <Outlet />
 }

@@ -1,7 +1,9 @@
 import { Router } from 'express'
+import { requireUser } from '../middlewares/optionalUser.js'
 import { listSentNotices, syncNoticesIfStale } from '../services/notificationStore.js'
 
 export const newsRouter = Router()
+newsRouter.use(requireUser)
 
 newsRouter.get('/', async (_req, res, next) => {
   try {

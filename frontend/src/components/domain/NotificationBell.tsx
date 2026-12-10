@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatNotificationDateTime } from '../../lib/mesaSession'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import type { AppNotification, NotificationKind } from '../../types/notifications'
+import { useToast } from '../ui/useToast'
 
 const kindIcon: Record<NotificationKind, string> = {
   session: 'event',
@@ -31,6 +32,9 @@ export function NotificationBell({ className = '' }: { className?: string }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const qc = useQueryClient()
+  const location = useLocation()
+  const { push } = useToast()
+  const sessionsHref = location.pathname.startsWith('/admin') ? '/admin/sessions' : '/user/sessions'
 
   const { data: countData } = useQuery({
     queryKey: playerQueryKeys.notificationsUnread,
@@ -46,10 +50,13 @@ export function NotificationBell({ className = '' }: { className?: string }) {
   })
 
   const markRead = useMutation({
-    mutationFn: (ids: string[]) => api.markNotificationsRead({ ids }),
+    mutationFn: (payload: { ids?: string[]; all?: boolean }) => api.markNotificationsRead(payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: playerQueryKeys.notifications })
       void qc.invalidateQueries({ queryKey: playerQueryKeys.notificationsUnread })
+    },
+    onError: (err: Error) => {
+      push(err.message || 'Não foi possível marcar a notificação como lida.', 'error')
     },
   })
 
@@ -82,11 +89,11 @@ export function NotificationBell({ className = '' }: { className?: string }) {
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="material-symbols-outlined text-xl">notifications</span>
+        <span className="material-symbols-outlined text-xl" aria-hidden="true">notifications</span>
         {count > 0 ? (
           <span
-            className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-container px-1 text-[9px] font-bold leading-none text-on-primary-container ring-2 ring-surface"
-            aria-hidden
+            className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-container px-1 text-[10px] font-bold leading-none text-on-primary-container ring-2 ring-surface"
+            aria-hidden="true"
           >
             {count > 99 ? '99+' : count}
           </span>
@@ -100,15 +107,27 @@ export function NotificationBell({ className = '' }: { className?: string }) {
           aria-label="Notificações"
           className="absolute right-0 z-50 mt-2 flex w-[min(22.5rem,calc(100vw-2rem))] max-h-[min(28rem,70vh)] flex-col overflow-hidden rounded-lg border border-outline-variant/50 bg-surface-container-lowest shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
         >
-          <div className="shrink-0 border-b border-outline-variant/40 px-4 py-3">
-            <p className="font-label-sm text-xs text-secondary uppercase">Notificações</p>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-outline-variant/40 px-4 py-3">
+            <div>
+              <p className="font-label-sm text-xs text-secondary uppercase">Notificações</p>
+              {count > 0 ? (
+                <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                  {count} não {count === 1 ? 'lida' : 'lidas'}
+                </p>
+              ) : (
+                <p className="mt-0.5 text-[11px] text-on-surface-variant">Tudo em dia</p>
+              )}
+            </div>
             {count > 0 ? (
-              <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                {count} não {count === 1 ? 'lida' : 'lidas'}
-              </p>
-            ) : (
-              <p className="mt-0.5 text-[11px] text-on-surface-variant">Tudo em dia</p>
-            )}
+              <button
+                type="button"
+                className="text-[11px] font-medium text-secondary hover:underline disabled:opacity-50"
+                disabled={markRead.isPending}
+                onClick={() => markRead.mutate({ all: true })}
+              >
+                Marcar todas como lidas
+              </button>
+            ) : null}
           </div>
 
           <ul
@@ -126,7 +145,7 @@ export function NotificationBell({ className = '' }: { className?: string }) {
                   item={n}
                   marking={markRead.isPending}
                   onNavigate={() => setOpen(false)}
-                  onMarkRead={(id) => markRead.mutate([id])}
+                  onMarkRead={(id) => markRead.mutate({ ids: [id] })}
                 />
               ))
             )}
@@ -134,7 +153,7 @@ export function NotificationBell({ className = '' }: { className?: string }) {
 
           <div className="shrink-0 border-t border-outline-variant/40 px-3 py-2.5 text-center">
             <Link
-              to="/user/sessions"
+              to={sessionsHref}
               className="text-xs text-secondary hover:underline"
               onClick={() => setOpen(false)}
             >
@@ -176,7 +195,7 @@ function NotificationRow({
   const inner = (
     <>
       <span
-        className={`material-symbols-outlined mt-0.5 shrink-0 text-lg ${unread ? 'text-secondary' : 'text-outline-variant/80'}`}
+        className={`material-symbols-outlined mt-0.5 shrink-0 text-lg ${unread ? 'text-secondary' : 'text-outline'}`}
         aria-hidden
       >
         {kindIcon[item.kind]}

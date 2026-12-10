@@ -1,4 +1,5 @@
 import { runExclusive } from './campaignDocuments.js'
+import { syncRulesIfStale } from './campaignExtras.js'
 import {
   ensureHandoutForScheduledSession,
   entityMatchesCatalogScope,
@@ -11,6 +12,7 @@ import {
 import {
   applyDebitInMemory,
   commitCourtState,
+  creditCoins,
   entityPriceParts,
   hasWallet,
   restoreCourtSnapshot,
@@ -20,14 +22,14 @@ import {
 } from './courtStore.js'
 import { runIdempotent } from './idempotencyStore.js'
 import { grantEntityToCharacter } from './itemGrant.js'
-import { recordOperationStrict } from './operationLog.js'
+import { recordOperation } from './operationLog.js'
 import { getCharacter, getProfile, restoreSingleProfile, syncProfilesIfStale } from './profileStore.js'
 import { readRules } from './rulesState.js'
 import {
   purchaseItem,
   remainingStock,
   restoreShopSnapshot,
-  restoreShopSnapshotDurable,
+  revertPurchaseDelta,
   snapshotShopState,
   syncShopIfStale,
 } from './shopStore.js'
@@ -72,10 +74,11 @@ async function executeAtomicBuy(input: {
   }
 
   await Promise.all([
-    syncCourtIfStale(),
-    syncShopIfStale(),
-    syncSessionsIfStale(),
-    syncProfilesIfStale(),
+    syncCourtIfStale({ fresh: true }),
+    syncShopIfStale({ fresh: true }),
+    syncSessionsIfStale({ fresh: true }),
+    syncProfilesIfStale({ fresh: true }),
+    syncRulesIfStale(),
     refreshEntitiesFromDatabase(),
   ])
 
@@ -139,26 +142,50 @@ async function executeAtomicBuy(input: {
     }
   }
 
-  const courtBackup = snapshotCourtState()
   const shopBackup = snapshotShopState()
   const profileBackup = getProfile(email) ? (JSON.parse(JSON.stringify(getProfile(email))) as NonNullable<ReturnType<typeof getProfile>>) : null
   let shopCommitted = false
   let profileDelivered = false
+  let courtCommitted = false
 
   try {
-    // 1) Pré-valida e debita moedas em memória
-    for (const part of parts) {
-      const paid = applyDebitInMemory(email, part.coin, part.amount, `Compra · ${entity.name}`)
-      if (!paid.ok) {
-        restoreCourtSnapshot(courtBackup)
-        return fail(400, 'INSUFFICIENT_FUNDS', paid.error)
+    // 1) Debita moedas sob lock exclusivo de 'store:court' antes de reservar/entregar
+    if (totalCopper > 0) {
+      const debitResult = await runExclusive('store:court', async () => {
+        await syncCourtIfStale({ fresh: true })
+        const courtBackup = snapshotCourtState()
+        for (const part of parts) {
+          const paid = applyDebitInMemory(email, part.coin, part.amount, `Compra · ${entity.name}`)
+          if (!paid.ok) {
+            restoreCourtSnapshot(courtBackup)
+            return { ok: false as const, error: paid.error }
+          }
+        }
+        try {
+          await commitCourtState()
+          return { ok: true as const }
+        } catch (err) {
+          restoreCourtSnapshot(courtBackup)
+          throw err
+        }
+      })
+      if (!debitResult.ok) {
+        return fail(400, 'INSUFFICIENT_FUNDS', debitResult.error)
       }
+      courtCommitted = true
     }
 
     // 2) Atualiza estoque e entrega item
     const result = await purchaseItem(email, input.entityId, quantity)
     if (!result.ok) {
-      restoreCourtSnapshot(courtBackup)
+      if (courtCommitted) {
+        for (const part of parts) {
+          await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
+            actorEmail: email,
+            sessionId: seat.sessionId,
+          }).catch(() => undefined)
+        }
+      }
       restoreShopSnapshot(shopBackup)
       return fail(409, 'OUT_OF_STOCK', result.error)
     }
@@ -166,17 +193,21 @@ async function executeAtomicBuy(input: {
 
     const delivered = await grantEntityToCharacter(email, seat.characterId, result.entity, quantity)
     if (!delivered) {
-      restoreCourtSnapshot(courtBackup)
-      await restoreShopSnapshotDurable(shopBackup).catch(() => restoreShopSnapshot(shopBackup))
+      await revertPurchaseDelta(email, input.entityId, quantity).catch(() => undefined)
+      if (courtCommitted) {
+        for (const part of parts) {
+          await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
+            actorEmail: email,
+            sessionId: seat.sessionId,
+          }).catch(() => undefined)
+        }
+      }
       return fail(500, 'DELIVERY_FAILED', 'Não foi possível entregar o item. Nada foi cobrado.')
     }
     profileDelivered = true
 
-    // 3) Consolida carteira/extrato e trilha de auditoria no banco
-    if (totalCopper > 0) {
-      await commitCourtState()
-    }
-    await recordOperationStrict({
+    // 3) Trilha de auditoria pós-commit (não reverte uma compra já consolidada)
+    await recordOperation({
       email,
       actorEmail: email,
       kind: 'purchase',
@@ -196,14 +227,19 @@ async function executeAtomicBuy(input: {
       },
     }
   } catch (err) {
-    restoreCourtSnapshot(courtBackup)
     if (shopCommitted) {
-      await restoreShopSnapshotDurable(shopBackup).catch(() => restoreShopSnapshot(shopBackup))
-    } else {
-      restoreShopSnapshot(shopBackup)
+      await revertPurchaseDelta(email, input.entityId, quantity).catch(() => undefined)
     }
     if (profileDelivered && profileBackup) {
       await restoreSingleProfile(profileBackup).catch(() => undefined)
+    }
+    if (courtCommitted) {
+      for (const part of parts) {
+        await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
+          actorEmail: email,
+          sessionId: seat.sessionId,
+        }).catch(() => undefined)
+      }
     }
     throw err
   }

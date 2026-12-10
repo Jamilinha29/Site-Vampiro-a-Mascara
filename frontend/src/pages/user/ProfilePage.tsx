@@ -198,7 +198,7 @@ export default function ProfilePage() {
  onClick={() => {
  const code = profile.publicId!
  void navigator.clipboard?.writeText(code).then(
- () => push('Identificador copiado para a área de ransferência.', 'success'),
+ () => push('Identificador copiado para a área de transferência.', 'success'),
  () => push(`Seu identificador: ${code}`, 'info'),
  )
  }}
@@ -217,7 +217,7 @@ export default function ProfilePage() {
  { label: 'Personagens', value: profile.accountMetrics.characters },
  { label: 'Sessões', value: profile.accountMetrics.sessions },
  { label: 'Crônicas', value: profile.accountMetrics.chronicles },
- { label: 'XP otal', value: profile.accountMetrics.totalXp },
+ { label: 'XP total', value: profile.accountMetrics.totalXp },
  ].map((m) => (
  <div key={m.label} className="card-surface flex h-full flex-col justify-center p-3.5 text-center">
  <p className="text-[0.65rem] text-on-surface-variant uppercase">{m.label}</p>

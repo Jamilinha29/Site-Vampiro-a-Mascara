@@ -290,15 +290,32 @@ async function flushRevisionBatch() {
   }
 
   if (Date.now() < revisionColUnavailableUntil) {
-    await runLegacyBatch()
+    try {
+      await runLegacyBatch()
+    } catch {
+      resolveAll(new Map(ids.map((id) => [id, null])))
+    }
     return
   }
 
-  const { data, error } = await sb.from(TABLE).select('id, revision').in('id', ids)
+  let data: Array<{ id?: unknown; revision?: unknown }> | null = null
+  let error: { message: string; code?: string } | null = null
+  try {
+    const res = await sb.from(TABLE).select('id, revision').in('id', ids)
+    data = (res.data as Array<{ id?: unknown; revision?: unknown }> | null) ?? null
+    error = res.error
+  } catch {
+    resolveAll(new Map(ids.map((id) => [id, null])))
+    return
+  }
   if (error) {
     if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
       revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
-      await runLegacyBatch()
+      try {
+        await runLegacyBatch()
+      } catch {
+        resolveAll(new Map(ids.map((id) => [id, null])))
+      }
       return
     }
     if (isMissingSchemaError(error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
@@ -333,7 +350,9 @@ async function defaultRemoteLoadRevision(id: string): Promise<number | null> {
     if (!revisionBatchScheduled) {
       revisionBatchScheduled = true
       queueMicrotask(() => {
-        void flushRevisionBatch()
+        void flushRevisionBatch().catch((err) => {
+          console.warn('[documents] flushRevisionBatch falhou:', err instanceof Error ? err.message : err)
+        })
       })
     }
   })
@@ -368,7 +387,12 @@ async function defaultRemoteSave(
     }
 
     if (rpc.error) {
-      if (/DOCUMENT_CONFLICT|40001/i.test(rpc.error.message) || rpc.error.code === '40001') {
+      if (
+        /DOCUMENT_CONFLICT|40001|PT409/i.test(rpc.error.message) ||
+        rpc.error.code === '40001' ||
+        rpc.error.code === 'PT409'
+      ) {
+        revisionCache.delete(id)
         throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
       }
       const rpcMissing =
@@ -448,7 +472,15 @@ export async function commitDocument<T>(id: string, body: T): Promise<Envelope<T
       revision: nextRev,
       body,
     }
-    const saved = await remoteBackend().save(id, envelope, prevRev > 0 ? prevRev : null)
+    let saved: Envelope<unknown>
+    try {
+      saved = await remoteBackend().save(id, envelope, prevRev > 0 ? prevRev : null)
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        revisionCache.delete(id)
+      }
+      throw err
+    }
     const committed = { ...envelope, revision: saved.revision || nextRev }
     loadedRevisions.set(id, committed.revision)
     loadedUpdatedAt.set(id, committed.updatedAt)
@@ -486,13 +518,43 @@ export async function loadDocument<T>(id: string): Promise<Envelope<T> | null> {
   revisionCache.set(id, { rev: chosen.revision, at: Date.now() })
   writeJsonFile(localName(id), chosen)
   if (remote && chosen !== remote) {
-    const saved = await remoteBackend().save(id, chosen, remote.revision)
-    loadedRevisions.set(id, saved.revision)
-    revisionCache.set(id, { rev: saved.revision, at: Date.now() })
+    try {
+      const saved = await remoteBackend().save(id, chosen, remote.revision)
+      loadedRevisions.set(id, saved.revision)
+      revisionCache.set(id, { rev: saved.revision, at: Date.now() })
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        revisionCache.delete(id)
+        const latest = normalizeEnvelope<T>(await remoteBackend().load(id), 1)
+        if (latest) {
+          loadedRevisions.set(id, latest.revision)
+          loadedUpdatedAt.set(id, latest.updatedAt)
+          revisionCache.set(id, { rev: latest.revision, at: Date.now() })
+          writeJsonFile(localName(id), latest)
+          return latest
+        }
+      }
+      throw err
+    }
   } else if (!remote && local && (getSupabaseAdmin() || customRemoteBackend)) {
-    const saved = await remoteBackend().save(id, chosen, null)
-    loadedRevisions.set(id, saved.revision)
-    revisionCache.set(id, { rev: saved.revision, at: Date.now() })
+    try {
+      const saved = await remoteBackend().save(id, chosen, null)
+      loadedRevisions.set(id, saved.revision)
+      revisionCache.set(id, { rev: saved.revision, at: Date.now() })
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        revisionCache.delete(id)
+        const latest = normalizeEnvelope<T>(await remoteBackend().load(id), 1)
+        if (latest) {
+          loadedRevisions.set(id, latest.revision)
+          loadedUpdatedAt.set(id, latest.updatedAt)
+          revisionCache.set(id, { rev: latest.revision, at: Date.now() })
+          writeJsonFile(localName(id), latest)
+          return latest
+        }
+      }
+      throw err
+    }
   }
   return chosen
 }
@@ -515,14 +577,21 @@ export async function checkRemoteDocumentRevision(id: string, opts?: { fresh?: b
   const promise = (async () => {
     const backend = remoteBackend()
     let rev = 0
+    let confirmed = false
     if (backend.loadRevision) {
       const r = await backend.loadRevision(id)
-      rev = r ?? 0
+      if (r !== null) {
+        rev = r
+        confirmed = true
+      }
     } else {
       const remote = await backend.load(id)
-      rev = remote?.revision ?? 0
+      if (remote !== null) {
+        rev = remote.revision
+        confirmed = true
+      }
     }
-    if (!bypassCache) {
+    if (!bypassCache && confirmed) {
       revisionCache.set(id, { rev, at: Date.now() })
     }
     return rev

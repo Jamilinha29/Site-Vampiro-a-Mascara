@@ -18,7 +18,7 @@ import {
   type ScheduledSession,
   type SessionHandout,
 } from './chronicleStore.js'
-import { listWalletSnapshot, replaceWalletMap } from './courtStore.js'
+import { listWalletSnapshot, replaceWalletMap, syncCourtIfStale } from './courtStore.js'
 import {
   charactersOutsideRules,
   listProfiles,
@@ -31,7 +31,7 @@ import {
   SECOND_SUBCLASS_CHOICE_LEVEL,
 } from './progressionRules.js'
 import { readRules, writeRules, type CampaignRules } from './rulesState.js'
-import { recordOperationStrict } from './operationLog.js'
+import { recordOperation } from './operationLog.js'
 import { ValidationError } from './errors.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 
@@ -83,6 +83,8 @@ type BackupFile = {
   sessions?: ScheduledSession[]
   handouts?: SessionHandout[]
   wallets?: ReturnType<typeof listWalletSnapshot>
+  rules?: Partial<CampaignRules>
+  board?: BoardCard[]
 }
 
 const SCHEMA_VERSION = '2026-11-24'
@@ -191,8 +193,8 @@ export async function syncFiltersIfStale() {
   }
 }
 
-async function syncBackupMetaIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision('backup-metadata')
+export async function syncBackupMetaIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision('backup-metadata', opts)
   if (remoteRev > getLoadedDocumentRevision('backup-metadata')) {
     const doc = await loadDocument<BackupMetadataEntry[]>('backup-metadata')
     if (doc && Array.isArray(doc.body)) {
@@ -467,6 +469,8 @@ const backupPayloadSchema = z
     sessions: z.array(backupSessionSchema).optional(),
     handouts: z.array(z.object({ id: z.string().min(1) }).passthrough()).optional(),
     wallets: z.record(z.string(), backupWalletSchema).optional(),
+    rules: z.record(z.string(), z.unknown()).optional(),
+    board: z.array(z.object({ id: z.string().min(1), title: z.string().min(1) }).passthrough()).optional(),
   })
   .refine(
     (obj) =>
@@ -474,7 +478,9 @@ const backupPayloadSchema = z
         obj.profiles !== undefined ||
         obj.sessions !== undefined ||
         obj.handouts !== undefined ||
-        obj.wallets !== undefined,
+        obj.wallets !== undefined ||
+        obj.rules !== undefined ||
+        obj.board !== undefined,
       ),
     { message: 'Arquivo de backup vazio ou sem seções reconhecidas.' },
   )
@@ -549,11 +555,20 @@ export function drillBackup(raw: unknown) {
 
 export async function recordBackupMetadata(input: Omit<BackupMetadataEntry, 'id' | 'createdAt'>) {
   return runExclusive('store:backup-meta', async () => {
-    await syncBackupMetaIfStale()
+    await syncBackupMetaIfStale({ fresh: true })
     const row: BackupMetadataEntry = {
       ...input,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
+    }
+    const prev = [...backupMetadata]
+    backupMetadata.push(row)
+    if (backupMetadata.length > 100) backupMetadata.splice(0, backupMetadata.length - 100)
+    try {
+      await commitDocument('backup-metadata', backupMetadata)
+    } catch (err) {
+      backupMetadata.splice(0, backupMetadata.length, ...prev)
+      throw err
     }
     const sb = getSupabaseAdmin()
     if (sb && (process.env.NODE_ENV !== 'test' || process.env.BELADONA_TEST_USE_ENV === 'true')) {
@@ -574,16 +589,7 @@ export async function recordBackupMetadata(input: Omit<BackupMetadataEntry, 'id'
         console.warn('[backup] Falha ao gravar MetadadosBackup:', error.message)
       }
     }
-    const prev = [...backupMetadata]
-    backupMetadata.push(row)
-    if (backupMetadata.length > 100) backupMetadata.splice(0, backupMetadata.length - 100)
-    try {
-      await commitDocument('backup-metadata', backupMetadata)
-      return row
-    } catch (err) {
-      backupMetadata.splice(0, backupMetadata.length, ...prev)
-      throw err
-    }
+    return row
   })
 }
 
@@ -594,12 +600,19 @@ export function listBackupMetadata() {
 /** Restaura backup com validação prévia, confirmação e rollback atômico (T19). */
 export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
   return runExclusive('store:restore', async () => {
+    await Promise.all([
+      syncCourtIfStale({ fresh: true }),
+      syncRulesIfStale(),
+      syncBoardIfStale(),
+    ])
     const file = validateBackupPayload(raw)
     const report = drillBackup(file)
     const prevProfiles = clone(listProfiles())
     const prevSessions = clone(listScheduledSessions())
     const prevHandouts = clone(listHandouts(true))
     const prevWallets = clone(listWalletSnapshot())
+    const prevRules = clone(readRules())
+    const prevBoard = clone(board)
 
     try {
       if (file.profiles) await replaceProfiles(file.profiles)
@@ -607,6 +620,18 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
         await replaceSessionBundle(file.sessions, file.handouts)
       }
       if (file.wallets) await replaceWalletMap(file.wallets)
+      if (file.rules && typeof file.rules === 'object') {
+        const nextRules: CampaignRules = {
+          ...readRules(),
+          ...(file.rules as Partial<CampaignRules>),
+        }
+        writeRules(nextRules)
+        await commitDocument('campaign-rules', nextRules)
+      }
+      if (Array.isArray(file.board)) {
+        board.splice(0, board.length, ...(file.board as BoardCard[]))
+        await commitDocument('campaign-board', board)
+      }
 
       const checksum = createHash('sha256').update(JSON.stringify(file)).digest('hex')
       await recordBackupMetadata({
@@ -624,8 +649,10 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
         verifiedAt: new Date().toISOString(),
         operatorEmail,
         notes: 'Restauração lógica validada.',
+      }).catch((err) => {
+        console.warn('[backup] Falha ao registrar metadados de restauração:', err instanceof Error ? err.message : err)
       })
-      await recordOperationStrict({
+      await recordOperation({
         email: operatorEmail,
         actorEmail: operatorEmail,
         kind: 'restore',
@@ -636,6 +663,10 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
       await replaceProfiles(prevProfiles).catch(() => undefined)
       await replaceSessionBundle(prevSessions, prevHandouts).catch(() => undefined)
       await replaceWalletMap(prevWallets).catch(() => undefined)
+      writeRules(prevRules)
+      await commitDocument('campaign-rules', prevRules).catch(() => undefined)
+      board.splice(0, board.length, ...prevBoard)
+      await commitDocument('campaign-board', board).catch(() => undefined)
       throw err
     }
   })

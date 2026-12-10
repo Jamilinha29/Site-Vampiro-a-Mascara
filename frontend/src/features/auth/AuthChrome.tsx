@@ -35,10 +35,14 @@ export function AuthHeader() {
         </Link>
         <Link
           to="/ajuda/codice"
+          aria-label="Códice de Acesso"
           className="group flex shrink-0 items-center gap-2 rounded-md border border-outline-variant/50 bg-surface-container-low px-3.5 py-1.5 text-xs text-secondary shadow-sm transition hover:border-secondary/60 hover:text-white sm:px-4 sm:py-2.5 sm:text-sm"
         >
-          <span className="material-symbols-outlined text-base text-secondary group-hover:text-primary sm:text-lg">
-            help_outline
+          <span
+            className="material-symbols-outlined text-base text-secondary group-hover:text-primary sm:text-lg"
+            aria-hidden="true"
+          >
+            help
           </span>
           <span className="hidden font-medium sm:inline">Códice de Acesso</span>
         </Link>

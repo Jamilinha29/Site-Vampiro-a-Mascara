@@ -403,7 +403,9 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  {shopCatalog.map((item) => (
  <option key={item.id} value={item.id}>
  {item.name}
- {item.shopCategory ? ` · ${item.shopCategory}` : ''}
+ {item.shopCategory
+ ? ` · ${item.shopCategory === 'consumables' ? 'Consumível' : item.shopCategory === 'services' ? 'Serviço' : 'Equipamento'}`
+ : ''}
  </option>
  ))}
  </select>
@@ -493,6 +495,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
  }
+ e.target.value = ''
  }}
  />
  {imageUrl ? (
@@ -747,8 +750,8 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  onChange={(e) => setRegistryQuery(e.target.value)}
  />
  </div>
- <select className="input-feudal w-full pl-3.5" value={registryRarity} onChange={(e) => setRegistryRarity(e.target.value)}>
- <option value="all">Raridade: odas</option>
+ <select aria-label="Filtrar registros por raridade" className="input-feudal w-full pl-3.5" value={registryRarity} onChange={(e) => setRegistryRarity(e.target.value)}>
+ <option value="all">Raridade: todas</option>
  <option value="ancestral">Raridade: Ancestral</option>
  <option value="raro">Raridade: Raro</option>
  <option value="incomum">Raridade: Incomum</option>
@@ -780,10 +783,15 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <div>
  <p className="font-serif text-on-surface">{item.name}</p>
  <p className="text-xs text-on-surface-variant">
- {item.classification ?? item._class}
+ {({ grimoire: 'Grimório', amulet: 'Amuleto', relic: 'Relíquia', monster: 'Monstro' } as Record<string, string>)[
+ item.classification ?? item._class
+ ] ??
+ (item.classification ?? item._class)}
  {item.creatureType ? ` · ${item.creatureType}` : ''}
- {item.threatLevel ? ` · ${item.threatLevel}` : ''} ·{' '}
- {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ {item.threatLevel
+ ? ` · ${THREAT_LEVELS.find((t) => t.id === item.threatLevel)?.label ?? item.threatLevel}`
+ : ''}{' '}
+ · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
  </p>
  </div>
  </div>
@@ -792,13 +800,19 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary text-xs" onClick={() => publish.mutate(item.id)}>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ disabled={publish.isPending}
+ onClick={() => publish.mutate(item.id)}
+ >
  Publicar
  </button>
  ) : null}
  <button
  type="button"
- className="text-xs text-on-surface-variant underline"
+ className="text-xs text-on-surface-variant underline disabled:opacity-40"
+ disabled={remove.isPending}
  onClick={() => remove.mutate(item.id)}
  >
  Excluir

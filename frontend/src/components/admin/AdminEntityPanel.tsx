@@ -618,6 +618,7 @@ function AdminEntityPanelForm({
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha ao importar imagem')
  }
+ e.target.value = ''
  }}
  />
  </label>
@@ -727,11 +728,11 @@ function AdminEntityPanelForm({
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary px-2 py-1" onClick={() => publish.mutate(item.id)}>
+ <button type="button" className="btn-secondary px-2 py-1" disabled={publish.isPending} onClick={() => publish.mutate(item.id)}>
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
  Excluir
  </button>
  </div>
@@ -770,11 +771,11 @@ function AdminEntityPanelForm({
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary px-2 py-1" onClick={() => publish.mutate(item.id)}>
+ <button type="button" className="btn-secondary px-2 py-1" disabled={publish.isPending} onClick={() => publish.mutate(item.id)}>
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
  Excluir
  </button>
  </div>
@@ -806,11 +807,11 @@ function AdminEntityPanelForm({
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary" onClick={() => publish.mutate(item.id)}>
+ <button type="button" className="btn-secondary" disabled={publish.isPending} onClick={() => publish.mutate(item.id)}>
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
  Excluir
  </button>
  </div>
@@ -843,11 +844,11 @@ function AdminEntityPanelForm({
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary text-xs" onClick={() => publish.mutate(item.id)}>
+ <button type="button" className="btn-secondary text-xs" disabled={publish.isPending} onClick={() => publish.mutate(item.id)}>
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline" onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
  Excluir
  </button>
  </div>

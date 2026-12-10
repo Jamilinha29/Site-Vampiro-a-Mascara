@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0..1,0&family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&display=swap');
 @import 'tailwindcss';
 
 @theme {
@@ -122,10 +122,6 @@
     font-family: var(--font-serif);
   }
 
-  .font-display-lg {
-    font-family: var(--font-serif);
-  }
-
   .font-label-md {
     font-family: var(--font-sans);
     letter-spacing: 0.08em;
@@ -134,14 +130,6 @@
   .font-label-sm {
     font-family: var(--font-sans);
     letter-spacing: 0.1em;
-  }
-
-  .font-body-md {
-    font-family: var(--font-sans);
-  }
-
-  .font-body-sm {
-    font-family: var(--font-sans);
   }
 
   .font-numeric-stat {
@@ -200,7 +188,7 @@
   }
 
   .input-feudal {
-    @apply w-full max-w-full rounded border border-outline-variant/70 bg-surface-container-lowest py-1.5 pl-9 pr-3 text-xs sm:text-sm normal-case text-on-surface placeholder:text-outline/60 transition focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none;
+    @apply w-full max-w-full rounded border border-outline-variant/70 bg-surface-container-lowest py-1.5 pl-9 pr-3 text-base sm:text-sm normal-case text-on-surface placeholder:text-outline/85 transition focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none;
   }
 
   .safe-px {
@@ -214,47 +202,6 @@
 
   .safe-pb {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
-  }
-
-  .app-shell {
-    @apply flex min-h-svh min-h-dvh w-full min-w-0 flex-col;
-  }
-
-  .app-shell-header-bar {
-    @apply flex min-h-16 w-full min-w-0 flex-wrap items-stretch justify-between gap-x-3 gap-y-1 sm:gap-x-4;
-    padding-left: max(1rem, env(safe-area-inset-left, 0px));
-    padding-right: max(1rem, env(safe-area-inset-right, 0px));
-  }
-
-  @media (min-width: 640px) {
-    .app-shell-header-bar {
-      padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
-      padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
-    }
-  }
-
-  .app-shell-nav-mobile {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-outline-variant/30 py-2 lg:hidden;
-    padding-left: max(1rem, env(safe-area-inset-left, 0px));
-    padding-right: max(1rem, env(safe-area-inset-right, 0px));
-    padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
-  }
-
-  .app-shell-main {
-    @apply mx-auto w-full min-h-0 min-w-0 max-w-full flex-1 py-4 lg:py-5;
-    padding-left: max(1rem, env(safe-area-inset-left, 0px));
-    padding-right: max(1rem, env(safe-area-inset-right, 0px));
-  }
-
-  @media (min-width: 640px) {
-    .app-shell-main {
-      padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
-      padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
-    }
-  }
-
-  .app-shell-main--wide {
-    @apply max-w-full;
   }
 
   .auth-portal-shell {
@@ -306,10 +253,18 @@
 }
 
 @media print {
+  aside,
+  footer,
   header,
   nav,
   .no-print {
     display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
   }
 
   .print-only {
@@ -319,7 +274,7 @@
   }
 
   body {
-    background: white;
-    color: black;
+    background: white !important;
+    color: black !important;
   }
 }

@@ -41,6 +41,9 @@ export function MesaCoinGrant({ sessionId, participant, live }: Props) {
  opIdRef.current = null
  push('Moedas enviadas ao jogador.', 'success')
  void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['admin-mesa-handout', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
  },
  onError: (e: Error) => {
  if (e instanceof ApiError && e.status >= 400 && e.status < 500) {

@@ -22,7 +22,7 @@ export function useValidatedSession() {
     void refreshAccessToken()
       .then((res) => {
         if (!active) return
-        if (!res.token) clearSession()
+        if (res.unauthorized) clearSession()
       })
       .finally(() => {
         if (active) setAttemptedToken(tokenKey)

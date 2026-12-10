@@ -380,6 +380,8 @@ export default function AdminReferencePage() {
  setKind(item.id)
  setPreview(null)
  setPreviewRejections([])
+ setWorkbookPreview(null)
+ setDraft(emptyDraft())
  setMessage(null)
  setSavedQuery('')
  setGroupFilter('')
@@ -1062,7 +1064,7 @@ function PreviewTable({
  }
  return (
  <div className="max-h-64 overflow-auto">
- <table className="w-full text-left text-sm">
+ <table className="w-full min-w-[42rem] text-left text-sm">
  <thead className="text-xs uppercase text-on-surface-variant">
  <tr>
  {extra === 'class' ? <th className="py-2 pr-2">Classe</th> : null}

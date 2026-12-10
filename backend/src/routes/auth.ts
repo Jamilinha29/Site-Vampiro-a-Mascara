@@ -8,11 +8,11 @@ import {
   requestPasswordRecovery,
 } from '../services/passwordRecovery.js'
 import { ensureProfile } from '../services/profileStore.js'
-import { checkSharedRateLimit } from '../services/rateLimitStore.js'
+import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
 import {
   allowDevAuth,
+  createSupabaseAuthClient,
   devLogin,
-  getSupabaseAnonClient,
   isSupabaseAuthConfigured,
   loginWithSupabase,
   registerWithSupabase,
@@ -41,6 +41,18 @@ authRouter.get('/recovery-status', (_req, res) => {
 authRouter.post('/login', async (req, res, next) => {
   try {
     const body = loginSchema.parse(req.body)
+    const emailKey = body.email.trim().toLowerCase()
+    const ipRl = await checkSharedRateLimit(`login-ip:${req.ip}`, 15 * 60_000, 40)
+    const acctRl = await checkSharedRateLimit(`login-acct:${emailKey}`, 15 * 60_000, 15)
+    if (!ipRl.allowed || !acctRl.allowed) {
+      res.setHeader('Retry-After', String(Math.max(ipRl.retryAfterSec, acctRl.retryAfterSec)))
+      res.status(429).json(
+        errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     if (!allowDevAuth() && !isSupabaseAuthConfigured()) {
       res.status(503).json(
         errorPayload('SERVICE_UNAVAILABLE', 'Autenticação não configurada neste servidor.', {
@@ -55,12 +67,14 @@ authRouter.post('/login', async (req, res, next) => {
         res.status(401).json(errorPayload('UNAUTHORIZED', result.message, { requestId: req.requestId }))
         return
       }
+      await resetSharedRateLimit(`login-acct:${emailKey}`)
       res.json(result.session)
       return
     }
     const session = devLogin(body.email, body.email.split('@')[0] ?? 'Cainita')
-    await ensureProfile(session.email, session.displayName)
-    res.json(session)
+    const ensured = await ensureProfile(session.email, session.displayName)
+    await resetSharedRateLimit(`login-acct:${emailKey}`)
+    res.json({ ...session, displayName: ensured.displayName || session.displayName })
   } catch (e) {
     next(e)
   }
@@ -69,6 +83,16 @@ authRouter.post('/login', async (req, res, next) => {
 authRouter.post('/register', async (req, res, next) => {
   try {
     const body = registerSchema.parse(req.body)
+    const ipRl = await checkSharedRateLimit(`register-ip:${req.ip}`, 15 * 60_000, 20)
+    if (!ipRl.allowed) {
+      res.setHeader('Retry-After', String(ipRl.retryAfterSec))
+      res.status(429).json(
+        errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     if (!allowDevAuth() && !isSupabaseAuthConfigured()) {
       res.status(503).json(
         errorPayload('SERVICE_UNAVAILABLE', 'Autenticação não configurada neste servidor.', {
@@ -92,8 +116,8 @@ authRouter.post('/register', async (req, res, next) => {
       return
     }
     const session = devLogin(body.email, body.displayName)
-    await ensureProfile(session.email, session.displayName)
-    res.status(201).json(session)
+    const ensured = await ensureProfile(session.email, session.displayName)
+    res.status(201).json({ ...session, displayName: ensured.displayName || session.displayName })
   } catch (e) {
     next(e)
   }
@@ -102,9 +126,15 @@ authRouter.post('/register', async (req, res, next) => {
 authRouter.post('/recover', async (req, res, next) => {
   try {
     const body = z.object({ email: z.string().email() }).parse(req.body)
-    const rl = await checkSharedRateLimit(`recover:${req.ip}:${body.email.trim().toLowerCase()}`, 10 * 60_000, 6)
-    if (!rl.allowed) {
-      res.setHeader('Retry-After', String(rl.retryAfterSec))
+    const emailKey = body.email.trim().toLowerCase()
+    const [rlPair, rlIp, rlEmail] = await Promise.all([
+      checkSharedRateLimit(`recover:${req.ip}:${emailKey}`, 10 * 60_000, 6),
+      checkSharedRateLimit(`recover-ip:${req.ip}`, 10 * 60_000, 15),
+      checkSharedRateLimit(`recover-email:${emailKey}`, 10 * 60_000, 6),
+    ])
+    if (!rlPair.allowed || !rlIp.allowed || !rlEmail.allowed) {
+      const retry = Math.max(rlPair.retryAfterSec, rlIp.retryAfterSec, rlEmail.retryAfterSec)
+      res.setHeader('Retry-After', String(retry))
       res.status(429).json(
         errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
           requestId: req.requestId,
@@ -158,8 +188,18 @@ authRouter.post('/recover/confirm', async (req, res, next) => {
 
 authRouter.post('/refresh', async (req, res, next) => {
   try {
+    const ipRl = await checkSharedRateLimit(`refresh-ip:${req.ip}`, 15 * 60_000, 80)
+    if (!ipRl.allowed) {
+      res.setHeader('Retry-After', String(ipRl.retryAfterSec))
+      res.status(429).json(
+        errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const body = z.object({ refreshToken: z.string().min(10) }).parse(req.body)
-    const sb = getSupabaseAnonClient()
+    const sb = createSupabaseAuthClient()
     if (!sb) {
       res.status(401).json(errorPayload('UNAUTHORIZED', 'Sessão encerrada. Entre de novo.', { requestId: req.requestId }))
       return

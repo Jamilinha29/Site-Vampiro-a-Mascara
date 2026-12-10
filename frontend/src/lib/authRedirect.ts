@@ -16,7 +16,9 @@ export function resolvePostAuthDestination(
   const fallback = isStaff ? '/admin' : '/user'
   if (!isSafeInternalPath(requested)) return fallback
   if (isStaff) {
-    return requested.startsWith('/admin') || requested.startsWith('/ajuda') ? requested : fallback
+    return requested.startsWith('/admin') || requested.startsWith('/user') || requested.startsWith('/ajuda')
+      ? requested
+      : fallback
   }
   return requested.startsWith('/user') || requested.startsWith('/ajuda') ? requested : fallback
 }
@@ -54,15 +56,28 @@ export function savePendingAuthFlow(flow: PendingAuthFlow) {
   }
 }
 
-export function consumePendingAuthFlow(): PendingAuthFlow {
+export function peekPendingAuthFlow(): PendingAuthFlow {
   if (typeof window === 'undefined') return 'player'
   try {
-    const val = window.sessionStorage.getItem(PENDING_FLOW_KEY)
-    window.sessionStorage.removeItem(PENDING_FLOW_KEY)
-    return val === 'adm' ? 'adm' : 'player'
+    return window.sessionStorage.getItem(PENDING_FLOW_KEY) === 'adm' ? 'adm' : 'player'
   } catch {
     return 'player'
   }
+}
+
+export function clearPendingAuthFlow() {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(PENDING_FLOW_KEY)
+  } catch {
+    // ignora restrições de sessionStorage
+  }
+}
+
+export function consumePendingAuthFlow(): PendingAuthFlow {
+  const flow = peekPendingAuthFlow()
+  clearPendingAuthFlow()
+  return flow
 }
 
 export function savePendingAuthRemember(remember: boolean) {
@@ -74,13 +89,26 @@ export function savePendingAuthRemember(remember: boolean) {
   }
 }
 
-export function consumePendingAuthRemember(): boolean {
+export function peekPendingAuthRemember(): boolean {
   if (typeof window === 'undefined') return true
   try {
-    const val = window.sessionStorage.getItem(PENDING_REMEMBER_KEY)
-    window.sessionStorage.removeItem(PENDING_REMEMBER_KEY)
-    return val !== '0'
+    return window.sessionStorage.getItem(PENDING_REMEMBER_KEY) !== '0'
   } catch {
     return true
   }
+}
+
+export function clearPendingAuthRemember() {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(PENDING_REMEMBER_KEY)
+  } catch {
+    // ignora restrições de sessionStorage
+  }
+}
+
+export function consumePendingAuthRemember(): boolean {
+  const remember = peekPendingAuthRemember()
+  clearPendingAuthRemember()
+  return remember
 }

@@ -10,12 +10,16 @@ type Toast = {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
 
+  const dismiss = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id))
+  }, [])
+
   const push = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = crypto.randomUUID()
     setToasts((prev) => [...prev, { id, message, kind }])
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 4200)
+    }, 4500)
   }, [])
 
   const value = useMemo(() => ({ push }), [push])
@@ -24,21 +28,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div
-        className="pointer-events-none fixed right-4 bottom-4 z-[100] flex max-w-sm flex-col gap-2"
+        className="pointer-events-none fixed top-16 right-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2"
         aria-live="polite"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`pointer-events-auto rounded border px-4 py-3 text-sm shadow-lg backdrop-blur ${
+            role={toast.kind === 'error' ? 'alert' : 'status'}
+            className={`pointer-events-auto flex items-start justify-between gap-3 rounded border bg-surface-container-lowest/95 px-4 py-3 text-sm shadow-xl backdrop-blur ${
               toast.kind === 'success'
-                ? 'border-success/50 bg-success/20 text-on-surface'
+                ? 'border-success/70 text-on-surface shadow-success/15'
                 : toast.kind === 'error'
-                  ? 'border-error-container bg-error-container/30 text-on-surface'
-                  : 'border-outline-variant bg-surface-container-high/95 text-on-surface'
+                  ? 'border-error/70 text-on-surface shadow-error-container/30'
+                  : 'border-outline-variant text-on-surface'
             }`}
           >
-            {toast.message}
+            <span className="min-w-0 flex-1 leading-snug">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => dismiss(toast.id)}
+              className="shrink-0 rounded p-0.5 text-on-surface-variant transition hover:text-on-surface"
+              aria-label="Fechar aviso"
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                close
+              </span>
+            </button>
           </div>
         ))}
       </div>

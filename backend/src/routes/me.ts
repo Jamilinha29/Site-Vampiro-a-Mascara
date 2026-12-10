@@ -4,6 +4,7 @@ import { requireUser } from '../middlewares/optionalUser.js'
 import { readSavedFilters, syncFiltersIfStale, syncRulesIfStale, writeSavedFilters } from '../services/campaignExtras.js'
 import {
   confirmSessionPresence,
+  entityMatchesCatalogScope,
   getScheduledSession,
   getEntity,
   joinSessionWithCode,
@@ -11,7 +12,10 @@ import {
   listEntities,
   listPublishedSessionsForPlayers,
   recordSessionAction,
+  refreshEntitiesFromDatabase,
   replaceSessionCharacter,
+  resolveCatalogScopeForViewer,
+  sessionLiveAccess,
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
@@ -19,14 +23,15 @@ import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { errorPayload, ValidationError } from '../services/errors.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
-import { deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
-import { listOperationsFor } from '../services/operationLog.js'
+import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
+import { listOperationsFor, syncOperationsIfStale } from '../services/operationLog.js'
 import {
   STARTING_CHARACTER_XP,
   ensureProfile,
   getCharacter,
   getCharacterBalanceStats,
   getProfile,
+  isProfileMediaReferencedByOthers,
   linkPublishedArchiveItemToCharacter,
   patchCharacter,
   performInventoryItemAction,
@@ -49,7 +54,7 @@ export const meRouter = Router()
 meRouter.use(requireUser)
 meRouter.use((req, _res, next) => {
   const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
-  void Promise.all([syncProfilesIfStale({ fresh: isWrite }), syncSessionsIfStale()])
+  void Promise.all([syncProfilesIfStale({ fresh: isWrite }), syncSessionsIfStale({ fresh: isWrite })])
     .then(() => next())
     .catch((err) => {
       if (isWrite) next(err)
@@ -81,18 +86,32 @@ meRouter.patch('/profile', async (req, res, next) => {
     const body = mediaSchema.parse(req.body)
     const email = req.user!.email
     const previous = getProfile(email)
-    const avatarUrl = await storeProfileImage('avatar', body.avatarUrl)
-    const bannerUrl = await storeProfileImage('banner', body.bannerUrl)
+    const avatarUrl = await storeProfileImage('avatar', body.avatarUrl, {
+      ownerEmail: email,
+      existingUrl: previous?.avatarUrl,
+    })
+    const bannerUrl = await storeProfileImage('banner', body.bannerUrl, {
+      ownerEmail: email,
+      existingUrl: previous?.bannerUrl,
+    })
     const updated = await updateProfileMedia(email, { ...body, avatarUrl, bannerUrl })
     if (!updated) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Perfil não encontrado', { requestId: req.requestId }))
       return
     }
     if (body.avatarUrl !== undefined && previous?.avatarUrl && previous.avatarUrl !== updated.avatarUrl) {
-      void deleteStoredMedia(previous.avatarUrl)
+      void deleteStoredMedia(previous.avatarUrl, {
+        allowedBuckets: [PROFILE_BUCKET],
+        ownerEmail: email,
+        allowLegacyPath: !isProfileMediaReferencedByOthers(previous.avatarUrl, email),
+      })
     }
     if (body.bannerUrl !== undefined && previous?.bannerUrl && previous.bannerUrl !== updated.bannerUrl) {
-      void deleteStoredMedia(previous.bannerUrl)
+      void deleteStoredMedia(previous.bannerUrl, {
+        allowedBuckets: [PROFILE_BUCKET],
+        ownerEmail: email,
+        allowLegacyPath: !isProfileMediaReferencedByOthers(previous.bannerUrl, email),
+      })
     }
     res.json({ ...updated, publicId: publicPlayerId(updated.email) })
   } catch (e) {
@@ -225,14 +244,33 @@ meRouter.post('/characters', async (req, res, next) => {
     const body = createCharacterSchema.parse(req.body)
 
     const hpSides = parseDieSides(body.vitals?.hpDie)
-    if (hpSides && (body.hp.max < 1 || body.hp.max > hpSides)) {
-      throw new ValidationError(`O HP inicial (${body.hp.max}) deve ficar entre 1 e ${hpSides} (${body.vitals?.hpDie}).`)
+    const maxAllowedHp = hpSides ?? 100
+    if (body.hp.max < 1 || body.hp.max > maxAllowedHp || body.hp.current < 0 || body.hp.current > body.hp.max) {
+      throw new ValidationError(
+        hpSides
+          ? `O HP inicial (${body.hp.max}) deve ficar entre 1 e ${hpSides} (${body.vitals?.hpDie}).`
+          : `O HP inicial (${body.hp.max}) deve ficar entre 1 e ${maxAllowedHp}.`,
+      )
     }
     const manaSides = parseDieSides(body.vitals?.manaDie)
-    if (body.mana && manaSides && (body.mana.max < 1 || body.mana.max > manaSides)) {
-      throw new ValidationError(
-        `A reserva inicial (${body.mana.max}) deve ficar entre 1 e ${manaSides} (${body.vitals?.manaDie}).`,
-      )
+    if (body.mana) {
+      const maxAllowedMana = manaSides ?? 100
+      if (body.mana.max < 0 || body.mana.max > maxAllowedMana || body.mana.current < 0 || body.mana.current > body.mana.max) {
+        throw new ValidationError(
+          manaSides
+            ? `A reserva inicial (${body.mana.max}) deve ficar entre 1 e ${manaSides} (${body.vitals?.manaDie}).`
+            : `A reserva inicial (${body.mana.max}) deve ficar entre 0 e ${maxAllowedMana}.`,
+        )
+      }
+    }
+    for (const [label, pool] of [
+      ['Sangue', body.blood],
+      ['Força de Vontade', body.will],
+      ['Essência dos Sonhos', body.dreamEssence],
+    ] as const) {
+      if (pool && (pool.max < 0 || pool.max > 100 || pool.current < 0 || pool.current > pool.max)) {
+        throw new ValidationError(`Reserva de ${label} inválida para criação inicial.`)
+      }
     }
     const caSides = parseDieSides(body.vitals?.caDie)
     if (body.vitals?.caValue != null && caSides && (body.vitals.caValue < 1 || body.vitals.caValue > caSides)) {
@@ -268,7 +306,7 @@ meRouter.post('/characters', async (req, res, next) => {
         manaDie: body.vitals?.manaDie ?? null,
         caDie: body.vitals?.caDie ?? null,
         caValue: body.vitals?.caValue ?? null,
-        locked: body.vitals?.locked ?? true,
+        locked: true,
       },
     })
     res.status(201).json(created)
@@ -324,7 +362,7 @@ const patchCharacterSchema = z.object({
     .optional(),
   expectedRevision: z.number().int().min(0).optional(),
   createdSkills: z.array(createdSkillSchema).optional(),
-  balanceStats: z.record(z.string(), z.number()).nullable().optional(),
+  balanceStats: z.record(z.string(), z.number().min(0).max(10)).nullable().optional(),
 })
 
 meRouter.patch('/characters/:characterId', async (req, res, next) => {
@@ -337,6 +375,20 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
     }
     await syncRulesIfStale()
     const rules = readRules()
+    if (
+      body.characterClass !== undefined &&
+      body.characterClass !== current.characterClass &&
+      (current.approval === 'approved' || Boolean(current.subclass || current.secondarySubclass))
+    ) {
+      res.status(403).json(
+        errorPayload(
+          'FORBIDDEN',
+          'A classe não pode ser alterada após aprovação da ficha ou escolha de subclasse.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
     const resolvedClass = body.characterClass ?? current.characterClass ?? classFromHouse(current.identity?.house)
 
     if (body.subclass) {
@@ -410,7 +462,10 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
 
     let portraitUrl = body.portraitUrl
     if (body.portraitUrl !== undefined) {
-      portraitUrl = await storeProfileImage('avatar', body.portraitUrl)
+      portraitUrl = await storeProfileImage('avatar', body.portraitUrl, {
+        ownerEmail: req.user!.email,
+        existingUrl: current.portraitUrl,
+      })
     }
     const { clan: rawClan, ...patchRest } = body
     const updated = await patchCharacter(req.user!.email, req.params.characterId, {
@@ -429,7 +484,11 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
       return
     }
     if (body.portraitUrl !== undefined && current.portraitUrl && current.portraitUrl !== updated.portraitUrl) {
-      void deleteStoredMedia(current.portraitUrl)
+      void deleteStoredMedia(current.portraitUrl, {
+        allowedBuckets: [PROFILE_BUCKET],
+        ownerEmail: req.user!.email,
+        allowLegacyPath: !isProfileMediaReferencedByOthers(current.portraitUrl, req.user!.email),
+      })
     }
     res.json(updated)
   } catch (e) {
@@ -460,7 +519,8 @@ meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, 
       })
       if (body.sessionId) {
         const sess = getScheduledSession(body.sessionId)
-        if (sess && sess.status === 'open') {
+        const access = sessionLiveAccess(body.sessionId, req.user!)
+        if (sess && sess.status === 'open' && access.ok) {
           await recordSessionAction({
             sessionId: body.sessionId,
             actorEmail: req.user!.email,
@@ -501,6 +561,7 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
       .parse(req.body)
 
     const exec = async () => {
+      await refreshEntitiesFromDatabase()
       let entity = getEntity(body.entityId)
       if (!entity) {
         const archiveList = listEntities({ kind: 'archive' })
@@ -513,6 +574,10 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
       if (!entity || entity.visibility !== 'published' || entity.kind !== 'archive') {
         throw new ValidationError('Este registro do Glossário não está publicado para vínculo à ficha.')
       }
+      const contexts = resolveCatalogScopeForViewer(req.user!.email, undefined, req.user!.role)
+      if (req.user!.role !== 'admin' && !entityMatchesCatalogScope(entity, contexts)) {
+        throw new ValidationError('Este registro do Glossário pertence a outra crônica e não está liberado para você.')
+      }
       if (entity.classification !== 'relic' && entity.classification !== 'amulet' && entity.classification !== 'grimoire') {
         throw new ValidationError('Apenas relíquias, amuletos e grimórios publicados podem ser vinculados à ficha.')
       }
@@ -520,7 +585,7 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
       if (!ch) {
         throw new ValidationError('Personagem não encontrado.')
       }
-      if (entity.clan && ch.clan && entity.clan.trim().toLowerCase() !== ch.clan.trim().toLowerCase()) {
+      if (entity.clan && (!ch.clan || entity.clan.trim().toLowerCase() !== ch.clan.trim().toLowerCase())) {
         throw new ValidationError(`Este artefato é restrito ao clã ${entity.clan}.`)
       }
       return linkPublishedArchiveItemToCharacter({
@@ -569,8 +634,13 @@ meRouter.post('/characters/:characterId/submit', async (req, res, next) => {
   }
 })
 
-meRouter.get('/operations', (req, res) => {
-  res.json(listOperationsFor(req.user!.email, req.user!))
+meRouter.get('/operations', async (req, res, next) => {
+  try {
+    await syncOperationsIfStale()
+    res.json(listOperationsFor(req.user!.email, req.user!))
+  } catch (e) {
+    next(e)
+  }
 })
 
 meRouter.get('/filters', async (req, res, next) => {
@@ -667,6 +737,17 @@ meRouter.get('/dashboard', async (req, res, next) => {
 
 meRouter.post('/sessions/:sessionId/presence', async (req, res, next) => {
   try {
+    const key = `session-presence:${req.user!.email.toLowerCase()}`
+    const rate = await checkSharedRateLimit(key, 15 * 60_000, 15)
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec))
+      res.status(429).json(
+        errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const body = z
       .object({ accessCode: z.string().max(32).optional() })
       .parse(req.body ?? {})
@@ -694,6 +775,7 @@ meRouter.post('/sessions/:sessionId/presence', async (req, res, next) => {
       )
       return
     }
+    await resetSharedRateLimit(key)
     res.json(toParticipantSessionDTO(result.session, req.user!.email))
   } catch (e) {
     next(e)

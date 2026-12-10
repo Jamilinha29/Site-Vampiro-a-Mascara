@@ -7,7 +7,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
-import { recordOperationStrict } from './operationLog.js'
+import { recordOperation } from './operationLog.js'
 import { isSessionManager, sessionAccess } from './chronicleStore.js'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 
@@ -26,8 +26,8 @@ export type RollRow = {
 
 const rolls: RollRow[] = []
 
-async function syncRollsIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision('rolls')
+export async function syncRollsIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision('rolls', opts)
   if (remoteRev > getLoadedDocumentRevision('rolls')) {
     await hydrateRolls()
   }
@@ -35,7 +35,7 @@ async function syncRollsIfStale() {
 
 export async function forgetRollsForSession(sessionId: string) {
   return runExclusive('store:rolls', async () => {
-    await syncRollsIfStale()
+    await syncRollsIfStale({ fresh: true })
     const next = rolls.filter((row) => row.sessionId !== sessionId)
     if (next.length === rolls.length) return
     const backup = [...rolls]
@@ -103,26 +103,27 @@ export async function rollForSession(input: {
     total,
     secret,
   }
-  return runExclusive('store:rolls', async () => {
-    await syncRollsIfStale()
+  const savedRow = await runExclusive('store:rolls', async () => {
+    await syncRollsIfStale({ fresh: true })
     const backup = [...rolls]
     rolls.push(row)
     if (rolls.length > 400) rolls.splice(0, rolls.length - 400)
     try {
       await commitDocument('rolls', rolls.slice(-400))
-      await recordOperationStrict({
-        email: input.email,
-        actorEmail: input.email,
-        kind: 'roll',
-        sessionId: input.sessionId,
-        summary: secret ? 'Rolagem secreta' : `${row.characterName}: ${row.formula} = ${row.total}`,
-      })
       return row
     } catch (err) {
       rolls.splice(0, rolls.length, ...backup)
       throw err
     }
   })
+  await recordOperation({
+    email: input.email,
+    actorEmail: input.email,
+    kind: 'roll',
+    sessionId: input.sessionId,
+    summary: secret ? 'Rolagem secreta' : `${savedRow.characterName}: ${savedRow.formula} = ${savedRow.total}`,
+  })
+  return savedRow
 }
 
 export function listRolls(sessionId: string, viewer: { email: string; role?: string }) {

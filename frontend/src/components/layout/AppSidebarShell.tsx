@@ -72,11 +72,16 @@ export function AppSidebarShell({
 
   useEffect(() => {
     if (!drawerOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setDrawerOpenPath(null)
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
   }, [drawerOpen])
 
   const resolvedGroups: readonly SidebarNavGroup[] =
@@ -96,7 +101,7 @@ export function AppSidebarShell({
         <Link to={homePath} className="flex min-w-0 items-center gap-2 transition hover:opacity-90">
           <BrandLogo size="xs" withGlow className="h-7 w-7 shrink-0" />
           <div className="min-w-0 leading-tight">
-            <p className="truncate font-label-sm text-[9px] font-semibold tracking-[0.16em] text-secondary uppercase">
+            <p className="truncate font-label-sm text-[10px] font-semibold tracking-[0.16em] text-secondary uppercase">
               As Crônicas de
             </p>
             <p className="truncate font-serif text-sm font-semibold text-on-surface">Beladona</p>
@@ -126,7 +131,9 @@ export function AppSidebarShell({
               {profile?.avatarUrl ? (
                 <img src={profile.avatarUrl} alt={displayName} className="h-full w-full object-cover" />
               ) : (
-                <span className="material-symbols-outlined text-base text-secondary">person</span>
+                <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">
+                  person
+                </span>
               )}
             </div>
             <span
@@ -137,7 +144,7 @@ export function AppSidebarShell({
 
           <div className="relative z-10 min-w-0 flex-1 text-left">
             <p className="truncate text-xs font-semibold leading-tight text-on-surface">{displayName}</p>
-            <p className="mt-0.5 truncate font-label-sm text-[8.5px] leading-tight tracking-[0.12em] text-secondary uppercase">
+            <p className="mt-0.5 truncate font-label-sm text-[10px] leading-tight tracking-[0.12em] text-secondary uppercase">
               {roleLabel}
             </p>
           </div>
@@ -151,7 +158,7 @@ export function AppSidebarShell({
             key={group.label}
             className={groupIndex > 0 ? 'mt-1.5 border-t border-outline-variant/25 pt-1.5' : ''}
           >
-            <p className="mb-0.5 px-2 font-label-sm text-[8.5px] font-semibold tracking-[0.14em] text-outline uppercase">
+            <p className="mb-0.5 px-2 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-outline uppercase">
               {group.label}
             </p>
             <ul className="space-y-0.5">
@@ -194,15 +201,24 @@ export function AppSidebarShell({
             to="/admin"
             className="flex items-center gap-2 rounded-md px-2 py-1 text-secondary transition hover:bg-surface-container-low"
           >
-            <span className="material-symbols-outlined text-[16px]">shield_person</span>
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">shield_person</span>
             <span className="truncate">Painel do narrador</span>
+          </Link>
+        ) : null}
+        {context === 'admin' ? (
+          <Link
+            to="/user"
+            className="flex items-center gap-2 rounded-md px-2 py-1 text-secondary transition hover:bg-surface-container-low"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">sports_esports</span>
+            <span className="truncate">Área do jogador</span>
           </Link>
         ) : null}
         <Link
           to="/ajuda/codice"
           className="flex items-center gap-2 rounded-md px-2 py-1 text-on-surface-variant transition hover:bg-surface-container-low hover:text-on-surface"
         >
-          <span className="material-symbols-outlined text-[16px] text-outline">help</span>
+          <span className="material-symbols-outlined text-[16px] text-outline" aria-hidden="true">help</span>
           <span>Suporte</span>
         </Link>
         <NavLink
@@ -236,7 +252,7 @@ export function AppSidebarShell({
           }}
           className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-on-surface-variant transition hover:bg-surface-container-low hover:text-primary"
         >
-          <span className="material-symbols-outlined text-[16px] text-outline">logout</span>
+          <span className="material-symbols-outlined text-[16px] text-outline" aria-hidden="true">logout</span>
           <span>Sair</span>
         </button>
       </div>
@@ -258,6 +274,14 @@ export function AppSidebarShell({
             onClick={() => setDrawerOpen(false)}
           />
           <aside className="relative z-10 h-full w-64 max-w-[82vw] border-r border-outline-variant/40 bg-surface-container-lowest shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Fechar menu lateral"
+              className="absolute top-2.5 right-2.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-secondary/50 hover:text-on-surface"
+            >
+              <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
+            </button>
             {sidebarContent}
           </aside>
         </div>
@@ -270,7 +294,7 @@ export function AppSidebarShell({
           </p>
         ) : null}
 
-        <header className="sticky top-0 z-30 border-b border-outline-variant/30 bg-surface-container-lowest/90 backdrop-blur-md">
+        <header className="sticky top-0 z-[45] border-b border-outline-variant/30 bg-surface-container-lowest/90 backdrop-blur-md">
           <div className="flex h-12 w-full items-center justify-between gap-3 px-[clamp(1rem,2.5vw,2.5rem)]">
             <div className="flex min-w-0 items-center gap-3">
               <button
@@ -279,7 +303,7 @@ export function AppSidebarShell({
                 onClick={() => setDrawerOpen(true)}
                 aria-label="Abrir navegação"
               >
-                <span className="material-symbols-outlined text-xl">menu</span>
+                <span className="material-symbols-outlined text-xl" aria-hidden="true">menu</span>
               </button>
               <nav aria-label="Localização atual" className="flex min-w-0 items-center gap-2 text-xs text-on-surface-variant sm:text-sm">
                 <Link to={homePath} className="hover:text-secondary">

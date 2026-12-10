@@ -2,8 +2,8 @@ name: Auto Update Dependencies
 
 on:
   schedule:
-    # Toda segunda-feira às 06:00 (UTC-3 / 09:00 UTC)
-    - cron: '0 9 * * 1'
+    # Toda segunda-feira às 08:00 (UTC-3 / 11:00 UTC), após a janela do Dependabot
+    - cron: '0 11 * * 1'
   workflow_dispatch:
   pull_request_target:
     types: [opened, synchronize, reopened]

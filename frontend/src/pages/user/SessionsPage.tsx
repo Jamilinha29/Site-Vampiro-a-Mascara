@@ -53,6 +53,7 @@ export default function SessionsPage() {
  const [boardQuery, setBoardQuery] = useState('')
  const [boardSearch, setBoardSearch] = useState('')
  const [privateCode, setPrivateCode] = useState('')
+ const [findingRoom, setFindingRoom] = useState(false)
  const [accessCode, setAccessCode] = useState('')
  const [characterId, setCharacterId] = useState('')
  const [nowMs, setNowMs] = useState(() => Date.now())
@@ -61,6 +62,18 @@ export default function SessionsPage() {
  const qc = useQueryClient()
  const navigate = useNavigate()
  const { push } = useToast()
+
+ useEffect(() => {
+ if (!confirmModal && !joinSessionId) return
+ const onKey = (e: KeyboardEvent) => {
+ if (e.key === 'Escape') {
+ setConfirmModal(null)
+ setJoinSessionId(null)
+ }
+ }
+ window.addEventListener('keydown', onKey)
+ return () => window.removeEventListener('keydown', onKey)
+ }, [confirmModal, joinSessionId])
 
  useEffect(() => {
  const id = window.setInterval(() => setNowMs(Date.now()), 15_000)
@@ -117,6 +130,7 @@ export default function SessionsPage() {
  setPublicJoin(false)
  setAccessCode('')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  if (id) navigate(`/user/sessions/${id}/table`)
  },
@@ -222,8 +236,11 @@ export default function SessionsPage() {
  onSubmit={(e) => {
  e.preventDefault()
  const code = privateCode.trim()
- if (!code) return
- void api.joinSessionByCode(code).then(
+ if (!code || findingRoom) return
+ setFindingRoom(true)
+ void api
+ .joinSessionByCode(code)
+ .then(
  (found) => {
  const timeReached = isScheduledTimeReached(found.scheduledAt, Date.now())
  if (!found.hasConfirmedPresence) {
@@ -238,6 +255,7 @@ export default function SessionsPage() {
  }
  if (found.status === 'open' && timeReached) {
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  if (found.mySeat) {
  navigate(`/user/sessions/${found.sessionId}/table`)
@@ -258,10 +276,12 @@ export default function SessionsPage() {
  push('Participação confirmada! Aguardando o narrador abrir a mesa ao vivo.', 'info')
  }
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  },
  (err: Error) => push(err.message, 'error'),
  )
+ .finally(() => setFindingRoom(false))
  }}
  >
  <label className="text-xs uppercase text-on-surface-variant">
@@ -273,8 +293,8 @@ export default function SessionsPage() {
  placeholder="Código de sala"
  />
  </label>
- <button type="submit" className="btn-secondary text-xs">
- Achar sala
+ <button type="submit" className="btn-secondary text-xs" disabled={findingRoom || !privateCode.trim()}>
+ {findingRoom ? 'Buscando…' : 'Achar sala'}
  </button>
  </form>
  {boardSearch.trim().length > 0 ? (
@@ -534,8 +554,14 @@ export default function SessionsPage() {
  </section>
 
  {confirmModal ? (
- <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
- <div className="card-surface w-full max-w-md space-y-4 p-6">
+ <div
+ className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+ role="dialog"
+ aria-modal="true"
+ aria-label="Confirmar participação"
+ onClick={() => setConfirmModal(null)}
+ >
+ <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
  <h2 className="font-headline-sm text-lg text-on-surface">Confirmar participação</h2>
  <p className="text-xs text-on-surface-variant">
  <strong className="text-on-surface">{confirmModal.title}</strong>
@@ -578,8 +604,14 @@ export default function SessionsPage() {
  ) : null}
 
  {joinSessionId ? (
- <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog">
- <div className="card-surface w-full max-w-md space-y-4 p-6">
+ <div
+ className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+ role="dialog"
+ aria-modal="true"
+ aria-label="Entrar na mesa"
+ onClick={() => setJoinSessionId(null)}
+ >
+ <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
  <h2 className="font-headline-sm text-lg text-on-surface">Entrar na mesa</h2>
  <p className="text-xs text-on-surface-variant">
  {publicJoin

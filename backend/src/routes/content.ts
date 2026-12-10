@@ -1,10 +1,12 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../middlewares/optionalUser.js'
-import { withTableSecrets } from '../services/campaignExtras.js'
+import { syncSecretsIfStale, withTableSecrets } from '../services/campaignExtras.js'
 import {
+  canManageMesa,
   getPlayerSessionActCanon,
   getPlayerSessionActSummary,
+  getScheduledSession,
   getSessionBagForPlayer,
   getSessionLiveBrief,
   getEntity,
@@ -25,22 +27,26 @@ import {
 } from '../services/chronicleStore.js'
 import { errorPayload } from '../services/errors.js'
 import { readableImageUrl, withReadableImages } from '../services/mediaStorage.js'
-import { getProfile } from '../services/profileStore.js'
-import { listRolls, rollForSession } from '../services/sessionRolls.js'
+import { getProfile, syncProfilesIfStale } from '../services/profileStore.js'
+import { listRolls, rollForSession, syncRollsIfStale } from '../services/sessionRolls.js'
 
 export const contentRouter = Router()
 contentRouter.use(requireUser)
-contentRouter.use((_req, _res, next) => {
-  void syncSessionsIfStale()
+contentRouter.use((req, _res, next) => {
+  const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
+  void syncSessionsIfStale({ fresh: isWrite })
     .then(() => next())
-    .catch(() => next())
+    .catch((err) => {
+      if (isWrite) next(err)
+      else next()
+    })
 })
 
 const optionalSession = z.object({ sessionId: z.string().min(1).optional() })
 
 contentRouter.get('/archive', async (req, res, next) => {
   try {
-    await refreshEntitiesFromDatabase()
+    await Promise.all([refreshEntitiesFromDatabase(), syncSecretsIfStale()])
     const category = z.enum(['chronicles', 'relics', 'rituals']).parse(req.query.category ?? 'chronicles')
     const { sessionId } = optionalSession.parse(req.query)
     if (sessionId) requireSessionParticipant(sessionId, req.user!)
@@ -56,7 +62,7 @@ contentRouter.get('/archive', async (req, res, next) => {
 
 contentRouter.get('/shop', async (req, res, next) => {
   try {
-    await refreshEntitiesFromDatabase()
+    await Promise.all([refreshEntitiesFromDatabase(), syncSecretsIfStale()])
     const category = z.enum(['gear', 'consumables', 'services']).parse(req.query.category ?? 'gear')
     const { sessionId } = optionalSession.parse(req.query)
     if (sessionId) requireSessionParticipant(sessionId, req.user!)
@@ -72,7 +78,7 @@ contentRouter.get('/shop', async (req, res, next) => {
 
 contentRouter.get('/bestiary', async (req, res, next) => {
   try {
-    await refreshEntitiesFromDatabase()
+    await Promise.all([refreshEntitiesFromDatabase(), syncSecretsIfStale()])
     const tier = z.enum(['known', 'classified', 'rumors']).parse(req.query.tier ?? 'known')
     const { sessionId } = optionalSession.parse(req.query)
     if (sessionId) requireSessionParticipant(sessionId, req.user!)
@@ -172,35 +178,40 @@ function denySession(
   res.status(403).json(errorPayload('FORBIDDEN', 'Você não está nesta mesa.', { requestId }))
 }
 
-contentRouter.get('/sessions/:sessionId/live-state', (req, res) => {
-  const access = sessionLiveAccess(req.params.sessionId, req.user!)
-  if (!access.ok) {
-    denySession(res, access.reason, req.requestId)
-    return
+contentRouter.get('/sessions/:sessionId/live-state', async (req, res, next) => {
+  try {
+    await Promise.all([syncProfilesIfStale().catch(() => undefined), syncRollsIfStale().catch(() => undefined)])
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const sid = req.params.sessionId
+    const mySeat = (access.session.seats ?? []).find(
+      (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+    )
+    const myChar = mySeat
+      ? getProfile(req.user!.email)?.characters.find((c) => c.id === mySeat.characterId)
+      : undefined
+    const myEffects = (myChar?.effects ?? []).filter((eff) => eff.visibility !== 'private')
+    res.json({
+      serverNow: new Date().toISOString(),
+      sessionTiming: {
+        startedAt: access.session.startedAt ?? null,
+        lastOpenedAt: access.session.lastOpenedAt ?? null,
+        activeDurationMs: access.session.activeDurationMs ?? 0,
+        status: access.session.status,
+      },
+      threats: listSceneThreatsForSession(sid) ?? [],
+      liveBrief: getSessionLiveBrief(sid),
+      myBag: getSessionBagForPlayer(sid, req.user!.email) ?? { rewards: [] },
+      myEffects,
+      actions: listSessionActions(sid, 60),
+      rolls: listRolls(sid, req.user!) ?? [],
+    })
+  } catch (e) {
+    next(e)
   }
-  const sid = req.params.sessionId
-  const mySeat = (access.session.seats ?? []).find(
-    (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
-  )
-  const myChar = mySeat
-    ? getProfile(req.user!.email)?.characters.find((c) => c.id === mySeat.characterId)
-    : undefined
-  const myEffects = (myChar?.effects ?? []).filter((eff) => eff.visibility !== 'private')
-  res.json({
-    serverNow: new Date().toISOString(),
-    sessionTiming: {
-      startedAt: access.session.startedAt ?? null,
-      lastOpenedAt: access.session.lastOpenedAt ?? null,
-      activeDurationMs: access.session.activeDurationMs ?? 0,
-      status: access.session.status,
-    },
-    threats: listSceneThreatsForSession(sid) ?? [],
-    liveBrief: getSessionLiveBrief(sid),
-    myBag: getSessionBagForPlayer(sid, req.user!.email) ?? { rewards: [] },
-    myEffects,
-    actions: listSessionActions(sid, 60),
-    rolls: listRolls(sid, req.user!) ?? [],
-  })
 })
 
 contentRouter.get('/sessions/:sessionId/scene-threats', (req, res) => {
@@ -259,8 +270,9 @@ contentRouter.get('/sessions/:sessionId/act-summary', (req, res) => {
   res.json(row)
 })
 
-contentRouter.get('/sessions/:sessionId/rolls', (req, res, next) => {
+contentRouter.get('/sessions/:sessionId/rolls', async (req, res, next) => {
   try {
+    await syncRollsIfStale().catch(() => undefined)
     const access = sessionLiveAccess(req.params.sessionId, req.user!)
     if (!access.ok) {
       denySession(res, access.reason, req.requestId)
@@ -330,11 +342,28 @@ contentRouter.post('/sessions/:sessionId/actions', async (req, res, next) => {
         detail: z.string().trim().max(1000).optional(),
       })
       .parse(req.body ?? {})
+    const isManager = canManageMesa(req.params.sessionId, req.user!).ok
+    if (!isManager && (body.kind === 'system' || body.kind === 'round_end')) {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Apenas o narrador da mesa pode registrar eventos de sistema ou encerramento de rodada.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
+    const sess = getScheduledSession(req.params.sessionId)
+    const seat = (sess?.seats ?? []).find(
+      (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+    )
+    const safeCharacterName = isManager
+      ? (body.characterName ?? req.user!.displayName)
+      : (seat?.characterName ?? req.user!.displayName)
+    const safeCharacterId = isManager ? body.characterId : (seat?.characterId ?? undefined)
     const created = await recordSessionAction({
       sessionId: req.params.sessionId,
       actorEmail: req.user!.email,
-      characterName: body.characterName ?? req.user!.displayName,
-      characterId: body.characterId,
+      characterName: safeCharacterName,
+      characterId: safeCharacterId,
       kind: body.kind,
       summary: body.summary,
       detail: body.detail,

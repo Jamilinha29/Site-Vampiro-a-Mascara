@@ -61,6 +61,11 @@ function containsServiceRoleJwt(content) {
 }
 
 for (const rel of all) {
+  const base = path.basename(rel)
+  if (/^\.env(\..+)?$/i.test(base) && !/^\.env\.example$/i.test(base)) {
+    console.error(`[verify:git] Arquivo de ambiente sensível rastreado: ${rel}`)
+    process.exit(1)
+  }
   if (/\.(sql\.gz|dump|enc|pem|key|p12|pfx)$/i.test(rel) || /(^|\/)(backup|dump)[^/]*\.sql$/i.test(rel)) {
     console.error(`[verify:git] Arquivo sensível ou dump de banco rastreado: ${rel}`)
     process.exit(1)

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../../middlewares/optionalUser.js'
-import { requireNarrator } from '../../middlewares/requireNarrator.js'
+import { requireAdmin, requireNarrator } from '../../middlewares/requireNarrator.js'
 import { errorPayload } from '../../services/errors.js'
 import {
   REFERENCE_KINDS,
@@ -39,7 +39,7 @@ const entrySchema = z.object({
   sortOrder: z.number().int().min(0).max(50_000).optional(),
 })
 
-adminReferenceRouter.post('/seed-compendium', async (_req, res, next) => {
+adminReferenceRouter.post('/seed-compendium', requireAdmin, async (_req, res, next) => {
   try {
     await refreshReferenceFromDatabase(true)
     const report = await seedCompendiumDefaults()
@@ -49,7 +49,7 @@ adminReferenceRouter.post('/seed-compendium', async (_req, res, next) => {
   }
 })
 
-adminReferenceRouter.post('/import-workbook', async (req, res, next) => {
+adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, next) => {
   try {
     const body = z
       .object({
@@ -143,7 +143,7 @@ adminReferenceRouter.get('/:kind', async (req, res, next) => {
   }
 })
 
-adminReferenceRouter.post('/:kind', async (req, res, next) => {
+adminReferenceRouter.post('/:kind', requireAdmin, async (req, res, next) => {
   try {
     const kind = kindSchema.parse(req.params.kind)
     const body = entrySchema.extend({ name: z.string().min(1).max(160) }).parse(req.body)
@@ -154,7 +154,7 @@ adminReferenceRouter.post('/:kind', async (req, res, next) => {
   }
 })
 
-adminReferenceRouter.put('/:kind', async (req, res, next) => {
+adminReferenceRouter.put('/:kind', requireAdmin, async (req, res, next) => {
   try {
     const kind = kindSchema.parse(req.params.kind) as ReferenceKind
     const rows = z.array(entrySchema).max(1000).parse(req.body)
@@ -174,7 +174,7 @@ adminReferenceRouter.put('/:kind', async (req, res, next) => {
   }
 })
 
-adminReferenceRouter.delete('/:kind/:id', async (req, res, next) => {
+adminReferenceRouter.delete('/:kind/:id', requireAdmin, async (req, res, next) => {
   try {
     const kind = kindSchema.parse(req.params.kind)
     await refreshReferenceFromDatabase(true)
@@ -184,7 +184,7 @@ adminReferenceRouter.delete('/:kind/:id', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado', { requestId: req.requestId }))
       return
     }
-    const ok = await deleteReference(req.params.id)
+    const ok = await deleteReference(String(req.params.id))
     if (!ok) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado', { requestId: req.requestId }))
       return

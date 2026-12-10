@@ -59,8 +59,10 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  buyOpRef.current = null
  push(`${res.itemName} comprado no ferreiro.`, 'success')
  void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
- void qc.invalidateQueries({ queryKey: ['wallets', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ void qc.invalidateQueries({ queryKey: ['shop-stock'] })
  void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  },
  onError: (e: Error) => {
@@ -82,7 +84,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  push('Lance registrado.', 'success')
  void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
- void qc.invalidateQueries({ queryKey: ['wallets', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -93,7 +95,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  push('Você desistiu do lance.', 'success')
  void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
- void qc.invalidateQueries({ queryKey: ['wallets', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -197,7 +199,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  <button
  type="button"
  className="btn-primary"
- disabled={!isLive || locked || bid.isPending}
+ disabled={!isLive || locked || bid.isPending || withdraw.isPending}
  onClick={() => bid.mutate(auction.id)}
  >
  Lance
@@ -205,7 +207,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  <button
  type="button"
  className="btn-secondary"
- disabled={!isLive || locked || withdraw.isPending}
+ disabled={!isLive || locked || withdraw.isPending || bid.isPending}
  onClick={() => withdraw.mutate(auction.id)}
  >
  Desistir

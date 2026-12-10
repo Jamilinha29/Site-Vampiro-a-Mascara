@@ -28,13 +28,19 @@ export default function ShopPage() {
  const [page, setPage] = useState(1)
  const [selectedId, setSelectedId] = useState<string | null>(null)
  const filtersReady = useRef(false)
+ const userEditedFilters = useRef(false)
  const qc = useQueryClient()
  const { push } = useToast()
 
  useEffect(() => {
+ let active = true
  void api
  .getSavedFilters()
  .then((saved) => {
+ if (!active || userEditedFilters.current) {
+ filtersReady.current = true
+ return
+ }
  if (saved.shopCategory) setCategory(saved.shopCategory)
  if (typeof saved.shopQuery === 'string') setQuery(saved.shopQuery)
  setPage(1)
@@ -43,6 +49,9 @@ export default function ShopPage() {
  .catch(() => {
  filtersReady.current = true
  })
+ return () => {
+ active = false
+ }
  }, [])
 
  useEffect(() => {
@@ -83,7 +92,7 @@ export default function ShopPage() {
 
  const selected = selectedId ? (filtered.find((i) => i.id === selectedId) ?? null) : null
 
- const { data: stock } = useQuery({
+ const { data: stock, isLoading: stockLoading } = useQuery({
  queryKey: ['shop-stock', selected?.id],
  queryFn: () => api.getShopStock(selected!.id),
  enabled: !!selected,
@@ -106,9 +115,10 @@ export default function ShopPage() {
  opRef.current = null
  push(`${res.itemName} entrou no inventário.`, 'success')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['shop-stock'] })
  void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
- void qc.invalidateQueries({ queryKey: ['wallets', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
  },
  onError: (e: Error) => {
  // Limpa operationId em erros 4xx de regra de negócio para não travar retentativa depois que o jogador corrigir
@@ -152,14 +162,16 @@ export default function ShopPage() {
 
  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
  <div className="relative min-w-0">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar itens na loja"
  className="input-feudal w-full pl-10"
  placeholder="Buscar item…"
  value={query}
  onChange={(e) => {
+ userEditedFilters.current = true
  setQuery(e.target.value)
  setPage(1)
  }}
@@ -225,7 +237,7 @@ export default function ShopPage() {
  owned={stock?.ownedByYou ?? 0}
  soldOut={soldOut}
  pending={buy.isPending}
- canBuy={!!primary && canAfford && !soldOut && levelOk && seatOk && !restBlocked && !buy.isPending}
+ canBuy={!!primary && !stockLoading && stock !== undefined && canAfford && !soldOut && levelOk && seatOk && !restBlocked && !buy.isPending}
  onBuy={() => buy.mutate()}
  onClose={() => setSelectedId(null)}
  />
@@ -247,6 +259,7 @@ export default function ShopPage() {
  <button
  key={n}
  type="button"
+ aria-current={n === safePage ? 'page' : undefined}
  className={`min-w-8 rounded border px-2 py-1 text-xs font-semibold ${
  n === safePage
  ? 'border-secondary bg-secondary/25 text-secondary'
@@ -293,11 +306,11 @@ function ShopCard({
  const available = item.stockTotal == null || item.stockTotal > 0
  return (
  <article
- className={`flex h-full flex-col overflow-hidden rounded-xl border bg-[#141414] transition ${
- active ? 'border-secondary/70' : 'border-white/10 hover:border-white/25'
+ className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface-container-low transition ${
+ active ? 'border-secondary/70' : 'border-outline-variant/40 hover:border-outline-variant/80'
  }`}
  >
- <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-black">
+ <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
  {item.imageUrl ? (
  <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
  ) : (
@@ -391,18 +404,18 @@ function PurchasePanel({
  const nextCopper = walletCopper - needCopper
 
  return (
- <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#121212] text-white">
- <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2">
+ <div className="overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container-low text-on-surface">
+ <div className="flex items-center justify-between gap-3 border-b border-outline-variant/35 px-4 py-2">
  <p className="text-xs font-semibold tracking-wider text-secondary uppercase">
  {kind} · {type}
  </p>
  <button
  type="button"
- className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/10 hover:text-white"
+ className="flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
  aria-label="Fechar detalhes"
  onClick={onClose}
  >
- <span className="material-symbols-outlined text-lg">close</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
  </button>
  </div>
  <div className="relative">
@@ -492,20 +505,19 @@ function DetailStat({ icon, label, value }: { icon: string; label: string; value
 }
 
 function priceShort(item: ChronicleEntity) {
- if ((item.priceGold ?? 0) > 0) return `${item.priceGold} PO`
- if ((item.priceSilver ?? 0) > 0) return `${item.priceSilver} prata`
- if ((item.priceCopper ?? 0) > 0) return `${item.priceCopper} bronze`
- return 'A combinar'
+ const parts: string[] = []
+ if ((item.priceGold ?? 0) > 0) parts.push(`${item.priceGold} PO`)
+ if ((item.priceSilver ?? 0) > 0) parts.push(`${item.priceSilver} prata`)
+ if ((item.priceCopper ?? 0) > 0) parts.push(`${item.priceCopper} bronze`)
+ return parts.length ? parts.join(' · ') : 'A combinar'
 }
 
 function priceLong(item: ChronicleEntity) {
- if ((item.priceGold ?? 0) > 0) {
- const extra = (item.priceSilver ?? 0) > 0 ? ` · ${item.priceSilver} prata` : ''
- return `${item.priceGold} moedas de ouro${extra}`
- }
- if ((item.priceSilver ?? 0) > 0) return `${item.priceSilver} moedas de prata`
- if ((item.priceCopper ?? 0) > 0) return `${item.priceCopper} moedas de bronze`
- return 'Preço a combinar'
+ const parts: string[] = []
+ if ((item.priceGold ?? 0) > 0) parts.push(`${item.priceGold} moedas de ouro`)
+ if ((item.priceSilver ?? 0) > 0) parts.push(`${item.priceSilver} moedas de prata`)
+ if ((item.priceCopper ?? 0) > 0) parts.push(`${item.priceCopper} moedas de bronze`)
+ return parts.length ? parts.join(' · ') : 'Preço a combinar'
 }
 
 function categoryLabel(cat?: string) {

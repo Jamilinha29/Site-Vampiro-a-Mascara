@@ -90,7 +90,7 @@ export function CreatureCombatSheetModal({
  <div className="mt-1 flex flex-wrap items-center gap-2">
  <h3 className="font-serif text-xl uppercase tracking-wide text-on-surface">{entity.name}</h3>
  <span
- className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase ${
+ className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
  isDead
  ? 'border-primary/50 bg-primary/15 text-primary'
  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
@@ -136,7 +136,7 @@ export function CreatureCombatSheetModal({
  key={s.key}
  className="rounded border border-outline-variant/35 bg-surface-container-lowest/40 px-2 py-1.5 text-center"
  >
- <p className="text-[9px] tracking-wider text-on-surface-variant uppercase">{s.key}</p>
+ <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">{s.key}</p>
  <p className="font-numeric-stat text-sm text-on-surface">{s.value}</p>
  </div>
  ))}
@@ -146,7 +146,7 @@ export function CreatureCombatSheetModal({
 
  <section className="rounded border border-secondary/35 bg-secondary/5 p-4">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
- <span className="material-symbols-outlined text-sm">swords</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">swords</span>
  Golpes
  </p>
 

@@ -65,7 +65,7 @@ export default function LineageStepPage() {
   const [clanQuery, setClanQuery] = useState('')
 
   const { data: clans } = useQuery({
-    queryKey: ['clans'],
+    queryKey: ['catalog-clans'],
     queryFn: () => api.getCatalogClans(),
     enabled: species === 'vampiro',
   })

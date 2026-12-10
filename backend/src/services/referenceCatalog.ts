@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { commitDocument, loadDocument } from './campaignDocuments.js'
 import { COMPENDIUM_SCREENS, COMPENDIUM_SEED_ENTRIES } from './compendiumSeed.js'
 import { PersistenceError } from './errors.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
@@ -494,10 +495,33 @@ export async function upsertReference(input: Partial<ReferenceEntry> & { kind: R
   await upsertReferenceRows([row])
   entries.set(row.id, row)
   if (isCompendiumKind(row.kind)) {
-    deletedSeedKeys.delete(`${row.kind}:${(row.itemKey || row.name).toLowerCase()}`)
+    const seedKey = `${row.kind}:${(row.itemKey || row.name).toLowerCase()}`
+    if (deletedSeedKeys.delete(seedKey)) {
+      await persistDeletedSeedKeys()
+    }
   }
   snapshot()
   return row
+}
+
+const DELETED_SEEDS_DOC = 'reference-deleted-seeds'
+
+async function persistDeletedSeedKeys() {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  await commitDocument(DELETED_SEEDS_DOC, [...deletedSeedKeys]).catch((err) => {
+    console.warn('[catálogo] Falha ao persistir exclusões do compêndio:', err instanceof Error ? err.message : err)
+  })
+}
+
+async function hydrateDeletedSeedKeys() {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  const doc = await loadDocument<string[]>(DELETED_SEEDS_DOC).catch(() => null)
+  if (doc && Array.isArray(doc.body)) {
+    deletedSeedKeys.clear()
+    for (const key of doc.body) {
+      if (typeof key === 'string' && key) deletedSeedKeys.add(key)
+    }
+  }
 }
 
 export async function deleteReference(id: string) {
@@ -518,6 +542,7 @@ export async function deleteReference(id: string) {
   entries.delete(id)
   if (isCompendiumKind(row.kind)) {
     deletedSeedKeys.add(`${row.kind}:${(row.itemKey || row.name).toLowerCase()}`)
+    await persistDeletedSeedKeys()
   }
   lastRefreshedAt = Date.now()
   snapshot()
@@ -604,6 +629,7 @@ function applyRows(rows: ReferenceEntry[]) {
 export async function hydrateReferenceCatalog() {
   const local = readJsonFile<ReferenceEntry[]>(FILE)
   if (local?.length && !dbHasSyncedRows && entries.size === 0) applyRows(local)
+  await hydrateDeletedSeedKeys()
 
   const useEnvInTest = process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV === 'true'
   const sb = process.env.NODE_ENV === 'test' && !useEnvInTest ? null : getSupabaseAdmin()
@@ -611,28 +637,42 @@ export async function hydrateReferenceCatalog() {
     if (entries.size) console.log(`[catálogo] ${entries.size} item(ns) da cópia local`)
     return
   }
+  const PAGE = 1000
+  const loadPaged = async (columns: string): Promise<{ rows: Array<Record<string, unknown>>; error: { message: string } | null }> => {
+    const acc: Array<Record<string, unknown>> = []
+    for (let offset = 0; offset < 50_000; offset += PAGE) {
+      const res = await sb
+        .from('CatalogoReferencia')
+        .select(columns)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + PAGE - 1)
+      if (res.error) return { rows: [], error: res.error }
+      const chunk = (res.data as unknown as Array<Record<string, unknown>> | null) ?? []
+      acc.push(...chunk)
+      if (chunk.length < PAGE) break
+    }
+    return { rows: acc, error: null }
+  }
+
   let data: Array<Record<string, unknown>> | null = null
   let error: { message: string } | null = null
 
   if (extendedColumnsSupported) {
-    const res = await sb
-      .from('CatalogoReferencia')
-      .select('id, kind, name, description, class_name, faith_path, item_key, group_name, status, parent_key, era, metadata, sort_order, updated_at')
-      .order('sort_order', { ascending: true })
+    const res = await loadPaged(
+      'id, kind, name, description, class_name, faith_path, item_key, group_name, status, parent_key, era, metadata, sort_order, updated_at',
+    )
     if (res.error && /column .* does not exist|PGRST204/i.test(res.error.message)) {
       extendedColumnsSupported = false
     } else {
-      data = (res.data as Array<Record<string, unknown>> | null) ?? null
+      data = res.rows
       error = res.error
     }
   }
 
   if (!extendedColumnsSupported) {
-    const res = await sb
-      .from('CatalogoReferencia')
-      .select('id, kind, name, description, class_name, faith_path, sort_order, updated_at')
-      .order('sort_order', { ascending: true })
-    data = (res.data as Array<Record<string, unknown>> | null) ?? null
+    const res = await loadPaged('id, kind, name, description, class_name, faith_path, sort_order, updated_at')
+    data = res.rows
     error = res.error
   }
 

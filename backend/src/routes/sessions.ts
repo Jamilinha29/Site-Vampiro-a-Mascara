@@ -42,7 +42,7 @@ sessionsRouter.post('/join-by-code', requireUser, async (req, res, next) => {
       return
     }
 
-    await syncSessionsIfStale()
+    await syncSessionsIfStale({ fresh: true })
     const session = findScheduledSessionByAccessCode(parsed.data.code)
     if (!session || session.status === 'closed') {
       res.status(404).json(

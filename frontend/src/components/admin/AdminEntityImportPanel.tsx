@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '../ui/useToast'
+import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 
 const DEFAULT_MAP: Record<string, string> = {
@@ -40,17 +41,21 @@ export function AdminEntityImportPanel() {
  const [mapText, setMapText] = useState(JSON.stringify(DEFAULT_MAP, null, 2))
  const [preview, setPreview] = useState<Preview | null>(null)
 
- const fieldMap = useMemo(() => {
+ const { fieldMap, mapError } = useMemo(() => {
  try {
  const parsed = JSON.parse(mapText) as Record<string, string>
- return parsed && typeof parsed === 'object' ? parsed : DEFAULT_MAP
+ if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+ return { fieldMap: parsed, mapError: null as string | null }
+ }
+ return { fieldMap: DEFAULT_MAP, mapError: 'O mapeamento deve ser um objeto JSON válido.' }
  } catch {
- return DEFAULT_MAP
+ return { fieldMap: DEFAULT_MAP, mapError: 'JSON de mapeamento inválido; corrija antes de importar.' }
  }
  }, [mapText])
 
  const importMutation = useMutation({
  mutationFn: async (previewOnly: boolean) => {
+ if (mapError) throw new Error(mapError)
  const rows = JSON.parse(raw || '[]') as unknown[]
  if (!Array.isArray(rows)) throw new Error('O arquivo deve ser um array JSON.')
  return api.adminImportEntities(rows, { fieldMap, preview: previewOnly })
@@ -65,6 +70,8 @@ export function AdminEntityImportPanel() {
  const skipped = 'skipped' in result ? result.skipped : 0
  push(`Importados ${imported} itens · ${skipped} ignorados por duplicata.`, 'success')
  void qc.invalidateQueries({ queryKey: ['admin-entities'] })
+ void qc.invalidateQueries({ queryKey: ['admin-shop-levels'] })
+ invalidatePlayerPublishedContent(qc)
  setPreview(null)
  setRaw('')
  },
@@ -81,28 +88,40 @@ export function AdminEntityImportPanel() {
  <textarea
  className="input-feudal mt-1 min-h-28 w-full pl-3 font-mono text-xs"
  value={mapText}
- onChange={(event) => setMapText(event.target.value)}
+ onChange={(event) => {
+ setMapText(event.target.value)
+ setPreview(null)
+ }}
  spellCheck={false}
  />
+ {mapError ? <p className="mt-1 text-xs text-primary">{mapError}</p> : null}
  </label>
  <label className="flex flex-1 flex-col text-xs text-on-surface-variant">
  Dados
  <textarea
  className="input-feudal mt-1 min-h-40 w-full flex-1 pl-3 font-mono text-xs"
  value={raw}
- onChange={(event) => setRaw(event.target.value)}
+ onChange={(event) => {
+ setRaw(event.target.value)
+ setPreview(null)
+ }}
  placeholder='[{"nome":"Poção","kind":"consumable","shopCategory":"consumables"}]'
  spellCheck={false}
  />
  </label>
  <input
  type="file"
+ aria-label="Selecionar arquivo JSON"
  accept="application/json,.json"
  className="text-xs text-on-surface-variant"
  onChange={(event) => {
  const file = event.target.files?.[0]
  if (!file) return
- void file.text().then((text) => setRaw(text))
+ void file.text().then((text) => {
+ setRaw(text)
+ setPreview(null)
+ })
+ event.target.value = ''
  }}
  />
  {preview ? (

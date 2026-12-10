@@ -4,7 +4,12 @@ import { useMutation } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useAuthStore, type AuthSession } from '../../stores/authStore'
 import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
-import { resolvePostAuthDestination, savePendingAuthFlow, savePendingAuthRedirect } from '../../lib/authRedirect'
+import {
+  resolvePostAuthDestination,
+  savePendingAuthFlow,
+  savePendingAuthRedirect,
+  savePendingAuthRemember,
+} from '../../lib/authRedirect'
 import { useToast } from '../../components/ui/useToast'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
@@ -279,7 +284,7 @@ function LoginColumn({
  {loading ? 'Abrindo…' : 'Entrar na crônica'}
  </button>
  </form>
- <AuthSocialExtras googleContext="login" compact onOpenAdmin={() => setAdminMode(true)} />
+ <AuthSocialExtras googleContext="login" remember={remember} compact onOpenAdmin={() => setAdminMode(true)} />
  </>
  )}
  </div>
@@ -289,11 +294,13 @@ function LoginColumn({
 
 function AuthSocialExtras({
  googleContext,
+ remember = true,
  allowAdmin = true,
  compact = false,
  onOpenAdmin,
 }: {
  googleContext: 'login' | 'register'
+ remember?: boolean
  allowAdmin?: boolean
  compact?: boolean
  onOpenAdmin?: () => void
@@ -303,18 +310,18 @@ function AuthSocialExtras({
  {!compact ? <AuthOuDivider /> : null}
  {allowAdmin ? (
  <div className="grid grid-cols-2 gap-3">
- <GoogleAuthButton context={googleContext} className="w-full" />
+ <GoogleAuthButton context={googleContext} remember={remember} className="w-full" />
  <button
  type="button"
  className="btn-secondary w-full justify-center tracking-wider"
  onClick={onOpenAdmin}
  >
- <span className="material-symbols-outlined text-lg">admin_panel_settings</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">admin_panel_settings</span>
  ADM
  </button>
  </div>
  ) : (
- <GoogleAuthButton context={googleContext} className="w-full" />
+ <GoogleAuthButton context={googleContext} remember={remember} className="w-full" />
  )}
  </div>
  )
@@ -385,7 +392,7 @@ function AdminMasterPanel({
  </button>
  </form>
  <AuthOuDivider />
- <GoogleAuthButton context="admin" className="w-full" />
+ <GoogleAuthButton context="admin" remember={false} className="w-full" />
  </div>
  )
 }
@@ -400,7 +407,15 @@ function AuthOuDivider() {
  )
 }
 
-function GoogleAuthButton({ context, className = '' }: { context: 'login' | 'register' | 'admin'; className?: string }) {
+function GoogleAuthButton({
+ context,
+ remember,
+ className = '',
+}: {
+ context: 'login' | 'register' | 'admin'
+ remember?: boolean
+ className?: string
+}) {
  const { push } = useToast()
  const location = useLocation()
  const [searchParams] = useSearchParams()
@@ -419,6 +434,7 @@ function GoogleAuthButton({ context, className = '' }: { context: 'login' | 'reg
  savePendingAuthRedirect(requestedFrom)
  const flow = context === 'admin' ? 'adm' : 'player'
  savePendingAuthFlow(flow)
+ savePendingAuthRemember(remember ?? context !== 'admin')
  const redirectTo = `${window.location.origin}/auth/callback`
  const { data, error } = await sb.auth.signInWithOAuth({
  provider: 'google',
@@ -462,6 +478,9 @@ function RegisterColumn({
  onSubmit: (payload: Record<string, unknown>) => void
  loading: boolean
 }) {
+ const regNameId = useId()
+ const regEmailId = useId()
+ const regPassId = useId()
  const [displayName, setDisplayName] = useState('')
  const [email, setEmail] = useState('')
  const [password, setPassword] = useState('')
@@ -500,17 +519,17 @@ function RegisterColumn({
  })
  }}
  >
- <Field label="Nome de exibição" required>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">assignment_ind</span>
- <input className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required placeholder="Preencha com seu nome" />
+ <Field label="Nome de exibição" required id={regNameId}>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">assignment_ind</span>
+ <input id={regNameId} className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required placeholder="Preencha com seu nome" />
  </Field>
- <Field label="E-mail" required>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">mail</span>
- <input type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required />
+ <Field label="E-mail" required id={regEmailId}>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">mail</span>
+ <input id={regEmailId} type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required />
  </Field>
- <Field label="Senha" required>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">lock</span>
- <input type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder="Mínimo de 8 caracteres" />
+ <Field label="Senha" required id={regPassId}>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
+ <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder="Mínimo de 8 caracteres" />
  </Field>
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
  <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />

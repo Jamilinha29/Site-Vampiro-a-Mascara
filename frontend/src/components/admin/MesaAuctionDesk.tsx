@@ -48,6 +48,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  push('Leilão aberto na mesa.', 'success')
  setNpcName('')
  void qc.invalidateQueries({ queryKey: ['mesa-auctions', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
@@ -62,13 +63,20 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  onSuccess: (_data, auctionId) => {
  setExtraNpcByAuction((prev) => ({ ...prev, [auctionId]: '' }))
  void qc.invalidateQueries({ queryKey: ['mesa-auctions', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })
 
  const close = useMutation({
  mutationFn: (auctionId: string) => api.adminCloseAuction(auctionId),
- onSuccess: () => void qc.invalidateQueries({ queryKey: ['mesa-auctions', sessionId] }),
+ onSuccess: () => {
+ void qc.invalidateQueries({ queryKey: ['mesa-auctions', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['me-profile'] })
+ },
  onError: (e: Error) => push(e.message, 'error'),
  })
 
@@ -178,12 +186,14 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  {auction.status === 'open' ? (
  <div className="mt-2 flex flex-wrap items-end gap-2">
  <input
+ aria-label="Nome do NPC licitante"
  className="input-feudal w-36 py-1 pl-2 text-xs normal-case"
  placeholder="Outro NPC"
  value={extraNpcByAuction[auction.id] ?? ''}
  onChange={(e) => setExtraNpcByAuction((prev) => ({ ...prev, [auction.id]: e.target.value }))}
  />
  <input
+ aria-label="Valor do lance NPC"
  type="number"
  min={1}
  className="input-feudal w-20 py-1 pl-2 text-xs normal-case"
@@ -207,7 +217,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <button
  type="button"
  className="btn-secondary"
- disabled={npcBid.isPending || !(extraNpcByAuction[auction.id] ?? '').trim()}
+ disabled={!live || npcBid.isPending || !(extraNpcByAuction[auction.id] ?? '').trim()}
  onClick={() => npcBid.mutate(auction.id)}
  >
  Lance de NPC
@@ -215,7 +225,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <button
  type="button"
  className="btn-secondary"
- disabled={close.isPending}
+ disabled={!live || close.isPending}
  onClick={() => close.mutate(auction.id)}
  >
  Encerrar agora

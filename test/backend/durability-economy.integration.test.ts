@@ -76,6 +76,19 @@ describe('durability, concurrency, rollback & idempotency (T05-T10, T19-T20)', (
     setRemoteDocumentBackendForTests(null)
   })
 
+  it('T05b: SQL migration uses PT409 (never 40001/40P01) so PostgREST does not enter an infinite retry loop', () => {
+    const migrationPath = path.resolve(
+      process.cwd(),
+      'supabase/migrations/20261210120000_fix_upsert_sqlstate_and_security_lints.sql',
+    )
+    const sql = fs.readFileSync(migrationPath, 'utf8')
+    expect(sql).toMatch(/create or replace function public\.beladona_upsert_campaign_document/i)
+    expect(sql).toMatch(/raise exception 'DOCUMENT_CONFLICT' using errcode = 'PT409'/i)
+    expect(sql).not.toMatch(/errcode\s*=\s*'40001'/i)
+    expect(sql).not.toMatch(/errcode\s*=\s*'40P01'/i)
+    expect(sql).toMatch(/alter function public\.set_updated_at\(\) set search_path = public/i)
+  })
+
   it('T06: entities always import/create in draft visibility even if client sends published', async () => {
     const narratorToken = signDevToken('narrador.t06@ci.local', 'Narrador', 'narrator').accessToken
     const created = await request(app)

@@ -36,7 +36,7 @@ type ItemActionKind = 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
 type Props = {
  character: ProfileCharacterSummary
  onChangeInventory: (items: CharacterInventoryItem[]) => Promise<void>
- onItemAction?: (item: CharacterInventoryItem, action: ItemActionKind) => Promise<void>
+ onItemAction?: (item: CharacterInventoryItem, action: ItemActionKind) => Promise<boolean | void>
  busy?: boolean
 }
 
@@ -102,8 +102,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
 
  async function runAction(item: CharacterInventoryItem, action: 'use' | 'consume' | 'discard') {
  if (onItemAction) {
- await onItemAction(item, action)
- if (action === 'discard') setInspectItem(null)
+ const ok = await onItemAction(item, action)
+ if (action === 'discard' && ok !== false) setInspectItem(null)
  return
  }
  if (action === 'discard' || action === 'consume') {
@@ -206,38 +206,38 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <article key={item.id} className="mesa-panel flex h-full flex-col p-4">
  <div className="flex flex-wrap gap-1">
  {item.equipped ? (
- <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-primary uppercase">
+ <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-primary uppercase">
  Equipado
  </span>
  ) : (
- <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-on-surface-variant uppercase">
+ <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-on-surface-variant uppercase">
  Na bolsa
  </span>
  )}
- <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-wide uppercase ${rarityClass[item.rarity]}`}>
+ <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase ${rarityClass[item.rarity]}`}>
  {item.rarity}
  </span>
  {item.status === 'broken' ? (
- <span className="rounded bg-error-container/30 px-1.5 py-0.5 text-[9px] font-bold uppercase">Quebrado</span>
+ <span className="rounded bg-error-container/30 px-1.5 py-0.5 text-[10px] font-bold uppercase">Quebrado</span>
  ) : null}
  {item.status === 'cooldown' ? (
- <span className="rounded bg-amber-950/60 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 uppercase">
+ <span className="rounded bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 uppercase">
  Em recarga
  </span>
  ) : null}
  {item.charges != null ? (
- <span className="rounded border border-secondary/40 px-1.5 py-0.5 text-[9px] text-secondary uppercase">
+ <span className="rounded border border-secondary/40 px-1.5 py-0.5 text-[10px] text-secondary uppercase">
  Cargas: {item.charges}
  </span>
  ) : null}
  {item.quantity != null && item.quantity > 1 ? (
- <span className="rounded border border-outline-variant/50 px-1.5 py-0.5 text-[9px] text-on-surface uppercase">
+ <span className="rounded border border-outline-variant/50 px-1.5 py-0.5 text-[10px] text-on-surface uppercase">
  Qtd: {item.quantity}
  </span>
  ) : null}
  </div>
  <div className="mt-3 flex h-24 items-center justify-center rounded border border-outline-variant/30 bg-surface-container-high">
- <span className="material-symbols-outlined text-3xl text-outline-variant">
+ <span className="material-symbols-outlined text-3xl text-outline-variant" aria-hidden="true">
  {item.category === 'weapon' ? 'swords' : item.category === 'elixir' ? 'science' : 'inventory_2'}
  </span>
  </div>
@@ -320,7 +320,10 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <div className="flex items-start justify-between gap-3 border-b border-outline-variant/40 pb-3">
  <div>
  <p className="text-[10px] uppercase tracking-wide text-secondary">
- {inspectItem.category} · {inspectItem.rarity}
+ {CATEGORIES.find((c) => c.id === inspectItem.category)?.label ?? inspectItem.category} ·{' '}
+ {({ comum: 'Comum', incomum: 'Incomum', raro: 'Raro', ancestral: 'Ancestral', proibido: 'Proibido' } as Record<string, string>)[
+ inspectItem.rarity
+ ] ?? inspectItem.rarity}
  </p>
  <h3 className="font-serif text-xl text-on-surface">{inspectItem.name}</h3>
  </div>
@@ -343,7 +346,11 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  </div>
  <div>
  <span className="text-on-surface-variant">Estado:</span>{' '}
- <strong className="text-on-surface">{inspectItem.status ?? 'ok'}</strong>
+ <strong className="text-on-surface">
+ {({ ok: 'Íntegro', broken: 'Quebrado', cooldown: 'Em recarga', drop: 'Descartável' } as Record<string, string>)[
+ inspectItem.status ?? 'ok'
+ ] ?? (inspectItem.status ?? 'ok')}
+ </strong>
  </div>
  {inspectItem.durability ? (
  <div>
@@ -368,7 +375,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  {inspectItem.slot ? (
  <div className="col-span-2">
  <span className="text-on-surface-variant">Slot:</span>{' '}
- <strong className="text-on-surface">{inspectItem.slot}</strong>
+ <strong className="text-on-surface">{SLOT_LABELS[inspectItem.slot] ?? inspectItem.slot}</strong>
  </div>
  ) : null}
  </div>

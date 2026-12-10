@@ -36,7 +36,8 @@ export default function CharacterHubPage() {
  const [printStamp, setPrintStamp] = useState<string | null>(null)
  const location = useLocation()
  const [searchParams, setSearchParams] = useSearchParams()
- const view = (searchParams.get('view') as TabId) || 'inventario'
+ const rawView = searchParams.get('view')
+ const view: TabId = TABS.some((t) => t.id === rawView) ? (rawView as TabId) : 'inventario'
  const displayName = useAuthStore((s) => s.session?.displayName)
  const qc = useQueryClient()
  const { push } = useToast()
@@ -47,6 +48,17 @@ export default function CharacterHubPage() {
  }
  }, [location.pathname, searchParams, setSearchParams])
  const [editOpen, setEditOpen] = useState(false)
+ const [inventoryBusy, setInventoryBusy] = useState(false)
+ const [submitBusy, setSubmitBusy] = useState(false)
+
+ useEffect(() => {
+ if (!editOpen) return
+ const onKey = (e: KeyboardEvent) => {
+ if (e.key === 'Escape') setEditOpen(false)
+ }
+ window.addEventListener('keydown', onKey)
+ return () => window.removeEventListener('keydown', onKey)
+ }, [editOpen])
 
  const { data: profile, isLoading } = useQuery({
  queryKey: playerQueryKeys.profile,
@@ -109,13 +121,20 @@ export default function CharacterHubPage() {
  async function handleInventoryAction(
  item: CharacterInventoryItem,
  action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard',
- ) {
+ ): Promise<boolean> {
+ if (inventoryBusy) return false
+ setInventoryBusy(true)
  try {
  const updated = await api.performInventoryItemAction(characterId, item.id, { action })
  mergeCharacterIntoProfileCache(qc, updated)
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ return true
  } catch (err) {
  push(err instanceof Error ? err.message : 'Não foi possível executar ação no item.', 'error')
+ return false
+ } finally {
+ setInventoryBusy(false)
  }
  }
 
@@ -138,14 +157,21 @@ export default function CharacterHubPage() {
  )
  }
 
- const progression = normalizeProgression({
+ const progression = normalizeProgression(
+ {
  level: character.level,
  xp: character.xp,
  subclass: character.subclass,
  secondarySubclass: character.secondarySubclass,
  characterClass: character.characterClass,
  identity: character.identity,
- })
+ },
+ {
+ maxLevel: compendium.rules.maxLevel,
+ subclassLevel: sub1Level,
+ secondarySubclassLevel: sub2Level,
+ },
+ )
 
  const tabClass = (active: boolean) =>
  [
@@ -257,19 +283,25 @@ export default function CharacterHubPage() {
  <button
  type="button"
  className="btn-secondary text-xs"
- disabled={character.approval === 'submitted' || character.approval === 'approved'}
+ disabled={submitBusy || character.approval === 'submitted' || character.approval === 'approved'}
  onClick={() => {
+ if (submitBusy) return
+ setSubmitBusy(true)
  void api
  .submitCharacter(character.id)
  .then((updated) => {
  mergeCharacterIntoProfileCache(qc, updated)
  push('Ficha enviada ao mestre.', 'success')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  })
  .catch((err: Error) => push(err.message || 'Não foi possível enviar a ficha.', 'error'))
+ .finally(() => setSubmitBusy(false))
  }}
  >
- {character.approval === 'approved'
+ {submitBusy
+ ? 'Enviando…'
+ : character.approval === 'approved'
  ? 'Ficha aprovada'
  : character.approval === 'submitted'
  ? 'Aguardando mestre'
@@ -328,7 +360,7 @@ export default function CharacterHubPage() {
  character={character}
  onChangeInventory={saveInventory}
  onItemAction={handleInventoryAction}
- busy={portrait.saving}
+ busy={portrait.saving || inventoryBusy}
  />
  ) : null}
  {view === 'ficha' ? (
@@ -367,8 +399,14 @@ export default function CharacterHubPage() {
  </div>
 
  {editOpen ? (
- <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog">
- <div className="card-surface w-full max-w-md space-y-4 p-6">
+ <div
+ className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+ role="dialog"
+ aria-modal="true"
+ aria-label="Editar personagem"
+ onClick={() => setEditOpen(false)}
+ >
+ <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
  <h2 className="font-headline-sm text-lg text-on-surface">Editar personagem</h2>
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome
@@ -398,7 +436,13 @@ export default function CharacterHubPage() {
  <select
  className="input-feudal mt-1 pl-4 normal-case"
  value={draft.subclass}
- onChange={(e) => setDraft((d) => ({ ...d, subclass: e.target.value }))}
+ onChange={(e) =>
+ setDraft((d) => ({
+ ...d,
+ subclass: e.target.value,
+ secondarySubclass: d.secondarySubclass === e.target.value ? '' : d.secondarySubclass,
+ }))
+ }
  >
  <option value="">Selecionar…</option>
  {subclassOptions.map((name) => (
@@ -411,7 +455,7 @@ export default function CharacterHubPage() {
  <p className="mt-1 text-sm normal-case text-on-surface">
  {characterClass
  ? `Nenhuma subclasse importada para ${characterClass}.`
- : 'Este personagem não em classe definida.'}
+ : 'Este personagem não tem classe definida.'}
  </p>
  )}
  </label>
@@ -453,15 +497,23 @@ export default function CharacterHubPage() {
 }
 
 function CharacterResourceBars({ character }: { character: ProfileCharacterSummary }) {
+ const { compendium } = useCompendium()
  const resources = resolveResourceProfile(character.species)
- const progression = normalizeProgression({
+ const progression = normalizeProgression(
+ {
  level: character.level,
  xp: character.xp,
  subclass: character.subclass,
  secondarySubclass: character.secondarySubclass,
  characterClass: character.characterClass,
  identity: character.identity,
- })
+ },
+ {
+ maxLevel: compendium.rules.maxLevel,
+ subclassLevel: compendium.rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL,
+ secondarySubclassLevel: compendium.rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL,
+ },
+ )
  const mana = character.mana ?? { current: 8, max: 10 }
  const will = character.will ?? { current: 4, max: 5 }
  const blood = character.blood ?? { current: 8, max: 10 }

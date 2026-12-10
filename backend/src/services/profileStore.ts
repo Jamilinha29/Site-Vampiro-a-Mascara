@@ -317,6 +317,29 @@ async function persistRevisionRecord(record: CharacterRevisionRecord) {
   if (list.length > 30) list.length = 30
   revisionsByChar.set(key, list)
 
+  const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
+  try {
+    await commitDocument(REVISIONS_DOC, allRevs)
+  } catch (err) {
+    // Se outra instância gravou uma revisão em paralelo, recarrega as revisões remotas, mescla e tenta mais uma vez.
+    if (err instanceof ConflictError) {
+      const remoteDoc = await loadDocument<CharacterRevisionRecord[]>(REVISIONS_DOC).catch(() => null)
+      if (remoteDoc && Array.isArray(remoteDoc.body)) {
+        const seen = new Set(allRevs.map((r) => r.id))
+        const merged = [...allRevs]
+        for (const r of remoteDoc.body) {
+          if (r?.id && !seen.has(r.id)) {
+            seen.add(r.id)
+            merged.push(r)
+          }
+        }
+        await commitDocument(REVISIONS_DOC, merged.slice(0, 600)).catch(() => undefined)
+      }
+    } else {
+      throw err
+    }
+  }
+
   const sb = getSupabaseAdmin()
   if (
     sb &&
@@ -340,29 +363,6 @@ async function persistRevisionRecord(record: CharacterRevisionRecord) {
         console.warn('[revisoes] Falha ao gravar RevisoesPersonagem:', error.message)
       }
     }
-  }
-
-  const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
-  try {
-    await commitDocument(REVISIONS_DOC, allRevs)
-  } catch (err) {
-    // Se outra instância gravou uma revisão em paralelo, recarrega as revisões remotas, mescla e tenta mais uma vez.
-    if (err instanceof ConflictError) {
-      const remoteDoc = await loadDocument<CharacterRevisionRecord[]>(REVISIONS_DOC).catch(() => null)
-      if (remoteDoc && Array.isArray(remoteDoc.body)) {
-        const seen = new Set(allRevs.map((r) => r.id))
-        const merged = [...allRevs]
-        for (const r of remoteDoc.body) {
-          if (r?.id && !seen.has(r.id)) {
-            seen.add(r.id)
-            merged.push(r)
-          }
-        }
-        await commitDocument(REVISIONS_DOC, merged.slice(0, 600)).catch(() => undefined)
-      }
-      return
-    }
-    throw err
   }
 }
 
@@ -478,7 +478,7 @@ function findProfileKey(email: string): string | null {
 
 async function runProfileMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   return runExclusive('store:profiles', async () => {
-    await syncProfilesIfStale()
+    await syncProfilesIfStale({ fresh: true })
     const backup = clone([...profiles.entries()])
     try {
       return await fn()
@@ -505,7 +505,9 @@ export async function ensureProfile(
       const previousPublicId = p.publicId
       p.preferences = { ...defaultPreferences(), ...p.preferences }
       p.publicId = resolveNumericPublicId(p.email, p.publicId)
-      p.displayName = displayName
+      if (!p.displayName?.trim() && displayName.trim()) {
+        p.displayName = displayName.trim()
+      }
       if (role === 'narrator' || role === 'admin' || options?.authoritative) {
         p.role = role
         if (role === 'narrator' || role === 'admin') {
@@ -598,10 +600,21 @@ export function findProfileByPublicId(publicIdOrEmail: string): UserProfile | nu
   return null
 }
 
-export function adminPlayerCharactersByUser() {
+export function isProfileMediaReferencedByOthers(url: string, ownerEmail: string): boolean {
+  const normalizedOwner = ownerEmail.trim().toLowerCase()
+  for (const profile of profiles.values()) {
+    if (profile.email.trim().toLowerCase() === normalizedOwner) continue
+    if (profile.avatarUrl === url || profile.bannerUrl === url) return true
+    if (profile.characters.some((c) => c.portraitUrl === url)) return true
+  }
+  return false
+}
+
+export function adminPlayerCharactersByUser(filterEmail?: (email: string) => boolean) {
   const slices: { label: string; count: number }[] = []
   for (const profile of profiles.values()) {
     if (profile.role !== 'player') continue
+    if (filterEmail && !filterEmail(profile.email)) continue
     const count = profile.characters.length
     if (count <= 0) continue
     slices.push({ label: profile.displayName || profile.handle, count })
@@ -1351,20 +1364,27 @@ function mergeOwnedInventory(
   incoming: CharacterInventoryItem[],
 ) {
   const byId = new Map(current.map((item) => [item.id, item]))
+  const seen = new Set<string>()
   return incoming.flatMap((item) => {
+    if (seen.has(item.id)) return []
     const previous = byId.get(item.id)
     if (!previous) return []
+    seen.add(item.id)
+    const nextStatus =
+      previous.status === 'broken' || previous.status === 'cooldown'
+        ? previous.status
+        : (item.status ?? previous.status)
     return [
       {
         ...previous,
-        equipped: item.equipped ?? previous.equipped,
+        equipped: nextStatus === 'broken' ? false : (item.equipped ?? previous.equipped),
         slot: item.slot === undefined ? previous.slot : item.slot,
-        status: item.status ?? previous.status,
+        status: nextStatus,
         durability: previous.durability
           ? {
             current: Math.max(
               0,
-              Math.min(previous.durability.max, item.durability?.current ?? previous.durability.current),
+              Math.min(previous.durability.current, item.durability?.current ?? previous.durability.current),
             ),
             max: previous.durability.max,
           }

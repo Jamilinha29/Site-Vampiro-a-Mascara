@@ -234,10 +234,5 @@ export default function SettingsPage() {
  )
  }
 
- return (
- <PlayerSettingsForm
- key={`${profile.userId}:${profile.displayName}:${profile.handle}:${profile.preferences.visibility}`}
- profile={profile}
- />
- )
+ return <PlayerSettingsForm key={profile.userId} profile={profile} />
 }

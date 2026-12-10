@@ -48,7 +48,7 @@ const CODEX_SECTIONS = [
     items: [
       'O Glossário reúne grimórios, amuletos e relíquias publicados; o Bestiário revela criaturas por camadas: Conhecidas, Classificado e Rumores.',
       'Em Arquivos ficam os Acontecimentos Passados com resumo narrativo, ameaças derrotadas e feitos de cada ato encerrado.',
-      'Ttambém em Arquivos você encontra fichas prontas para impressão por espécie e os livros de cada clã no Compêndio.',
+      'Também em Arquivos você encontra fichas prontas para impressão por espécie e os livros de cada clã no Compêndio.',
     ],
   },
   {

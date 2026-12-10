@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { DotRating } from '../domain/DotRating'
+import { useToast } from '../ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import type { CharacterIdentity, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
@@ -232,10 +233,15 @@ function SectionCard({
 function useSheetStats(props: Props) {
  const stats = props.character.balanceStats ?? {}
  const editable = !!props.onChangeSheetStats
+ const { push } = useToast()
 
  async function setStat(key: string, value: number) {
  if (!props.onChangeSheetStats) return
+ try {
  await props.onChangeSheetStats(mergeSheetStat(stats, key, value))
+ } catch (err) {
+ push(err instanceof Error ? err.message : 'Não foi possível salvar a ficha.', 'error')
+ }
  }
 
  return { stats, editable, setStat, saving: props.saving }

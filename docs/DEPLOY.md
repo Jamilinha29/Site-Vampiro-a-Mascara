@@ -36,7 +36,7 @@ Esta tabela descreve **o que o repositório faz de fato** em cada ambiente — u
 | **Local** `npm run dev` + `npm run dev:api` | `localhost:5173` (Vite) | `localhost:4000` | `backend/src/index.ts` faz `app.listen` (`RUN_STANDALONE` implícito) | `.env` na **raiz** do repo |
 | **Local** `npm run dev:all` | Idem | Idem | Idem | `.env` na raiz |
 | **Docker dev** `npm run docker:dev` | `localhost:5173` | `localhost:4000` | Container `api` → `npm run dev -w backend` (`compose.yaml`) | `compose.yaml` (mínimo); estenda com `.env` se precisar Supabase |
-| **Docker prod** `npm run docker:prod` | `localhost:8080` (nginx) | `localhost:4000` | Container `api` → `node dist/index.js` (`Dockerfile.backend.prod`) | `compose.prod.yaml` → `env_file: .env` |
+| **Docker prod** `npm run docker:prod` | `localhost:8080` (nginx) | Interna (`api:4000`, via proxy nginx) | Container `api` (`USER node`) → `node backend/dist/index.js` (`Dockerfile.backend.prod`) | `compose.prod.yaml` → `env_file: .env` |
 | **Produção A** Vercel (raiz do repo) | `https://seu-dominio/` (arquivos em `frontend/dist`) | **Mesmo domínio**, serverless | `api/index.ts` → Express direto (`VERCEL` → sem `listen` em `backend/src/index.ts`) | Vercel → **Environment Variables** (servem build **e** função `api/`) |
 | **Produção B** Render | Continua na **Vercel** (só estático) | `https://beladona-api.onrender.com` | Imagem Docker `docker/Dockerfile.backend.prod` → `RUN_STANDALONE=true`, porta `4000`, `/health` | Render → **Environment** do serviço `beladona-api` |
 | **Testes** `npm run test:ci` | Vitest (jsdom) | App em memória | `NODE_ENV=test` → não escuta rede; Supertest chama `app` direto | Não precisa `.env` para passar CI |
@@ -369,7 +369,7 @@ Projetos **free** do Supabase podem **pausar** após período sem uso (~7 dias s
 1. Na lista à esquerda, clique **Ops & Keepalive**.
 2. **Run workflow** → escolha branch `main` → **Run workflow**.
 3. Abra a execução → step **Supabase Free keepalive**:
-   - Verde = ping aceito (códigos HTTP 200, 401 ou 404 são considerados OK — significa que o projeto respondeu e **não está pausado**).
+   - Verde = ping aceito (códigos HTTP 200 ou 401 são considerados OK — significa que o projeto respondeu e **não está pausado**; 404 agora falha o workflow).
    - Amarelo com mensagem “Defina SUPABASE_URL…” = faltam secrets.
 
 ### 5.3) Confirmar no Supabase
@@ -509,7 +509,7 @@ Sem `RESEND_API_KEY`, a API simplesmente não envia esses e-mails (não quebra l
 |----------|--------|----------|-----------|
 | **CI** (`ci.yml`) | Push/PR em `main` | Só p/ `supabase-migrate` | `verify`, `frontend`, `backend`, `docker-test` e `supabase-migrate` |
 | **Ops & Keepalive** (`ops.yml`) | Cron 6h | `SUPABASE_*`, `HEALTH_URL`, `READY_URL`, `SITE_URL` opcionais | Saúde + anti-pausa |
-| **Disaster Backup** (`disaster-backup.yml`) | Cron diário | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `BELADONA_BACKUP_KEY` | Exportação criptografada (`BLD2` scrypt + AES-256-GCM; apenas o manifesto sobe como artifact) |
+| **Disaster Backup** (`disaster-backup.yml`) | Cron diário | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `BELADONA_BACKUP_KEY` | Exportação criptografada (`BLD2` scrypt + AES-256-GCM) publicada junto com `latest-manifest.json` como GitHub Actions Artifact (retenção 30 dias) |
 
 **Vercel:** deploy do site/API ao conectar o repo (automático via integração Git da Vercel).
 
@@ -586,7 +586,7 @@ Variáveis vêm do `.env` na raiz ou do `compose` — mesmas chaves `SUPABASE_*`
 | `frontend/src/services/api.ts` | `VITE_API_URL` + chamadas `/api/v1/...` |
 | `frontend/vite.config.ts` | Proxy `/api` → `:4000` só em **dev** |
 | `infrastructure/render.yaml` | Blueprint API Docker (`RUN_STANDALONE=true`) |
-| `docker/Dockerfile.backend.prod` | API produção Render/Docker (`npm run start -w backend`) |
+| `docker/Dockerfile.backend.prod` | API produção Render/Docker (`USER node`, `node backend/dist/index.js`) |
 | `compose.yaml` / `compose.prod.yaml` | API + front em Docker local |
 | `docker/nginx.conf` | SPA estática com proxy `/api/`, `/health` e `/ready` → `api:4000` |
 | `.github/workflows/ci.yml` | Lint, build, testes, Docker test e `supabase-migrate` no `main` |

@@ -337,7 +337,7 @@ function Row({ label, value }: { label: string; value: string | null | undefined
 function MiniStat({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/50 px-2 py-2">
-      <p className="text-[9px] tracking-wider text-on-surface-variant uppercase">{label}</p>
+      <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">{label}</p>
       <p className="font-serif text-xl text-on-surface">{value}</p>
     </div>
   )

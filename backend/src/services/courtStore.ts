@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { getEntity, getScheduledSession, type ChronicleEntity } from './chronicleStore.js'
+import { getEntity, getScheduledSession, refreshEntitiesFromDatabase, type ChronicleEntity } from './chronicleStore.js'
 import {
   checkRemoteDocumentRevision,
   commitDocument,
@@ -8,7 +8,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
-import { recordOperationStrict } from './operationLog.js'
+import { recordOperation } from './operationLog.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { grantEntityToCharacter } from './itemGrant.js'
 import {
@@ -79,6 +79,7 @@ export type AuctionBid = {
   coin: Coin
   npc: boolean
   withdrawn: boolean
+  replaced?: boolean
   refunded: boolean
   at: string
 }
@@ -136,8 +137,8 @@ async function saveCourt(): Promise<void> {
   }
 }
 
-export async function syncCourtIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision(DOC_ID)
+export async function syncCourtIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision(DOC_ID, opts)
   if (remoteRev > getLoadedDocumentRevision(DOC_ID)) {
     await hydrateCourt()
   }
@@ -163,7 +164,7 @@ export function restoreCourtSnapshot(snapshot: CourtFile) {
 
 async function runCourtMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   return runExclusive('store:court', async () => {
-    await syncCourtIfStale()
+    await syncCourtIfStale({ fresh: true })
     const backup = snapshotCourtState()
     try {
       return await fn()
@@ -280,25 +281,29 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
   if (!Number.isFinite(amount)) return getCourtWallet(email)
   const qty = Math.min(1_000_000_000, Math.max(0, Math.round(amount)))
   if (qty <= 0) return getCourtWallet(email)
-  return runCourtMutation(async () => {
+  let before = '0'
+  let after = '0'
+  const adjustment = /estorno|compens/i.test(label)
+  const wallet = await runCourtMutation(async () => {
     const w = ensureWalletForCredit(email)
-    const before = String(w[coin])
+    before = String(w[coin])
     w[coin] += qty
+    after = String(w[coin])
     pushLedger(email, 'credit', coin, qty, label)
-    const adjustment = /estorno|compens/i.test(label)
     await saveCourt()
-    await recordOperationStrict({
-      email,
-      actorEmail: meta?.actorEmail?.trim() || email,
-      kind: adjustment ? 'adjustment' : 'credit',
-      summary: label,
-      before,
-      after: String(w[coin]),
-      sessionId: meta?.sessionId,
-      operationId: meta?.operationId,
-    })
     return { ...w }
   })
+  await recordOperation({
+    email,
+    actorEmail: meta?.actorEmail?.trim() || email,
+    kind: adjustment ? 'adjustment' : 'credit',
+    summary: label,
+    before,
+    after,
+    sessionId: meta?.sessionId,
+    operationId: meta?.operationId,
+  })
+  return wallet
 }
 
 export function applyDebitInMemory(email: string, coin: Coin, amount: number, label: string) {
@@ -325,24 +330,30 @@ export async function commitCourtState() {
 }
 
 export async function debitCoins(email: string, coin: Coin, amount: number, label: string, meta?: CoinMeta) {
-  return runCourtMutation(async () => {
+  let auditMeta: { before: string; after: string } | null = null
+  const result = await runCourtMutation(async () => {
     const res = applyDebitInMemory(email, coin, amount, label)
     if (!res.ok) return res
     if (res.changed) {
       await saveCourt()
-      await recordOperationStrict({
-        email,
-        actorEmail: meta?.actorEmail?.trim() || email,
-        kind: 'debit',
-        summary: label,
-        before: res.before,
-        after: res.after,
-        sessionId: meta?.sessionId,
-        operationId: meta?.operationId,
-      })
+      auditMeta = { before: res.before ?? '0', after: res.after ?? '0' }
     }
     return { ok: true as const, wallet: res.wallet }
   })
+  if (result.ok && auditMeta) {
+    const metaVals = auditMeta as { before: string; after: string }
+    await recordOperation({
+      email,
+      actorEmail: meta?.actorEmail?.trim() || email,
+      kind: 'debit',
+      summary: label,
+      before: metaVals.before,
+      after: metaVals.after,
+      sessionId: meta?.sessionId,
+      operationId: meta?.operationId,
+    })
+  }
+  return result
 }
 
 export function listAchievements() {
@@ -574,14 +585,27 @@ export async function removeFriend(email: string, linkIdOrPlayerIdOrEmail: strin
   })
 }
 
-export function narratorFriendDirectory(narratorEmail: string) {
+export function narratorFriendDirectory(
+  narratorEmail: string,
+  options?: { isAdmin?: boolean; canSeeEmail?: (email: string) => boolean },
+) {
   const registered = listRegisteredPlayers()
+  const rawRoster = searchPlayers('', narratorEmail, 500, true)
+  const roster = options?.isAdmin
+    ? rawRoster
+    : rawRoster.filter((entry) => {
+        if (entry.relation !== 'none') return true
+        const prof = findProfileByPublicId(entry.id)
+        if (!prof) return false
+        if (options?.canSeeEmail?.(prof.email)) return true
+        return prof.preferences.visibility !== 'private'
+      })
   return {
-    registeredCount: registered.length,
+    registeredCount: options?.isAdmin ? registered.length : roster.length,
     friends: listFriendCards(narratorEmail),
     incoming: listPendingFor(narratorEmail),
     outgoing: listOutgoingFor(narratorEmail),
-    roster: searchPlayers('', narratorEmail, 500, true),
+    roster,
   }
 }
 
@@ -599,12 +623,22 @@ function refundBidInMemory(bid: AuctionBid, label: string) {
   bid.refunded = true
 }
 
+function hasRivalWithdrawal(auction: Auction, active: AuctionBid[]): boolean {
+  if (active.length !== 1) return false
+  const sole = active[0]
+  return auction.bids.some((b) => {
+    if (!b.withdrawn || b.replaced) return false
+    if (b.npc && sole.npc) return b.displayName !== sole.displayName
+    if (b.bidderEmail && sole.bidderEmail) return emailKey(b.bidderEmail) !== emailKey(sole.bidderEmail)
+    return true
+  })
+}
+
 async function settleAuction(auction: Auction, force = false) {
   if (auction.status !== 'open') return auction
   const active = auction.bids.filter((b) => !b.withdrawn)
   const expired = new Date(auction.endsAt).getTime() <= Date.now()
-  const someoneLeft = auction.bids.some((b) => b.withdrawn)
-  const early = someoneLeft && active.length === 1
+  const early = hasRivalWithdrawal(auction, active)
   if (!force && !expired && !early) return auction
   if (!force && !expired && active.length === 0) return auction
 
@@ -621,7 +655,10 @@ async function settleAuction(auction: Auction, force = false) {
   auction.winnerLabel = winner.displayName
   auction.winnerEmail = winner.npc ? null : winner.bidderEmail
   auction.granted = winner.npc || !winner.bidderEmail
+  // Persiste o status 'awarded' ANTES da entrega para impedir prêmios duplicados entre instâncias concorrentes.
+  await saveCourt()
   if (!auction.granted && winner.bidderEmail) {
+    await refreshEntitiesFromDatabase()
     const entity = getEntity(auction.entityId)
     const session = getScheduledSession(auction.sessionId)
     const seat = session?.seats?.find((s) => !s.leftAt && emailKey(s.email) === emailKey(winner.bidderEmail!))
@@ -643,9 +680,8 @@ async function settleAuction(auction: Auction, force = false) {
 function auctionMaySettleNow(auction: Auction, nowMs: number) {
   if (auction.status !== 'open') return false
   if (new Date(auction.endsAt).getTime() <= nowMs) return true
-  const activeCount = auction.bids.filter((b) => !b.withdrawn).length
-  const someoneLeft = auction.bids.some((b) => b.withdrawn)
-  return someoneLeft && activeCount === 1
+  const active = auction.bids.filter((b) => !b.withdrawn)
+  return hasRivalWithdrawal(auction, active)
 }
 
 export async function settleOpenAuctions() {
@@ -803,6 +839,7 @@ export async function placeBid(input: {
     if (available < amount) return { ok: false as const, error: `Saldo insuficiente de ${COIN_LABEL[input.coin]}` }
     if (mine) {
       mine.withdrawn = true
+      mine.replaced = true
       refundBidInMemory(mine, `Lance refeito · ${auction.itemName}`)
     }
     const paid = applyDebitInMemory(input.email, input.coin, amount, `Lance · ${auction.itemName}`)

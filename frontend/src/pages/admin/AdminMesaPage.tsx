@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AdminMesaWorkbench } from '../../components/admin/AdminMesaWorkbench'
@@ -24,6 +24,15 @@ export default function AdminMesaPage() {
  const [joinModal, setJoinModal] = useState<JoinModalState>(null)
  const [accessCode, setAccessCode] = useState('')
  const [characterId, setCharacterId] = useState('')
+
+ useEffect(() => {
+ if (!joinModal) return
+ const onKey = (e: KeyboardEvent) => {
+ if (e.key === 'Escape') setJoinModal(null)
+ }
+ window.addEventListener('keydown', onKey)
+ return () => window.removeEventListener('keydown', onKey)
+ }, [joinModal])
 
  const { data: scheduled = [], isLoading: loadingScheduled } = useQuery({
  queryKey: adminQueryKeys.scheduledSessions,
@@ -64,6 +73,7 @@ export default function AdminMesaPage() {
  setJoinModal(null)
  setAccessCode('')
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
  },
  onError: (e: Error) => push(e.message, 'error'),
@@ -77,6 +87,7 @@ export default function AdminMesaPage() {
  setJoinModal(null)
  setAccessCode('')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  navigate(`/user/sessions/${vars.id}/table`)
  },
@@ -99,6 +110,7 @@ export default function AdminMesaPage() {
  if (selected) {
  return (
  <AdminMesaWorkbench
+ key={selected.id}
  session={selected}
  actNumber={computeActNumber(selected.id, mesaDisplayName(selected))}
  liveCount={liveMesas.length}
@@ -109,7 +121,7 @@ export default function AdminMesaPage() {
  <div className="card-surface space-y-3 p-6 text-center">
  <h1 className="font-headline-md text-lg text-on-surface">Mesa não encontrada</h1>
  <p className="text-sm text-on-surface-variant">
- Esta sessão pode er sido excluída ou não pertence à sua conta de narrador.
+ Esta sessão pode ter sido excluída ou não pertence à sua conta de narrador.
  </p>
  <div className="flex justify-center gap-2">
  <Link to="/admin/mesa" className="btn-primary text-xs">
@@ -264,8 +276,10 @@ export default function AdminMesaPage() {
  className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
  role="dialog"
  aria-modal="true"
+ aria-label="Participar da mesa"
+ onClick={() => setJoinModal(null)}
  >
- <div className="card-surface w-full max-w-md space-y-4 p-6">
+ <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
  <h2 className="font-headline-sm text-lg text-on-surface">
  {joinModal.mode === 'co-narrator'
  ? 'Entrar como narrador secundário'

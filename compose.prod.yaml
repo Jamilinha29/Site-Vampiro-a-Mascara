@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend.prod
-    ports:
-      - '4000:4000'
+    expose:
+      - '4000'
     env_file:
       - .env
     healthcheck:

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AdminAchievementsPanel } from '../../components/admin/AdminAchievementsPanel'
 import { AdminCharacterReviews } from '../../components/admin/AdminCharacterReviews'
 import { AdminNoticesPanel } from '../../components/admin/AdminNoticesPanel'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { api } from '../../services/api'
 import { useToast } from '../../components/ui/useToast'
 import { useAuthStore } from '../../stores/authStore'
@@ -21,6 +22,10 @@ export default function AdminProfilePage() {
  const qc = useQueryClient()
  const { push } = useToast()
  const [backupFile, setBackupFile] = useState<Record<string, unknown> | null>(null)
+ const [downloadingBackup, setDownloadingBackup] = useState(false)
+ const [validatingStorage, setValidatingStorage] = useState(false)
+ const [drilling, setDrilling] = useState(false)
+ const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false)
  const [restoring, setRestoring] = useState(false)
  const [drill, setDrill] = useState<string | null>(null)
  const { data: profile, isLoading, isError, refetch } = useQuery({
@@ -71,7 +76,7 @@ export default function AdminProfilePage() {
  {profile.avatarUrl ? (
  <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-4xl text-outline">
+ <span className="material-symbols-outlined text-4xl text-outline" aria-hidden="true">
  theater_comedy
  </span>
  )}
@@ -118,7 +123,10 @@ export default function AdminProfilePage() {
  <button
  type="button"
  className="btn-secondary text-xs"
+ disabled={downloadingBackup}
  onClick={() => {
+ if (downloadingBackup) return
+ setDownloadingBackup(true)
  void api
  .adminDownloadBackup()
  .then((data) => {
@@ -127,18 +135,25 @@ export default function AdminProfilePage() {
  const link = document.createElement('a')
  link.href = url
  link.download = 'beladona-backup.json'
+ document.body.appendChild(link)
  link.click()
- URL.revokeObjectURL(url)
+ document.body.removeChild(link)
+ window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+ push('Cópia da campanha baixada.', 'success')
  })
  .catch((err: Error) => push(err.message || 'Falha ao baixar cópia da campanha.', 'error'))
+ .finally(() => setDownloadingBackup(false))
  }}
  >
- Baixar cópia da campanha
+ {downloadingBackup ? 'Baixando…' : 'Baixar cópia da campanha'}
  </button>
  <button
  type="button"
  className="btn-secondary text-xs"
+ disabled={validatingStorage}
  onClick={() => {
+ if (validatingStorage) return
+ setValidatingStorage(true)
  void api
  .adminValidateStorage()
  .then((report) => {
@@ -148,29 +163,44 @@ export default function AdminProfilePage() {
  )
  })
  .catch((err: Error) => push(err.message || 'Falha ao validar referências.', 'error'))
+ .finally(() => setValidatingStorage(false))
  }}
  >
- Validar referências de mídia
+ {validatingStorage ? 'Validando…' : 'Validar referências de mídia'}
  </button>
  <label className="btn-secondary cursor-pointer text-xs">
- Escolher cópia para ensaiar
+ {drilling ? 'Validando cópia…' : 'Escolher cópia para ensaiar'}
  <input
  className="sr-only"
  type="file"
  accept="application/json"
+ disabled={drilling}
  onChange={(event) => {
  const file = event.target.files?.[0]
  if (!file) return
- void file.text().then((text) => {
+ setDrilling(true)
+ setBackupFile(null)
+ setDrill(null)
+ void file
+ .text()
+ .then(async (text) => {
  const parsed = JSON.parse(text) as Record<string, unknown>
- setBackupFile(parsed)
- return api.adminDrillBackup(parsed)
- }).then((report) => {
+ const report = await api.adminDrillBackup(parsed)
+ return { parsed, report }
+ })
+ .then(({ parsed, report }) => {
  if (!report) return
+ setBackupFile(parsed)
  setDrill(
  `${report.profiles} perfis, ${report.characters} fichas, ${report.inventoryItems} itens, ${report.sessions} mesas, ${report.gold} ouro, ${report.silver} prata, ${report.copper} bronze, ${report.imageReferences} imagens citadas. ${report.storageNote}`,
  )
- }).catch(() => push('A cópia não pôde ser lida.', 'error'))
+ })
+ .catch((err: unknown) => {
+ setBackupFile(null)
+ setDrill(null)
+ push(err instanceof Error && err.message ? err.message : 'A cópia não pôde ser lida.', 'error')
+ })
+ .finally(() => setDrilling(false))
  event.target.value = ''
  }}
  />
@@ -178,21 +208,10 @@ export default function AdminProfilePage() {
  <button
  type="button"
  className="btn-secondary text-xs"
- disabled={!backupFile || restoring}
+ disabled={!backupFile || restoring || drilling}
  onClick={() => {
  if (!backupFile || restoring) return
- if (!window.confirm('Restaurar esta cópia substituirá perfis, mesas e carteiras atuais. Deseja continuar?')) {
- return
- }
- setRestoring(true)
- void api
- .adminRestoreBackup(backupFile)
- .then((report) => {
- push(`Cópia restaurada: ${report.characters} fichas e ${report.wallets} carteiras.`, 'success')
- void qc.invalidateQueries()
- })
- .catch((error: Error) => push(error.message, 'error'))
- .finally(() => setRestoring(false))
+ setConfirmRestoreOpen(true)
  }}
  >
  {restoring ? 'Restaurando…' : 'Restaurar esta cópia'}
@@ -241,7 +260,7 @@ export default function AdminProfilePage() {
  <p className="mt-3 whitespace-pre-wrap font-serif text-sm leading-relaxed text-on-surface-variant">{prefs.bio}</p>
  ) : (
  <p className="mt-3 text-sm text-on-surface-variant">
- Título, lema e biografia podem ser definidos em Configurações no menu superior.
+ Título, lema e biografia podem ser definidos em Configurações no menu lateral.
  </p>
  )}
  </section>
@@ -252,6 +271,30 @@ export default function AdminProfilePage() {
  <AdminNoticesPanel />
  <AdminAchievementsPanel />
  </div>
+ <ConfirmDialog
+ open={confirmRestoreOpen}
+ title="Restaurar cópia da campanha"
+ description="Restaurar esta cópia substituirá perfis, mesas, regras e carteiras atuais. Deseja continuar?"
+ confirmLabel="Restaurar cópia"
+ busy={restoring}
+ onCancel={() => setConfirmRestoreOpen(false)}
+ onConfirm={() => {
+ if (!backupFile || restoring) return
+ setRestoring(true)
+ void api
+ .adminRestoreBackup(backupFile)
+ .then((report) => {
+ setConfirmRestoreOpen(false)
+ push(`Cópia restaurada: ${report.characters} fichas e ${report.wallets} carteiras.`, 'success')
+ void qc.invalidateQueries()
+ })
+ .catch((error: Error) => {
+ setConfirmRestoreOpen(false)
+ push(error.message || 'Falha ao restaurar cópia.', 'error')
+ })
+ .finally(() => setRestoring(false))
+ }}
+ />
  </div>
  )
 }

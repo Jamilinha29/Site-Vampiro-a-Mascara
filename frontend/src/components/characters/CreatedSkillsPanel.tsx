@@ -281,7 +281,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  </div>
  <div className="flex flex-wrap gap-1.5">
  {onUse ? (
- <button type="button" className="btn-primary" onClick={() => onUse(skill)}>
+ <button type="button" className="btn-primary" disabled={busy} onClick={() => onUse(skill)}>
  Usar
  {(skill.manaCost ?? 0) > 0 ? ` · −${skill.manaCost} mana` : ''}
  {(skill.bloodCost ?? 0) > 0 ? ` · −${skill.bloodCost} sangue` : ''}

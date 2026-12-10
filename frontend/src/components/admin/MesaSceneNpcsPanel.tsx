@@ -26,6 +26,7 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, layout = 'embedded' 
 
  const invalidate = (handout: SessionHandout) => {
  qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), handout)
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
  void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
  void qc.invalidateQueries({ queryKey: ['session-live-brief', sessionId] })
  }
@@ -113,6 +114,20 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, layout = 'embedded' 
  </div>
  {n.description ? (
  <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">{n.description}</p>
+ ) : null}
+ {(n.conditions ?? []).length > 0 ? (
+ <div className="mt-2 flex flex-wrap gap-1.5">
+ {(n.conditions ?? []).map((cond) => (
+ <span
+ key={cond.id}
+ className="rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+ title={cond.effectText || cond.name}
+ >
+ {cond.name}
+ {cond.remainingTurns != null ? ` · ${cond.remainingTurns}t` : ''}
+ </span>
+ ))}
+ </div>
  ) : null}
  </li>
  )

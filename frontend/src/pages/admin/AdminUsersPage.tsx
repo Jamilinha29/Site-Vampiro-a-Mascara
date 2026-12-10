@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
@@ -47,7 +48,12 @@ export default function AdminUsersPage() {
  queryFn: () => api.adminCourtPlayers(),
  })
 
- const refresh = () => void qc.invalidateQueries({ queryKey: ['admin-court-players'] })
+ const refresh = () => {
+ void qc.invalidateQueries({ queryKey: ['admin-court-players'] })
+ void qc.invalidateQueries({ queryKey: ['court-friends'] })
+ void qc.invalidateQueries({ queryKey: ['session-board'] })
+ void qc.invalidateQueries({ queryKey: ['public-profile'] })
+ }
 
  const invite = useMutation({
  mutationFn: (target: string) => api.adminAddFriend(target),
@@ -283,7 +289,10 @@ export default function AdminUsersPage() {
  <select
  className="input-feudal w-auto py-1 pl-2.5 text-xs"
  value={sortBy}
- onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+ onChange={(e) => {
+ setSortBy(e.target.value as typeof sortBy)
+ setPage(1)
+ }}
  >
  <option value="name">Nome A–Z</option>
  <option value="characters">Mais fichas</option>
@@ -342,7 +351,9 @@ export default function AdminUsersPage() {
  </span>
  <div className="min-w-0">
  <div className="flex flex-wrap items-center gap-2">
- <span className="font-serif text-on-surface">{player.displayName}</span>
+ <Link to={`/user/users/${encodeURIComponent(player.id)}`} className="font-serif text-on-surface hover:text-secondary hover:underline">
+ {player.displayName}
+ </Link>
  {player.role === 'narrator' || player.role === 'admin' ? (
  <span className="rounded border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-[10px] text-secondary uppercase">
  Narrador
@@ -390,7 +401,9 @@ export default function AdminUsersPage() {
  </span>
  <div className="min-w-0 flex-1">
  <div className="flex flex-wrap items-center gap-1.5">
- <span className="font-serif text-on-surface">{player.displayName}</span>
+ <Link to={`/user/users/${encodeURIComponent(player.id)}`} className="font-serif text-on-surface hover:text-secondary hover:underline">
+ {player.displayName}
+ </Link>
  {player.role === 'narrator' || player.role === 'admin' ? (
  <span className="rounded border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-[10px] text-secondary uppercase">
  Narrador
@@ -527,7 +540,7 @@ export default function AdminUsersPage() {
  className="btn-secondary w-full justify-center text-xs"
  onClick={() => {
  const idText = profile?.publicId ? `Meu Código ID na corte: ${profile.publicId}` : window.location.origin
- void copyText(idText, 'Convite copiado para a área de ransferência.')
+ void copyText(idText, 'Convite copiado para a área de transferência.')
  }}
  >
  <span className="material-symbols-outlined text-sm">share</span>

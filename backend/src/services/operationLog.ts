@@ -7,6 +7,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
+import { ConflictError } from './errors.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 
 export type OperationEntry = {
@@ -35,8 +36,8 @@ export async function hydrateOperations() {
   entries.splice(0, entries.length, ...doc.body.slice(-MAX_MEM_ENTRIES))
 }
 
-export async function syncOperationsIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision('operations')
+export async function syncOperationsIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision('operations', opts)
   if (remoteRev > getLoadedDocumentRevision('operations')) {
     await hydrateOperations()
   }
@@ -47,7 +48,7 @@ export function resetOperationsForTests() {
   auditTableUnavailableUntil = 0
 }
 
-export async function persistOperationsLog(entry: OperationEntry): Promise<void> {
+async function mirrorOperationToSql(entry: OperationEntry): Promise<void> {
   const sb = getSupabaseAdmin()
   if (
     sb &&
@@ -77,7 +78,26 @@ export async function persistOperationsLog(entry: OperationEntry): Promise<void>
       }
     }
   }
-  await commitDocument('operations', entries.slice(-MAX_MEM_ENTRIES))
+}
+
+export async function persistOperationsLog(entry: OperationEntry): Promise<void> {
+  try {
+    await commitDocument('operations', entries.slice(-MAX_MEM_ENTRIES))
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      const remoteDoc = await loadDocument<OperationEntry[]>('operations').catch(() => null)
+      if (remoteDoc && Array.isArray(remoteDoc.body)) {
+        const merged = [...remoteDoc.body.filter((row) => row?.id !== entry.id), entry].slice(-MAX_MEM_ENTRIES)
+        entries.splice(0, entries.length, ...merged)
+        await commitDocument('operations', entries.slice(-MAX_MEM_ENTRIES))
+      } else {
+        throw err
+      }
+    } else {
+      throw err
+    }
+  }
+  await mirrorOperationToSql(entry)
 }
 
 export function recordOperation(input: Omit<OperationEntry, 'id' | 'at'> & { at?: string }): Promise<void> {
@@ -106,7 +126,7 @@ export async function recordOperationStrict(
     after: input.after,
   }
   return runExclusive('store:operations', async () => {
-    await syncOperationsIfStale()
+    await syncOperationsIfStale({ fresh: true })
     const previous = [...entries]
     entries.push(row)
     if (entries.length > MAX_MEM_ENTRIES) entries.splice(0, entries.length - MAX_MEM_ENTRIES)

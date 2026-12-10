@@ -1,4 +1,4 @@
-import { getSupabaseAnonClient, isSupabaseAuthConfigured } from './supabaseAuth.js'
+import { createSupabaseAuthClient, isSupabaseAuthConfigured } from './supabaseAuth.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 
 export const RECOVERY_PUBLIC_MESSAGE =
@@ -54,7 +54,7 @@ export function getRecoveryCapabilities() {
  */
 export async function requestPasswordRecovery(email: string) {
   if (process.env.NODE_ENV === 'test') return
-  const sb = getSupabaseAnonClient()
+  const sb = createSupabaseAuthClient()
   if (!sb) return
   const redirectTo = `${appOrigin()}/auth/recover`
   const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo })
@@ -72,7 +72,7 @@ export async function confirmPasswordRecovery(
   password: string,
   options?: { type?: 'token' | 'token_hash' },
 ) {
-  const sb = getSupabaseAnonClient()
+  const sb = createSupabaseAuthClient()
   if (!sb || !isSupabaseAuthConfigured()) {
     return {
       ok: false as const,

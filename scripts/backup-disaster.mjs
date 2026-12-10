@@ -39,6 +39,11 @@ const TABLES = [
 
 const BUCKETS = ['perfil', 'loja-glossario', 'revelacoes']
 const PAGE_SIZE = 1000
+const TABLE_ORDER_COLUMNS = {
+  LeiturasNotificacao: ['profile_id', 'notification_id'],
+  OperacoesIdempotentes: ['actor_email', 'operation_id'],
+  TentativasCodigoMesa: ['rate_key'],
+}
 
 function resolveBackupDir() {
   return path.resolve(process.env.BELADONA_BACKUP_DIR || path.join(process.cwd(), 'backups'))
@@ -89,8 +94,13 @@ function decryptPayload(raw, secret) {
 
 async function fetchAllRows(sb, table) {
   const rows = []
+  const orderCols = TABLE_ORDER_COLUMNS[table] ?? ['id']
   for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await sb.from(table).select('*').range(from, from + PAGE_SIZE - 1)
+    let query = sb.from(table).select('*')
+    for (const col of orderCols) {
+      query = query.order(col, { ascending: true })
+    }
+    const { data, error } = await query.range(from, from + PAGE_SIZE - 1)
     if (error) {
       if (/does not exist|schema cache/i.test(error.message)) {
         console.warn(`[backup] Tabela ausente/ignorada: ${table}`)
@@ -139,6 +149,8 @@ function buildLogicalRestoreBundle(tables, exportedAt) {
     sessions: Array.isArray(sessionsDoc.sessions) ? sessionsDoc.sessions : [],
     handouts: Array.isArray(sessionsDoc.handouts) ? sessionsDoc.handouts : [],
     wallets: courtDoc.wallets && typeof courtDoc.wallets === 'object' ? courtDoc.wallets : {},
+    rules: docs.get('rules') && typeof docs.get('rules') === 'object' ? docs.get('rules') : undefined,
+    board: Array.isArray(docs.get('board')) ? docs.get('board') : undefined,
   }
 }
 
@@ -177,6 +189,8 @@ async function runExport() {
     sessions: restoreBundle.sessions,
     handouts: restoreBundle.handouts,
     wallets: restoreBundle.wallets,
+    rules: restoreBundle.rules,
+    board: restoreBundle.board,
   }
 
   const json = Buffer.from(JSON.stringify(bundle), 'utf8')
@@ -262,6 +276,7 @@ async function runCheck() {
         message: 'Nenhum manifesto local encontrado em backups/; execute backup:export com credenciais e BELADONA_BACKUP_KEY.',
       }),
     )
+    process.exitCode = 1
     return
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))

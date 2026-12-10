@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { PersistenceError, ValidationError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 
@@ -227,10 +227,27 @@ export function parseManagedStorageRef(url: string): { bucket: string; path: str
   }
 }
 
-export async function deleteStoredMedia(url?: string | null): Promise<void> {
+export function profileOwnerPrefix(ownerEmail: string) {
+  const hash = createHash('sha256').update(ownerEmail.trim().toLowerCase()).digest('hex').slice(0, 16)
+  return `u-${hash}`
+}
+
+export async function deleteStoredMedia(
+  url?: string | null,
+  options?: { allowedBuckets?: readonly string[]; ownerEmail?: string; allowLegacyPath?: boolean },
+): Promise<void> {
   if (!url) return
   const ref = parseManagedStorageRef(url)
   if (!ref) return
+  if (options?.allowedBuckets && !options.allowedBuckets.includes(ref.bucket)) return
+  if (options?.ownerEmail && ref.bucket === PROFILE_BUCKET) {
+    const expectedPrefix = `${profileOwnerPrefix(options.ownerEmail)}/`
+    if (ref.path.startsWith('u-')) {
+      if (!ref.path.startsWith(expectedPrefix)) return
+    } else if (!options.allowLegacyPath) {
+      return
+    }
+  }
   const sb = getSupabaseAdmin()
   if (!sb) return
   try {
@@ -243,7 +260,10 @@ export async function deleteStoredMedia(url?: string | null): Promise<void> {
   }
 }
 
-export function profileObjectPath(slot: 'avatar' | 'banner', ext: string) {
+export function profileObjectPath(slot: 'avatar' | 'banner', ext: string, ownerEmail?: string) {
+  if (ownerEmail) {
+    return `${profileOwnerPrefix(ownerEmail)}/${randomUUID()}/${slot}.${ext}`
+  }
   return `${randomUUID()}/${slot}.${ext}`
 }
 
@@ -352,8 +372,12 @@ export async function withReadableImages<
   )
 }
 
-/** Grava avatar ou banner. Impede referências private:// fornecidas pelo cliente. */
-export async function storeProfileImage(slot: 'avatar' | 'banner', value: string | null | undefined) {
+/** Grava avatar ou banner. Impede referências private:// e URLs gerenciadas de terceiros. */
+export async function storeProfileImage(
+  slot: 'avatar' | 'banner',
+  value: string | null | undefined,
+  options?: { ownerEmail?: string; existingUrl?: string | null },
+) {
   if (value == null) return value
   if (value.startsWith(PRIVATE_PREFIX)) {
     throw new ValidationError('Referência privada inválida para foto de perfil.')
@@ -362,13 +386,25 @@ export async function storeProfileImage(slot: 'avatar' | 'banner', value: string
     if (!isSafePublicMediaUrl(value)) {
       throw new ValidationError('URL de imagem inválida.')
     }
+    const managed = parseManagedStorageRef(value)
+    if (managed) {
+      const sameExisting = Boolean(options?.existingUrl && value === options.existingUrl)
+      const ownedByUser = Boolean(
+        options?.ownerEmail &&
+          managed.bucket === PROFILE_BUCKET &&
+          managed.path.startsWith(`${profileOwnerPrefix(options.ownerEmail)}/`),
+      )
+      if (!sameExisting && !ownedByUser) {
+        throw new ValidationError('URL interna do armazenamento não permitida para este perfil.')
+      }
+    }
     return value
   }
   const parsed = inspectImage(value)
   if (!getSupabaseAdmin() && !isSharedDeploymentEnvironment()) {
     return value
   }
-  return uploadPublic(PROFILE_BUCKET, profileObjectPath(slot, parsed.ext), parsed)
+  return uploadPublic(PROFILE_BUCKET, profileObjectPath(slot, parsed.ext, options?.ownerEmail), parsed)
 }
 
 /** Grava ilustração pública ou, no caso de download, objeto privado. */
@@ -389,6 +425,10 @@ export async function storeCatalogImage(
   if (!value.startsWith('data:image/')) {
     if (!isSafePublicMediaUrl(value)) {
       throw new ValidationError('URL de imagem inválida.')
+    }
+    const managed = parseManagedStorageRef(value)
+    if (managed && (!existingUrl || value !== existingUrl)) {
+      throw new ValidationError('URL interna do armazenamento não pode ser reaproveitada diretamente.')
     }
     return value
   }

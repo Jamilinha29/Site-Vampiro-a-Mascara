@@ -318,7 +318,10 @@ export function parseSingleKindCsv(
   const header = table[0].map((cell) => cell.toLowerCase())
   const start = header.some((cell) => ['name', 'tipo', 'nome', 'class_name', 'classe'].includes(cell)) ? 1 : 0
   const index = (labels: string[]) => header.findIndex((cell) => labels.includes(cell))
-  const nameAt = start === 0 ? (extra === 'class' ? 1 : 0) : index(['name', 'nome', 'tipo'])
+  const nameAt =
+    start === 0
+      ? (extra === 'class' ? 1 : 0)
+      : index(['name', 'nome', 'subclasse', 'tipo'])
   const descriptionAt = start === 0 ? (extra === 'class' ? 2 : 1) : index(['description', 'descricao', 'descrição'])
   const classAt = start === 0 ? (extra === 'class' ? 0 : -1) : index(['class_name', 'classe'])
   const pathAt = index(['faith_path', 'caminho', 'path'])

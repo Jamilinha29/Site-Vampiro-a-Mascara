@@ -290,6 +290,8 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
  consciencia: state.virtues.conscience,
  autocontrole: state.virtues.selfControl,
  coragem: state.virtues.courage,
+ nobreza: state.virtues.conscience,
+ esperteza: state.virtues.selfControl,
  humanidade: state.virtues.conscience + state.virtues.selfControl,
  },
  identityPatch,

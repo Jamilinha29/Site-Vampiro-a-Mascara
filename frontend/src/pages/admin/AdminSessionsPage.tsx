@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useState } from 'react'
 import { AdminHandoutSummaryEditor } from '../../components/admin/AdminHandoutSummaryEditor'
 import { SessionTableMetaForm } from '../../components/session/SessionTableInfoPanel'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
@@ -46,6 +47,7 @@ export default function AdminSessionsPage() {
   const [tableMeta, setTableMeta] = useState<SessionTableMeta>(initialTableMetaFromStorage)
   const [scheduledLocal, setScheduledLocal] = useState(defaultScheduledLocalValue)
   const [listing, setListing] = useState<'public' | 'private'>('private')
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; displayName: string } | null>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { push } = useToast()
@@ -99,6 +101,10 @@ export default function AdminSessionsPage() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
       void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+      void qc.invalidateQueries({ queryKey: ['session-board'] })
+      void qc.invalidateQueries({ queryKey: ['session-live-state'] })
       invalidatePlayerPublishedContent(qc)
     },
     onError: (e: Error) => push(e.message || 'Não foi possível abrir a mesa.', 'error'),
@@ -110,6 +116,10 @@ export default function AdminSessionsPage() {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
       void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
       void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+      void qc.invalidateQueries({ queryKey: ['session-board'] })
+      void qc.invalidateQueries({ queryKey: ['session-live-state'] })
       invalidatePlayerPublishedContent(qc)
     },
     onError: (e: Error) => push(e.message || 'Não foi possível encerrar a mesa.', 'error'),
@@ -121,6 +131,7 @@ export default function AdminSessionsPage() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
       void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
+      void qc.invalidateQueries({ queryKey: ['session-board'] })
       invalidatePlayerPublishedContent(qc)
     },
     onError: (e: Error) => push(e.message || 'Não foi possível alterar a visibilidade.', 'error'),
@@ -134,9 +145,14 @@ export default function AdminSessionsPage() {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
       void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
       void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+      void qc.invalidateQueries({ queryKey: ['session-board'] })
       invalidatePlayerPublishedContent(qc)
+      setPendingDelete(null)
     },
-    onError: (e: Error) => push(e.message || 'Não foi possível excluir a mesa.', 'error'),
+    onError: (e: Error) => {
+      setPendingDelete(null)
+      push(e.message || 'Não foi possível excluir a mesa.', 'error')
+    },
   })
 
   const rescheduleMesa = useMutation({
@@ -145,6 +161,9 @@ export default function AdminSessionsPage() {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
       void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
       void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+      void qc.invalidateQueries({ queryKey: ['session-board'] })
       invalidatePlayerPublishedContent(qc)
       navigate(`/admin/mesa/${created.id}`)
     },
@@ -156,11 +175,8 @@ export default function AdminSessionsPage() {
       push('Encerre a mesa ao vivo antes de excluí-la.', 'error')
       return
     }
-    const ok = window.confirm(
-      `Excluir de vez a mesa “${displayName}”?\n\nSome a mesa, o ato, as rolagens e os segredos desta sessão. Não dá para desfazer.`,
- )
- if (ok) deleteMesa.mutate(s.id)
- }
+    setPendingDelete({ id: s.id, displayName })
+  }
 
  function formatDuration(ms: number) {
  const totalMin = Math.floor(ms / 60000)
@@ -418,6 +434,21 @@ export default function AdminSessionsPage() {
  ) : null}
  </ul>
  </section>
+ <ConfirmDialog
+ open={Boolean(pendingDelete)}
+ title="Excluir mesa"
+ description={
+ pendingDelete
+ ? `Excluir de vez a mesa “${pendingDelete.displayName}”?\n\nSome a mesa, o ato, as rolagens e os segredos desta sessão. Não dá para desfazer.`
+ : ''
+ }
+ confirmLabel="Excluir mesa"
+ busy={deleteMesa.isPending}
+ onCancel={() => setPendingDelete(null)}
+ onConfirm={() => {
+ if (pendingDelete) deleteMesa.mutate(pendingDelete.id)
+ }}
+ />
  </div>
  )
 }

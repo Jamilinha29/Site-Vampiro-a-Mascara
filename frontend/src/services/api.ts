@@ -184,17 +184,20 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
   try {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers, signal: controller.signal })
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError' && !upstreamSignal?.aborted) {
+    if (upstreamSignal?.aborted) {
+      throw err
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError(504, 'O servidor demorou para responder. Tente novamente em instantes.', {
         code: 'TIMEOUT',
       })
     }
-    const local = !API_BASE || /localhost|127\.0\.0\.1/.test(API_BASE)
+    const local = !import.meta.env.PROD && (!API_BASE || /localhost|127\.0\.0\.1/.test(API_BASE))
     throw new ApiError(
       0,
       local
         ? 'A API local não respondeu. Confira se o servidor em localhost:4000 está no ar.'
-        : 'Não foi possível falar com o servidor.',
+        : 'Não foi possível falar com o servidor. Verifique sua conexão e tente novamente.',
       { code: 'NETWORK_ERROR' },
     )
   } finally {
@@ -253,6 +256,11 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
     })
   }
   return parsed
+}
+
+function targetIdentifierPayload(target: string) {
+  const clean = target.trim()
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean) ? { email: clean } : { playerId: clean }
 }
 
 export const api = {
@@ -1141,7 +1149,7 @@ export const api = {
   requestFriend: (target: string) =>
     request('/api/v1/court/friends', {
       method: 'POST',
-      body: JSON.stringify(target.includes('@') ? { email: target } : { playerId: target }),
+      body: JSON.stringify(targetIdentifierPayload(target)),
     }),
   acceptFriend: (linkId: string) =>
     request(`/api/v1/court/friends/${encodeURIComponent(linkId)}/accept`, { method: 'POST' }),
@@ -1174,7 +1182,7 @@ export const api = {
   adminGrantAchievement: (id: string, target: string) =>
     request(`/api/v1/court/admin/achievements/${encodeURIComponent(id)}/grant`, {
       method: 'POST',
-      body: JSON.stringify(target.includes('@') ? { email: target } : { playerId: target }),
+      body: JSON.stringify(targetIdentifierPayload(target)),
     }),
   adminCourtPlayers: () =>
     request<{
@@ -1197,7 +1205,7 @@ export const api = {
   adminAddFriend: (target: string) =>
     request('/api/v1/court/admin/friends', {
       method: 'POST',
-      body: JSON.stringify(target.includes('@') ? { email: target } : { playerId: target }),
+      body: JSON.stringify(targetIdentifierPayload(target)),
     }),
   adminRemoveFriend: (idOrEmail: string) =>
     request(`/api/v1/court/admin/friends/${encodeURIComponent(idOrEmail)}`, { method: 'DELETE' }),

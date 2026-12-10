@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
 import { api, type CampaignRules } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { useToast } from '../../components/ui/useToast'
@@ -11,6 +12,20 @@ const kinds = [
  { id: 'place', label: 'Local' },
  { id: 'pending', label: 'Pendência' },
 ] as const
+
+const kindLabelMap: Record<string, string> = {
+ mystery: 'Mistério',
+ mission: 'Missão',
+ npc: 'NPC',
+ place: 'Local',
+ pending: 'Pendência',
+}
+
+const statusLabelMap: Record<string, string> = {
+ pending: 'Pendente',
+ proposed: 'Proposto',
+ confirmed: 'Confirmado',
+}
 
 const OPTIONAL_GROUPS = [
  'Social',
@@ -81,6 +96,8 @@ function CampaignRulesCard({
  await queryClient.invalidateQueries({ queryKey: ['campaign-rules'] })
  await queryClient.invalidateQueries({ queryKey: ['compendium'] })
  await queryClient.invalidateQueries({ queryKey: ['catalog-progression'] })
+ await queryClient.invalidateQueries({ queryKey: ['admin-character-reviews'] })
+ await queryClient.invalidateQueries({ queryKey: playerQueryKeys.profile })
  push('Regra gravada. As fichas existentes não tiveram nível nem XP alterados.', 'success')
  },
  onError: (error: Error) => push(error.message, 'error'),
@@ -268,10 +285,13 @@ export default function AdminCampaignPage() {
  queryKey: ['campaign-rules'],
  queryFn: () => api.adminGetRules(),
  })
- const sessions = useQuery({ queryKey: ['admin-sessions'], queryFn: () => api.adminListScheduledSessions() })
+ const sessions = useQuery({ queryKey: adminQueryKeys.scheduledSessions, queryFn: () => api.adminListScheduledSessions() })
  const secrets = useQuery({ queryKey: ['campaign-secrets'], queryFn: () => api.adminListSecrets() })
  const npcs = useQuery({ queryKey: ['admin-entities', 'npc'], queryFn: () => api.adminListEntities('npc') })
  const players = useQuery({ queryKey: ['admin-registered-players'], queryFn: () => api.adminListRegisteredPlayers() })
+ const [removingCardId, setRemovingCardId] = useState<string | null>(null)
+ const [savingSecret, setSavingSecret] = useState(false)
+ const [advancingTurn, setAdvancingTurn] = useState(false)
 
  const selectedSession = (sessions.data ?? []).find((s) => s.id === sessionId)
  const recipientOptions = (() => {
@@ -312,19 +332,20 @@ export default function AdminCampaignPage() {
  <section className="card-surface flex h-full flex-col space-y-3 p-5">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Novo cartão</h2>
  <div className="grid gap-3 sm:grid-cols-2">
- <select className="input-feudal pl-3" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+ <select aria-label="Tipo de cartão" className="input-feudal pl-3" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
  {kinds.map((item) => (
  <option key={item.id} value={item.id}>
  {item.label}
  </option>
  ))}
  </select>
- <select className="input-feudal pl-3" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+ <select aria-label="Situação do cartão" className="input-feudal pl-3" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
  <option value="pending">Pendente</option>
  <option value="proposed">Proposto</option>
  <option value="confirmed">Confirmado</option>
  </select>
  <input
+ aria-label="Título do cartão"
  className="input-feudal pl-3 sm:col-span-2"
  placeholder="Título"
  value={title}
@@ -332,6 +353,7 @@ export default function AdminCampaignPage() {
  />
  </div>
  <textarea
+ aria-label="Detalhe do cartão"
  className="input-feudal min-h-24 w-full flex-1 pl-3"
  placeholder="Detalhe"
  value={detail}
@@ -349,19 +371,22 @@ export default function AdminCampaignPage() {
  <div className="min-w-0 flex-1">
  <p className="font-serif text-on-surface">{card.title}</p>
  <p className="text-xs uppercase text-secondary">
- {card.kind} · {card.status}
+ {kindLabelMap[card.kind] ?? card.kind} · {statusLabelMap[card.status] ?? card.status}
  </p>
  {card.detail ? <p className="mt-1 text-sm text-on-surface-variant">{card.detail}</p> : null}
  </div>
  <button
  type="button"
  className="btn-secondary text-xs"
- onClick={() =>
+ disabled={removingCardId === card.id}
+ onClick={() => {
+ setRemovingCardId(card.id)
  void api
  .adminRemoveBoardCard(card.id)
  .then(() => queryClient.invalidateQueries({ queryKey: ['campaign-board'] }))
  .catch((err: Error) => push(err.message || 'Erro ao remover cartão.', 'error'))
- }
+ .finally(() => setRemovingCardId((cur) => (cur === card.id ? null : cur)))
+ }}
  >
  Remover
  </button>
@@ -424,7 +449,7 @@ export default function AdminCampaignPage() {
  value={audienceEmail}
  onChange={(event) => setAudienceEmail(event.target.value)}
  >
- <option value="">Visível para oda a mesa</option>
+ <option value="">Visível para toda a mesa</option>
  {recipientOptions.map((r) => (
  <option key={r.email} value={r.email}>
  Somente {r.label}
@@ -433,6 +458,7 @@ export default function AdminCampaignPage() {
  </select>
  ) : (
  <input
+ aria-label="E-mail do jogador destinatário"
  className="input-feudal pl-3 sm:col-span-2"
  placeholder="E-mail do jogador — opcional"
  value={audienceEmail}
@@ -440,6 +466,7 @@ export default function AdminCampaignPage() {
  />
  )}
  <textarea
+ aria-label="Texto do segredo da mesa"
  className="input-feudal min-h-20 w-full flex-1 pl-3 sm:col-span-2"
  placeholder="O que essa mesa descobriu"
  value={secret}
@@ -450,8 +477,9 @@ export default function AdminCampaignPage() {
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={!sessionId || !entityId || !secret.trim()}
- onClick={() =>
+ disabled={!sessionId || !entityId || !secret.trim() || savingSecret}
+ onClick={() => {
+ setSavingSecret(true)
  void api
  .adminAddSecret({ sessionId, entityId, text: secret, audienceEmail: audienceEmail || null })
  .then(async () => {
@@ -460,27 +488,34 @@ export default function AdminCampaignPage() {
  push('Segredo guardado para essa mesa.', 'success')
  })
  .catch((error: Error) => push(error.message, 'error'))
- }
+ .finally(() => setSavingSecret(false))
+ }}
  >
- Guardar segredo
+ {savingSecret ? 'Guardando…' : 'Guardar segredo'}
  </button>
  <button
  type="button"
  className="btn-secondary text-xs"
- disabled={!sessionId}
- onClick={() =>
+ disabled={!sessionId || advancingTurn}
+ onClick={() => {
+ setAdvancingTurn(true)
  void api
  .adminAdvanceTurn(sessionId)
- .then((result) =>
+ .then((result) => {
+ void queryClient.invalidateQueries({ queryKey: adminQueryKeys.mesaHandout(sessionId) })
+ void queryClient.invalidateQueries({ queryKey: ['admin-seated-conditions', sessionId] })
+ void queryClient.invalidateQueries({ queryKey: ['admin-session-actions', sessionId] })
+ void queryClient.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
  push(
  `Turno avançado. ${result.changed} ${result.changed === 1 ? 'efeito contado' : 'efeitos contados'}.`,
  'success',
- ),
  )
- .catch((error: Error) => push(error.message || 'Erro ao avançar urno.', 'error'))
- }
+ })
+ .catch((error: Error) => push(error.message || 'Erro ao avançar turno.', 'error'))
+ .finally(() => setAdvancingTurn(false))
+ }}
  >
- Avançar turno
+ {advancingTurn ? 'Avançando…' : 'Avançar turno'}
  </button>
  </div>
  {(secrets.data ?? []).length > 0 ? (

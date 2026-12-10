@@ -9,6 +9,7 @@ const GENERAL_BOOK_GROUP = 'Geral / Outros livros'
 
 export default function DownloadsPage() {
  const qc = useQueryClient()
+ const { push } = useToast()
  const [inspectAct, setInspectAct] = useState<{
  handout: SessionHandout
  tab: 'summary' | 'deeds'
@@ -82,7 +83,10 @@ export default function DownloadsPage() {
  <button
  type="button"
  className="btn-secondary text-xs"
- onClick={() => void qc.invalidateQueries({ queryKey: ['content-downloads'] })}
+ onClick={() => {
+ void qc.invalidateQueries({ queryKey: ['content-downloads'] })
+ push('Links de download atualizados.', 'success')
+ }}
  >
  Renovar links
  </button>
@@ -311,12 +315,18 @@ function DownloadFileButton({ file, label }: { file: ChronicleEntity; label: str
  disabled={busy}
  onClick={() => {
  setBusy(true)
+ const popup = window.open('', '_blank', 'noopener,noreferrer')
  void api
  .refreshDownloadLink(file.id)
  .then((fresh) => {
+ if (popup && !popup.closed) {
+ popup.location.href = fresh.url
+ } else {
  window.open(fresh.url, '_blank', 'noopener,noreferrer')
+ }
  })
  .catch((e: unknown) => {
+ if (popup && !popup.closed) popup.close()
  push(e instanceof Error ? e.message : 'Não foi possível renovar o link.', 'error')
  })
  .finally(() => setBusy(false))

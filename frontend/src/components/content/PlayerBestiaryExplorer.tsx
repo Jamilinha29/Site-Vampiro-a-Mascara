@@ -105,15 +105,15 @@ function BestiaryCard({
 
  return (
  <article
- className={`flex flex-col overflow-hidden rounded-2xl border bg-[#141414] ${active ? 'border-primary/70' : 'border-white/10'
+ className={`flex flex-col overflow-hidden rounded-2xl border bg-surface-container ${active ? 'border-primary/70' : 'border-outline-variant/40'
  }`}
  >
- <div className="relative h-40 overflow-hidden bg-black">
+ <div className="relative h-40 overflow-hidden bg-surface-container-lowest">
  {entity.imageUrl ? (
  <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" />
  ) : (
  <div className="flex h-full items-center justify-center bg-[radial-gradient(circle_at_center,#1a2420,#090909)]">
- <span className="material-symbols-outlined text-4xl text-white/25">pest_control</span>
+ <span className="material-symbols-outlined text-4xl text-on-surface-variant/30" aria-hidden="true">pest_control</span>
  </div>
  )}
  <span className="absolute top-2 right-2 rounded-full border border-white/20 bg-black/60 px-2 py-0.5 text-[10px] text-white/85">
@@ -198,7 +198,7 @@ export function BestiaryDetail({
  aria-label="Fechar arquivo"
  onClick={onClose}
  >
- <span className="material-symbols-outlined">close</span>
+ <span className="material-symbols-outlined" aria-hidden="true">close</span>
  </button>
  ) : null}
  </div>
@@ -215,7 +215,7 @@ export function BestiaryDetail({
  {entity.imageUrl ? (
  <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-5xl text-outline-variant">pest_control</span>
+ <span className="material-symbols-outlined text-5xl text-outline-variant" aria-hidden="true">pest_control</span>
  )}
  </div>
  </div>
@@ -232,14 +232,14 @@ export function BestiaryDetail({
 
  <div className="grid grid-cols-2 gap-2">
  <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-2.5">
- <p className="text-[9px] tracking-wider text-on-surface-variant uppercase">Ameaça</p>
+ <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">Ameaça</p>
  <p className="mt-1 font-serif text-lg text-secondary">
  {threat}
  <span className="text-sm text-on-surface-variant">/10</span>
  </p>
  </div>
  <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-2.5">
- <p className="text-[9px] tracking-wider text-on-surface-variant uppercase">Defesa</p>
+ <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">Defesa</p>
  <p className="mt-1 text-xs text-on-surface">{entity.defenseNote?.trim() || defenseLabel(entity)}</p>
  </div>
  </div>
@@ -252,7 +252,7 @@ export function BestiaryDetail({
  key={a.key}
  className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 px-1 py-1.5 text-center"
  >
- <p className="text-[9px] tracking-wider text-on-surface-variant uppercase">{a.key}</p>
+ <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">{a.key}</p>
  <p className="font-numeric-stat text-sm text-on-surface">{a.value}</p>
  </div>
  ))}
@@ -340,8 +340,8 @@ export function BestiaryDetail({
  <p className="text-[10px] font-semibold tracking-wider text-primary uppercase">
  Segredos do Narrador
  </p>
- <span className="rounded border border-primary/40 bg-primary/15 px-2 py-0.5 text-[9px] font-bold tracking-wider text-primary uppercase">
- Top secret / narrador
+ <span className="rounded border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-primary uppercase">
+ Confidencial / narrador
  </span>
  </div>
  <p className="mt-3 whitespace-pre-wrap text-xs leading-relaxed text-on-surface-variant">
@@ -359,7 +359,7 @@ export function BestiaryDetail({
 function SheetFact({ label, value }: { label: string; value: string }) {
  return (
  <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 px-2 py-2">
- <dt className="text-[9px] tracking-wider text-on-surface-variant uppercase">{label}</dt>
+ <dt className="text-[10px] tracking-wider text-on-surface-variant uppercase">{label}</dt>
  <dd className="mt-1 text-xs text-on-surface">{value}</dd>
  </div>
  )
@@ -395,7 +395,7 @@ function defenseLabel(entity: ChronicleEntity) {
  const hp = entity.hpMax ?? 40
  if (hp >= 120) return '4 pts absorção rígida'
  if (hp >= 60) return '2 pts absorção'
- return '1 p absorção leve'
+ return '1 pt absorção leve'
 }
 
 function sizeLabel(entity: ChronicleEntity) {

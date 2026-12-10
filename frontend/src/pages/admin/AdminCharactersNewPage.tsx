@@ -39,7 +39,7 @@ export default function AdminCharactersNewPage() {
  syncGlossary
  showImageUpload
  title="Monstro"
- description="Vampiros hostis, lobisomens, ghosts e demais ameaças do bestiário."
+ description="Vampiros hostis, lobisomens, espectros e demais ameaças do bestiário."
  showCreatureType
  creatureTypeOptions={monsterTypes}
  showBestiaryTier

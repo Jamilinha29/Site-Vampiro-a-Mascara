@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import { queryClient } from '../lib/queryClient'
 import { getSupabaseBrowser } from '../lib/supabaseBrowser'
+import { useCharacterWizardStore } from './characterWizardStore'
 
 const STORAGE_KEY = 'beladona-auth'
 
@@ -91,6 +92,7 @@ function clearAuthSideEffects() {
       }
     }
   }
+  useCharacterWizardStore.getState().reset()
   queryClient.clear()
   const sb = getSupabaseBrowser()
   if (sb) {
@@ -112,6 +114,7 @@ export const useAuthStore = create<AuthState>()(
         const prevEmail = get().session?.email?.trim().toLowerCase()
         const nextEmail = session.email.trim().toLowerCase()
         if (prevEmail && prevEmail !== nextEmail) {
+          useCharacterWizardStore.getState().reset()
           queryClient.clear()
         }
         set((state) => ({
@@ -150,9 +153,17 @@ if (typeof window !== 'undefined') {
     if (event.newValue == null) {
       window.sessionStorage.removeItem(STORAGE_KEY)
       useAuthStore.setState({ session: null })
+      useCharacterWizardStore.getState().reset()
       queryClient.clear()
       return
     }
-    void useAuthStore.persist.rehydrate()
+    const prevEmail = useAuthStore.getState().session?.email?.trim().toLowerCase() ?? null
+    void Promise.resolve(useAuthStore.persist.rehydrate()).then(() => {
+      const nextEmail = useAuthStore.getState().session?.email?.trim().toLowerCase() ?? null
+      if (prevEmail && nextEmail && prevEmail !== nextEmail) {
+        useCharacterWizardStore.getState().reset()
+        queryClient.clear()
+      }
+    })
   })
 }

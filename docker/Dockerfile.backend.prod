@@ -13,7 +13,9 @@ COPY package.json package-lock.json ./
 COPY backend/package.json backend/
 RUN npm ci --workspace=backend --omit=dev
 COPY --from=build /app/backend/dist backend/dist
+RUN chown -R node:node /app
+USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -qO- http://127.0.0.1:4000/health || exit 1
-CMD ["npm", "run", "start", "-w", "backend"]
+CMD ["node", "backend/dist/index.js"]

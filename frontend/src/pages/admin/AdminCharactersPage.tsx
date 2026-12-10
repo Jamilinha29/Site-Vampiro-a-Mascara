@@ -74,7 +74,7 @@ function CharacterCard({
  {item.imageUrl ? (
  <img src={item.imageUrl} alt={item.name} className={`h-full w-full object-cover ${isDead ? 'grayscale' : ''}`} />
  ) : (
- <span className="material-symbols-outlined text-2xl text-outline">
+ <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
  {item.kind === 'npc' ? 'person' : 'pest_control'}
  </span>
  )}
@@ -84,7 +84,7 @@ function CharacterCard({
  <div className="flex flex-wrap items-start justify-between gap-1.5">
  <p className="font-serif text-lg uppercase tracking-wide text-on-surface">{item.name}</p>
  <span
- className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase ${
+ className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
  isDead
  ? 'border-primary/50 bg-primary/15 text-primary'
  : inActiveSession

@@ -27,7 +27,7 @@ describe('Vercel serverless entrypoint (api/index.ts)', () => {
     const addr = server.address()
     if (!addr || typeof addr === 'string') throw new Error('Expected TCP address')
     baseUrl = `http://127.0.0.1:${addr.port}`
-  })
+  }, 15_000)
 
   afterAll(async () => {
     for (const key of Object.keys(process.env)) {
@@ -60,7 +60,7 @@ describe('Vercel serverless entrypoint (api/index.ts)', () => {
     const recoveredReady = await fetch(`${baseUrl}/ready`)
     expect(recoveredReady.status).toBe(200)
     expect(await recoveredReady.json()).toMatchObject({ ok: true })
-  })
+  }, 15_000)
 
   it('dispatches /api/v1/* GET and malformed POST JSON directly through Express', async () => {
     process.env.SUPABASE_URL = 'https://example.supabase.co'

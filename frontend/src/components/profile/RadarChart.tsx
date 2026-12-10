@@ -39,7 +39,7 @@ export function RadarChart({ axes, empty }: Props) {
     .join(' ')
 
   return (
-    <svg className="mx-auto h-[260px] w-full max-w-[270px] overflow-visible" viewBox="0 0 300 300" role="img">
+    <svg className="mx-auto h-[260px] w-full max-w-[320px] overflow-visible" viewBox="-46 -18 392 336" role="img">
       <title>Perfil de equilíbrio do personagem</title>
       {gridLevels.map((lvl) => (
         <polygon
@@ -58,14 +58,14 @@ export function RadarChart({ axes, empty }: Props) {
         <polygon fill="rgba(158, 27, 45, 0.28)" stroke="#9E1B2D" strokeWidth={2} points={dataPoints} />
       ) : null}
       {labels.slice(0, n).map((a, i) => {
-        const [x, y] = point(i, n, R + 18)
+        const [x, y] = point(i, n, R + 22)
         return (
           <text
             key={a.label}
             x={x}
             y={y}
             fill="#e0bfbe"
-            fontSize={8}
+            fontSize={10}
             textAnchor="middle"
             dominantBaseline="middle"
           >

@@ -113,7 +113,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  className="input-feudal mt-1 pl-4"
  value={chronicleSlogan}
  onChange={(e) => setChronicleSlogan(e.target.value)}
- placeholder="Ex.: O véu entre mundos exige estemunhas."
+ placeholder="Ex.: O véu entre mundos exige testemunhas."
  />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
@@ -198,10 +198,5 @@ export default function AdminSettingsPage() {
  )
  }
 
- return (
- <AdminSettingsForm
- key={`${profile.userId}:${profile.displayName}:${profile.handle}:${profile.preferences.courtTitle ?? ''}`}
- profile={profile}
- />
- )
+ return <AdminSettingsForm key={profile.userId} profile={profile} />
 }

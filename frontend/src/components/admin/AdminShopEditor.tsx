@@ -34,6 +34,7 @@ export function AdminShopEditor() {
  const [mods, setMods] = useState<AttributeMod[]>([])
  const [priceAmount, setPriceAmount] = useState(2)
  const [priceCoin, setPriceCoin] = useState<'ouro' | 'prata' | 'bronze'>('prata')
+ const [preservedCoins, setPreservedCoins] = useState<{ gold: number; silver: number; copper: number } | null>(null)
  const [stockTotal, setStockTotal] = useState(10)
  const [requiredLevel, setRequiredLevel] = useState(1)
  const [error, setError] = useState<string | null>(null)
@@ -110,6 +111,7 @@ export function AdminShopEditor() {
  setMods([])
  setPriceAmount(0)
  setPriceCoin('prata')
+ setPreservedCoins(null)
  setStockTotal(10)
  setRequiredLevel(1)
  setChronicleScope('')
@@ -175,23 +177,28 @@ export function AdminShopEditor() {
 
  function priceFieldsFromUi() {
  const amount = Math.max(0, Math.round(priceAmount))
+ const base = preservedCoins ?? { gold: 0, silver: 0, copper: 0 }
  return {
- priceGold: priceCoin === 'ouro' ? amount : 0,
- priceSilver: priceCoin === 'prata' ? amount : 0,
- priceCopper: priceCoin === 'bronze' ? amount : 0,
+ priceGold: priceCoin === 'ouro' ? amount : base.gold,
+ priceSilver: priceCoin === 'prata' ? amount : base.silver,
+ priceCopper: priceCoin === 'bronze' ? amount : base.copper,
  }
  }
 
  function applyPriceFromEntity(item: (typeof items)[number]) {
- if ((item.priceGold ?? 0) > 0) {
+ const g = item.priceGold ?? 0
+ const s = item.priceSilver ?? 0
+ const c = item.priceCopper ?? 0
+ setPreservedCoins({ gold: g, silver: s, copper: c })
+ if (g > 0) {
  setPriceCoin('ouro')
- setPriceAmount(item.priceGold ?? 0)
- } else if ((item.priceSilver ?? 0) > 0) {
+ setPriceAmount(g)
+ } else if (s > 0) {
  setPriceCoin('prata')
- setPriceAmount(item.priceSilver ?? 0)
- } else if ((item.priceCopper ?? 0) > 0) {
+ setPriceAmount(s)
+ } else if (c > 0) {
  setPriceCoin('bronze')
- setPriceAmount(item.priceCopper ?? 0)
+ setPriceAmount(c)
  } else {
  setPriceCoin('prata')
  setPriceAmount(0)
@@ -446,10 +453,20 @@ export function AdminShopEditor() {
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
  }
+ e.target.value = ''
  }}
  />
  {imageUrl ? (
- <img src={imageUrl} alt="" className="mt-2 h-24 w-24 rounded border object-cover" />
+ <div className="mt-2 flex items-center gap-3">
+ <img src={imageUrl} alt="" className="h-24 w-24 rounded border border-outline-variant/40 object-cover" />
+ <button
+ type="button"
+ className="text-xs text-on-surface-variant underline hover:text-primary"
+ onClick={() => setImageUrl(undefined)}
+ >
+ Remover imagem
+ </button>
+ </div>
  ) : null}
  </label>
 
@@ -584,10 +601,11 @@ export function AdminShopEditor() {
  <div className="flex flex-wrap items-center justify-between gap-3">
  <h3 className="font-label-sm text-xs text-secondary uppercase">Itens desta vitrine</h3>
  <div className="relative min-w-0 w-full flex-1 sm:max-w-xs">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar item nesta vitrine"
  className="input-feudal w-full pl-10"
  placeholder="Buscar item…"
  value={vitrineQuery}
@@ -605,8 +623,16 @@ export function AdminShopEditor() {
  <div>
  <p className="font-serif text-on-surface">{item.name}</p>
  <p className="text-xs text-on-surface-variant">
- {item.equipmentType || item.serviceType || item.consumableKind || '—'} · estoque{' '}
- {item.stockTotal ?? '∞'} · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ {item.equipmentType ||
+ item.relicAmuletType ||
+ item.serviceType ||
+ (item.consumableKind === 'daily'
+ ? 'Uso diário'
+ : item.consumableKind === 'food'
+ ? 'Alimento'
+ : item.consumableKind) ||
+ '—'}{' '}
+ · estoque {item.stockTotal ?? '∞'} · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
  </p>
  </div>
  <div className="flex gap-2">
@@ -614,11 +640,21 @@ export function AdminShopEditor() {
  Editar
  </button>
  {item.visibility === 'draft' ? (
- <button type="button" className="btn-secondary text-xs" onClick={() => publish.mutate(item.id)}>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ disabled={publish.isPending}
+ onClick={() => publish.mutate(item.id)}
+ >
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs underline text-on-surface-variant" onClick={() => remove.mutate(item.id)}>
+ <button
+ type="button"
+ className="text-xs underline text-on-surface-variant disabled:opacity-40"
+ disabled={remove.isPending}
+ onClick={() => remove.mutate(item.id)}
+ >
  Excluir
  </button>
  </div>

@@ -40,6 +40,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  const [skillBusy, setSkillBusy] = useState(false)
  const [damageInput, setDamageInput] = useState(5)
  const [vitalsBusy, setVitalsBusy] = useState(false)
+ const [actionBusy, setActionBusy] = useState(false)
  const [deadTick, setDeadTick] = useState(0)
  const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -86,6 +87,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  onSuccess: () => {
  push('Participação confirmada!', 'success')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  },
  onError: (e: Error) => push(e.message, 'error'),
@@ -106,6 +108,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  : prev,
  )
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  }
 
  const leave = useMutation({
@@ -113,6 +116,9 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  onSuccess: () => {
  push('Saiu da sala. Você pode entrar novamente sem o código enquanto a mesa estiver aberta.', 'success')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ void qc.invalidateQueries({ queryKey: ['session-board'] })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
  navigate('/user/sessions')
  },
  onError: (e: Error) => push(e.message, 'error'),
@@ -124,6 +130,9 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  push('Personagem da sessão atualizado.', 'success')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+ void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
  setReplaceId('')
  },
  onError: (e: Error) => push(e.message, 'error'),
@@ -198,6 +207,14 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  }, [character, sessionId])
 
  const initiative = useMemo(() => {
+ const serverOrder = liveBrief?.initiativeOrder
+ if (Array.isArray(serverOrder) && serverOrder.length > 0) {
+ const threatNames = new Set(threats.map((t) => t.name.trim().toLowerCase()))
+ return serverOrder.map((label) => ({
+ label,
+ kind: threatNames.has(label.trim().toLowerCase()) ? ('npc' as const) : ('pc' as const),
+ }))
+ }
  const rows: { label: string; kind: 'pc' | 'npc' }[] = []
  const seats = session?.seats ?? []
  if (seats.length > 0) {
@@ -209,7 +226,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  }
  for (const t of threats) rows.push({ label: t.name, kind: 'npc' })
  return rows
- }, [character, session?.seats, threats])
+ }, [character, liveBrief?.initiativeOrder, session?.seats, threats])
+ const activeTurnActor = initiative[activeTurnIndex]?.label ?? character?.name ?? '—'
 
  const dead =
  !!character && (character.hp.current <= 0 || isSessionDead(sessionId, character.id))
@@ -240,8 +258,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  kind: 'declaration' | 'skill' | 'damage' | 'potion' | 'turn_end',
  summary: string,
  detail?: string,
- ) {
- setUsedLog((prev) => [summary, ...prev].slice(0, 8))
+ ): Promise<boolean> {
  try {
  await api.postSessionAction(sessionId, {
  characterId: character?.id,
@@ -250,9 +267,12 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  summary,
  detail,
  })
+ setUsedLog((prev) => [summary, ...prev].slice(0, 8))
  void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
- } catch {
- /* ação local já registrada caso rede oscile */
+ return true
+ } catch (e) {
+ push(e instanceof Error ? e.message : 'Não foi possível registrar a ação na mesa.', 'error')
+ return false
  }
  }
 
@@ -324,8 +344,13 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  const manaBit = manaCost > 0 ? ` · −${manaCost} ${resources.manaLabel.toLowerCase()}` : ''
  const bloodBit = bloodCost > 0 ? ` · −${bloodCost} sangue` : ''
  const line = `${character.name} usou ${skill.name} · ${skill.die} · ${skill.attribute} ${mod}${manaBit}${bloodBit}`
- await recordAction('skill', line)
- push(line, 'success')
+ setVitalsBusy(true)
+ try {
+ const ok = await recordAction('skill', line)
+ if (ok) push(line, 'success')
+ } finally {
+ setVitalsBusy(false)
+ }
  }
 
  async function applyDamage(amount: number) {
@@ -486,7 +511,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  </div>
  </div>
  <div
- className={`border- px-4 py-2 text-xs sm:px-6 ${restMode
+ className={`border-t px-4 py-2 text-xs sm:px-6 ${restMode
  ? 'border-secondary/30 bg-secondary/10 text-secondary'
  : 'border-outline-variant/30 bg-surface-container-low/50 text-on-surface-variant'
  }`}
@@ -631,7 +656,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  <span className="font-medium text-on-surface">{eff.name}</span>
  <span className="text-[10px] text-secondary">
  {eff.remainingTurns != null
- ? `${eff.remainingTurns} urno(s)`
+ ? `${eff.remainingTurns} turno(s)`
  : eff.endsAt
  ? `até ${new Date(eff.endsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
  : 'Cena'}
@@ -816,16 +841,22 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  <button
  type="button"
  className="btn-secondary text-xs"
- disabled={!declareText.trim() || !isLive || !seat}
+ disabled={!declareText.trim() || !isLive || !seat || dead || actionBusy}
  onClick={() => {
  const text = declareText.trim()
+ if (!text || actionBusy) return
+ setActionBusy(true)
+ void recordAction('declaration', `Declaração: ${text}`)
+ .then((ok) => {
+ if (ok) {
  setDeclareText('')
- void recordAction('declaration', `Declaração: ${text}`).then(() => {
  push('Declaração registrada na sessão.', 'success')
+ }
  })
+ .finally(() => setActionBusy(false))
  }}
  >
- Enviar declaração
+ {actionBusy ? 'Enviando…' : 'Enviar declaração'}
  </button>
  </div>
  </SessionPanel>
@@ -887,10 +918,10 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  </SessionPanel>
  </div>
 
- <footer className="mesa-panel fixed right-0 bottom-0 left-0 z-40 border-t border-outline-variant/50 bg-surface/95 py-3 backdrop-blur-md lg:left-52 xl:left-56">
+ <footer className="mesa-panel safe-pb fixed right-0 bottom-0 left-0 z-40 rounded-none border-t border-outline-variant/50 bg-surface/95 py-3 backdrop-blur-md lg:left-56 xl:left-60">
  <div className="flex w-full flex-wrap items-center justify-between gap-3 px-[clamp(1rem,2.5vw,2.5rem)]">
  <p className="text-xs text-on-surface-variant">
- Turno · <strong className="text-primary">{character?.name ?? '—'}</strong>
+ Turno · <strong className="text-primary">{activeTurnActor}</strong>
  </p>
  <div className="flex flex-wrap gap-2">
  <Link to="/user/shop" className="btn-secondary text-xs">
@@ -910,14 +941,18 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={restMode || !character || !isLive || !seat}
+ disabled={restMode || !character || !isLive || !seat || dead || actionBusy}
  onClick={() => {
- void recordAction('turn_end', `${character?.name ?? 'Personagem'} concluiu o urno`).then(() => {
- push('Turno concluído e registrado na mesa.', 'success')
+ if (actionBusy) return
+ setActionBusy(true)
+ void recordAction('turn_end', `${character?.name ?? 'Personagem'} concluiu o turno`)
+ .then((ok) => {
+ if (ok) push('Turno concluído e registrado na mesa.', 'success')
  })
+ .finally(() => setActionBusy(false))
  }}
  >
- Concluir turno
+ {actionBusy ? 'Registrando…' : 'Concluir turno'}
  </button>
  </div>
  </div>
@@ -972,7 +1007,7 @@ function SessionRollBox({
  {character && compendium.attributes.length > 0 ? (
  <div className="grid gap-1.5 sm:grid-cols-2">
  <select
- aria-label="Atributo do este"
+ aria-label="Atributo do teste"
  className="input-feudal py-1 pl-2 text-xs normal-case"
  value={attrKey}
  disabled={disabled}
@@ -994,7 +1029,7 @@ function SessionRollBox({
  })}
  </select>
  <select
- aria-label="Habilidade ou ofício do este"
+ aria-label="Habilidade ou ofício do teste"
  className="input-feudal py-1 pl-2 text-xs normal-case"
  value={abilityKey}
  disabled={disabled}

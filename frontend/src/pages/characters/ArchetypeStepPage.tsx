@@ -7,7 +7,7 @@ const NATURES = [
     id: 'autocrata',
     name: 'Autocrata',
     desc: 'Comanda e exige obediência.',
-    willpower: 'Recupera Força de Vontade ao import sua vontade sobre outros.',
+    willpower: 'Recupera Força de Vontade ao impor sua vontade sobre outros.',
   },
   {
     id: 'penitente',

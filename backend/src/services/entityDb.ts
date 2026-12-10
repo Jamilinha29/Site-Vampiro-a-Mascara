@@ -144,13 +144,25 @@ export async function dbLoadEntities(): Promise<ChronicleEntity[] | null> {
   if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return null
   const sb = getSupabaseAdmin()
   if (!sb) return null
-  const { data, error } = await sb.from(TABLE).select('*').order('updated_at', { ascending: false })
-  if (error) {
-    console.warn('[supabase] Falha ao carregar entidades:', error.message)
-    return null
+  const PAGE = 1000
+  const allRows: Record<string, unknown>[] = []
+  for (let offset = 0; offset < 50_000; offset += PAGE) {
+    const { data, error } = await sb
+      .from(TABLE)
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE - 1)
+    if (error) {
+      console.warn('[supabase] Falha ao carregar entidades:', error.message)
+      return null
+    }
+    const chunk = (data ?? []) as Record<string, unknown>[]
+    allRows.push(...chunk)
+    if (chunk.length < PAGE) break
   }
-  return (data ?? []).flatMap((row) => {
-    const entity = entityFromDbRow(row as Record<string, unknown>)
+  return allRows.flatMap((row) => {
+    const entity = entityFromDbRow(row)
     return entity ? [entity] : []
   })
 }

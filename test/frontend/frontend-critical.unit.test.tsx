@@ -16,7 +16,7 @@ import {
   normalizeProgression,
   xpRequiredToAdvance,
 } from '../../frontend/src/lib/characterProgression'
-import { JoinTableModal } from '../../frontend/src/components/domain/JoinTableModal'
+import { ConfirmDialog } from '../../frontend/src/components/ui/ConfirmDialog'
 import { CharacterInventoryPanel } from '../../frontend/src/components/characters/CharacterInventoryPanel'
 import { ToastProvider } from '../../frontend/src/components/ui/ToastProvider'
 import { evaluateClientLiveGate } from '../../frontend/src/lib/mesaSession'
@@ -28,7 +28,8 @@ import AdminCharactersPage from '../../frontend/src/pages/admin/AdminCharactersP
 import AdminCharactersNewPage from '../../frontend/src/pages/admin/AdminCharactersNewPage'
 import { AdminShopEditor } from '../../frontend/src/components/admin/AdminShopEditor'
 import { NotificationBell } from '../../frontend/src/components/domain/NotificationBell'
-import { RequireAuth } from '../../frontend/src/app/guards'
+import { RequireAuth, RequirePlayer } from '../../frontend/src/app/guards'
+import { useCharacterWizardStore } from '../../frontend/src/stores/characterWizardStore'
 import AuthPortalPage from '../../frontend/src/features/auth/AuthPortalPage'
 import { mergeCharacterIntoProfileCache } from '../../frontend/src/components/characters/useCharacterPortraitEditor'
 import { formatNotificationDateTime } from '../../frontend/src/lib/mesaSession'
@@ -116,20 +117,24 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(lvl7.needsSecondarySubclassChoice).toBe(true)
   })
 
-  it('T31: JoinTableModal closes on Escape key', () => {
-    const onClose = vi.fn()
+  it('T31: ConfirmDialog closes on Escape key and invokes confirm/cancel actions', () => {
+    const onCancel = vi.fn()
+    const onConfirm = vi.fn()
     render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <ToastProvider>
-            <JoinTableModal open onClose={onClose} />
-          </ToastProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
+      <ConfirmDialog
+        open
+        title="Confirmar ação"
+        description="Deseja prosseguir?"
+        confirmLabel="Confirmar"
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />,
     )
 
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
   it('T32/T33: CharacterInventoryPanel inspect modal opens on click and closes on Escape', () => {
@@ -302,7 +307,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const { container: shellContainer } = render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={['/admin']}>
-          <AdminShell />
+          <ToastProvider>
+            <AdminShell />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     )
@@ -1022,7 +1029,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <NotificationBell />
+          <ToastProvider>
+            <NotificationBell />
+          </ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>,
     )
@@ -1387,5 +1396,65 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('75/100')).toBeInTheDocument()
     expect(await screen.findByText('Proteger o relicário')).toBeInTheDocument()
     expect(screen.queryByText(/Objetivos e consequências sincronizam/i)).toBeNull()
+  })
+
+  it('allows narrators and admins to access /user/* routes via RequirePlayer', () => {
+    useAuthStore.getState().setSession(
+      {
+        accessToken: 'tok-narrator',
+        userId: 'n-staff',
+        email: 'mestre@beladona.test',
+        displayName: 'Mestre',
+        role: 'narrator',
+      },
+      true,
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/user']}>
+        <Routes>
+          <Route element={<RequirePlayer />}>
+            <Route path="/user" element={<div>Área do Jogador Liberada</div>} />
+          </Route>
+          <Route path="/admin" element={<div>Painel ADM</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Área do Jogador Liberada')).toBeInTheDocument()
+  })
+
+  it('sends playerId for @handles and email for e-mails in api.requestFriend', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ id: 'fr-1', status: 'pending' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    await api.requestFriend('@ladybeladona')
+    const firstCall = fetchSpy.mock.calls[0]
+    expect(JSON.parse(String(firstCall?.[1]?.body))).toEqual({ playerId: '@ladybeladona' })
+
+    await api.requestFriend('player@beladona.test')
+    const secondCall = fetchSpy.mock.calls[1]
+    expect(JSON.parse(String(secondCall?.[1]?.body))).toEqual({ email: 'player@beladona.test' })
+  })
+
+  it('resets character wizard state on logout and respects custom progression rules', () => {
+    useCharacterWizardStore.setState({ name: 'Rascunho Confidencial' })
+    expect(useCharacterWizardStore.getState().name).toBe('Rascunho Confidencial')
+
+    useAuthStore.getState().logout()
+    expect(useCharacterWizardStore.getState().name).toBe('')
+
+    const custom = normalizeProgression(
+      { level: 12, xp: { current: 40 }, characterClass: 'Ocultista', subclass: null },
+      { maxLevel: 15, subclassLevel: 6, secondarySubclassLevel: 10 },
+    )
+    expect(custom.level).toBe(12)
+    expect(custom.xp.toNext).toBeGreaterThan(0)
+    expect(custom.needsSubclassChoice).toBe(true)
+    expect(custom.needsSecondarySubclassChoice).toBe(true)
   })
 })

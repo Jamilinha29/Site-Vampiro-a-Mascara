@@ -102,7 +102,10 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  mutationFn: (restMode: boolean) => api.adminSetMesaRestMode(session.id, restMode),
  onSuccess: (handout) => {
  qc.setQueryData(adminQueryKeys.mesaHandout(session.id), handout)
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
  },
+ onError: (e: Error) => push(e.message || 'Falha ao alternar modo descanso.', 'error'),
  })
 
  const listingMutation = useMutation({
@@ -113,6 +116,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  invalidatePlayerPublishedContent(qc)
  logAudit(next === 'public' ? 'Mesa alterada para pública' : 'Mesa alterada para privada')
  },
+ onError: (e: Error) => push(e.message || 'Falha ao alterar visibilidade da mesa.', 'error'),
  })
 
  const coNarratorMutation = useMutation({
@@ -122,6 +126,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  logAudit(allow ? 'Narrador secundário liberado nesta mesa' : 'Narrador secundário bloqueado nesta mesa')
  },
+ onError: (e: Error) => push(e.message || 'Falha ao atualizar permissão de co-narrador.', 'error'),
  })
 
  const openSessionMutation = useMutation({
@@ -129,9 +134,12 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  onSuccess: () => {
  void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
  invalidatePlayerPublishedContent(qc)
  logAudit('Mesa liberada pelo narrador')
  },
+ onError: (e: Error) => push(e.message || 'Falha ao abrir a sessão.', 'error'),
  })
 
  const closeSessionMutation = useMutation({
@@ -141,32 +149,42 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
  void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaHandout(session.id) })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
  invalidatePlayerPublishedContent(qc)
  logAudit('Sessão encerrada')
  },
+ onError: (e: Error) => push(e.message || 'Falha ao encerrar a sessão.', 'error'),
  })
 
  const ambienceMutation = useMutation({
  mutationFn: (patch: Partial<ChronicleAmbience>) => api.adminPatchMesaAmbience(session.id, patch),
  onSuccess: (handout) => {
  qc.setQueryData(adminQueryKeys.mesaHandout(session.id), handout)
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
  },
+ onError: (e: Error) => push(e.message || 'Falha ao atualizar atmosfera da cena.', 'error'),
  })
 
  const whisperMutation = useMutation({
  mutationFn: (text: string) => api.adminPatchMesaWhisper(session.id, text),
  onSuccess: (handout) => {
  qc.setQueryData(adminQueryKeys.mesaHandout(session.id), handout)
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
  setAudit((prev) => [`${new Date().toLocaleTimeString('pt-BR')} — Sussurro do narrador salvo`, ...prev].slice(0, 20))
  },
+ onError: (e: Error) => push(e.message || 'Falha ao salvar sussurro do narrador.', 'error'),
  })
 
  const rotateCodeMutation = useMutation({
  mutationFn: () => api.adminRotateSessionCode(session.id),
  onSuccess: () => {
  void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  setAudit((prev) => [`${new Date().toLocaleTimeString('pt-BR')} — Código de acesso rotacionado`, ...prev].slice(0, 20))
  },
+ onError: (e: Error) => push(e.message || 'Falha ao rotacionar o código da sala.', 'error'),
  })
 
  const patchTableMeta = useMutation({
@@ -178,10 +196,13 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  }),
  onSuccess: () => {
  void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
+ invalidatePlayerPublishedContent(qc)
  setEditTableMeta(false)
  logAudit('Ficha da mesa atualizada')
  },
+ onError: (e: Error) => push(e.message || 'Falha ao atualizar ficha da mesa.', 'error'),
  })
 
  const markNextSession = useMutation({
@@ -210,9 +231,13 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: ['admin-live-mesas'] })
  void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.sessionLine })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
+ invalidatePlayerPublishedContent(qc)
  },
  onError: (err: Error) => {
  logAudit(`Falha ao marcar próxima sessão · ${err.message}`)
+ push(err.message || 'Falha ao marcar próxima sessão.', 'error')
  },
  })
 
@@ -232,11 +257,15 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  xpOpRef.current = null
  logAudit(`Concedido +${amount} XP para ${grantParticipant} — aplicado na ficha`)
  void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaHandout(session.id) })
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.playerCharacters })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ void qc.invalidateQueries({ queryKey: ['me-profile'] })
  },
  onError: (err: Error) => {
  const status = 'status' in err ? Number((err as { status?: number }).status) : 0
  if (status >= 400 && status < 500) xpOpRef.current = null
  logAudit(`XP falhou · ${err.message}`)
+ push(err.message || 'Falha ao conceder XP.', 'error')
  },
  })
 
@@ -731,7 +760,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  {live ? (
  <button
  type="button"
- className="text-primary hover:underline"
+ aria-label={`Remover condição ${eff.name}`}
+ disabled={removeConditionMutation.isPending}
+ className="text-primary hover:underline disabled:opacity-40"
  onClick={() =>
  removeConditionMutation.mutate({
  effectId: eff.id,
@@ -770,7 +801,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  {live ? (
  <button
  type="button"
- className="text-primary hover:underline"
+ aria-label={`Remover condição ${cond.name}`}
+ disabled={removeConditionMutation.isPending}
+ className="text-primary hover:underline disabled:opacity-40"
  onClick={() =>
  removeConditionMutation.mutate({
  effectId: cond.id,
@@ -809,7 +842,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  {live ? (
  <button
  type="button"
- className="text-primary hover:underline"
+ aria-label={`Remover condição ${cond.name}`}
+ disabled={removeConditionMutation.isPending}
+ className="text-primary hover:underline disabled:opacity-40"
  onClick={() =>
  removeConditionMutation.mutate({
  effectId: cond.id,
@@ -844,6 +879,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </button>
  </div>
  <textarea
+ aria-label="Sussurro do narrador"
  className="input-feudal mt-2 min-h-[6rem] flex-1 w-full pl-3 text-sm normal-case lg:min-h-[7rem]"
  placeholder="Notas secretas, corrupção interna, gatilhos…"
  value={whisper}
@@ -853,7 +889,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </section>
 
  <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
- <h2 className="font-label-sm text-xs text-secondary uppercase">Ordem de urnos</h2>
+ <h2 className="font-label-sm text-xs text-secondary uppercase">Ordem de turnos</h2>
  <p className="mt-1 text-xs text-on-surface-variant">Rodada {round} · persistida na sessão</p>
  <div className="mt-3 flex min-h-[6rem] flex-1 gap-2.5 overflow-x-auto pb-1.5 lg:min-h-[7rem]">
  {handout.participants.map((p, i) => (
@@ -863,6 +899,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  name={p.characterName}
  subtitle={p.displayName}
  active={activeTurnIdx === i}
+ disabled={!live || passTurnMutation.isPending}
  onAdvance={() => {
  const total = Math.max(1, handout.participants.length + threats.length)
  const nextIdx = (i + 1) % total
@@ -885,6 +922,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  hp={t.hpCurrent}
  hpMax={t.hpMax}
  active={activeTurnIdx === idx}
+ disabled={!live || passTurnMutation.isPending}
  onAdvance={() => {
  const total = Math.max(1, handout.participants.length + threats.length)
  const nextIdx = (idx + 1) % total
@@ -1014,7 +1052,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  className="input-feudal mt-1 pl-3 normal-case"
  value={missionTitle}
  onChange={(e) => setMissionTitle(e.target.value)}
- placeholder="Ex: Descobrir o raidor"
+ placeholder="Ex: Descobrir o traidor"
  />
  </label>
  <label className="w-32 text-[0.65rem] uppercase text-on-surface-variant">
@@ -1047,6 +1085,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <section className="mesa-panel p-4 sm:p-5">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Teatro da mente</h2>
  <textarea
+ aria-label="Texto do Teatro da mente"
  className="input-feudal mt-3 min-h-28 w-full pl-4 font-serif text-sm"
  placeholder="A catedral respira incenso e pó; sombras colossais deslizam entre as colunas…"
  value={mesa.narrativeSummary}
@@ -1060,8 +1099,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  className="btn-primary text-xs"
  disabled={!mesa.dirty || mesa.saveNarrative.isPending}
  onClick={() => {
- mesa.saveNarrative.mutate()
- logAudit('Teatro da mente salvo')
+ mesa.saveNarrative.mutate(undefined, {
+ onSuccess: () => logAudit('Teatro da mente salvo'),
+ })
  }}
  >
  Salvar resumo narrativo
@@ -1091,7 +1131,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  })
  }}
  >
- Marca próxima sessão
+ Marcar próxima sessão
  </button>
  ) : null}
  {live ? (
@@ -1143,8 +1183,10 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  const link = document.createElement('a')
  link.href = url
  link.download = `mesa-${session.id}-rodada-${round}.txt`
+ document.body.appendChild(link)
  link.click()
- URL.revokeObjectURL(url)
+ link.remove()
+ window.setTimeout(() => URL.revokeObjectURL(url), 1000)
  logAudit(`Turno da rodada ${round} exportado`)
  }}
  >
@@ -1181,6 +1223,7 @@ function InitiativeCard({
  name,
  subtitle,
  active,
+ disabled,
  hp,
  hpMax,
  onAdvance,
@@ -1189,6 +1232,7 @@ function InitiativeCard({
  name: string
  subtitle: string
  active?: boolean
+ disabled?: boolean
  hp?: number
  hpMax?: number
  onAdvance?: () => void
@@ -1207,7 +1251,7 @@ function InitiativeCard({
  <StatBar label="HP" current={hp} max={hpMax} />
  </div>
  ) : null}
- <button type="button" className="btn-secondary mt-2 w-full" onClick={onAdvance}>
+ <button type="button" className="btn-secondary mt-2 w-full" disabled={disabled} onClick={onAdvance}>
  Passar vez
  </button>
  </div>

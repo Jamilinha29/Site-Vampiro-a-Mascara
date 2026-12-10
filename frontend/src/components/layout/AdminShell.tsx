@@ -1,3 +1,4 @@
+import { NotificationBell } from '../domain/NotificationBell'
 import { AppSidebarShell, type SidebarNavGroup } from './AppSidebarShell'
 
 const ADMIN_NAV_GROUPS: readonly SidebarNavGroup[] = [
@@ -44,6 +45,7 @@ export function AdminShell() {
         '/admin/profile': 'Meu perfil',
         '/admin/settings': 'Configurações',
       }}
+      headerRight={<NotificationBell />}
     />
   )
 }

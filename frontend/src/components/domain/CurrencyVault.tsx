@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../services/api'
 
@@ -18,28 +19,29 @@ export function CurrencyVault({ variant = 'default' }: Props) {
 
   if (variant === 'header') {
     return (
-      <button
-        type="button"
-        className="hidden items-center gap-2 rounded border border-outline-variant/80 bg-surface-container-low px-2 py-1 text-[11px] transition hover:border-secondary/50 md:flex"
-        aria-label={`Carteira: ${display(gold)} ouro, ${display(silver)} prata, ${display(copper)} bronze`}
+      <Link
+        to="/user"
+        title="Ver extrato da carteira no início"
+        className="inline-flex items-center gap-2 rounded border border-outline-variant/80 bg-surface-container-low px-2.5 py-1.5 text-[11px] transition hover:border-secondary/60"
+        aria-label={`Carteira: ${display(gold)} ouro, ${display(silver)} prata, ${display(copper)} bronze — abrir extrato`}
       >
         <span className="flex items-center gap-0.5 text-secondary">
-          <span className="material-symbols-outlined text-[15px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+          <span className="material-symbols-outlined text-[15px]" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">
             monetization_on
           </span>
           <span className="font-numeric-stat text-xs font-bold leading-none">{display(gold)}</span>
         </span>
-        <span className="h-2.5 w-px bg-outline-variant/60" aria-hidden />
+        <span className="h-2.5 w-px bg-outline-variant/60" aria-hidden="true" />
         <span className="flex items-center gap-0.5 text-on-surface">
-          <span className="material-symbols-outlined text-[15px]">circle</span>
+          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">circle</span>
           <span className="font-numeric-stat text-xs font-bold leading-none">{display(silver)}</span>
         </span>
-        <span className="h-2.5 w-px bg-outline-variant/60" aria-hidden />
+        <span className="h-2.5 w-px bg-outline-variant/60" aria-hidden="true" />
         <span className="flex items-center gap-0.5 text-[#c87d55]">
-          <span className="material-symbols-outlined text-[15px]">radio_button_checked</span>
+          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">radio_button_checked</span>
           <span className="font-numeric-stat text-xs font-bold leading-none">{display(copper)}</span>
         </span>
-      </button>
+      </Link>
     )
   }
 

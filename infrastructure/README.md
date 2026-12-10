@@ -19,7 +19,7 @@ Guia operacional completo: [`docs/DEPLOY.md`](../docs/DEPLOY.md).
 ## Opção A — Vercel (recomendada)
 
 1. Conectar repo na Vercel com **Root Directory = raiz** (onde estão `vercel.json` e `api/`).
-2. Build: `npm run build` · Output: `frontend/dist`.
+2. Build: `npm run build:vercel` · Output: `frontend/dist`.
 3. Environment: `SUPABASE_*`, `CORS_ORIGIN`, `ALLOW_DEV_AUTH=false`, `RESEND_*` (opcional).
 4. `VITE_API_URL` **vazio** em Production.
 
@@ -39,8 +39,8 @@ Render **não** publica o site nem o Postgres — só o processo Node.
 ## Docker local
 
 ```bash
-npm run docker:dev    # compose.yaml — API :4000, Vite :5173
-npm run docker:prod   # compose.prod.yaml — nginx :8080, API :4000
+npm run docker:dev    # compose.yaml — API :4000 (ALLOW_DEV_AUTH=true), Vite :5173
+npm run docker:prod   # compose.prod.yaml — nginx :8080 (proxy para API interna :4000)
 npm run docker:test   # compose.test.yaml — suíte Vitest
 ```
 

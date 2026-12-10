@@ -32,7 +32,7 @@ jobs:
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
             "$SUPABASE_URL/rest/v1/")
           echo "HTTP $code"
-          test "$code" = "200" -o "$code" = "401" -o "$code" = "404" || { cat /tmp/supabase.txt; exit 1; }
+          test "$code" = "200" -o "$code" = "401" || { cat /tmp/supabase.txt; exit 1; }
 
       - name: API health
         if: ${{ !cancelled() }}

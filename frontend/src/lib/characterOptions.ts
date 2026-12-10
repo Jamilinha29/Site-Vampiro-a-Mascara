@@ -172,7 +172,10 @@ export const IDENTITY_EDIT_LIMIT = 2
 export const MAX_PATRONS = 2
 
 export function formatMortalFaithValue(pathLabel: string, cathedralLabel: string, precept: string) {
-  return `${pathLabel} · ${cathedralLabel} · ${precept}`
+  return [pathLabel, cathedralLabel, precept]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function parseMortalFaith(value: string | null | undefined) {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { playerQueryKeys } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { useToast } from '../ui/useToast'
@@ -48,6 +49,9 @@ export function AdminAchievementsPanel() {
  onSuccess: () => {
  push('Conquista concedida ao jogador.', 'success')
  void qc.invalidateQueries({ queryKey: ['achievement-mural'] })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.notifications })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.notificationsUnread })
  },
  onError: (e: Error) => push(e.message, 'error'),
  })

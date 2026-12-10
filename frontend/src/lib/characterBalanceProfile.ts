@@ -89,11 +89,23 @@ function axisFromSheet(stats: Record<string, number> | null | undefined, axis: B
 
 function skillAxisBoost(skill: CreatedSkill): Partial<Record<BalanceAxisKey, number>> {
   const mod = Math.min(3, Math.max(0, Math.abs(skill.attributeMod))) * 8
-  const attr = skill.attribute.toLowerCase()
-  if (attr === 'dano' || attr === 'forca' || attr === 'defesa') return { combate: mod }
+  const attr = skill.attribute
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+  if (attr === 'dano' || attr === 'forca' || attr === 'defesa' || attr === 'vigor') {
+    return { combate: mod, sobrevivencia: Math.round(mod / 2) }
+  }
+  if (attr === 'destreza') return { combate: Math.round(mod * 0.75), exploracao: Math.round(mod * 0.75) }
+  if (attr === 'carisma' || attr === 'manipulacao' || attr === 'aparencia') {
+    return { social: mod, interpretacao: Math.round(mod / 2) }
+  }
+  if (attr === 'percepcao' || attr === 'inteligencia') return { investigacao: mod, estrategia: Math.round(mod / 2) }
+  if (attr === 'raciocinio') return { estrategia: mod, investigacao: Math.round(mod / 2) }
   if (attr === 'mana' || attr === 'maldicao') return { ocultismo: mod }
-  if (attr === 'velocidade') return { exploracao: mod, combate: mod / 2 }
-  return { interpretacao: mod / 2, estrategia: mod / 2 }
+  if (attr === 'velocidade') return { exploracao: mod, combate: Math.round(mod / 2) }
+  return { interpretacao: Math.round(mod / 2), estrategia: Math.round(mod / 2) }
 }
 
 export function computeCharacterBalanceProfile(character: ProfileCharacterSummary) {

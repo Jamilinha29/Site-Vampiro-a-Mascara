@@ -50,8 +50,8 @@ export function AdminCharacterPieChart({ series }: { series: Slice[] }) {
   return (
     <div className={adminChartShellClass}>
       <p className="text-sm font-semibold tracking-tight text-on-surface">Personagens por jogador</p>
-      <div className="mt-2 flex flex-1 flex-col items-center justify-center gap-2 sm:flex-row sm:items-start">
-        <svg className="h-[11rem] w-[11rem] shrink-0" viewBox="0 0 180 176" role="img" aria-label="Gráfico de pizza de personagens por jogador">
+      <div className="mt-2 flex flex-1 flex-col items-center justify-center gap-2 xl:flex-row xl:items-start">
+        <svg className="h-[10rem] w-[10rem] shrink-0" viewBox="0 0 180 176" role="img" aria-label="Gráfico de pizza de personagens por jogador">
           <title>Personagens criados por conta de jogador</title>
           {total === 0 ? (
             <circle cx={cx} cy={cy} r={r} className="fill-surface-container stroke-outline-variant/40" strokeWidth={1} />
@@ -63,7 +63,7 @@ export function AdminCharacterPieChart({ series }: { series: Slice[] }) {
             ))
           )}
         </svg>
-        <ul className="max-h-[9.5rem] w-full flex-1 space-y-0.5 overflow-y-auto text-[9px] leading-tight text-on-surface-variant">
+        <ul className="max-h-[9.5rem] w-full min-w-0 flex-1 space-y-1 overflow-y-auto text-[10px] leading-tight text-on-surface-variant">
           {series.map((s, i) => (
             <li key={`${s.label}-${i}`} className="flex items-center gap-1.5 truncate">
               <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${SLICE_CLASSES[i % SLICE_CLASSES.length].replace('fill-', 'bg-')}`} aria-hidden />
@@ -78,7 +78,7 @@ export function AdminCharacterPieChart({ series }: { series: Slice[] }) {
         <p className="mt-2 border-t border-outline-variant/30 pt-2 text-[10px] text-on-surface-variant">Nenhum personagem criado por jogadores ainda.</p>
       ) : (
         <p className="mt-auto border-t border-outline-variant/30 pt-2 text-[10px] text-on-surface-variant">
-          Total: <span className="font-medium text-on-surface">{total}</span> {total === 1 ? 'personagem' : 'personagens'} · contas com role jogador
+          Total: <span className="font-medium text-on-surface">{total}</span> {total === 1 ? 'personagem' : 'personagens'} · contas com perfil de jogador
         </p>
       )}
     </div>

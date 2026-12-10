@@ -30,9 +30,14 @@ export const adminQueryKeys = {
 export function invalidatePlayerPublishedContent(client: QueryClient) {
   void client.invalidateQueries({ queryKey: ['content-archive'] })
   void client.invalidateQueries({ queryKey: ['content-shop'] })
+  void client.invalidateQueries({ queryKey: ['shop-stock'] })
   void client.invalidateQueries({ queryKey: ['content-bestiary'] })
   void client.invalidateQueries({ queryKey: ['content-downloads'] })
   void client.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+  void client.invalidateQueries({ queryKey: ['session-board'] })
+  void client.invalidateQueries({ queryKey: ['session-act-summary'] })
+  void client.invalidateQueries({ queryKey: ['session-act-canon'] })
+  void client.invalidateQueries({ queryKey: ['ferreiro'] })
   void client.invalidateQueries({ queryKey: playerQueryKeys.notifications })
   void client.invalidateQueries({ queryKey: playerQueryKeys.notificationsUnread })
 }

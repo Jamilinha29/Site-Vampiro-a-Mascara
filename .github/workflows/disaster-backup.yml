@@ -44,12 +44,16 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           BELADONA_BACKUP_KEY: ${{ secrets.BELADONA_BACKUP_KEY }}
           BELADONA_BACKUP_DIR: ${{ runner.temp }}/beladona-backups
+          BELADONA_EXTERNAL_BACKUP_TARGET: github-actions-artifact
         run: npm run backup:export
 
-      - name: Upload non-sensitive backup manifest only (never expose DB dump in public repo artifacts)
+      - name: Upload encrypted disaster backup and manifest (30-day retention)
         if: steps.gate.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: beladona-backup-manifest
-          path: ${{ runner.temp }}/beladona-backups/latest-manifest.json
+          name: beladona-disaster-backup
+          path: |
+            ${{ runner.temp }}/beladona-backups/*.json.gz.enc
+            ${{ runner.temp }}/beladona-backups/latest-manifest.json
           retention-days: 30
+          if-no-files-found: error

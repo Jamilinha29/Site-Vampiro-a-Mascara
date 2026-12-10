@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { RequestUser } from '../middlewares/optionalUser.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
-import { ensureProfile, getProfile } from './profileStore.js'
+import { ensureProfile, getProfile, syncProfilesIfStale } from './profileStore.js'
 import { isSharedDeploymentEnvironment } from './supabaseClient.js'
 
 const AUTH_CACHE_TTL_MS = 60_000
@@ -26,9 +26,25 @@ export function getSupabaseAnonClient(): SupabaseClient | null {
   const anon = process.env.SUPABASE_ANON_KEY!.trim()
   const key = `${url}|${anon}`
   if (anonClient && anonClientKey === key) return anonClient
-  anonClient = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } })
+  anonClient = createClient(url, anon, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
   anonClientKey = key
   return anonClient
+}
+
+/**
+ * Cria um cliente Supabase isolado por requisição para fluxos stateful de auth
+ * (login, cadastro, refreshSession, verifyOtp, resetPasswordForEmail), evitando
+ * vazamento de sessão via refreshingDeferred/memoryStorage compartilhados no GoTrueClient.
+ */
+export function createSupabaseAuthClient(): SupabaseClient | null {
+  if (!isSupabaseAuthConfigured()) return null
+  const url = process.env.SUPABASE_URL!.trim()
+  const anon = process.env.SUPABASE_ANON_KEY!.trim()
+  return createClient(url, anon, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
 }
 
 function hashToken(token: string): string {
@@ -165,6 +181,7 @@ export async function resolveUserFromAuthHeader(authHeader?: string): Promise<Re
     const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>
     const appMeta = (data.user.app_metadata ?? {}) as Record<string, unknown>
     const role = roleFromSupabaseUser(email, appMeta)
+    await syncProfilesIfStale().catch(() => undefined)
     const existingProfile = getProfile(email)
     const displayName =
       existingProfile?.displayName ||
@@ -175,11 +192,11 @@ export async function resolveUserFromAuthHeader(authHeader?: string): Promise<Re
       email.split('@')[0] ||
       'Cainita'
 
-    await ensureProfile(email, displayName, role, { authoritative: true })
+    const ensured = await ensureProfile(email, displayName, role, { authoritative: true })
     const resolved: RequestUser = {
       userId: data.user.id,
       email,
-      displayName,
+      displayName: ensured.displayName || displayName,
       role,
     }
 
@@ -202,19 +219,22 @@ export async function resolveUserFromAuthHeader(authHeader?: string): Promise<Re
 }
 
 export async function loginWithSupabase(email: string, password: string) {
-  const sb = getSupabaseAnonClient()
+  const sb = createSupabaseAuthClient()
   if (!sb) return { ok: false as const, message: 'Autenticação indisponível.' }
   const { data, error } = await sb.auth.signInWithPassword({ email, password })
   if (error || !data.session || !data.user.email) {
-    return { ok: false as const, message: error?.message ?? 'Correio ou senha recusados.' }
+    return { ok: false as const, message: 'Correio ou senha recusados.' }
   }
   const role = roleFromSupabaseUser(data.user.email, (data.user.app_metadata ?? {}) as Record<string, unknown>)
-  const displayName =
+  await syncProfilesIfStale().catch(() => undefined)
+  const existingProfile = getProfile(data.user.email)
+  const fallbackName =
+    existingProfile?.displayName ||
     (typeof data.user.user_metadata?.display_name === 'string' && data.user.user_metadata.display_name) ||
     (typeof data.user.user_metadata?.displayName === 'string' && data.user.user_metadata.displayName) ||
     email.split('@')[0] ||
     'Cainita'
-  await ensureProfile(data.user.email, displayName, role, { authoritative: true })
+  const profile = await ensureProfile(data.user.email, fallbackName, role, { authoritative: true })
   return {
     ok: true as const,
     session: {
@@ -223,7 +243,7 @@ export async function loginWithSupabase(email: string, password: string) {
       expiresAt: data.session.expires_at ?? undefined,
       userId: data.user.id,
       email: data.user.email,
-      displayName,
+      displayName: profile.displayName || fallbackName,
       role,
     },
   }
@@ -234,7 +254,7 @@ export async function registerWithSupabase(
   password: string,
   displayName: string,
 ) {
-  const sb = getSupabaseAnonClient()
+  const sb = createSupabaseAuthClient()
   if (!sb) return { ok: false as const, message: 'Autenticação indisponível.' }
   const { data, error } = await sb.auth.signUp({
     email,
@@ -243,7 +263,14 @@ export async function registerWithSupabase(
       data: { display_name: displayName, displayName },
     },
   })
-  if (error) return { ok: false as const, message: error.message }
+  if (error) {
+    const lower = error.message.toLowerCase()
+    const safeMessage =
+      lower.includes('password')
+        ? 'A senha não atende aos requisitos mínimos de segurança.'
+        : 'Não foi possível concluir o cadastro. Verifique os dados informados ou tente recuperar sua senha.'
+    return { ok: false as const, message: safeMessage }
+  }
   if (!data.session?.access_token || !data.user?.email) {
     return {
       ok: false as const,
@@ -252,7 +279,7 @@ export async function registerWithSupabase(
     }
   }
   const role = roleFromSupabaseUser(data.user.email, (data.user.app_metadata ?? {}) as Record<string, unknown>)
-  await ensureProfile(data.user.email, displayName, role, { authoritative: true })
+  const profile = await ensureProfile(data.user.email, displayName, role, { authoritative: true })
   return {
     ok: true as const,
     session: {
@@ -261,7 +288,7 @@ export async function registerWithSupabase(
       expiresAt: data.session.expires_at ?? undefined,
       userId: data.user.id,
       email: data.user.email,
-      displayName,
+      displayName: profile.displayName || displayName,
       role,
     },
   }

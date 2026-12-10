@@ -36,7 +36,7 @@ export function AdminLineChart({ series }: { series: Point[] }) {
           return <circle key={p.label} cx={x} cy={y} r={3} className="fill-secondary" />
         })}
       </svg>
-      <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] leading-tight text-on-surface-variant">
+      <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] leading-tight text-on-surface-variant">
         {series.map((p) => (
           <span key={p.label} className="truncate">
             {p.label}: <span className="font-medium text-on-surface">{p.count}</span>
