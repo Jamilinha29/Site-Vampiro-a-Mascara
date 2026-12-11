@@ -103,6 +103,9 @@ const PAGE_CONTAINER = 'w-full min-w-0 px-[clamp(1.25rem,4vw,4.5rem)]'
 const FULL_SECTION_CLASS =
   'flex min-h-[calc(100svh-7.5rem)] items-center scroll-mt-32 md:min-h-[calc(100svh-5rem)] md:scroll-mt-[5.5rem]'
 
+const RESOURCES_SECTION_CLASS =
+  'flex min-h-[calc(76svh-5rem)] items-center scroll-mt-32 md:min-h-[calc(76svh-5rem)] md:scroll-mt-[5.5rem]'
+
 const NAV_LINKS = [
   { id: 'topo', href: '#topo', label: 'Início' },
   { id: 'universo', href: '#universo', label: 'Universo' },
@@ -136,6 +139,14 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function getCarouselCardsPerView(): number {
+  if (typeof window === 'undefined') return 3
+  const width = window.innerWidth || 1024
+  if (width >= 1024) return 3
+  if (width >= 768) return 2
+  return 1
+}
+
 export default function HomePage() {
   const session = useAuthStore((s) => s.session)
   const logout = useAuthStore((s) => s.logout)
@@ -147,9 +158,16 @@ export default function HomePage() {
   const scrollLockUntilRef = useRef(0)
   const [activeSection, setActiveSection] = useState<HomeSectionId>(getInitialSectionFromHash)
 
-  const [pinnedResourceCard, setPinnedResourceCard] = useState<string | null>(null)
-  const touchGestureRef = useRef<{ title: string; x: number; y: number } | null>(null)
+  const [pinnedCardKey, setPinnedCardKey] = useState<string | null>(null)
+  const touchGestureRef = useRef<{ key: string; x: number; y: number } | null>(null)
   const lastTouchToggleAtRef = useRef(0)
+
+  const carouselTrackRef = useRef<HTMLDivElement | null>(null)
+  const carouselSyncLockUntilRef = useRef(0)
+  const [cardsPerView, setCardsPerView] = useState<number>(getCarouselCardsPerView)
+  const [carouselPage, setCarouselPage] = useState(0)
+  const totalCarouselPages = Math.max(1, Math.ceil(PILLARS.length / cardsPerView))
+  const safeCarouselPage = Math.min(carouselPage, totalCarouselPages - 1)
 
   useEffect(() => {
     let rafId = 0
@@ -186,6 +204,13 @@ export default function HomePage() {
       })
     }
 
+    const onResize = () => {
+      const nextPerView = getCarouselCardsPerView()
+      setCardsPerView(nextPerView)
+      setCarouselPage((prev) => Math.min(prev, Math.max(0, Math.ceil(PILLARS.length / nextPerView) - 1)))
+      onScroll()
+    }
+
     const onHashChange = () => {
       const hash = window.location.hash.replace(/^#/, '')
       if (isHomeSectionId(hash)) {
@@ -194,13 +219,13 @@ export default function HomePage() {
     }
 
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll, { passive: true })
+    window.addEventListener('resize', onResize, { passive: true })
     window.addEventListener('hashchange', onHashChange)
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId)
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('hashchange', onHashChange)
     }
   }, [])
@@ -240,39 +265,91 @@ export default function HomePage() {
     }
   }
 
-  function toggleResourceCardTouch(title: string) {
+  function goToCarouselPage(nextPage: number) {
+    const clamped = Math.max(0, Math.min(totalCarouselPages - 1, nextPage))
+    setCarouselPage(clamped)
+
+    const track = carouselTrackRef.current
+    if (!track) return
+
+    const reduceMotion = prefersReducedMotion()
+    carouselSyncLockUntilRef.current = Date.now() + (reduceMotion ? 80 : 450)
+
+    const targetCardIndex = Math.min(PILLARS.length - 1, clamped * cardsPerView)
+    const targetCard = track.children[targetCardIndex] as HTMLElement | undefined
+    const padLeft =
+      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? parseFloat(window.getComputedStyle(track).paddingLeft || '0') || 0
+        : 0
+    const targetLeft =
+      targetCard && targetCard.offsetLeft > 0
+        ? Math.max(0, targetCard.offsetLeft - track.offsetLeft - padLeft)
+        : clamped * track.clientWidth
+
+    try {
+      if (typeof track.scrollTo === 'function') {
+        track.scrollTo({
+          left: targetLeft,
+          behavior: reduceMotion ? 'auto' : 'smooth',
+        })
+      } else {
+        track.scrollLeft = targetLeft
+      }
+    } catch {
+      track.scrollLeft = targetLeft
+    }
+  }
+
+  function handleCarouselScroll() {
+    if (Date.now() < carouselSyncLockUntilRef.current) return
+    const track = carouselTrackRef.current
+    if (!track || track.clientWidth <= 0) return
+    const maxScroll = Math.max(1, track.scrollWidth - track.clientWidth)
+    const ratio = Math.max(0, Math.min(1, track.scrollLeft / maxScroll))
+    const nextPage = Math.round(ratio * (totalCarouselPages - 1))
+    setCarouselPage(nextPage)
+  }
+
+  function handleResourceCardFocus(index: number) {
+    const pageForCard = Math.floor(index / cardsPerView)
+    if (pageForCard !== safeCarouselPage) {
+      goToCarouselPage(pageForCard)
+    }
+  }
+
+  function toggleCardTouch(key: string) {
     lastTouchToggleAtRef.current = Date.now()
-    setPinnedResourceCard((prev) => (prev === title ? null : title))
+    setPinnedCardKey((prev) => (prev === key ? null : key))
   }
 
   function isInteractiveTarget(target: EventTarget | null): boolean {
     return Boolean((target as HTMLElement | null)?.closest('a, button'))
   }
 
-  function handleResourceCardPointerDown(event: PointerEvent<HTMLElement>, title: string) {
+  function handleCardPointerDown(event: PointerEvent<HTMLElement>, key: string) {
     if (event.pointerType !== 'touch' || isInteractiveTarget(event.target)) return
-    touchGestureRef.current = { title, x: event.clientX, y: event.clientY }
+    touchGestureRef.current = { key, x: event.clientX, y: event.clientY }
   }
 
-  function handleResourceCardPointerUp(event: PointerEvent<HTMLElement>, title: string) {
+  function handleCardPointerUp(event: PointerEvent<HTMLElement>, key: string) {
     if (event.pointerType !== 'touch' || isInteractiveTarget(event.target)) return
     const start = touchGestureRef.current
     touchGestureRef.current = null
-    if (start && start.title === title) {
+    if (start && start.key === key) {
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
       if (moved >= 10) return
     }
-    toggleResourceCardTouch(title)
+    toggleCardTouch(key)
   }
 
-  function handleResourceCardTouchStart(event: TouchEvent<HTMLElement>, title: string) {
+  function handleCardTouchStart(event: TouchEvent<HTMLElement>, key: string) {
     if (isInteractiveTarget(event.target)) return
     const touch = event.changedTouches[0]
     if (!touch) return
-    touchGestureRef.current = { title, x: touch.clientX, y: touch.clientY }
+    touchGestureRef.current = { key, x: touch.clientX, y: touch.clientY }
   }
 
-  function handleResourceCardTouchEnd(event: TouchEvent<HTMLElement>, title: string) {
+  function handleCardTouchEnd(event: TouchEvent<HTMLElement>, key: string) {
     if (isInteractiveTarget(event.target)) return
     if (Date.now() - lastTouchToggleAtRef.current < 250) {
       touchGestureRef.current = null
@@ -281,16 +358,19 @@ export default function HomePage() {
     const touch = event.changedTouches[0]
     const start = touchGestureRef.current
     touchGestureRef.current = null
-    if (touch && start && start.title === title) {
+    if (touch && start && start.key === key) {
       const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y)
       if (moved >= 10) return
     }
-    toggleResourceCardTouch(title)
+    toggleCardTouch(key)
   }
 
-  function handleResourceCardPointerCancel() {
+  function handleCardPointerCancel() {
     touchGestureRef.current = null
   }
+
+  const canGoPrev = safeCarouselPage > 0
+  const canGoNext = safeCarouselPage < totalCarouselPages - 1
 
   return (
     <div className="min-h-svh min-h-dvh w-full min-w-0 bg-surface-container-lowest text-on-surface">
@@ -463,9 +543,9 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section id="plataforma" className={FULL_SECTION_CLASS}>
-        <div className={`${PAGE_CONTAINER} w-full py-12 md:py-16 lg:py-20`}>
-          <div>
+      <section id="plataforma" className={RESOURCES_SECTION_CLASS}>
+        <div className={`${PAGE_CONTAINER} w-full py-12 md:py-14 lg:py-16`}>
+          <div className="md:px-14">
             <p className="font-label-sm text-xs font-semibold tracking-[0.2em] text-secondary uppercase">
               Sua mesa, conectada
             </p>
@@ -474,39 +554,124 @@ export default function HomePage() {
             </h2>
           </div>
 
-          <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3 lg:gap-7">
-            {PILLARS.map((card) => {
-              const isTouchPinned = pinnedResourceCard === card.title
-              return (
-                <article
-                  key={card.title}
-                  tabIndex={0}
-                  data-resource-card="true"
-                  data-touch-active={isTouchPinned ? 'true' : 'false'}
-                  onPointerDown={(event) => handleResourceCardPointerDown(event, card.title)}
-                  onPointerUp={(event) => handleResourceCardPointerUp(event, card.title)}
-                  onPointerCancel={handleResourceCardPointerCancel}
-                  onTouchStart={(event) => handleResourceCardTouchStart(event, card.title)}
-                  onTouchEnd={(event) => handleResourceCardTouchEnd(event, card.title)}
-                  onTouchCancel={handleResourceCardPointerCancel}
-                  className="home-resource-card rounded-lg border border-outline-variant/30 bg-surface-container-low/70 p-6 lg:p-8"
-                >
-                  <span className="home-resource-card__glow" aria-hidden />
-                  <div className="relative z-10">
-                    <span className="home-resource-card__icon inline-flex h-11 w-11 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container text-secondary">
-                      <span className="material-symbols-outlined text-xl" aria-hidden>
-                        {card.icon}
+          <div
+            className="home-carousel-region relative mt-9 md:px-14"
+            role="region"
+            aria-roledescription="carrossel"
+            aria-label="Recursos da crônica"
+            data-carousel-page={safeCarouselPage}
+          >
+            <button
+              type="button"
+              onClick={() => goToCarouselPage(safeCarouselPage - 1)}
+              disabled={!canGoPrev}
+              aria-label="Recursos anteriores"
+              className="home-carousel-arrow absolute top-1/2 left-0 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-outline-variant/45 bg-surface-container/90 text-on-surface-variant shadow-lg backdrop-blur-sm md:inline-flex"
+            >
+              <span className="material-symbols-outlined text-xl" aria-hidden>
+                chevron_left
+              </span>
+            </button>
+
+            <div
+              ref={carouselTrackRef}
+              onScroll={handleCarouselScroll}
+              className="home-carousel-track -mx-1 -my-2 flex snap-x snap-mandatory scroll-pl-1 items-stretch gap-6 overflow-x-auto scroll-smooth px-1 py-2"
+            >
+              {PILLARS.map((card, index) => {
+                const cardKey = `resource:${card.title}`
+                const isTouchPinned = pinnedCardKey === cardKey
+                return (
+                  <article
+                    key={card.title}
+                    tabIndex={0}
+                    data-resource-card="true"
+                    data-touch-active={isTouchPinned ? 'true' : 'false'}
+                    onFocus={() => handleResourceCardFocus(index)}
+                    onPointerDown={(event) => handleCardPointerDown(event, cardKey)}
+                    onPointerUp={(event) => handleCardPointerUp(event, cardKey)}
+                    onPointerCancel={handleCardPointerCancel}
+                    onTouchStart={(event) => handleCardTouchStart(event, cardKey)}
+                    onTouchEnd={(event) => handleCardTouchEnd(event, cardKey)}
+                    onTouchCancel={handleCardPointerCancel}
+                    className="home-resource-card w-full shrink-0 snap-start rounded-lg border border-outline-variant/30 bg-surface-container-low/70 p-6 md:w-[calc((100%-1.5rem)/2)] lg:w-[calc((100%-3rem)/3)] lg:p-7"
+                  >
+                    <span className="home-resource-card__glow" aria-hidden />
+                    <div className="relative z-10">
+                      <span className="home-resource-card__icon inline-flex h-11 w-11 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container text-secondary">
+                        <span className="material-symbols-outlined text-xl" aria-hidden>
+                          {card.icon}
+                        </span>
                       </span>
-                    </span>
-                    <p className="mt-5 font-label-sm text-[11px] tracking-[0.18em] text-outline uppercase">
-                      {card.eyebrow}
-                    </p>
-                    <h3 className="mt-2 font-serif text-xl font-semibold text-on-surface">{card.title}</h3>
-                    <p className="mt-2.5 text-sm leading-relaxed text-on-surface-variant">{card.text}</p>
-                  </div>
-                </article>
-              )
-            })}
+                      <p className="mt-5 font-label-sm text-[11px] tracking-[0.18em] text-outline uppercase">
+                        {card.eyebrow}
+                      </p>
+                      <h3 className="mt-2 font-serif text-xl font-semibold text-on-surface">{card.title}</h3>
+                      <p className="mt-2.5 text-sm leading-relaxed text-on-surface-variant">{card.text}</p>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => goToCarouselPage(safeCarouselPage + 1)}
+              disabled={!canGoNext}
+              aria-label="Próximos recursos"
+              className="home-carousel-arrow absolute top-1/2 right-0 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-outline-variant/45 bg-surface-container/90 text-on-surface-variant shadow-lg backdrop-blur-sm md:inline-flex"
+            >
+              <span className="material-symbols-outlined text-xl" aria-hidden>
+                chevron_right
+              </span>
+            </button>
+
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => goToCarouselPage(safeCarouselPage - 1)}
+                disabled={!canGoPrev}
+                aria-label="Recursos anteriores no celular"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant transition hover:border-[#a48554] hover:text-secondary disabled:opacity-30 md:hidden"
+              >
+                <span className="material-symbols-outlined text-lg" aria-hidden>
+                  chevron_left
+                </span>
+              </button>
+
+              <div className="flex items-center gap-2" role="tablist" aria-label="Páginas de recursos">
+                {Array.from({ length: totalCarouselPages }, (_, idx) => {
+                  const isCurrent = idx === safeCarouselPage
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={isCurrent}
+                      aria-label={`Página ${idx + 1} de recursos`}
+                      onClick={() => goToCarouselPage(idx)}
+                      className={`h-1.5 rounded-full transition-all duration-180 motion-reduce:transition-none ${
+                        isCurrent
+                          ? 'w-7 bg-[#a48554]'
+                          : 'w-2 bg-outline-variant/55 hover:bg-outline/80'
+                      }`}
+                    />
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => goToCarouselPage(safeCarouselPage + 1)}
+                disabled={!canGoNext}
+                aria-label="Próximos recursos no celular"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container/80 text-on-surface-variant transition hover:border-[#a48554] hover:text-secondary disabled:opacity-30 md:hidden"
+              >
+                <span className="material-symbols-outlined text-lg" aria-hidden>
+                  chevron_right
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -534,25 +699,41 @@ export default function HomePage() {
           </div>
 
           <div className="mt-8 grid gap-6 md:grid-cols-3 lg:gap-8">
-            {CHRONICLE_STEPS.map((item) => (
-              <article
-                key={item.step}
-                className="rounded-lg border border-outline-variant/30 bg-surface-container-low/70 p-6 transition hover:border-secondary/45 lg:p-8"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container text-secondary">
-                    <span className="material-symbols-outlined text-xl" aria-hidden>
-                      {item.icon}
-                    </span>
-                  </span>
-                  <span className="font-label-sm text-xs font-semibold tracking-[0.2em] text-outline">
-                    ATO {item.step}
-                  </span>
-                </div>
-                <h3 className="mt-5 font-serif text-xl font-semibold text-on-surface">{item.title}</h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-on-surface-variant">{item.text}</p>
-              </article>
-            ))}
+            {CHRONICLE_STEPS.map((item) => {
+              const cardKey = `step:${item.step}`
+              const isTouchPinned = pinnedCardKey === cardKey
+              return (
+                <article
+                  key={item.step}
+                  tabIndex={0}
+                  data-step-card="true"
+                  data-touch-active={isTouchPinned ? 'true' : 'false'}
+                  onPointerDown={(event) => handleCardPointerDown(event, cardKey)}
+                  onPointerUp={(event) => handleCardPointerUp(event, cardKey)}
+                  onPointerCancel={handleCardPointerCancel}
+                  onTouchStart={(event) => handleCardTouchStart(event, cardKey)}
+                  onTouchEnd={(event) => handleCardTouchEnd(event, cardKey)}
+                  onTouchCancel={handleCardPointerCancel}
+                  className="home-resource-card rounded-lg border border-outline-variant/30 bg-surface-container-low/70 p-6 lg:p-8"
+                >
+                  <span className="home-resource-card__glow" aria-hidden />
+                  <div className="relative z-10">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="home-resource-card__icon inline-flex h-11 w-11 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container text-secondary">
+                        <span className="material-symbols-outlined text-xl" aria-hidden>
+                          {item.icon}
+                        </span>
+                      </span>
+                      <span className="font-label-sm text-xs font-semibold tracking-[0.2em] text-outline">
+                        ATO {item.step}
+                      </span>
+                    </div>
+                    <h3 className="mt-5 font-serif text-xl font-semibold text-on-surface">{item.title}</h3>
+                    <p className="mt-2.5 text-sm leading-relaxed text-on-surface-variant">{item.text}</p>
+                  </div>
+                </article>
+              )
+            })}
           </div>
         </div>
       </section>

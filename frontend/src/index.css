@@ -342,14 +342,86 @@
   box-shadow: 0 0 16px rgba(164, 133, 84, 0.24);
 }
 
+.home-carousel-track {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.home-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.home-carousel-arrow {
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 180ms ease-out,
+    border-color 180ms ease-out,
+    color 180ms ease-out,
+    background-color 180ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .home-carousel-region:hover .home-carousel-arrow:not(:disabled) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .home-carousel-region:hover .home-carousel-arrow:disabled {
+    opacity: 0.28;
+    pointer-events: none;
+  }
+
+  .home-carousel-arrow:not(:disabled):hover {
+    border-color: #a48554;
+    color: #e9c176;
+    background-color: rgba(42, 41, 47, 0.96);
+  }
+}
+
+.home-carousel-region:focus-within .home-carousel-arrow:not(:disabled),
+.home-carousel-arrow:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.home-carousel-region:focus-within .home-carousel-arrow:disabled {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.home-carousel-arrow:focus-visible {
+  border-color: #a48554;
+  color: #e9c176;
+  outline: 2px solid #a48554;
+  outline-offset: 2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .home-carousel-arrow:not(:disabled) {
+    opacity: 0.85;
+    pointer-events: auto;
+  }
+
+  .home-carousel-arrow:disabled {
+    opacity: 0.25;
+    pointer-events: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
 
+  .home-carousel-track {
+    scroll-behavior: auto !important;
+  }
+
   .home-resource-card,
   .home-resource-card__glow,
-  .home-resource-card__icon {
+  .home-resource-card__icon,
+  .home-carousel-arrow {
     transition: none !important;
   }
 

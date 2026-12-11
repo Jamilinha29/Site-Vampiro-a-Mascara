@@ -373,12 +373,33 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(navLinks[0]).toHaveAttribute('aria-current', 'location')
     expect(navLinks[0].className).toContain('text-secondary')
 
-    for (const sectionId of ['topo', 'universo', 'plataforma', 'jornada']) {
+    for (const sectionId of ['topo', 'universo', 'jornada']) {
       const section = homeContainer.querySelector(`#${sectionId}`)
       expect(section).not.toBeNull()
       expect(section?.className).toContain('min-h-[calc(100svh-7.5rem)]')
       expect(section?.className).toContain('md:min-h-[calc(100svh-5rem)]')
     }
+
+    const resourcesSection = homeContainer.querySelector('#plataforma')
+    expect(resourcesSection).not.toBeNull()
+    expect(resourcesSection?.className).toContain('min-h-[calc(76svh-5rem)]')
+
+    const carouselRegion = screen.getByRole('region', { name: 'Recursos da crônica' })
+    expect(carouselRegion).toHaveAttribute('data-carousel-page', '0')
+    const prevArrow = within(carouselRegion).getByRole('button', { name: 'Recursos anteriores' })
+    const nextArrow = within(carouselRegion).getByRole('button', { name: 'Próximos recursos' })
+    expect(prevArrow.className).toContain('home-carousel-arrow')
+    expect(nextArrow.className).toContain('home-carousel-arrow')
+    expect(prevArrow).toBeDisabled()
+    expect(nextArrow).not.toBeDisabled()
+
+    fireEvent.click(nextArrow)
+    expect(carouselRegion).toHaveAttribute('data-carousel-page', '1')
+    expect(prevArrow).not.toBeDisabled()
+    expect(nextArrow).toBeDisabled()
+
+    fireEvent.click(prevArrow)
+    expect(carouselRegion).toHaveAttribute('data-carousel-page', '0')
 
     const resourceCards = Array.from(homeContainer.querySelectorAll<HTMLElement>('[data-resource-card="true"]'))
     expect(resourceCards).toHaveLength(6)
@@ -390,14 +411,28 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       expect(card.querySelector('.home-resource-card__icon')).not.toBeNull()
     }
 
+    // Primeiros passos cards inherit the exact same interactive highlight classes and touch toggle
+    const stepCards = Array.from(homeContainer.querySelectorAll<HTMLElement>('[data-step-card="true"]'))
+    expect(stepCards).toHaveLength(3)
+    for (const card of stepCards) {
+      expect(card).toHaveAttribute('tabindex', '0')
+      expect(card).toHaveAttribute('data-touch-active', 'false')
+      expect(card.className).toContain('home-resource-card')
+      expect(card.querySelector('.home-resource-card__glow')).not.toBeNull()
+      expect(card.querySelector('.home-resource-card__icon')).not.toBeNull()
+    }
+
     // Keyboard Tab focus works across cards; mouse click does not pin touch state
     resourceCards[0].focus()
     expect(document.activeElement).toBe(resourceCards[0])
-    resourceCards[1].focus()
-    expect(document.activeElement).toBe(resourceCards[1])
+    stepCards[0].focus()
+    expect(document.activeElement).toBe(stepCards[0])
     fireEvent.pointerDown(resourceCards[0], { pointerType: 'mouse', clientX: 20, clientY: 20 })
     fireEvent.pointerUp(resourceCards[0], { pointerType: 'mouse', clientX: 20, clientY: 20 })
     expect(resourceCards[0]).toHaveAttribute('data-touch-active', 'false')
+    fireEvent.pointerDown(stepCards[0], { pointerType: 'mouse', clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(stepCards[0], { pointerType: 'mouse', clientX: 20, clientY: 20 })
+    expect(stepCards[0]).toHaveAttribute('data-touch-active', 'false')
 
     // Touch scroll gesture (>= 10px) is ignored; tap fixes on 1st touch and removes on 2nd
     fireEvent.pointerDown(resourceCards[0], { pointerType: 'touch', clientX: 20, clientY: 20 })
@@ -408,14 +443,14 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     fireEvent.pointerUp(resourceCards[0], { pointerType: 'touch', clientX: 25, clientY: 25 })
     expect(resourceCards[0]).toHaveAttribute('data-touch-active', 'true')
 
-    fireEvent.pointerDown(resourceCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
-    fireEvent.pointerUp(resourceCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
+    fireEvent.pointerDown(stepCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
+    fireEvent.pointerUp(stepCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
     expect(resourceCards[0]).toHaveAttribute('data-touch-active', 'false')
-    expect(resourceCards[1]).toHaveAttribute('data-touch-active', 'true')
+    expect(stepCards[1]).toHaveAttribute('data-touch-active', 'true')
 
-    fireEvent.pointerDown(resourceCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
-    fireEvent.pointerUp(resourceCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
-    expect(resourceCards[1]).toHaveAttribute('data-touch-active', 'false')
+    fireEvent.pointerDown(stepCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
+    fireEvent.pointerUp(stepCards[1], { pointerType: 'touch', clientX: 24, clientY: 24 })
+    expect(stepCards[1]).toHaveAttribute('data-touch-active', 'false')
 
     expect(screen.queryByText('Criar minha conta')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Suporte de acesso' })).toBeNull()
