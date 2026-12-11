@@ -1812,7 +1812,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     }
   })
 
-  it('CharacterSheetPanel stacks Atributos and Habilidades cleanly without details disclosure arrows and toggles single-open Especialidades drawer', async () => {
+  it('CharacterSheetPanel renders Aptidões with dedicated Especialidades sub-block below the 3 columns and renames Habilidades próprias to Habilidades', async () => {
     const { CharacterSheetPanel } = await import('../../frontend/src/components/characters/CharacterSheetPanel')
     const patchIdentity = vi.fn().mockResolvedValue(undefined)
     const changeStats = vi.fn().mockResolvedValue(undefined)
@@ -1850,22 +1850,18 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       </QueryClientProvider>,
     )
 
-    // Nenhum <details> ou <summary> nativo com seta padrão do navegador
     expect(container.querySelector('details')).toBeNull()
     expect(container.querySelector('summary')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Aptidões' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Especialidades' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Habilidades' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Habilidades próprias/i })).toBeNull()
 
-    // Especialidade já escolhida aparece como chip limpo
-    expect(screen.getByText('Corte Real')).toBeInTheDocument()
-
-    // Se houver especialidades no compêndio fallback para prontidao/etiqueta, abre apenas uma gaveta por vez
-    const specButtons = screen.queryAllByRole('button', { name: /Especialidades de /i })
-    if (specButtons.length >= 2) {
-      fireEvent.click(specButtons[0]!)
-      expect(specButtons[0]!).toHaveAttribute('aria-expanded', 'true')
-      fireEvent.click(specButtons[1]!)
-      expect(specButtons[0]!).toHaveAttribute('aria-expanded', 'false')
-      expect(specButtons[1]!).toHaveAttribute('aria-expanded', 'true')
-    }
+    // Especialidade ativa renderizada como chip clicável no sub-bloco Especialidades
+    const activeChip = screen.getByRole('button', { name: 'Corte Real' })
+    expect(activeChip).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(activeChip)
+    expect(patchIdentity).toHaveBeenCalledWith({ specialties: {} })
   })
 
   it('PlayerCharactersPage renders full species resource bars (HP, Sangue/Mana, Vontade, CA, XP) inside each CharacterCard', async () => {

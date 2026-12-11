@@ -247,13 +247,14 @@ function useSheetStats(props: Props) {
  return { stats, editable, setStat, saving: props.saving }
 }
 
+const EMPTY_SPECIALTIES: Record<string, string[]> = {}
+
 function AttributesAndAbilities(props: Props) {
  const { compendium } = useCompendium()
  const { stats, editable, setStat, saving } = useSheetStats(props)
- const [openSpecialtyKey, setOpenSpecialtyKey] = useState<string | null>(null)
  const level = props.character.level ?? 1
  const limits = abilitySlotLimits(level)
- const specialtiesMap = props.character.identity?.specialties ?? {}
+ const specialtiesMap = props.character.identity?.specialties ?? EMPTY_SPECIALTIES
 
  const specialtiesByBase = useMemo(() => {
  const map = new Map<string, string[]>()
@@ -299,6 +300,41 @@ function AttributesAndAbilities(props: Props) {
  })
  }, [compendium.abilities, compendium.rules.era, compendium.rules.allowEpochDependent, stats])
 
+ const eligibleSpecialtyItems = useMemo(() => {
+ const entries: Array<{
+ key: string
+ label: string
+ groupTitle: string
+ value: number
+ specs: string[]
+ options: string[]
+ }> = []
+ for (const g of resolvedAbilityGroups) {
+ for (const item of g.items) {
+ const value = readSheetStat(stats, item.key, 0)
+ const specs = specialtiesMap[item.key] ?? []
+ const catalogSpecs = specialtiesByBase.get(item.key) ?? []
+ const options = Array.from(new Set([...catalogSpecs, ...specs]))
+ if ((value > 0 && options.length > 0) || specs.length > 0) {
+ entries.push({
+ key: item.key,
+ label: item.label,
+ groupTitle: g.title,
+ value,
+ specs,
+ options,
+ })
+ }
+ }
+ }
+ return entries
+ }, [resolvedAbilityGroups, specialtiesByBase, specialtiesMap, stats])
+
+ const totalSelectedSpecs = useMemo(
+ () => eligibleSpecialtyItems.reduce((acc, entry) => acc + entry.specs.length, 0),
+ [eligibleSpecialtyItems],
+ )
+
  return (
  <div className="space-y-4">
  <SectionCard title="Atributos" compact>
@@ -333,10 +369,10 @@ function AttributesAndAbilities(props: Props) {
  </div>
  </SectionCard>
 
- <SectionCard title="Habilidades">
+ <SectionCard title="Aptidões">
  <p className="text-[11px] text-on-surface-variant">
  Nível {level}: até {limits.Talentos} talentos, {limits.Perícias} perícias, {limits.Conhecimentos}{' '}
- conhecimentos · cada uma pode evoluir até {limits.maxDotsEvolved} pts.
+ conhecimentos · cada aptidão pode evoluir até {limits.maxDotsEvolved} pts.
  </p>
  <div className="grid gap-3 md:grid-cols-3">
  {resolvedAbilityGroups.map((g) => {
@@ -367,17 +403,17 @@ function AttributesAndAbilities(props: Props) {
  <ul className="space-y-2">
  {g.items.map((item) => {
  const value = readSheetStat(stats, item.key, 0)
- const specs = specialtiesMap[item.key] ?? []
- const catalogSpecs = specialtiesByBase.get(item.key) ?? []
- const canEditSpecs = Boolean(editable && props.onPatchIdentity && value > 0 && catalogSpecs.length > 0)
- const isSpecOpen = canEditSpecs && openSpecialtyKey === item.key
+ const craftTag = item.key === 'oficios' ? props.character.identity?.craftName : null
  return (
  <li
  key={item.key}
  className="min-w-0 border-b border-outline-variant/15 pb-1.5 text-xs last:border-b-0 last:pb-0"
  >
  <div className="flex min-w-0 items-center justify-between gap-2">
- <span className="min-w-0 leading-snug text-on-surface-variant">{item.label}</span>
+ <span className="min-w-0 truncate leading-snug text-on-surface-variant" title={craftTag ? `${item.label} · ${craftTag}` : item.label}>
+ {item.label}
+ {craftTag ? <span className="ml-1 text-[10px] text-secondary">· {craftTag}</span> : null}
+ </span>
  <DotRating
  label={item.label}
  value={value}
@@ -400,58 +436,67 @@ function AttributesAndAbilities(props: Props) {
  ) {
  return
  }
- if (next <= 0 && openSpecialtyKey === item.key) {
- setOpenSpecialtyKey(null)
- }
  void setStat(item.key, next)
  }
  : undefined
  }
  />
  </div>
- {item.key === 'oficios' && props.character.identity?.craftName ? (
- <p className="mt-1 text-[10px] text-secondary">
- Ofício: {props.character.identity.craftName}
- </p>
- ) : null}
- {specs.length > 0 || canEditSpecs ? (
- <div className="mt-1 flex flex-wrap items-center gap-1">
- {specs.map((sp) => (
- <span
- key={sp}
- className="inline-flex items-center rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-medium text-secondary"
- >
- {sp}
- </span>
- ))}
- {canEditSpecs ? (
- <button
- type="button"
- aria-expanded={isSpecOpen}
- aria-label={`Especialidades de ${item.label}`}
- onClick={() => setOpenSpecialtyKey((prev) => (prev === item.key ? null : item.key))}
- className={`inline-flex min-h-[24px] cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition ${
- isSpecOpen
- ? 'border-secondary/65 bg-secondary/15 text-secondary shadow-[0_0_12px_-4px_rgba(158,27,45,0.5)]'
- : 'border-outline-variant/40 bg-surface-container/55 text-on-surface-variant hover:border-secondary/55 hover:text-secondary'
- }`}
- >
- <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
- {isSpecOpen ? 'expand_less' : specs.length > 0 ? 'tune' : 'add'}
- </span>
- {isSpecOpen ? 'Fechar' : specs.length > 0 ? 'Editar' : 'Especialidades'}
- </button>
- ) : null}
+ </li>
+ )
+ })}
+ </ul>
  </div>
- ) : null}
- {isSpecOpen ? (
- <div className="mt-1.5 rounded-md border border-outline-variant/35 bg-surface-container-lowest/85 p-2">
- <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-secondary/90 uppercase">
- Especialidades · {specs.length}/3
+ )
+ })}
+ </div>
+
+ <div className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5">
+ <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/20 pb-1.5">
+ <div>
+ <h4 className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ Especialidades
+ </h4>
+ <p className="mt-0.5 text-[11px] text-on-surface-variant">
+ Especialidades vinculadas às aptidões pontuadas acima · até 3 por aptidão.
  </p>
+ </div>
+ <span className="rounded border border-outline-variant/35 bg-surface-container/60 px-2 py-0.5 text-[10px] font-semibold text-secondary">
+ {totalSelectedSpecs} {totalSelectedSpecs === 1 ? 'ativa' : 'ativas'}
+ </span>
+ </div>
+
+ {eligibleSpecialtyItems.length === 0 ? (
+ <p className="text-xs text-on-surface-variant">
+ Pontue uma aptidão acima para liberar suas especialidades correspondentes.
+ </p>
+ ) : (
+ <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+ {eligibleSpecialtyItems.map((entry) => {
+ const canEditEntry = Boolean(editable && props.onPatchIdentity && entry.value > 0 && entry.options.length > 0)
+ return (
+ <div
+ key={entry.key}
+ className="min-w-0 rounded border border-outline-variant/25 bg-surface-container/35 p-2.5"
+ >
+ <div className="mb-1.5 flex items-center justify-between gap-2">
+ <div className="min-w-0">
+ <span className="block truncate text-xs font-semibold text-on-surface" title={entry.label}>
+ {entry.label}
+ </span>
+ <span className="text-[10px] tracking-wider text-outline uppercase">
+ {entry.groupTitle}
+ </span>
+ </div>
+ <span className="shrink-0 text-[10px] font-semibold text-secondary">
+ {entry.specs.length}/3
+ </span>
+ </div>
+
+ {canEditEntry ? (
  <div className="flex flex-wrap gap-1.5">
- {catalogSpecs.map((spName) => {
- const active = specs.includes(spName)
+ {entry.options.map((spName) => {
+ const active = entry.specs.includes(spName)
  return (
  <button
  key={spName}
@@ -460,17 +505,17 @@ function AttributesAndAbilities(props: Props) {
  aria-pressed={active}
  onClick={() => {
  const nextList = active
- ? specs.filter((s) => s !== spName)
- : [...specs, spName].slice(0, 3)
+ ? entry.specs.filter((s) => s !== spName)
+ : [...entry.specs, spName].slice(0, 3)
  const nextMap = { ...specialtiesMap }
- if (nextList.length > 0) nextMap[item.key] = nextList
- else delete nextMap[item.key]
+ if (nextList.length > 0) nextMap[entry.key] = nextList
+ else delete nextMap[entry.key]
  void props.onPatchIdentity?.({ specialties: nextMap })
  }}
  className={`min-h-[24px] cursor-pointer rounded border px-2 py-0.5 text-[10.5px] transition ${
  active
  ? 'border-secondary/75 bg-secondary/20 font-medium text-secondary shadow-[0_0_10px_-4px_rgba(158,27,45,0.5)]'
- : 'border-outline-variant/40 bg-surface-container/50 text-on-surface-variant hover:border-secondary/50 hover:text-on-surface'
+ : 'border-outline-variant/40 bg-surface-container-lowest/70 text-on-surface-variant hover:border-secondary/50 hover:text-on-surface'
  }`}
  >
  {spName}
@@ -478,15 +523,25 @@ function AttributesAndAbilities(props: Props) {
  )
  })}
  </div>
+ ) : entry.specs.length > 0 ? (
+ <div className="flex flex-wrap gap-1">
+ {entry.specs.map((sp) => (
+ <span
+ key={sp}
+ className="inline-flex items-center rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-medium text-secondary"
+ >
+ {sp}
+ </span>
+ ))}
  </div>
- ) : null}
- </li>
+ ) : (
+ <p className="text-[11px] text-on-surface-variant">Nenhuma especialidade selecionada.</p>
+ )}
+ </div>
  )
  })}
- </ul>
  </div>
- )
- })}
+ )}
  </div>
  </SectionCard>
  </div>
@@ -620,7 +675,7 @@ function formatSkillAttr(skill: CreatedSkill) {
 function CreatedSkillsSection({ character }: Props) {
  const skills = character.createdSkills ?? []
  return (
- <SectionCard title="Habilidades próprias">
+ <SectionCard title="Habilidades">
  {skills.length === 0 ? (
  <p className="text-sm text-on-surface-variant">
  Nenhuma habilidade — crie e edite no menu Habilidades.
