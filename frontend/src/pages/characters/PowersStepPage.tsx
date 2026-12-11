@@ -10,6 +10,7 @@ import {
 } from '../../lib/characterAbilityRules'
 import {
   ABILITY_GROUPS,
+  MAX_CREATION_SPECIALTIES,
   useCharacterWizardStore,
   type AbilityCategory,
 } from '../../stores/characterWizardStore'
@@ -55,8 +56,6 @@ export default function PowersStepPage() {
           .map((item) => ({
             key: item.key,
             label: item.label,
-            description: '',
-            suggestedAttribute: '',
           })),
       }))
     }
@@ -74,9 +73,6 @@ export default function PowersStepPage() {
         items: baseRows.map((r) => ({
           key: r.itemKey ?? r.name,
           label: r.name,
-          description: r.description,
-          suggestedAttribute:
-            typeof r.metadata?.suggestedAttribute === 'string' ? r.metadata.suggestedAttribute : '',
         })),
       }
     })
@@ -98,12 +94,44 @@ export default function PowersStepPage() {
     [compendium.crafts, craftKey, craftName],
   )
 
+  const totalChosenSpecs = useMemo(
+    () => Object.values(specialties).reduce((sum, list) => sum + list.length, 0),
+    [specialties],
+  )
+
+  const eligibleSpecialtyEntries = useMemo(() => {
+    const entries: Array<{
+      key: string
+      label: string
+      category: AbilityCategory
+      chosen: string[]
+      available: Array<{ key: string; name: string; description: string }>
+    }> = []
+    for (const group of resolvedGroups) {
+      for (const item of group.items) {
+        const value = abilities[item.key] ?? 0
+        const available = specialtiesByBase.get(item.key) ?? []
+        const chosen = specialties[item.key] ?? []
+        if ((value > 0 && available.length > 0) || chosen.length > 0) {
+          entries.push({
+            key: item.key,
+            label: item.label,
+            category: group.category,
+            chosen,
+            available,
+          })
+        }
+      }
+    }
+    return entries
+  }, [abilities, resolvedGroups, specialties, specialtiesByBase])
+
   return (
     <CharacterWizardLayout>
       <Section
         number="01"
-        title="Habilidades Feudais"
-        hint={`Níveis 1–3: escolha ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimento — 1 ponto na criação; evolução até 4 pts. Especialidades vinculadas herdam a perícia-base pontuada.`}
+        title="Aptidões"
+        hint={`Níveis 1–3: escolha ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimento — 1 ponto na criação; evolução até 4 pts. Escolha até ${MAX_CREATION_SPECIALTIES} especialidades no total entre as aptidões pontuadas.`}
       >
         <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
           {resolvedGroups.map((group) => {
@@ -122,16 +150,25 @@ export default function PowersStepPage() {
               </span>
             )
           })}
+          <span
+            className={`rounded border px-2.5 py-1 font-semibold ${
+              totalChosenSpecs >= MAX_CREATION_SPECIALTIES
+                ? 'border-primary-container/50 bg-primary-container/10 text-primary'
+                : 'border-outline-variant/50 bg-surface-container-low text-on-surface-variant'
+            }`}
+          >
+            Especialidades: {totalChosenSpecs}/{MAX_CREATION_SPECIALTIES}
+          </span>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3">
           {resolvedGroups.map((group) => {
             const category = group.category as AbilityCategory
             const used = countActiveAbilities(abilities, group.items)
             const cap = limits[category]
             return (
-              <div key={group.category} className="rounded-lg border border-outline-variant/35 p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
+              <div key={group.category} className="min-w-0 rounded-lg border border-outline-variant/35 p-4">
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-outline-variant/20 pb-2">
                   <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">
                     {group.category}
                   </h3>
@@ -139,21 +176,27 @@ export default function PowersStepPage() {
                     {used}/{cap} · máx. {limits.maxDotsAtPick} pt
                   </span>
                 </div>
-                <ul className="space-y-3">
+                <ul className="space-y-2">
                   {group.items.map((a) => {
                     const value = abilities[a.key] ?? 0
-                    const availableSpecs = specialtiesByBase.get(a.key) ?? []
-                    const chosenSpecs = specialties[a.key] ?? []
+                    const craftBadge = a.key === 'oficios' && selectedCraft ? selectedCraft.name : null
                     return (
-                      <li key={a.key} className="space-y-1.5 border-b border-outline-variant/15 pb-2 last:border-b-0 last:pb-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-sm text-on-surface">{a.label}</span>
-                            {a.suggestedAttribute ? (
-                              <span className="ml-1.5 text-[10px] text-secondary">· {a.suggestedAttribute}</span>
+                      <li
+                        key={a.key}
+                        className="min-w-0 border-b border-outline-variant/15 pb-1.5 last:border-b-0 last:pb-0"
+                      >
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <span
+                            className="min-w-0 truncate text-sm text-on-surface"
+                            title={craftBadge ? `${a.label} · ${craftBadge}` : a.label}
+                          >
+                            {a.label}
+                            {craftBadge ? (
+                              <span className="ml-1.5 text-[11px] text-secondary">· {craftBadge}</span>
                             ) : null}
-                          </div>
+                          </span>
                           <DotRating
+                            label={a.label}
                             value={value}
                             min={0}
                             max={limits.maxDotsAtPick}
@@ -175,43 +218,6 @@ export default function PowersStepPage() {
                             }}
                           />
                         </div>
-                        {a.description ? (
-                          <p className="text-[11px] leading-snug text-on-surface-variant">{a.description}</p>
-                        ) : null}
-
-                        {a.key === 'oficios' && selectedCraft ? (
-                          <p className="rounded bg-secondary/10 px-2 py-1 text-[11px] text-secondary">
-                            Ofício escolhido na Identidade: <strong>{selectedCraft.name}</strong> ({selectedCraft.groupName})
-                          </p>
-                        ) : null}
-
-                        {value > 0 && availableSpecs.length > 0 ? (
-                          <div className="pt-1">
-                            <p className="mb-1 text-[10px] font-semibold tracking-wide text-secondary uppercase">
-                              Especialidades de {a.label}
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {availableSpecs.map((spec) => {
-                                const active = chosenSpecs.includes(spec.name)
-                                return (
-                                  <button
-                                    key={spec.key}
-                                    type="button"
-                                    title={spec.description}
-                                    onClick={() => toggleSpecialty(a.key, spec.name)}
-                                    className={`rounded border px-2 py-0.5 text-[11px] transition ${
-                                      active
-                                        ? 'border-secondary bg-secondary/20 text-on-surface'
-                                        : 'border-outline-variant/40 text-on-surface-variant hover:border-secondary'
-                                    }`}
-                                  >
-                                    {spec.name}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        ) : null}
                       </li>
                     )
                   })}
@@ -220,11 +226,73 @@ export default function PowersStepPage() {
             )
           })}
         </div>
+
+        <div className="mt-4 rounded-lg border border-outline-variant/35 bg-surface-container-lowest/35 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/20 pb-2">
+            <div>
+              <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">Especialidades</h3>
+              <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                Escolha até {MAX_CREATION_SPECIALTIES} especialidades no total para o personagem entre as aptidões pontuadas acima.
+              </p>
+            </div>
+            <span className="rounded border border-outline-variant/40 bg-surface-container px-2.5 py-0.5 text-[11px] font-semibold text-secondary">
+              {totalChosenSpecs}/{MAX_CREATION_SPECIALTIES} escolhidas
+            </span>
+          </div>
+
+          {eligibleSpecialtyEntries.length === 0 ? (
+            <p className="text-xs text-on-surface-variant">
+              Pontue uma aptidão acima para escolher até {MAX_CREATION_SPECIALTIES} especialidades.
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {eligibleSpecialtyEntries.map((entry) => (
+                <div
+                  key={entry.key}
+                  className="min-w-0 rounded border border-outline-variant/30 bg-surface-container/35 p-3"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-on-surface" title={entry.label}>
+                      {entry.label}
+                    </span>
+                    <span className="shrink-0 text-[10px] tracking-wider text-outline uppercase">
+                      {entry.category}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {entry.available.map((spec) => {
+                      const active = entry.chosen.includes(spec.name)
+                      const reachedCap = !active && totalChosenSpecs >= MAX_CREATION_SPECIALTIES
+                      return (
+                        <button
+                          key={spec.key}
+                          type="button"
+                          disabled={reachedCap}
+                          aria-pressed={active}
+                          onClick={() => toggleSpecialty(entry.key, spec.name)}
+                          className={`min-h-[24px] rounded border px-2 py-0.5 text-[11px] transition ${
+                            active
+                              ? 'cursor-pointer border-secondary/75 bg-secondary/20 font-medium text-secondary shadow-[0_0_10px_-4px_rgba(158,27,45,0.5)]'
+                              : reachedCap
+                                ? 'cursor-not-allowed border-outline-variant/25 text-outline/60 opacity-50'
+                                : 'cursor-pointer border-outline-variant/40 text-on-surface-variant hover:border-secondary/60 hover:text-on-surface'
+                          }`}
+                        >
+                          {spec.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </Section>
 
       <Section
         number="02"
-        title="Habilidades Criadas"
+        title="Habilidades"
         hint="Nome, dado, atributo, modificador, pré-requisito opcional e custo de Mana/Glamour ou Sangue — salvas na ficha."
         tracker={`${createdSkills.length} criada${createdSkills.length === 1 ? '' : 's'}`}
       >

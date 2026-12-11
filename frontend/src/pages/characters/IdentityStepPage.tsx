@@ -334,7 +334,7 @@ export default function IdentityStepPage() {
             <p className="mt-1 text-on-surface-variant">{selectedCraftObj.description}</p>
             {selectedCraftObj.parentKey ? (
               <p className="mt-1 text-[11px] text-secondary">
-                Competência associada em Habilidades: <code>{selectedCraftObj.parentKey}</code>
+                Competência associada em Aptidões: <code>{selectedCraftObj.parentKey}</code>
               </p>
             ) : null}
           </div>

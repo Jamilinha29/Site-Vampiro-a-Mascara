@@ -256,17 +256,6 @@ function AttributesAndAbilities(props: Props) {
  const limits = abilitySlotLimits(level)
  const specialtiesMap = props.character.identity?.specialties ?? EMPTY_SPECIALTIES
 
- const specialtiesByBase = useMemo(() => {
- const map = new Map<string, string[]>()
- for (const row of compendium.abilities) {
- if (row.status !== 'specialty' || !row.parentKey) continue
- const cur = map.get(row.parentKey) ?? []
- cur.push(row.name)
- map.set(row.parentKey, cur)
- }
- return map
- }, [compendium.abilities])
-
  const resolvedAbilityGroups = useMemo(() => {
  const era = compendium.rules.era ?? 'fantasia_medieval'
  const allowEpoch = Boolean(compendium.rules.allowEpochDependent)
@@ -300,39 +289,44 @@ function AttributesAndAbilities(props: Props) {
  })
  }, [compendium.abilities, compendium.rules.era, compendium.rules.allowEpochDependent, stats])
 
- const eligibleSpecialtyItems = useMemo(() => {
+ const chosenSpecialtyItems = useMemo(() => {
  const entries: Array<{
  key: string
  label: string
  groupTitle: string
- value: number
  specs: string[]
- options: string[]
  }> = []
+ const seen = new Set<string>()
  for (const g of resolvedAbilityGroups) {
  for (const item of g.items) {
- const value = readSheetStat(stats, item.key, 0)
  const specs = specialtiesMap[item.key] ?? []
- const catalogSpecs = specialtiesByBase.get(item.key) ?? []
- const options = Array.from(new Set([...catalogSpecs, ...specs]))
- if ((value > 0 && options.length > 0) || specs.length > 0) {
+ if (specs.length > 0) {
+ seen.add(item.key)
  entries.push({
  key: item.key,
  label: item.label,
  groupTitle: g.title,
- value,
  specs,
- options,
  })
  }
  }
  }
+ for (const [key, specs] of Object.entries(specialtiesMap)) {
+ if (!seen.has(key) && specs.length > 0) {
+ entries.push({
+ key,
+ label: key,
+ groupTitle: 'Aptidão',
+ specs,
+ })
+ }
+ }
  return entries
- }, [resolvedAbilityGroups, specialtiesByBase, specialtiesMap, stats])
+ }, [resolvedAbilityGroups, specialtiesMap])
 
  const totalSelectedSpecs = useMemo(
- () => eligibleSpecialtyItems.reduce((acc, entry) => acc + entry.specs.length, 0),
- [eligibleSpecialtyItems],
+ () => chosenSpecialtyItems.reduce((acc, entry) => acc + entry.specs.length, 0),
+ [chosenSpecialtyItems],
  )
 
  return (
@@ -458,88 +452,45 @@ function AttributesAndAbilities(props: Props) {
  Especialidades
  </h4>
  <p className="mt-0.5 text-[11px] text-on-surface-variant">
- Especialidades vinculadas às aptidões pontuadas acima · até 3 por aptidão.
+ Definidas na criação do personagem · até 3 especialidades.
  </p>
  </div>
  <span className="rounded border border-outline-variant/35 bg-surface-container/60 px-2 py-0.5 text-[10px] font-semibold text-secondary">
- {totalSelectedSpecs} {totalSelectedSpecs === 1 ? 'ativa' : 'ativas'}
+ {totalSelectedSpecs}/3
  </span>
  </div>
 
- {eligibleSpecialtyItems.length === 0 ? (
+ {chosenSpecialtyItems.length === 0 ? (
  <p className="text-xs text-on-surface-variant">
- Pontue uma aptidão acima para liberar suas especialidades correspondentes.
+ Nenhuma especialidade definida na criação da ficha.
  </p>
  ) : (
  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
- {eligibleSpecialtyItems.map((entry) => {
- const canEditEntry = Boolean(editable && props.onPatchIdentity && entry.value > 0 && entry.options.length > 0)
- return (
+ {chosenSpecialtyItems.map((entry) => (
  <div
  key={entry.key}
  className="min-w-0 rounded border border-outline-variant/25 bg-surface-container/35 p-2.5"
  >
  <div className="mb-1.5 flex items-center justify-between gap-2">
- <div className="min-w-0">
- <span className="block truncate text-xs font-semibold text-on-surface" title={entry.label}>
+ <span className="truncate text-xs font-semibold text-on-surface" title={entry.label}>
  {entry.label}
  </span>
- <span className="text-[10px] tracking-wider text-outline uppercase">
+ <span className="shrink-0 text-[10px] tracking-wider text-outline uppercase">
  {entry.groupTitle}
  </span>
  </div>
- <span className="shrink-0 text-[10px] font-semibold text-secondary">
- {entry.specs.length}/3
- </span>
- </div>
-
- {canEditEntry ? (
  <div className="flex flex-wrap gap-1.5">
- {entry.options.map((spName) => {
- const active = entry.specs.includes(spName)
- return (
- <button
- key={spName}
- type="button"
- disabled={saving}
- aria-pressed={active}
- onClick={() => {
- const nextList = active
- ? entry.specs.filter((s) => s !== spName)
- : [...entry.specs, spName].slice(0, 3)
- const nextMap = { ...specialtiesMap }
- if (nextList.length > 0) nextMap[entry.key] = nextList
- else delete nextMap[entry.key]
- void props.onPatchIdentity?.({ specialties: nextMap })
- }}
- className={`min-h-[24px] cursor-pointer rounded border px-2 py-0.5 text-[10.5px] transition ${
- active
- ? 'border-secondary/75 bg-secondary/20 font-medium text-secondary shadow-[0_0_10px_-4px_rgba(158,27,45,0.5)]'
- : 'border-outline-variant/40 bg-surface-container-lowest/70 text-on-surface-variant hover:border-secondary/50 hover:text-on-surface'
- }`}
- >
- {spName}
- </button>
- )
- })}
- </div>
- ) : entry.specs.length > 0 ? (
- <div className="flex flex-wrap gap-1">
  {entry.specs.map((sp) => (
  <span
  key={sp}
- className="inline-flex items-center rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-medium text-secondary"
+ className="inline-flex items-center rounded border border-secondary/50 bg-secondary/12 px-2 py-0.5 text-[11px] font-medium text-secondary"
  >
  {sp}
  </span>
  ))}
  </div>
- ) : (
- <p className="text-[11px] text-on-surface-variant">Nenhuma especialidade selecionada.</p>
- )}
  </div>
- )
- })}
+ ))}
  </div>
  )}
  </div>
@@ -548,16 +499,24 @@ function AttributesAndAbilities(props: Props) {
  )
 }
 
-function PathAndVirtues(props: Props & { title?: string; virtueLabels?: readonly { key: string; label: string }[] }) {
+function PathAndVirtues(
+ props: Props & {
+ title?: string
+ pathLabel?: string
+ virtueLabels?: readonly { key: string; label: string }[]
+ },
+) {
  const { stats, editable, setStat, saving } = useSheetStats(props)
  const virtues = props.virtueLabels ?? SHEET_VIRTUES
  const path = readSheetStat(stats, PATH_KEY, 0)
+ const resolvedPathLabel = props.pathLabel ?? 'Trilha / Humanidade'
 
  return (
  <SectionCard title={props.title ?? 'Trilha & virtudes'}>
- <p className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">Trilha / Humanidade</p>
+ <p className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">{resolvedPathLabel}</p>
  <div className="mt-2 mb-4">
  <DotRating
+ label={resolvedPathLabel}
  value={path}
  min={0}
  max={10}
@@ -722,7 +681,7 @@ function VampireSheet(props: Props) {
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <PathAndVirtues {...props} />
+ <PathAndVirtues {...props} pathLabel="Humanidade" />
  <BackgroundsAndResources {...props} />
  </div>
  </div>

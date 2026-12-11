@@ -243,10 +243,15 @@ export const useCharacterWizardStore = create<WizardState>()(
       setCraft: (craftKey, craftName) => set({ craftKey, craftName }),
       setStartLevel: (startLevel) => set({ startLevel }),
       toggleSpecialty: (baseAbilityKey, specialtyName) => {
-        const cur = get().specialties[baseAbilityKey] ?? []
+        const all = get().specialties
+        const cur = all[baseAbilityKey] ?? []
         const exists = cur.includes(specialtyName)
-        const nextList = exists ? cur.filter((s) => s !== specialtyName) : [...cur, specialtyName].slice(0, 3)
-        const nextMap = { ...get().specialties }
+        if (!exists) {
+          const totalChosen = Object.values(all).reduce((sum, list) => sum + list.length, 0)
+          if (totalChosen >= MAX_CREATION_SPECIALTIES) return
+        }
+        const nextList = exists ? cur.filter((s) => s !== specialtyName) : [...cur, specialtyName]
+        const nextMap = { ...all }
         if (nextList.length > 0) nextMap[baseAbilityKey] = nextList
         else delete nextMap[baseAbilityKey]
         set({ specialties: nextMap })
@@ -285,6 +290,8 @@ export const useCharacterWizardStore = create<WizardState>()(
     { name: 'beladona-character-wizard' },
   ),
 )
+
+export const MAX_CREATION_SPECIALTIES = 3
 
 export function wizardHasFaith(state: {
   faithOrientation: FaithOrientation | null

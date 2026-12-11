@@ -47,15 +47,11 @@ export default function AttributesStepPage() {
   const caDie = classArmorDie(characterClass)
   const caMaxAllowed = caDie ? dieMax(caDie) : 0
 
-  const attrMetaByKey = useMemo(() => {
-    const map = new Map<string, { label: string; desc: string; example?: string }>()
+  const attrLabelByKey = useMemo(() => {
+    const map = new Map<string, string>()
     for (const row of compendium.attributes) {
       if (!row.itemKey) continue
-      map.set(row.itemKey, {
-        label: row.name,
-        desc: row.description,
-        example: typeof row.metadata?.example === 'string' ? row.metadata.example : undefined,
-      })
+      map.set(row.itemKey, row.name)
     }
     return map
   }, [compendium.attributes])
@@ -65,33 +61,28 @@ export default function AttributesStepPage() {
       <Section
         number="01"
         title="Atributos Fundamentais"
-        hint="Nove atributos de 0 a 5 pontos, com definição e exemplo da crônica."
+        hint="Nove atributos de 0 a 5 pontos."
       >
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3">
           {ATTRIBUTE_GROUPS.map((group) => (
-            <div key={group.category} className="rounded-lg border border-outline-variant/35 p-4">
-              <h3 className="mb-3 font-label-sm text-xs tracking-wider text-secondary uppercase">
+            <div key={group.category} className="min-w-0 rounded-lg border border-outline-variant/35 p-4">
+              <h3 className="mb-3 border-b border-outline-variant/20 pb-1.5 font-label-sm text-xs tracking-wider text-secondary uppercase">
                 {group.category}
               </h3>
-              <ul className="space-y-4">
+              <ul className="space-y-2.5">
                 {group.items.map((a) => {
-                  const meta = attrMetaByKey.get(a.key)
+                  const resolvedLabel = attrLabelByKey.get(a.key) ?? a.label
                   return (
-                    <li key={a.key} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-on-surface">{meta?.label ?? a.label}</span>
-                        <DotRating
-                          value={attributes[a.key] ?? 0}
-                          min={0}
-                          onChange={(v) => setAttribute(a.key, v)}
-                        />
-                      </div>
-                      {meta?.desc ? (
-                        <p className="text-[11px] leading-snug text-on-surface-variant">{meta.desc}</p>
-                      ) : null}
-                      {meta?.example ? (
-                        <p className="text-[10px] italic text-secondary/90">Ex.: {meta.example}</p>
-                      ) : null}
+                    <li key={a.key} className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-sm font-medium text-on-surface" title={resolvedLabel}>
+                        {resolvedLabel}
+                      </span>
+                      <DotRating
+                        label={resolvedLabel}
+                        value={attributes[a.key] ?? 0}
+                        min={0}
+                        onChange={(v) => setAttribute(a.key, v)}
+                      />
                     </li>
                   )
                 })}

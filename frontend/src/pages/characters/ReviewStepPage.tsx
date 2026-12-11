@@ -22,7 +22,7 @@ const EDIT_LINKS = [
   { label: 'Identidade', path: '/user/characters/new/identity' },
   { label: 'Arquétipo', path: '/user/characters/new/archetype' },
   { label: 'Atributos', path: '/user/characters/new/attributes' },
-  { label: 'Habilidades', path: '/user/characters/new/powers' },
+  { label: 'Aptidões', path: '/user/characters/new/powers' },
 ]
 
 export default function ReviewStepPage() {
@@ -162,7 +162,7 @@ export default function ReviewStepPage() {
             </div>
           </Panel>
 
-          <Panel title="Habilidades feudais e especialidades">
+          <Panel title="Aptidões e especialidades">
             <div className="grid gap-4 sm:grid-cols-3">
               {(['Talentos', 'Perícias', 'Conhecimentos'] as const).map((cat) => {
                 const list = activeAbilitiesByGroup[cat] ?? []
@@ -196,7 +196,7 @@ export default function ReviewStepPage() {
             </div>
           </Panel>
 
-          <Panel title="Habilidades criadas">
+          <Panel title="Habilidades">
             {store.createdSkills.length === 0 ? (
               <p className="text-sm text-on-surface-variant">Nenhuma habilidade criada.</p>
             ) : (

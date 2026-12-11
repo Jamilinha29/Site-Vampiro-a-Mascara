@@ -1402,6 +1402,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Identidade')).toBeInTheDocument()
     expect(screen.getByText('Arquétipo')).toBeInTheDocument()
     expect(screen.getByText('Atributos')).toBeInTheDocument()
+    expect(screen.getByText('Aptidões')).toBeInTheDocument()
     expect(screen.getByText('Consagração')).toBeInTheDocument()
     expect(screen.queryByText(/Linhagem & Clã/i)).toBeNull()
     cleanup()
@@ -1856,12 +1857,24 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('heading', { name: 'Especialidades' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Habilidades' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Habilidades próprias/i })).toBeNull()
+    expect(screen.getByText('Humanidade')).toBeInTheDocument()
+    expect(screen.queryByText('Trilha / Humanidade')).toBeNull()
 
-    // Especialidade ativa renderizada como chip clicável no sub-bloco Especialidades
-    const activeChip = screen.getByRole('button', { name: 'Corte Real' })
-    expect(activeChip).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(activeChip)
-    expect(patchIdentity).toHaveBeenCalledWith({ specialties: {} })
+    // Especialidade definida na criação da ficha é exibida limpa em modo leitura (1/3)
+    expect(screen.getByText('Corte Real')).toBeInTheDocument()
+    expect(screen.getByText(/Definidas na criação do personagem/i)).toBeInTheDocument()
+    expect(screen.getAllByText('1/3').length).toBeGreaterThanOrEqual(2)
+
+    // No Wizard de criação, toggleSpecialty limita a escolha a até 3 especialidades no total do personagem
+    const { useCharacterWizardStore } = await import('../../frontend/src/stores/characterWizardStore')
+    useCharacterWizardStore.getState().reset()
+    useCharacterWizardStore.getState().toggleSpecialty('prontidao', 'Emboscadas')
+    useCharacterWizardStore.getState().toggleSpecialty('etiqueta', 'Corte Real')
+    useCharacterWizardStore.getState().toggleSpecialty('medicina', 'Cirurgia de Campo')
+    useCharacterWizardStore.getState().toggleSpecialty('ocultismo', 'Ritos Antigos')
+    const chosenAll = Object.values(useCharacterWizardStore.getState().specialties).flat()
+    expect(chosenAll).toEqual(['Emboscadas', 'Corte Real', 'Cirurgia de Campo'])
+    useCharacterWizardStore.getState().reset()
   })
 
   it('PlayerCharactersPage renders full species resource bars (HP, Sangue/Mana, Vontade, CA, XP) inside each CharacterCard', async () => {

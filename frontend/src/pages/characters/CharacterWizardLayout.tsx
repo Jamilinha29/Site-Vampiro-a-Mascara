@@ -51,9 +51,9 @@ const steps: {
  {
  path: '/user/characters/new/powers',
  short: 'Etapa 05',
- title: 'Habilidades',
+ title: 'Aptidões',
  stepId: 'powers',
- subtitle: 'Defina perícias feudais e crie habilidades próprias para a ficha.',
+ subtitle: 'Defina aptidões, escolha até 3 especialidades e crie habilidades para a ficha.',
  },
  {
  path: '/user/characters/new/review',
