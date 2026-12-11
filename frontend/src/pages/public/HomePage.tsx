@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { isSessionExpired, useAuthStore } from '../../stores/authStore'
@@ -148,6 +148,32 @@ export default function HomePage() {
   const session = useAuthStore((s) => s.session)
   const logout = useAuthStore((s) => s.logout)
   const activeSession = session && !isSessionExpired(session) ? session : null
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const searchParams = new URLSearchParams(location.search)
+    const rawHash = location.hash.replace(/^#/, '')
+    const hashParams = new URLSearchParams(rawHash)
+    const authType = (searchParams.get('type') || hashParams.get('type') || '').toLowerCase()
+    const hasAuthParams = Boolean(
+      searchParams.get('token_hash') ||
+        searchParams.get('code') ||
+        searchParams.get('error_code') ||
+        searchParams.get('error_description') ||
+        hashParams.get('access_token') ||
+        hashParams.get('token_hash') ||
+        hashParams.get('error_description') ||
+        authType === 'recovery' ||
+        authType === 'signup' ||
+        authType === 'magiclink' ||
+        authType === 'invite' ||
+        authType === 'email_change',
+    )
+    if (!hasAuthParams) return
+    const target = authType === 'recovery' ? '/auth/recover' : '/auth/callback'
+    navigate(`${target}${location.search}${location.hash}`, { replace: true })
+  }, [location.hash, location.search, navigate])
 
   const headerRef = useRef<HTMLElement | null>(null)
   const scrollLockUntilRef = useRef(0)

@@ -6,23 +6,33 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig(({ mode }) => {
   const envDir = resolve(import.meta.dirname, '..')
   const env = loadEnv(mode, envDir, '')
-  const apiTarget = (env.VITE_API_URL || process.env.VITE_API_URL || '').trim() || 'http://localhost:4000'
-  const viteSupabaseUrl = (env.VITE_SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim()
-  const viteSupabaseAnon = (env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim()
-  const fallbackUrl = (env.SUPABASE_URL || process.env.SUPABASE_URL || '').trim()
-  const fallbackAnon = (env.SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim()
-  const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
-  const safeFallbackAnon =
-    fallbackAnon && !fallbackAnon.startsWith('sb_secret_') && (!serviceKey || fallbackAnon !== serviceKey)
-      ? fallbackAnon
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = (env[key] || process.env[key] || '').trim()
+      if (value) return value
+    }
+    return ''
+  }
+
+  const apiTarget = pick('VITE_API_URL') || 'http://localhost:4000'
+  const resolvedUrl = pick('VITE_SUPABASE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL')
+  const serviceKey = pick('SUPABASE_SERVICE_ROLE_KEY')
+  const candidateAnon = pick(
+    'VITE_SUPABASE_ANON_KEY',
+    'SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'SUPABASE_PUBLISHABLE_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  )
+  const safeAnon =
+    candidateAnon && !candidateAnon.startsWith('sb_secret_') && (!serviceKey || candidateAnon !== serviceKey)
+      ? candidateAnon
       : ''
 
-  const define: Record<string, string> = {}
-  if (!viteSupabaseUrl && fallbackUrl) {
-    define['import.meta.env.VITE_SUPABASE_URL'] = JSON.stringify(fallbackUrl)
-  }
-  if (!viteSupabaseAnon && safeFallbackAnon) {
-    define['import.meta.env.VITE_SUPABASE_ANON_KEY'] = JSON.stringify(safeFallbackAnon)
+  const define: Record<string, string> = {
+    __BELADONA_SUPABASE_URL__: JSON.stringify(resolvedUrl),
+    __BELADONA_SUPABASE_ANON_KEY__: JSON.stringify(safeAnon),
   }
 
   return {

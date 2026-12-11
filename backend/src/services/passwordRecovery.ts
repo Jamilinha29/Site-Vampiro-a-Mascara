@@ -8,7 +8,7 @@ import { getSupabaseAdmin } from './supabaseClient.js'
 export const RECOVERY_PUBLIC_MESSAGE =
   'Se este correio tiver uma conta com senha, enviaremos as instruções para redefinir o selo. O link expira conforme a política de segurança.'
 
-function appOrigin() {
+export function appOrigin() {
   const explicit = process.env.PUBLIC_APP_URL?.trim()
   if (explicit) return explicit.replace(/\/$/, '')
   const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()

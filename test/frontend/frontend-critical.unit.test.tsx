@@ -1699,6 +1699,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
   it('loadSupabaseBrowser falls back to /api/v1/auth/public-config when build-time Vite env is absent and rejects sb_secret_', async () => {
     const supabaseMod = await import('../../frontend/src/lib/supabaseBrowser')
     supabaseMod.resetSupabaseBrowserForTests()
+    vi.stubEnv('VITE_API_URL', '')
     vi.stubEnv('VITE_SUPABASE_URL', '')
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', '')
 
@@ -1735,5 +1736,79 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     fetchSpy.mockRestore()
     supabaseMod.resetSupabaseBrowserForTests()
     vi.unstubAllEnvs()
+  })
+
+  it('AuthCallbackPage verifies email token_hash flows, HomePage forwards root auth params, and Supabase email templates connect valid PNGs and routes', async () => {
+    const { existsSync, readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const supabaseMod = await import('../../frontend/src/lib/supabaseBrowser')
+    const { AuthCallbackPage } = await import('../../frontend/src/features/auth/AuthCallbackPage')
+
+    // 1) HomePage forwards root auth params to /auth/recover and /auth/callback
+    render(
+      <MemoryRouter initialEntries={['/?token_hash=rec-root-1&type=recovery']}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/auth/recover" element={<div data-testid="recover-target">Recover</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('recover-target')).toBeInTheDocument()
+    cleanup()
+
+    render(
+      <MemoryRouter initialEntries={['/?token_hash=signup-root-1&type=signup']}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/auth/callback" element={<div data-testid="callback-target">Callback</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('callback-target')).toBeInTheDocument()
+    cleanup()
+
+    // 2) AuthCallbackPage handles token_hash + type=signup via verifyOtp
+    const verifyOtp = vi.fn().mockResolvedValue({ error: null })
+    const getSession = vi.fn().mockResolvedValue({ data: { session: null }, error: null })
+    const mockSb = {
+      auth: { verifyOtp, getSession, signOut: vi.fn().mockResolvedValue({ error: null }) },
+    } as never
+    const sbSpy = vi.spyOn(supabaseMod, 'getSupabaseBrowser').mockReturnValue(mockSb)
+    const sbLoadSpy = vi.spyOn(supabaseMod, 'loadSupabaseBrowser').mockResolvedValue(mockSb)
+
+    render(
+      <MemoryRouter initialEntries={['/auth/callback?token_hash=tok-signup-99&type=signup']}>
+        <Routes>
+          <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path="/auth/login" element={<div>Login</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Conta confirmada com sucesso/i)).toBeInTheDocument()
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'tok-signup-99', type: 'signup' })
+    cleanup()
+
+    sbSpy.mockRestore()
+    sbLoadSpy.mockRestore()
+
+    // 3) All 6 Supabase email templates exist, reference existing /email/*.png files, and point to valid app routes
+    const templates: Array<{ file: string; png: string; route: string }> = [
+      { file: 'confirm-signup.html', png: 'confirm-signup.png', route: '/auth/callback?token_hash={{ .TokenHash }}&amp;type=signup' },
+      { file: 'reset-password.html', png: 'reset-password.png', route: '/auth/recover?token_hash={{ .TokenHash }}&amp;type=recovery' },
+      { file: 'magic-link.html', png: 'magic-link.png', route: '/auth/callback?token_hash={{ .TokenHash }}&amp;type=magiclink' },
+      { file: 'change-email.html', png: 'change-email.png', route: '/auth/callback?token_hash={{ .TokenHash }}&amp;type=email_change' },
+      { file: 'invite-user.html', png: 'invite-user.png', route: '/auth/callback?token_hash={{ .TokenHash }}&amp;type=invite' },
+      { file: 'reauth.html', png: 'reauth.png', route: '/auth/login' },
+    ]
+    for (const tpl of templates) {
+      const htmlPath = resolve(process.cwd(), 'supabase/templates', tpl.file)
+      const imgPath = resolve(process.cwd(), 'frontend/public/email', tpl.png)
+      expect(existsSync(htmlPath)).toBe(true)
+      expect(existsSync(imgPath)).toBe(true)
+      const html = readFileSync(htmlPath, 'utf8')
+      expect(html).toContain('/email/logo-sm.png')
+      expect(html).toContain(`/email/${tpl.png}`)
+      expect(html).toContain(tpl.route)
+    }
   })
 })

@@ -74,9 +74,22 @@ function isPlaceholderEnvValue(value: string) {
   )
 }
 
-function resolvePublicSupabaseConfig(): { supabaseUrl: string; supabaseAnonKey: string } | null {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim()
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim()
+export function resolvePublicSupabaseConfig(): { supabaseUrl: string; supabaseAnonKey: string } | null {
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    ''
+  ).trim()
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  ).trim()
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
   if (!url || !anonKey) return null
   if (isPlaceholderEnvValue(url) || isPlaceholderEnvValue(anonKey)) return null

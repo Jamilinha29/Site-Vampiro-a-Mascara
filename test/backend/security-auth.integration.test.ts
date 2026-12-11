@@ -107,6 +107,23 @@ describe('security, auth bypass & environment checks (T01-T04, T18)', () => {
       supabaseAnonKey: 'sb_publishable_test_key_123456',
     })
 
+    // Aceita aliases criados pela integração Vercel/Supabase (NEXT_PUBLIC_*)
+    delete process.env.SUPABASE_URL
+    delete process.env.SUPABASE_ANON_KEY
+    delete process.env.VITE_SUPABASE_URL
+    delete process.env.VITE_SUPABASE_ANON_KEY
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://beladona-vercel.supabase.co'
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_vercel_alias_123'
+    const aliasRes = await request(app).get('/api/v1/auth/public-config')
+    expect(aliasRes.status).toBe(200)
+    expect(aliasRes.body).toEqual({
+      supabaseUrl: 'https://beladona-vercel.supabase.co',
+      supabaseAnonKey: 'sb_publishable_vercel_alias_123',
+    })
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL
+    delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+
+    process.env.SUPABASE_URL = 'https://beladona-test.supabase.co'
     process.env.SUPABASE_ANON_KEY = 'sb_secret_test_never_expose'
     const blockedRes = await request(app).get('/api/v1/auth/public-config')
     expect(blockedRes.status).toBe(200)

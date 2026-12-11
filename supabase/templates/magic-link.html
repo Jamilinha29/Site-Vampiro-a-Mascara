@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Link de acesso — As Crônicas de Beladona</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#0e0e13;color:#e4e1e9;font-family:Inter,Segoe UI,Arial,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#0e0e13;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#1b1b20;border:1px solid #594141;border-radius:12px;overflow:hidden;">
+            <tr>
+              <td align="center" style="padding:28px 24px 18px 24px;border-bottom:1px solid #352729;background-color:#15141a;">
+                <img src="https://site-vampiro-a-mascara.vercel.app/email/logo-sm.png" alt="Brasão — As Crônicas de Beladona" width="64" height="64" style="display:block;border:0;outline:none;margin:0 auto 10px auto;" />
+                <div style="font-size:11px;letter-spacing:2.4px;text-transform:uppercase;color:#e9c176;font-weight:600;">As Crônicas de Beladona</div>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:28px 28px 10px 28px;">
+                <img src="https://site-vampiro-a-mascara.vercel.app/email/magic-link.png" alt="Link de acesso rápido" width="84" height="84" style="display:block;border:0;outline:none;margin:0 auto 16px auto;" />
+                <h1 style="margin:0 0 12px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:#e4e1e9;font-weight:600;">Seu link de acesso</h1>
+                <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#e0bfbe;">
+                  Use o botão abaixo para entrar diretamente na sua conta em <strong style="color:#e4e1e9;">As Crônicas de Beladona</strong> sem precisar digitar a senha.
+                </p>
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto 22px auto;">
+                  <tr>
+                    <td align="center" bgcolor="#9e1b2d" style="border-radius:8px;border:1px solid #a48554;">
+                      <a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=magiclink" target="_blank" style="display:inline-block;padding:12px 28px;font-size:14px;font-weight:600;color:#fbf7f8;text-decoration:none;letter-spacing:0.3px;">Entrar na crônica</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 8px 0;font-size:12px;line-height:1.5;color:#a88989;">
+                  Se o botão não abrir, copie e cole este endereço no navegador:
+                </p>
+                <p style="margin:0 0 16px 0;font-size:11px;line-height:1.5;word-break:break-all;color:#e9c176;">
+                  <a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=magiclink" style="color:#e9c176;text-decoration:underline;">{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&amp;type=magiclink</a>
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:16px 24px 22px 24px;border-top:1px solid #352729;background-color:#15141a;">
+                <p style="margin:0;font-size:11px;line-height:1.5;color:#a88989;">
+                  Se você não solicitou este acesso, basta ignorar esta mensagem.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

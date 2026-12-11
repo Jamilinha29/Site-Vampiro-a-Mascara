@@ -57,7 +57,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const path = (req.url ?? '').split('?')[0]
     if (path === '/health') {
       void ensureReady().catch(() => undefined)
-    } else if (path !== '/ready') {
+    } else if (path !== '/ready' && path !== '/api/v1/auth/public-config') {
       await ensureReady()
     }
     await dispatchExpress(app, req, res)

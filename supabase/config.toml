@@ -9,3 +9,37 @@ major_version = 15
 [db.migrations]
 enabled = true
 # Migrações versionadas em supabase/migrations/
+
+[auth]
+site_url = "https://site-vampiro-a-mascara.vercel.app"
+additional_redirect_urls = [
+  "https://site-vampiro-a-mascara.vercel.app/auth/callback",
+  "https://site-vampiro-a-mascara.vercel.app/auth/recover",
+  "http://localhost:5173",
+  "http://localhost:5173/auth/callback",
+  "http://localhost:5173/auth/recover"
+]
+
+[auth.email.template.confirmation]
+subject = "Confirme seu cadastro — As Crônicas de Beladona"
+content_path = "./supabase/templates/confirm-signup.html"
+
+[auth.email.template.recovery]
+subject = "Redefinir senha — As Crônicas de Beladona"
+content_path = "./supabase/templates/reset-password.html"
+
+[auth.email.template.magic_link]
+subject = "Seu link de acesso — As Crônicas de Beladona"
+content_path = "./supabase/templates/magic-link.html"
+
+[auth.email.template.email_change]
+subject = "Confirme a alteração de e-mail — As Crônicas de Beladona"
+content_path = "./supabase/templates/change-email.html"
+
+[auth.email.template.invite]
+subject = "Você foi convidado — As Crônicas de Beladona"
+content_path = "./supabase/templates/invite-user.html"
+
+[auth.email.template.reauthentication]
+subject = "Código de confirmação — As Crônicas de Beladona"
+content_path = "./supabase/templates/reauth.html"

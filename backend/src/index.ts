@@ -66,7 +66,11 @@ if (process.env.NODE_ENV !== 'test') {
     }),
   )
 }
-app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
+app.use('/api/v1', (req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/auth/public-config') {
+    next()
+    return
+  }
   void ensureReady()
     .then(() => next())
     .catch((err) => {
@@ -75,7 +79,7 @@ app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
       res.status(503).json({
         ok: false,
         ...errorPayload('SERVICE_UNAVAILABLE', 'Dependências temporariamente indisponíveis.', {
-          requestId: _req.requestId,
+          requestId: req.requestId,
         }),
       })
     })

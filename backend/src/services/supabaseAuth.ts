@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { RequestUser } from '../middlewares/optionalUser.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
+import { appOrigin } from './passwordRecovery.js'
 import { ensureProfile, getProfile, syncProfilesIfStale } from './profileStore.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 
@@ -302,6 +303,7 @@ export async function registerWithSupabase(
     email,
     password,
     options: {
+      emailRedirectTo: `${appOrigin()}/auth/callback`,
       data: { display_name: displayName, displayName },
     },
   })

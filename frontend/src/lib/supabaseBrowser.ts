@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+declare const __BELADONA_SUPABASE_URL__: string | undefined
+declare const __BELADONA_SUPABASE_ANON_KEY__: string | undefined
+
 type SupabasePublicConfig = { url: string; anonKey: string }
 
 let client: SupabaseClient | null = null
@@ -49,38 +52,61 @@ function validateSupabaseConfig(
 }
 
 function readBrowserSupabaseConfig(): SupabasePublicConfig | null {
-  return validateSupabaseConfig(
-    import.meta.env.VITE_SUPABASE_URL as string | undefined,
-    import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
-  )
+  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
+  const envAnon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+  const fromImportMeta = validateSupabaseConfig(envUrl, envAnon)
+  if (fromImportMeta) return fromImportMeta
+
+  // Em testes Vitest com vi.stubEnv('VITE_SUPABASE_URL', ''), respeita o stub explícito vazio
+  if (import.meta.env.MODE === 'test') return null
+
+  const definedUrl = typeof __BELADONA_SUPABASE_URL__ === 'string' ? __BELADONA_SUPABASE_URL__ : ''
+  const definedAnon = typeof __BELADONA_SUPABASE_ANON_KEY__ === 'string' ? __BELADONA_SUPABASE_ANON_KEY__ : ''
+  return validateSupabaseConfig(definedUrl, definedAnon)
+}
+
+async function fetchPublicConfigFrom(endpoint: string): Promise<SupabasePublicConfig | null> {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), 12_000) : null
+  try {
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      supabaseUrl?: string | null
+      supabaseAnonKey?: string | null
+    }
+    return validateSupabaseConfig(data?.supabaseUrl, data?.supabaseAnonKey)
+  } catch {
+    return null
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 async function fetchRuntimeSupabaseConfig(): Promise<SupabasePublicConfig | null> {
   if (runtimeConfigCache) return runtimeConfigCache
   if (typeof fetch !== 'function') return null
   if (!runtimeConfigPromise) {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null
-    const timer = controller ? setTimeout(() => controller.abort(), 6000) : null
-    runtimeConfigPromise = fetch(`${resolveApiBase()}/api/v1/auth/public-config`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: controller?.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return null
-        const data = (await res.json()) as {
-          supabaseUrl?: string | null
-          supabaseAnonKey?: string | null
+    const base = resolveApiBase()
+    const endpoints = base
+      ? [`${base}/api/v1/auth/public-config`, '/api/v1/auth/public-config']
+      : ['/api/v1/auth/public-config']
+    runtimeConfigPromise = (async () => {
+      for (const endpoint of endpoints) {
+        const validated = await fetchPublicConfigFrom(endpoint)
+        if (validated) {
+          runtimeConfigCache = validated
+          return validated
         }
-        const validated = validateSupabaseConfig(data?.supabaseUrl, data?.supabaseAnonKey)
-        if (validated) runtimeConfigCache = validated
-        return validated
-      })
-      .catch(() => null)
-      .finally(() => {
-        if (timer) clearTimeout(timer)
-        runtimeConfigPromise = null
-      })
+      }
+      return null
+    })().finally(() => {
+      runtimeConfigPromise = null
+    })
   }
   return runtimeConfigPromise
 }
