@@ -223,7 +223,7 @@ function SectionCard({
  compact?: boolean
 }) {
  return (
- <section className={`mesa-panel flex h-full flex-col ${compact ? 'space-y-2 p-3 sm:p-4' : 'space-y-4 p-4 sm:p-5'}`}>
+ <section className={`mesa-panel flex h-full min-w-0 flex-col overflow-hidden ${compact ? 'space-y-2.5 p-3.5 sm:p-4' : 'space-y-3.5 p-4 sm:p-5'}`}>
  <h3 className="font-label-sm text-xs text-secondary uppercase">{title}</h3>
  {children}
  </section>
@@ -250,6 +250,7 @@ function useSheetStats(props: Props) {
 function AttributesAndAbilities(props: Props) {
  const { compendium } = useCompendium()
  const { stats, editable, setStat, saving } = useSheetStats(props)
+ const [openSpecialtyKey, setOpenSpecialtyKey] = useState<string | null>(null)
  const level = props.character.level ?? 1
  const limits = abilitySlotLimits(level)
  const specialtiesMap = props.character.identity?.specialties ?? {}
@@ -299,17 +300,25 @@ function AttributesAndAbilities(props: Props) {
  }, [compendium.abilities, compendium.rules.era, compendium.rules.allowEpochDependent, stats])
 
  return (
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+ <div className="space-y-4">
  <SectionCard title="Atributos" compact>
- <div className="grid gap-2 sm:grid-cols-3">
+ <div className="grid gap-3 md:grid-cols-3">
  {SHEET_ATTR_GROUPS.map((g) => (
- <div key={g.title}>
- <h4 className="mb-1 text-[10px] font-semibold tracking-wider text-secondary uppercase">{g.title}</h4>
- <ul className="space-y-1">
+ <div
+ key={g.title}
+ className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5"
+ >
+ <h4 className="mb-2 border-b border-outline-variant/20 pb-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ {g.title}
+ </h4>
+ <ul className="space-y-1.5">
  {g.items.map((item) => (
- <li key={item.key} className="flex items-center justify-between gap-2 text-sm">
- <span className="text-on-surface-variant">{item.label}</span>
+ <li key={item.key} className="flex min-w-0 items-center justify-between gap-2 text-sm">
+ <span className="min-w-0 truncate text-on-surface-variant" title={item.label}>
+ {item.label}
+ </span>
  <DotRating
+ label={item.label}
  value={readSheetStat(stats, item.key, 0)}
  min={0}
  max={5}
@@ -325,33 +334,52 @@ function AttributesAndAbilities(props: Props) {
  </SectionCard>
 
  <SectionCard title="Habilidades">
- <p className="mb-3 text-[11px] text-on-surface-variant">
+ <p className="text-[11px] text-on-surface-variant">
  Nível {level}: até {limits.Talentos} talentos, {limits.Perícias} perícias, {limits.Conhecimentos}{' '}
  conhecimentos · cada uma pode evoluir até {limits.maxDotsEvolved} pts.
  </p>
- <div className="grid gap-4 sm:grid-cols-3">
+ <div className="grid gap-3 md:grid-cols-3">
  {resolvedAbilityGroups.map((g) => {
  const category = g.category as AbilityCategory
  const used = countActiveAbilities(stats, g.items)
  const cap = limits[category]
  return (
- <div key={g.title}>
- <h4 className="mb-2 text-[10px] font-semibold tracking-wider text-secondary uppercase">
- {g.title}{' '}
- <span className="text-on-surface-variant">
- · {used}/{cap}
- </span>
+ <div
+ key={g.title}
+ className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5"
+ >
+ <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-outline-variant/20 pb-1.5">
+ <h4 className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ {g.title}
  </h4>
- <ul className="space-y-1.5">
+ <span
+ className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+ used >= cap
+ ? 'border-primary-container/50 bg-primary-container/15 text-primary'
+ : used > 0
+ ? 'border-secondary/45 bg-secondary/10 text-secondary'
+ : 'border-outline-variant/35 bg-surface-container/60 text-on-surface-variant'
+ }`}
+ >
+ {used}/{cap}
+ </span>
+ </div>
+ <ul className="space-y-2">
  {g.items.map((item) => {
  const value = readSheetStat(stats, item.key, 0)
  const specs = specialtiesMap[item.key] ?? []
  const catalogSpecs = specialtiesByBase.get(item.key) ?? []
+ const canEditSpecs = Boolean(editable && props.onPatchIdentity && value > 0 && catalogSpecs.length > 0)
+ const isSpecOpen = canEditSpecs && openSpecialtyKey === item.key
  return (
- <li key={item.key} className="space-y-0.5 text-xs">
- <div className="flex items-center justify-between gap-2">
- <span className="text-on-surface-variant">{item.label}</span>
+ <li
+ key={item.key}
+ className="min-w-0 border-b border-outline-variant/15 pb-1.5 text-xs last:border-b-0 last:pb-0"
+ >
+ <div className="flex min-w-0 items-center justify-between gap-2">
+ <span className="min-w-0 leading-snug text-on-surface-variant">{item.label}</span>
  <DotRating
+ label={item.label}
  value={value}
  min={0}
  max={limits.maxDotsEvolved}
@@ -372,6 +400,9 @@ function AttributesAndAbilities(props: Props) {
  ) {
  return
  }
+ if (next <= 0 && openSpecialtyKey === item.key) {
+ setOpenSpecialtyKey(null)
+ }
  void setStat(item.key, next)
  }
  : undefined
@@ -379,17 +410,46 @@ function AttributesAndAbilities(props: Props) {
  />
  </div>
  {item.key === 'oficios' && props.character.identity?.craftName ? (
- <p className="text-[10px] text-secondary">
+ <p className="mt-1 text-[10px] text-secondary">
  Ofício: {props.character.identity.craftName}
  </p>
  ) : null}
- {specs.length > 0 ? (
- <p className="text-[10px] text-secondary/90">Esp.: {specs.join(', ')}</p>
+ {specs.length > 0 || canEditSpecs ? (
+ <div className="mt-1 flex flex-wrap items-center gap-1">
+ {specs.map((sp) => (
+ <span
+ key={sp}
+ className="inline-flex items-center rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-medium text-secondary"
+ >
+ {sp}
+ </span>
+ ))}
+ {canEditSpecs ? (
+ <button
+ type="button"
+ aria-expanded={isSpecOpen}
+ aria-label={`Especialidades de ${item.label}`}
+ onClick={() => setOpenSpecialtyKey((prev) => (prev === item.key ? null : item.key))}
+ className={`inline-flex min-h-[24px] cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition ${
+ isSpecOpen
+ ? 'border-secondary/65 bg-secondary/15 text-secondary shadow-[0_0_12px_-4px_rgba(158,27,45,0.5)]'
+ : 'border-outline-variant/40 bg-surface-container/55 text-on-surface-variant hover:border-secondary/55 hover:text-secondary'
+ }`}
+ >
+ <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+ {isSpecOpen ? 'expand_less' : specs.length > 0 ? 'tune' : 'add'}
+ </span>
+ {isSpecOpen ? 'Fechar' : specs.length > 0 ? 'Editar' : 'Especialidades'}
+ </button>
  ) : null}
- {editable && props.onPatchIdentity && value > 0 && catalogSpecs.length > 0 ? (
- <details className="text-[10px] text-on-surface-variant">
- <summary className="cursor-pointer hover:text-secondary">Especialidades</summary>
- <div className="mt-1 flex flex-wrap gap-1">
+ </div>
+ ) : null}
+ {isSpecOpen ? (
+ <div className="mt-1.5 rounded-md border border-outline-variant/35 bg-surface-container-lowest/85 p-2">
+ <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-secondary/90 uppercase">
+ Especialidades · {specs.length}/3
+ </p>
+ <div className="flex flex-wrap gap-1.5">
  {catalogSpecs.map((spName) => {
  const active = specs.includes(spName)
  return (
@@ -397,6 +457,7 @@ function AttributesAndAbilities(props: Props) {
  key={spName}
  type="button"
  disabled={saving}
+ aria-pressed={active}
  onClick={() => {
  const nextList = active
  ? specs.filter((s) => s !== spName)
@@ -406,10 +467,10 @@ function AttributesAndAbilities(props: Props) {
  else delete nextMap[item.key]
  void props.onPatchIdentity?.({ specialties: nextMap })
  }}
- className={`rounded border px-1.5 py-0.5 ${
+ className={`min-h-[24px] cursor-pointer rounded border px-2 py-0.5 text-[10.5px] transition ${
  active
- ? 'border-secondary bg-secondary/20 text-on-surface'
- : 'border-outline-variant/35 text-on-surface-variant'
+ ? 'border-secondary/75 bg-secondary/20 font-medium text-secondary shadow-[0_0_10px_-4px_rgba(158,27,45,0.5)]'
+ : 'border-outline-variant/40 bg-surface-container/50 text-on-surface-variant hover:border-secondary/50 hover:text-on-surface'
  }`}
  >
  {spName}
@@ -417,7 +478,7 @@ function AttributesAndAbilities(props: Props) {
  )
  })}
  </div>
- </details>
+ </div>
  ) : null}
  </li>
  )

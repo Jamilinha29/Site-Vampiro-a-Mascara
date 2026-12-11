@@ -1811,4 +1811,146 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       expect(html).toContain(tpl.route)
     }
   })
+
+  it('CharacterSheetPanel stacks Atributos and Habilidades cleanly without details disclosure arrows and toggles single-open Especialidades drawer', async () => {
+    const { CharacterSheetPanel } = await import('../../frontend/src/components/characters/CharacterSheetPanel')
+    const patchIdentity = vi.fn().mockResolvedValue(undefined)
+    const changeStats = vi.fn().mockResolvedValue(undefined)
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <CharacterSheetPanel
+            character={{
+              id: 'char-sheet-1',
+              name: 'Valerius',
+              species: 'Vampiro',
+              clan: 'Ventrue',
+              level: 1,
+              xp: 0,
+              isPrimary: true,
+              showOnHome: true,
+              reviewStatus: 'draft',
+              balanceStats: {
+                forca: 3,
+                manipulacao: 2,
+                percepcao: 3,
+                prontidao: 1,
+                etiqueta: 1,
+              },
+              identity: {
+                specialties: { etiqueta: ['Corte Real'] },
+                editCounts: {},
+              },
+            } as never}
+            onPatchIdentity={patchIdentity}
+            onChangeSheetStats={changeStats}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+
+    // Nenhum <details> ou <summary> nativo com seta padrão do navegador
+    expect(container.querySelector('details')).toBeNull()
+    expect(container.querySelector('summary')).toBeNull()
+
+    // Especialidade já escolhida aparece como chip limpo
+    expect(screen.getByText('Corte Real')).toBeInTheDocument()
+
+    // Se houver especialidades no compêndio fallback para prontidao/etiqueta, abre apenas uma gaveta por vez
+    const specButtons = screen.queryAllByRole('button', { name: /Especialidades de /i })
+    if (specButtons.length >= 2) {
+      fireEvent.click(specButtons[0]!)
+      expect(specButtons[0]!).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(specButtons[1]!)
+      expect(specButtons[0]!).toHaveAttribute('aria-expanded', 'false')
+      expect(specButtons[1]!).toHaveAttribute('aria-expanded', 'true')
+    }
+  })
+
+  it('PlayerCharactersPage renders full species resource bars (HP, Sangue/Mana, Vontade, CA, XP) inside each CharacterCard', async () => {
+    const PlayerCharactersPage = (await import('../../frontend/src/pages/user/PlayerCharactersPage')).default
+    const profileSpy = vi.spyOn(api, 'getMeProfile').mockResolvedValue({
+      userId: 'u-cards',
+      publicId: '9988',
+      handle: 'sharam9988',
+      email: 'sharam@beladona.local',
+      displayName: 'Sharam',
+      role: 'player',
+      visibility: 'private',
+      avatarUrl: null,
+      bannerUrl: null,
+      badges: [],
+      memberSince: '2026-01-01T00:00:00.000Z',
+      preferences: {
+        fiefOrigin: null,
+        narrativePreference: null,
+        bio: null,
+        notifySessions: true,
+        notifyChronicle: true,
+        courtTitle: null,
+        chronicleSlogan: null,
+        archiveFocus: null,
+        defaultRpgTitle: null,
+      },
+      accountMetrics: { characters: 2, sessions: 0, chronicles: 0, totalXp: 0 },
+      lineageStats: {
+        charactersCreated: 2,
+        sessionsParticipated: 0,
+        hoursPlayed: 0,
+        chronicleWins: 0,
+        xpAccumulated: 0,
+        favoriteClass: null,
+      },
+      characters: [
+        {
+          id: 'ch-vamp',
+          name: 'SHARAM',
+          species: 'Vampiros',
+          clan: 'Malkavian',
+          level: 1,
+          xp: 15,
+          isPrimary: true,
+          showOnHome: true,
+          hp: { current: 12, max: 12 },
+          blood: { current: 9, max: 10 },
+          will: { current: 4, max: 5 },
+          inventory: [],
+        },
+        {
+          id: 'ch-mortal',
+          name: 'ALDRIC',
+          species: 'Caçadores',
+          clan: null,
+          level: 1,
+          xp: 5,
+          isPrimary: false,
+          showOnHome: true,
+          hp: { current: 10, max: 10 },
+          mana: { current: 7, max: 8 },
+          inventory: [],
+        },
+      ] as never,
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters']}>
+          <ToastProvider>
+            <PlayerCharactersPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('SHARAM')).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar', { name: 'HP' })).toHaveLength(2)
+    expect(screen.getByRole('progressbar', { name: 'Sangue' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Vontade' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Mana' })).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar', { name: 'CA' })).toHaveLength(2)
+    expect(screen.getAllByRole('progressbar', { name: 'XP' })).toHaveLength(2)
+
+    profileSpy.mockRestore()
+  })
 })

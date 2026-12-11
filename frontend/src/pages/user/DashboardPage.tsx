@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AchievementMural } from '../../components/domain/AchievementMural'
 import { StatBar } from '../../components/domain/StatBar'
 import { WalletLedgerPanel } from '../../components/domain/WalletLedgerPanel'
-import { CharacterArmorClassBar } from '../../components/characters/CharacterArmorClassBar'
+import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { api } from '../../services/api'
 import { formatNotificationDateTime, formatScheduledDateTime } from '../../lib/mesaSession'
 import { playerQueryKeys } from '../../lib/queryKeys'
@@ -121,15 +121,18 @@ export default function DashboardPage() {
  {active.species}
  {active.clan ? ` · ${active.clan}` : ''}
  </p>
+ {activeFull ? (
+ <CharacterResourceBars character={activeFull} />
+ ) : (
  <div className="mt-4 grid gap-3 sm:grid-cols-2">
- <StatBar label="Vitalidade" current={active.hp.current} max={active.hp.max} variant="health" />
+ <StatBar label="HP" current={active.hp.current} max={active.hp.max} variant="health" />
  {active.blood ? (
  <StatBar label="Sangue" current={active.blood.current} max={active.blood.max} variant="blood" />
  ) : null}
  <StatBar label="Vontade" current={active.will.current} max={active.will.max} variant="will" />
  <StatBar label="XP" current={active.xp.current} max={active.xp.max} variant="xp" />
- {activeFull ? <CharacterArmorClassBar character={activeFull} /> : null}
  </div>
+ )}
  <div className="mt-4 flex flex-wrap gap-2">
  <Link to={`/user/characters/${active.id}?view=ficha`} className="btn-primary text-xs">
  Ficha

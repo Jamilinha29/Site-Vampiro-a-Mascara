@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
-import { CharacterArmorClassBar } from '../../components/characters/CharacterArmorClassBar'
+import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { mergeCharacterIntoProfileCache } from '../../components/characters/useCharacterPortraitEditor'
 import { resolveSheetKind } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'
@@ -26,7 +26,7 @@ function CharacterCard({
  onSetPrimary: () => void
  busy?: boolean
 }) {
- const blurb = [item.identity?.craftName, item.identity?.nature, item.identity?.demeanor, item.clan]
+ const blurb = [item.identity?.craftName, item.identity?.nature, item.identity?.demeanor]
  .filter(Boolean)
  .join(' · ')
 
@@ -58,7 +58,7 @@ function CharacterCard({
  </div>
 
  <div className="mt-3">
- <CharacterArmorClassBar character={item} />
+ <CharacterResourceBars character={item} compact />
  </div>
 
  <div className="mt-4 flex flex-wrap gap-2">

@@ -25,10 +25,12 @@ function formatBonus(n: number) {
 export function StatBar({ label, current, max, bonus = 0, variant = 'health' }: StatBarProps) {
   const pct = max > 0 ? Math.min(100, Math.round((current / max) * 100)) : 0
   return (
-    <div>
-      <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-        <span className="font-label-sm uppercase tracking-wider text-on-surface-variant">{label}</span>
-        <span className="font-numeric-stat text-on-surface">
+    <div className="min-w-0">
+      <div className="mb-1 flex min-w-0 items-center justify-between gap-1.5 text-xs">
+        <span className="min-w-0 truncate font-label-sm uppercase tracking-wider text-on-surface-variant" title={label}>
+          {label}
+        </span>
+        <span className="shrink-0 font-numeric-stat text-on-surface">
           {current}/{max}
           {bonus ? (
             <span className={bonus > 0 ? 'text-secondary' : 'text-primary'}>{formatBonus(bonus)}</span>

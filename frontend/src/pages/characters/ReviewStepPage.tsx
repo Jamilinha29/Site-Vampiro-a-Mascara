@@ -138,17 +138,22 @@ export default function ReviewStepPage() {
       <div className="grid gap-6 lg:grid-cols-2 lg:items-stretch">
         <div className="flex h-full flex-col gap-5">
           <Panel title="Atributos em destaque">
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-3 xl:grid-cols-3">
               {ATTRIBUTE_GROUPS.map((group) => (
-                <div key={group.category}>
-                  <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
+                <div
+                  key={group.category}
+                  className="min-w-0 rounded border border-outline-variant/25 bg-surface-container-lowest/35 p-2.5"
+                >
+                  <p className="mb-2 border-b border-outline-variant/20 pb-1 text-[10px] font-bold tracking-wider text-secondary uppercase">
                     {group.category}
                   </p>
-                  <ul className="space-y-2">
+                  <ul className="space-y-1.5">
                     {group.items.map((a) => (
-                      <li key={a.key} className="flex items-center justify-between gap-2 text-xs">
-                        <span>{a.label}</span>
-                        <DotRating value={store.attributes[a.key] ?? 0} min={0} readOnly />
+                      <li key={a.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate text-on-surface-variant" title={a.label}>
+                          {a.label}
+                        </span>
+                        <DotRating value={store.attributes[a.key] ?? 0} min={0} readOnly size="sm" label={a.label} />
                       </li>
                     ))}
                   </ul>
@@ -318,7 +323,7 @@ export default function ReviewStepPage() {
 
 function Panel({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`flex flex-col rounded-lg border border-outline-variant/35 bg-surface-container-low/60 p-4 ${className}`}>
+    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-outline-variant/35 bg-surface-container-low/60 p-4 ${className}`}>
       <h3 className="mb-3 font-serif text-lg text-on-surface">{title}</h3>
       {children}
     </section>

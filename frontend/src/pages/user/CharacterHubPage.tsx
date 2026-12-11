@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, NavLink, useParams, useSearchParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { StatBar } from '../../components/domain/StatBar'
+import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { CharacterSheetPanel } from '../../components/characters/CharacterSheetPanel'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
@@ -14,10 +14,8 @@ import {
  SUBCLASS_CHOICE_LEVEL,
  normalizeProgression,
 } from '../../lib/characterProgression'
-import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import { resolveSheetKind } from '../../lib/characterSheetKind'
-import { computeArmorClass, sumEquippedBonuses } from '../../lib/equipmentMods'
 import type { CharacterInventoryItem, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { useAuthStore } from '../../stores/authStore'
 import { useToast } from '../../components/ui/useToast'
@@ -492,81 +490,6 @@ export default function CharacterHubPage() {
  </div>
  </div>
  ) : null}
- </div>
- )
-}
-
-function CharacterResourceBars({ character }: { character: ProfileCharacterSummary }) {
- const { compendium } = useCompendium()
- const resources = resolveResourceProfile(character.species)
- const progression = normalizeProgression(
- {
- level: character.level,
- xp: character.xp,
- subclass: character.subclass,
- secondarySubclass: character.secondarySubclass,
- characterClass: character.characterClass,
- identity: character.identity,
- },
- {
- maxLevel: compendium.rules.maxLevel,
- subclassLevel: compendium.rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL,
- secondarySubclassLevel: compendium.rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL,
- },
- )
- const mana = character.mana ?? { current: 8, max: 10 }
- const will = character.will ?? { current: 4, max: 5 }
- const blood = character.blood ?? { current: 8, max: 10 }
- const bonuses = sumEquippedBonuses(character.inventory)
- const ca = computeArmorClass(character, bonuses)
-
- const hpDie = character.vitals?.hpDie
- const manaDie = character.vitals?.manaDie
-
- return (
- <div className="mt-4 grid max-w-xl gap-3 sm:grid-cols-2">
- {resources.showHp ? (
- <StatBar
- label={`HP${hpDie ? ` · ${hpDie}` : ''}`}
- current={character.hp.current}
- max={character.hp.max}
- bonus={bonuses.hp}
- />
- ) : null}
- {resources.showMana ? (
- <StatBar
- label={`${resources.manaLabel}${manaDie ? ` · ${manaDie}` : ''}`}
- current={mana.current}
- max={mana.max}
- bonus={bonuses.mana}
- variant="mana"
- />
- ) : null}
- {resources.showBlood ? (
- <StatBar label="Sangue" current={blood.current} max={blood.max} variant="blood" />
- ) : null}
- {resources.showWill ? <StatBar label="Vontade" current={will.current} max={will.max} variant="will" /> : null}
- {resources.secondaryEssenceLabel ? (
- <StatBar
- label={resources.secondaryEssenceLabel}
- current={character.dreamEssence?.current ?? 10}
- max={character.dreamEssence?.max ?? 10}
- variant="faith"
- />
- ) : null}
- <StatBar
- label={`CA${character.vitals?.caDie ? ` · ${character.vitals.caDie}` : ''}`}
- current={ca.total}
- max={Math.max(ca.total, ca.base + Math.abs(ca.bonus), 20)}
- bonus={ca.bonus}
- variant="defense"
- />
- <StatBar
- label="XP"
- current={progression.xp.current}
- max={progression.xp.toNext || Math.max(progression.xp.current, 1)}
- variant="xp"
- />
  </div>
  )
 }
