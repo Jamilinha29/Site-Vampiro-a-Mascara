@@ -1695,4 +1695,45 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir minha conta' }))
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1))
   })
+
+  it('loadSupabaseBrowser falls back to /api/v1/auth/public-config when build-time Vite env is absent and rejects sb_secret_', async () => {
+    const supabaseMod = await import('../../frontend/src/lib/supabaseBrowser')
+    supabaseMod.resetSupabaseBrowserForTests()
+    vi.stubEnv('VITE_SUPABASE_URL', '')
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '')
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          supabaseUrl: 'https://beladona-test.supabase.co',
+          supabaseAnonKey: 'sb_secret_test_invalid_browser',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rejected = await supabaseMod.loadSupabaseBrowser()
+    expect(rejected).toBeNull()
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          supabaseUrl: 'https://beladona-test.supabase.co',
+          supabaseAnonKey: 'sb_publishable_runtime_ok_123456',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const loaded = await supabaseMod.loadSupabaseBrowser()
+    expect(loaded).not.toBeNull()
+    expect(supabaseMod.isSupabaseBrowserConfigured()).toBe(true)
+
+    errSpy.mockRestore()
+    fetchSpy.mockRestore()
+    supabaseMod.resetSupabaseBrowserForTests()
+    vi.unstubAllEnvs()
+  })
 })

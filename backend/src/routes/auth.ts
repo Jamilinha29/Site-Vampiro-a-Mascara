@@ -64,6 +64,33 @@ const registerSchema = z.object({
   marketingOptIn: z.boolean().optional(),
 })
 
+function isPlaceholderEnvValue(value: string) {
+  const lower = value.toLowerCase()
+  return (
+    lower.includes('your_project') ||
+    lower.includes('your-publishable') ||
+    lower.includes('placeholder') ||
+    lower === 'changeme'
+  )
+}
+
+function resolvePublicSupabaseConfig(): { supabaseUrl: string; supabaseAnonKey: string } | null {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim()
+  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim()
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  if (!url || !anonKey) return null
+  if (isPlaceholderEnvValue(url) || isPlaceholderEnvValue(anonKey)) return null
+  if (!/^https?:\/\//i.test(url)) return null
+  if (anonKey.startsWith('sb_secret_') || (serviceKey && anonKey === serviceKey)) return null
+  return { supabaseUrl: url, supabaseAnonKey: anonKey }
+}
+
+authRouter.get('/public-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  const config = resolvePublicSupabaseConfig()
+  res.json(config ?? { supabaseUrl: null, supabaseAnonKey: null })
+})
+
 authRouter.get('/recovery-status', (_req, res) => {
   res.json(getRecoveryCapabilities())
 })

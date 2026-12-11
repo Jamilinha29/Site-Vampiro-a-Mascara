@@ -96,4 +96,20 @@ describe('security, auth bypass & environment checks (T01-T04, T18)', () => {
     expect(blocked.status).toBe(429)
     expect(blocked.body.error.code).toBe('RATE_LIMITED')
   })
+
+  it('GET /api/v1/auth/public-config exposes only valid public Supabase keys and blocks sb_secret_', async () => {
+    process.env.SUPABASE_URL = 'https://beladona-test.supabase.co'
+    process.env.SUPABASE_ANON_KEY = 'sb_publishable_test_key_123456'
+    const okRes = await request(app).get('/api/v1/auth/public-config')
+    expect(okRes.status).toBe(200)
+    expect(okRes.body).toEqual({
+      supabaseUrl: 'https://beladona-test.supabase.co',
+      supabaseAnonKey: 'sb_publishable_test_key_123456',
+    })
+
+    process.env.SUPABASE_ANON_KEY = 'sb_secret_test_never_expose'
+    const blockedRes = await request(app).get('/api/v1/auth/public-config')
+    expect(blockedRes.status).toBe(200)
+    expect(blockedRes.body).toEqual({ supabaseUrl: null, supabaseAnonKey: null })
+  })
 })
