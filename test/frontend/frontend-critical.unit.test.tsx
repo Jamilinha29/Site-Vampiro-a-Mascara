@@ -347,7 +347,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(homeContainer.innerHTML).not.toContain('max-w-6xl')
     const headerBanner = screen.getByRole('banner')
     expect(headerBanner).toBeInTheDocument()
-    expect(within(headerBanner).getByRole('link', { name: /Entrar na crônica/i })).toHaveAttribute('href', '/auth/login')
+    const homeAuthLink = within(headerBanner).getByRole('link', { name: 'Entrar / Cadastrar' })
+    expect(homeAuthLink).toHaveAttribute('href', '/auth/login')
+    expect(homeAuthLink.textContent?.trim()).toBe('Entrar / Cadastrar')
     const desktopNav = within(headerBanner).getByRole('navigation', { name: 'Seções iniciais' })
     const navLinks = within(desktopNav).getAllByRole('link')
     expect(navLinks.map((link) => link.textContent?.trim())).toEqual([
@@ -482,6 +484,12 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('heading', { name: 'Códice de Beladona' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '4. Moedas, Mercado e Ferreiro' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '6. Alianças, conquistas e suporte' })).toBeInTheDocument()
+    expect(screen.getByText('Prioridade 7 / 5 / 3')).toBeInTheDocument()
+    expect(screen.getByText(/6 slots · 28 kg/i)).toBeInTheDocument()
+    expect(screen.getByText(/Exemplo 3 · Torpor e Condições/i)).toBeInTheDocument()
+    expect(screen.getByText(/Exibindo/i)).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /Termos/i })[0]).toHaveAttribute('href', '/termos')
+    expect(screen.getAllByRole('link', { name: /Privacidade/i })[0]).toHaveAttribute('href', '/privacidade')
     expect(screen.queryByText(/@handle/i)).toBeNull()
     expect(screen.queryByText(/Código ID/i)).toBeNull()
   })
@@ -1368,6 +1376,14 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(regContainer.innerHTML).not.toContain('lg:min-h-')
     expect(regContainer.innerHTML).toContain('sm:grid-cols-2')
     expect(regContainer.innerHTML).toContain('sm:text-[11px]')
+    const slider = regContainer.querySelector('[data-auth-slider]') as HTMLElement | null
+    expect(slider).not.toBeNull()
+    expect(slider?.className).toContain('slide-panel-transition')
+    expect(slider?.style.transform).toBe('translate3d(-100%, 0, 0)')
+    fireEvent.click(screen.getByRole('button', { name: /Entrar$/i }))
+    expect(slider?.style.transform).toBe('translate3d(0%, 0, 0)')
+    fireEvent.click(screen.getByRole('button', { name: /Criar conta/i }))
+    expect(slider?.style.transform).toBe('translate3d(-100%, 0, 0)')
     cleanup()
 
     // 2) Wizard steps use single RPG names without dual "&" phrasing

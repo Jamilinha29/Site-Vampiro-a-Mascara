@@ -104,7 +104,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  },
  })
 
- const sliderTransform = mode === 'login' ? 'translateX(0%)' : 'translateX(-100%)'
+ const sliderTransform = mode === 'login' ? 'translate3d(0%, 0, 0)' : 'translate3d(-100%, 0, 0)'
 
  return (
  <div className="auth-portal auth-portal-shell auth-portal-compact relative flex w-full min-w-0 flex-col overflow-hidden bg-surface-container-lowest text-on-surface selection:bg-primary-container selection:text-white">
@@ -131,6 +131,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  </div>
 
  <div
+ data-auth-slider={mode}
  className="slide-panel-transition absolute inset-y-0 right-0 z-30 hidden w-1/2 flex-col items-center justify-between gap-4 overflow-hidden border-outline-variant/40 bg-surface-container p-[var(--auth-pad)] shadow-2xl lg:flex"
  style={{ transform: sliderTransform, borderRight: mode === 'register' ? '1px solid rgba(89,65,65,0.4)' : undefined, borderLeft: mode === 'login' ? '1px solid rgba(89,65,65,0.4)' : undefined }}
  >
@@ -146,14 +147,14 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
 function TabSwitcher({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
  return (
  <div className="auth-portal-tabs mb-4 flex justify-center">
- <div className="inline-flex w-full items-center gap-2 rounded-md border border-outline-variant/60 bg-surface-container-lowest/90 p-1.5 shadow-inner">
+ <div className="auth-tab-track inline-flex w-full items-center gap-2 rounded-md border border-outline-variant/60 bg-surface-container-lowest/90 p-1.5">
  <button
  type="button"
+ aria-pressed={mode === 'login'}
+ data-active={mode === 'login' ? 'true' : 'false'}
  onClick={() => setMode('login')}
- className={`flex flex-1 items-center justify-center gap-2 rounded px-3.5 py-1.5 text-center font-label-md text-xs tracking-wider uppercase transition ${
- mode === 'login'
- ? 'border border-primary-container/70 bg-primary-container/20 font-bold text-primary shadow-sm'
- : 'border border-transparent font-semibold text-on-surface-variant hover:bg-surface-container/70 hover:text-primary'
+ className={`auth-tab-btn flex flex-1 items-center justify-center gap-2 rounded px-3.5 py-1.5 text-center font-label-md text-xs tracking-wider uppercase ${
+ mode === 'login' ? 'font-bold' : 'font-semibold'
  }`}
  >
  <span className="material-symbols-outlined text-lg" aria-hidden="true">vpn_key</span>
@@ -161,11 +162,11 @@ function TabSwitcher({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void
  </button>
  <button
  type="button"
+ aria-pressed={mode === 'register'}
+ data-active={mode === 'register' ? 'true' : 'false'}
  onClick={() => setMode('register')}
- className={`flex flex-1 items-center justify-center gap-2 rounded px-3.5 py-1.5 text-center font-label-md text-xs tracking-wider uppercase transition ${
- mode === 'register'
- ? 'border border-primary-container/70 bg-primary-container/20 font-bold text-primary shadow-sm'
- : 'border border-transparent font-semibold text-on-surface-variant hover:bg-surface-container/70 hover:text-primary'
+ className={`auth-tab-btn flex flex-1 items-center justify-center gap-2 rounded px-3.5 py-1.5 text-center font-label-md text-xs tracking-wider uppercase ${
+ mode === 'register' ? 'font-bold' : 'font-semibold'
  }`}
  >
  <span className="material-symbols-outlined text-lg" aria-hidden="true">history_edu</span>
@@ -202,7 +203,7 @@ function LoginColumn({
  if (mode !== 'login') return null
 
  return (
- <div className="auth-portal-column flex w-full flex-col justify-start lg:col-start-1">
+ <div className="auth-portal-column auth-column-enter flex w-full flex-col justify-start lg:col-start-1">
  <div className="w-full">
  <TabSwitcher mode={mode} setMode={setMode} />
  {adminMode ? (
@@ -288,7 +289,7 @@ function LoginColumn({
  Lembrar sessão
  </label>
  <button type="submit" className="btn-auth-submit w-full" disabled={loading}>
- <span className="material-symbols-outlined text-lg opacity-90" aria-hidden="true">meeting_room</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">meeting_room</span>
  {loading ? 'Abrindo…' : 'Entrar na crônica'}
  </button>
  </form>
@@ -321,7 +322,7 @@ function AuthSocialExtras({
  <GoogleAuthButton context={googleContext} remember={remember} className="w-full" />
  <button
  type="button"
- className="btn-secondary w-full justify-center tracking-wider"
+ className="btn-auth-secondary w-full justify-center tracking-wider"
  onClick={onOpenAdmin}
  >
  <span className="material-symbols-outlined text-lg" aria-hidden="true">admin_panel_settings</span>
@@ -466,7 +467,7 @@ function GoogleAuthButton({
  <button
  type="button"
  disabled={busy}
- className={`btn-secondary inline-flex items-center justify-center gap-2 ${className}`}
+ className={`btn-auth-secondary inline-flex items-center justify-center gap-2 ${className}`}
  onClick={() => void handleGoogle()}
  >
  <GoogleIcon />
@@ -498,7 +499,7 @@ function RegisterColumn({
  if (mode !== 'register') return null
 
  return (
- <div className="auth-portal-column flex w-full flex-col justify-start lg:col-start-2">
+ <div className="auth-portal-column auth-column-enter flex w-full flex-col justify-start lg:col-start-2">
  <div className="w-full">
  <TabSwitcher mode={mode} setMode={setMode} />
  <div className="auth-portal-heading mb-4 flex items-center border-b border-outline-variant/40 pb-3">
@@ -562,7 +563,7 @@ function RegisterColumn({
  </label>
  </div>
  <button type="submit" className="btn-auth-submit w-full" disabled={loading}>
- <span className="material-symbols-outlined text-lg opacity-90" aria-hidden="true">history_edu</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">history_edu</span>
  {loading ? 'Criando…' : 'Criar conta'}
  </button>
  </form>

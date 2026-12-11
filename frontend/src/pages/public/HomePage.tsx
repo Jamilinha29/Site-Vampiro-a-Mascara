@@ -431,10 +431,7 @@ export default function HomePage() {
               to="/auth/login"
               className="btn-auth-submit px-3.5 py-2 text-xs sm:px-4 sm:text-[13px]"
             >
-              <span className="material-symbols-outlined text-base opacity-90 sm:text-lg" aria-hidden="true">
-                meeting_room
-              </span>
-              Entrar na crônica
+              Entrar / Cadastrar
             </Link>
           </div>
         </div>
