@@ -113,7 +113,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  <main id="conteudo-principal" className="auth-portal-main">
  <div className="auth-portal-fit">
  <div className="auth-portal-card relative shrink-0 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low/95 shadow-2xl backdrop-blur-md">
- <div className="grid w-full grid-cols-1 lg:min-h-[37.5rem] lg:grid-cols-2 lg:items-stretch">
+ <div className="grid w-full grid-cols-1 lg:min-h-[34rem] lg:grid-cols-2 lg:items-stretch">
  <LoginColumn
  mode={mode}
  setMode={setMode}
@@ -263,7 +263,7 @@ function LoginColumn({
  autoComplete="email"
  />
  </Field>
- <Field label="Senha" required id={passId} action={<Link to="/auth/recover" className="text-xs text-secondary hover:underline">Esqueci minha senha</Link>}>
+ <Field label="Senha" required id={passId} action={<Link to="/auth/recover" className="text-[11px] text-secondary hover:underline">Esqueci minha senha</Link>}>
  <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
  <input
  id={passId}
@@ -515,7 +515,7 @@ function RegisterColumn({
  </div>
  </div>
  <form
- className="auth-portal-form [&_.input-feudal]:py-2.5 [&_.input-feudal]:pl-11 [&_.input-feudal]:text-sm"
+ className="auth-portal-form [&_.input-feudal]:py-2.5 [&_.input-feudal]:pl-10 [&_.input-feudal]:text-sm"
  onSubmit={(e) => {
  e.preventDefault()
  onSubmit({
@@ -528,17 +528,20 @@ function RegisterColumn({
  }}
  >
  <Field label="Nome de exibição" required id={regNameId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">assignment_ind</span>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3 text-lg text-outline" aria-hidden="true">assignment_ind</span>
  <input id={regNameId} className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoComplete="name" placeholder="Preencha com seu nome" />
  </Field>
+ <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
  <Field label="E-mail" required id={regEmailId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">mail</span>
- <input id={regEmailId} type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+ <span className="material-symbols-outlined pointer-events-none absolute left-3 text-lg text-outline" aria-hidden="true">mail</span>
+ <input id={regEmailId} type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="seu@email.com" />
  </Field>
  <Field label="Senha" required id={regPassId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
- <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" placeholder="Mínimo 8 caracteres (letras e números)" />
+ <span className="material-symbols-outlined pointer-events-none absolute left-3 text-lg text-outline" aria-hidden="true">lock</span>
+ <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" placeholder="Mín. 8 caracteres" title="Mínimo 8 caracteres (letras e números)" />
  </Field>
+ </div>
+ <div className="space-y-2">
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
  <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
  <span>
@@ -557,12 +560,13 @@ function RegisterColumn({
  <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
  Desejo receber avisos da crônica por e-mail (opcional).
  </label>
+ </div>
  <button type="submit" className="btn-primary w-full normal-case tracking-normal" disabled={loading}>
  <span className="material-symbols-outlined text-xl" aria-hidden="true">history_edu</span>
  {loading ? 'Criando…' : 'Criar conta'}
  </button>
  </form>
- <div className="mt-4 w-full space-y-2.5">
+ <div className="mt-3 w-full space-y-2">
  <AuthOuDivider />
  <GoogleAuthButton context="register" className="w-full" />
  <p className="text-center text-[11px] leading-snug text-on-surface-variant">
@@ -598,13 +602,13 @@ function Field({
  children: ReactNode
 }) {
  return (
- <div className="space-y-1.5">
+ <div className="space-y-1">
  <div className="flex items-center justify-between gap-2">
- <label htmlFor={id} className="flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase sm:text-[13px]">
+ <label htmlFor={id} className="flex items-center gap-1 text-[10.5px] font-semibold tracking-wider uppercase sm:text-[11px]">
  {label}
  {required ? <span className="text-primary">*</span> : null}
  </label>
- {hint ? <span className="text-xs text-secondary opacity-85">{hint}</span> : action}
+ {hint ? <span className="text-[11px] text-secondary opacity-85">{hint}</span> : action}
  </div>
  <div className="relative flex items-center">{children}</div>
  </div>

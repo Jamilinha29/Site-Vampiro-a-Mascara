@@ -1363,7 +1363,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
     const regGoogleBtn = screen.getByRole('button', { name: 'Google' })
     expect(regGoogleBtn.className).toContain('w-full')
-    expect(regContainer.innerHTML).toContain('lg:min-h-[37.5rem]')
+    expect(regContainer.innerHTML).toContain('lg:min-h-[34rem]')
+    expect(regContainer.innerHTML).toContain('sm:grid-cols-2')
+    expect(regContainer.innerHTML).toContain('sm:text-[11px]')
     cleanup()
 
     // 2) Wizard steps use single RPG names without dual "&" phrasing

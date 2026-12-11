@@ -220,7 +220,7 @@
   }
 
   .auth-portal-fit {
-    @apply flex w-full max-w-[58rem] shrink min-h-0 items-center justify-center;
+    @apply flex w-full max-w-[60rem] shrink min-h-0 items-center justify-center;
   }
 
   .auth-portal-card {
