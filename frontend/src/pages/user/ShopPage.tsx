@@ -312,10 +312,10 @@ function ShopCard({
  >
  <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
  {item.imageUrl ? (
- <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={item.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
  <div className="flex h-full items-center justify-center bg-[radial-gradient(circle_at_center,#2a1014,#090909)]">
- <span className="material-symbols-outlined text-3xl text-white/25">swords</span>
+ <span className="material-symbols-outlined text-3xl text-white/25" aria-hidden="true">swords</span>
  </div>
  )}
  <span className="absolute top-2.5 left-2.5 rounded border border-white/20 bg-black/60 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white/85 uppercase">
@@ -325,7 +325,7 @@ function ShopCard({
  <div className="flex flex-1 flex-col px-4 pt-3.5 pb-3.5">
  <h2 className="font-serif text-base font-semibold text-white">{item.name}</h2>
  <p className="mt-1 flex items-center gap-1 text-xs text-[#d6b25e]">
- <span className="material-symbols-outlined text-sm">payments</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">payments</span>
  {priceShort(item)}
  </p>
  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/60">
@@ -340,7 +340,7 @@ function ShopCard({
  className="inline-flex items-center gap-1 text-xs font-medium text-white/80 hover:text-secondary"
  onClick={onOpen}
  >
- <span className="material-symbols-outlined text-base">visibility</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">visibility</span>
  Ver detalhes
  </button>
  </div>
@@ -421,9 +421,9 @@ function PurchasePanel({
  <div className="relative">
  <div className="flex h-48 items-center justify-center bg-black">
  {item.imageUrl ? (
- <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={item.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
- <span className="material-symbols-outlined text-5xl text-white/25">swords</span>
+ <span className="material-symbols-outlined text-5xl text-white/25" aria-hidden="true">swords</span>
  )}
  </div>
  <span className="absolute top-3 right-3 rounded border border-white/20 bg-black/60 px-2 py-0.5 text-xs font-bold tracking-wide text-white uppercase">
@@ -483,7 +483,7 @@ function PurchasePanel({
  </div>
 
  <button type="button" className="btn-primary w-full text-xs" disabled={!canBuy} onClick={onBuy}>
- <span className="material-symbols-outlined text-sm">shopping_cart</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">shopping_cart</span>
  {pending ? 'Comprando…' : soldOut ? 'Esgotado' : 'Confirmar compra'}
  </button>
  {!canBuy && !pending ? (
@@ -497,7 +497,7 @@ function PurchasePanel({
 function DetailStat({ icon, label, value }: { icon: string; label: string; value: string }) {
  return (
  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-2">
- <span className="material-symbols-outlined text-base text-secondary">{icon}</span>
+ <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">{icon}</span>
  <p className="mt-1 text-xs tracking-wider text-white/45 uppercase">{label}</p>
  <p className="mt-0.5 text-[11px] text-white/90">{value}</p>
  </div>

@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { RequestUser } from '../middlewares/optionalUser.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
 import { ensureProfile, getProfile, syncProfilesIfStale } from './profileStore.js'
-import { isSharedDeploymentEnvironment } from './supabaseClient.js'
+import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 
 const AUTH_CACHE_TTL_MS = 60_000
 const MAX_AUTH_CACHE_ENTRIES = 500
@@ -18,6 +18,48 @@ export function resetAuthCacheForTests() {
   anonClientKey = ''
   authTokenCache.clear()
   inFlightAuth.clear()
+}
+
+export function invalidateAuthTokenCache(options?: { token?: string; email?: string }) {
+  if (!options) {
+    authTokenCache.clear()
+    return
+  }
+  if (options.token) {
+    const clean = options.token.startsWith('Bearer ') ? options.token.slice(7).trim() : options.token.trim()
+    if (clean) authTokenCache.delete(hashToken(clean))
+  }
+  if (options.email) {
+    const target = options.email.trim().toLowerCase()
+    for (const [k, entry] of authTokenCache.entries()) {
+      if (entry.user.email.trim().toLowerCase() === target) {
+        authTokenCache.delete(k)
+      }
+    }
+  }
+}
+
+export async function signOutSupabaseToken(
+  token: string,
+  options?: { scope?: 'local' | 'global'; email?: string },
+) {
+  const clean = token.startsWith('Bearer ') ? token.slice(7).trim() : token.trim()
+  invalidateAuthTokenCache({ token: clean, email: options?.email })
+  if (!clean || clean.startsWith('dev-')) return
+  const admin = getSupabaseAdmin()
+  if (admin) {
+    await admin.auth.admin.signOut(clean, options?.scope ?? 'local').catch(() => undefined)
+  }
+}
+
+export async function deleteSupabaseAuthUser(userId: string) {
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  if (!uuidRegex.test(userId)) return
+  const admin = getSupabaseAdmin()
+  if (!admin) return
+  await admin.auth.admin.deleteUser(userId).catch((err) => {
+    console.warn('[auth] falha ao remover usuário no Supabase Auth:', err instanceof Error ? err.message : err)
+  })
 }
 
 export function getSupabaseAnonClient(): SupabaseClient | null {

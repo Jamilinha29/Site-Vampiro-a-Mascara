@@ -78,7 +78,7 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
  <header className="flex flex-col gap-3 border-b border-outline-variant/30 pb-3 lg:flex-row lg:items-start lg:justify-between">
  <div>
  <p className="flex items-center gap-2 font-label-sm text-[10px] tracking-[0.18em] text-secondary uppercase">
- <span className="material-symbols-outlined text-sm text-secondary">menu_book</span>
+ <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">menu_book</span>
  Grimório de criação de personagem
  </p>
  <h1 className="mt-1 font-headline-lg text-2xl text-on-surface md:text-3xl">Forjar Novo Personagem</h1>
@@ -93,7 +93,7 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
  className="inline-flex items-center gap-2 rounded border border-secondary/70 bg-surface-container px-4 py-2 text-xs font-medium text-on-surface transition hover:bg-surface-container-high"
  onClick={() => push('Rascunho salvo neste dispositivo.', 'success')}
  >
- <span className="material-symbols-outlined text-base text-secondary">bookmark</span>
+ <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">bookmark</span>
  Salvar Rascunho
  </button>
  </div>
@@ -319,12 +319,12 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
  {prev ? (
  <Link to={prev.path} className="btn-secondary text-xs">
- <span className="material-symbols-outlined text-base">arrow_back</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
  Voltar para {prev.title}
  </Link>
  ) : (
  <Link to="/user/characters" className="btn-secondary text-xs">
- <span className="material-symbols-outlined text-base">arrow_back</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
  Voltar ao Painel
  </Link>
  )}
@@ -332,12 +332,12 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
  {next ? (
  <Link to={next.path} className="btn-primary text-xs">
  Avançar para {next.title}
- <span className="material-symbols-outlined text-base">arrow_forward</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span>
  </Link>
  ) : (
  <button type="button" className="btn-primary text-xs" disabled={pending} onClick={() => void onFinish()}>
  {pending ? 'Criando…' : 'Concluir Personagem'}
- <span className="material-symbols-outlined text-base">check</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">check</span>
  </button>
  )}
  </div>

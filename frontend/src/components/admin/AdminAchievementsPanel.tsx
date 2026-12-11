@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useToast } from '../ui/useToast'
 
 export function AdminAchievementsPanel() {
@@ -11,6 +12,7 @@ export function AdminAchievementsPanel() {
  const [description, setDescription] = useState('')
  const [howToEarn, setHowToEarn] = useState('')
  const [grantEmail, setGrantEmail] = useState<Record<string, string>>({})
+ const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null)
  const qc = useQueryClient()
  const { push } = useToast()
 
@@ -118,7 +120,7 @@ export function AdminAchievementsPanel() {
  type="button"
  className="btn-secondary"
  disabled={remove.isPending}
- onClick={() => remove.mutate(item.id)}
+ onClick={() => setConfirmDelete({ id: item.id, title: item.title })}
  >
  Apagar
  </button>
@@ -126,6 +128,24 @@ export function AdminAchievementsPanel() {
  </li>
  ))}
  </ul>
+ <ConfirmDialog
+ open={Boolean(confirmDelete)}
+ title="Apagar conquista?"
+ description={
+ confirmDelete
+ ? `A conquista “${confirmDelete.title}” será removida permanentemente do mural.`
+ : ''
+ }
+ confirmLabel="Apagar"
+ busy={remove.isPending}
+ onCancel={() => setConfirmDelete(null)}
+ onConfirm={() => {
+ if (!confirmDelete) return
+ const id = confirmDelete.id
+ setConfirmDelete(null)
+ remove.mutate(id)
+ }}
+ />
  </section>
  )
 }

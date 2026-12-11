@@ -132,6 +132,31 @@ export const useAuthStore = create<AuthState>()(
         set({ session: null })
       },
       logout: () => {
+        const token = get().session?.accessToken
+        if (
+          token &&
+          typeof window !== 'undefined' &&
+          typeof fetch === 'function' &&
+          import.meta.env.MODE !== 'test'
+        ) {
+          const rawBase = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/$/, '')
+          const base =
+            rawBase && !(import.meta.env.PROD && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawBase))
+              ? rawBase
+              : ''
+          void Promise.resolve()
+            .then(() =>
+              fetch(`${base}/api/v1/auth/logout`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ scope: 'local' }),
+              }),
+            )
+            .catch(() => {})
+        }
         clearAuthSideEffects()
         set({ session: null })
       },

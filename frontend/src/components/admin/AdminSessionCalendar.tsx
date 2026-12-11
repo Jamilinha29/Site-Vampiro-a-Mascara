@@ -77,7 +77,7 @@ export function AdminSessionCalendar({ sessions, month: initialMonth }: Props) {
             aria-label="Mês anterior"
             onClick={() => shiftMonth(-1)}
           >
-            <span className="material-symbols-outlined text-lg leading-none">chevron_left</span>
+            <span className="material-symbols-outlined text-lg leading-none" aria-hidden="true">chevron_left</span>
           </button>
           <button
             type="button"
@@ -85,7 +85,7 @@ export function AdminSessionCalendar({ sessions, month: initialMonth }: Props) {
             aria-label="Próximo mês"
             onClick={() => shiftMonth(1)}
           >
-            <span className="material-symbols-outlined text-lg leading-none">chevron_right</span>
+            <span className="material-symbols-outlined text-lg leading-none" aria-hidden="true">chevron_right</span>
           </button>
         </div>
       </div>

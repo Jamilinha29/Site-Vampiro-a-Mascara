@@ -17,6 +17,7 @@ import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { AttributeMod, ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
 import { api } from '../../services/api'
 import { useReferenceNames } from '../../hooks/useReferenceNames'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { GlossaryMonsterSheetFields } from './GlossaryMonsterSheetFields'
 
 const emptyMods = (): AttributeMod[] => [{ attr: 'forca', value: 1 }]
@@ -24,6 +25,7 @@ const emptyMods = (): AttributeMod[] => [{ attr: 'forca', value: 1 }]
 export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } = {}) {
   const qc = useQueryClient()
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
   const [classification, setClassification] = useState<GlossaryClassId>('grimoire')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -500,7 +502,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  />
  {imageUrl ? (
  <div className="mt-2 flex items-center gap-3">
- <img src={imageUrl} alt="" className="h-24 w-24 rounded border border-outline-variant/40 object-cover" />
+ <img src={imageUrl} alt="" className="h-24 w-24 rounded border border-outline-variant/40 object-cover" loading="lazy" />
  <button
  type="button"
  className="text-xs text-on-surface-variant underline hover:text-primary"
@@ -660,6 +662,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  {mods.map((mod, idx) => (
  <li key={idx} className="flex flex-wrap gap-2">
  <select
+ aria-label={`Atributo do modificador ${idx + 1}`}
  className="input-feudal w-auto pl-3 normal-case"
  value={mod.attr}
  onChange={(e) =>
@@ -673,6 +676,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  ))}
  </select>
  <input
+ aria-label={`Valor do modificador ${idx + 1}`}
  type="number"
  className="input-feudal w-24 pl-3"
  value={mod.value}
@@ -740,10 +744,11 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <h3 className="font-label-sm text-xs text-secondary uppercase">Registros do glossário</h3>
  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_12rem_10.5rem] sm:items-center">
  <div className="relative min-w-0">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar registro do glossário"
  className="input-feudal w-full pl-10"
  placeholder="Buscar registro do glossário…"
  value={registryQuery}
@@ -759,6 +764,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <option value="proibido">Raridade: Proibido</option>
  </select>
  <select
+ aria-label="Ordenar registros do glossário"
  className="input-feudal w-full pl-3.5"
  value={registrySort}
  onChange={(e) => setRegistrySort(e.target.value as 'recent' | 'name')}
@@ -776,9 +782,9 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  >
  <div className="flex items-center gap-3">
  {item.imageUrl ? (
- <img src={item.imageUrl} alt="" className="h-10 w-10 rounded object-cover" />
+ <img src={item.imageUrl} alt="" className="h-10 w-10 rounded object-cover" loading="lazy" />
  ) : (
- <span className="material-symbols-outlined text-outline">menu_book</span>
+ <span className="material-symbols-outlined text-outline" aria-hidden="true">menu_book</span>
  )}
  <div>
  <p className="font-serif text-on-surface">{item.name}</p>
@@ -813,7 +819,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  type="button"
  className="text-xs text-on-surface-variant underline disabled:opacity-40"
  disabled={remove.isPending}
- onClick={() => remove.mutate(item.id)}
+ onClick={() => setConfirmDelete({ id: item.id, name: item.name })}
  >
  Excluir
  </button>
@@ -825,6 +831,24 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  ) : null}
  </ul>
  </section>
+ <ConfirmDialog
+ open={Boolean(confirmDelete)}
+ title="Excluir entrada do glossário?"
+ description={
+ confirmDelete
+ ? `A entrada “${confirmDelete.name}” será excluída permanentemente.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={remove.isPending}
+ onCancel={() => setConfirmDelete(null)}
+ onConfirm={() => {
+ if (!confirmDelete) return
+ const id = confirmDelete.id
+ setConfirmDelete(null)
+ remove.mutate(id)
+ }}
+ />
  </div>
  )
 }

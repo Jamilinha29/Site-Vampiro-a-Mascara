@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
 import { createClient } from '@supabase/supabase-js'
 
@@ -39,7 +40,8 @@ const TABLES = [
 
 const BUCKETS = ['perfil', 'loja-glossario', 'revelacoes']
 const PAGE_SIZE = 1000
-const TABLE_ORDER_COLUMNS = {
+export const TABLE_ORDER_COLUMNS = {
+  Carteiras: ['profile_id'],
   LeiturasNotificacao: ['profile_id', 'notification_id'],
   OperacoesIdempotentes: ['actor_email', 'operation_id'],
   TentativasCodigoMesa: ['rate_key'],
@@ -57,7 +59,7 @@ function getSupabase() {
 }
 
 /** BLD2: cabeçalho + salt (16B) + IV (12B) + authTag (16B) + ciphertext (chave derivada via scrypt). */
-function encryptPayload(plainGz, secret) {
+export function encryptPayload(plainGz, secret) {
   const salt = crypto.randomBytes(16)
   const key = crypto.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 })
   const iv = crypto.randomBytes(12)
@@ -68,7 +70,7 @@ function encryptPayload(plainGz, secret) {
 }
 
 /** Descriptografa tanto BLD2 (scrypt + salt) quanto legado BLD1 (sha256). */
-function decryptPayload(raw, secret) {
+export function decryptPayload(raw, secret) {
   const magic = raw.subarray(0, 4).toString('ascii')
   if (magic === 'BLD2') {
     const salt = raw.subarray(4, 20)
@@ -92,7 +94,7 @@ function decryptPayload(raw, secret) {
   throw new Error(`Cabeçalho de backup não reconhecido: ${magic}`)
 }
 
-async function fetchAllRows(sb, table) {
+export async function fetchAllRows(sb, table) {
   const rows = []
   const orderCols = TABLE_ORDER_COLUMNS[table] ?? ['id']
   for (let from = 0; ; from += PAGE_SIZE) {
@@ -102,7 +104,7 @@ async function fetchAllRows(sb, table) {
     }
     const { data, error } = await query.range(from, from + PAGE_SIZE - 1)
     if (error) {
-      if (/does not exist|schema cache/i.test(error.message)) {
+      if (/relation\s+.+\s+does not exist|could not find the table|schema cache/i.test(error.message)) {
         console.warn(`[backup] Tabela ausente/ignorada: ${table}`)
         return []
       }
@@ -135,13 +137,15 @@ async function listStorageRecursive(sb, bucket, prefix = '', depth = 0) {
   return files
 }
 
-function buildLogicalRestoreBundle(tables, exportedAt) {
+export function buildLogicalRestoreBundle(tables, exportedAt) {
   const docs = new Map()
   for (const row of tables.DocumentosCampanha ?? []) {
     if (row?.id && row?.payload) docs.set(row.id, row.payload.body ?? row.payload)
   }
   const sessionsDoc = docs.get('sessions') ?? {}
   const courtDoc = docs.get('court') ?? {}
+  const rulesDoc = docs.get('campaign-rules') ?? docs.get('rules')
+  const boardDoc = docs.get('campaign-board') ?? docs.get('board')
   return {
     schemaVersion: '2026-11-24',
     exportedAt,
@@ -149,8 +153,8 @@ function buildLogicalRestoreBundle(tables, exportedAt) {
     sessions: Array.isArray(sessionsDoc.sessions) ? sessionsDoc.sessions : [],
     handouts: Array.isArray(sessionsDoc.handouts) ? sessionsDoc.handouts : [],
     wallets: courtDoc.wallets && typeof courtDoc.wallets === 'object' ? courtDoc.wallets : {},
-    rules: docs.get('rules') && typeof docs.get('rules') === 'object' ? docs.get('rules') : undefined,
-    board: Array.isArray(docs.get('board')) ? docs.get('board') : undefined,
+    rules: rulesDoc && typeof rulesDoc === 'object' ? rulesDoc : undefined,
+    board: Array.isArray(boardDoc) ? boardDoc : undefined,
   }
 }
 
@@ -297,19 +301,22 @@ async function runCheck() {
   if (!ok) process.exitCode = 1
 }
 
-const cmd = process.argv[2] ?? 'check'
-if (cmd === 'export') {
-  void runExport().catch((err) => {
-    console.error('[backup] erro:', err instanceof Error ? err.message : err)
-    process.exitCode = 1
-  })
-} else if (cmd === 'decrypt') {
-  try {
-    runDecrypt(process.argv[3], process.argv[4])
-  } catch (err) {
-    console.error('[backup] falha ao descriptografar:', err instanceof Error ? err.message : err)
-    process.exitCode = 1
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+if (isMain) {
+  const cmd = process.argv[2] ?? 'check'
+  if (cmd === 'export') {
+    void runExport().catch((err) => {
+      console.error('[backup] erro:', err instanceof Error ? err.message : err)
+      process.exitCode = 1
+    })
+  } else if (cmd === 'decrypt') {
+    try {
+      runDecrypt(process.argv[3], process.argv[4])
+    } catch (err) {
+      console.error('[backup] falha ao descriptografar:', err instanceof Error ? err.message : err)
+      process.exitCode = 1
+    }
+  } else {
+    void runCheck()
   }
-} else {
-  void runCheck()
 }

@@ -275,10 +275,11 @@ export default function AdminCharactersPage() {
  </div>
 
  <div className="relative w-full max-w-xs">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar cadastro de personagem"
  className="input-feudal w-full pl-10"
  placeholder="Buscar cadastro…"
  value={query}

@@ -201,7 +201,7 @@ export default function FriendsPage() {
  <div className="space-y-4 pb-4">
  <header className="flex flex-wrap items-center gap-3">
  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-primary-container/25 text-primary">
- <span className="material-symbols-outlined text-2xl">group</span>
+ <span className="material-symbols-outlined text-2xl" aria-hidden="true">group</span>
  </div>
  <div>
  <h1 className="font-headline-lg text-2xl text-on-surface">Amigos e jogadores</h1>
@@ -222,7 +222,7 @@ export default function FriendsPage() {
  : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">group</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">group</span>
  <span>Meus amigos</span>
  {friendsList.length > 0 ? (
  <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px]">{friendsList.length}</span>
@@ -237,7 +237,7 @@ export default function FriendsPage() {
  : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">mail</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">mail</span>
  <span>Recebidas</span>
  {incomingList.length > 0 ? (
  <span className="rounded-full bg-primary/25 px-1.5 py-0.5 text-[10px] text-primary">
@@ -254,7 +254,7 @@ export default function FriendsPage() {
  : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">send</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">send</span>
  <span>Enviadas</span>
  {outgoingList.length > 0 ? (
  <span className="rounded-full bg-secondary/20 px-1.5 py-0.5 text-[10px] text-secondary">
@@ -271,14 +271,14 @@ export default function FriendsPage() {
  : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">person_add</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">person_add</span>
  <span>Adicionar</span>
  </button>
  </nav>
 
  <section className="mesa-panel space-y-3 p-4">
  <div className="flex items-start gap-2.5">
- <span className="material-symbols-outlined mt-0.5 text-xl text-primary">search</span>
+ <span className="material-symbols-outlined mt-0.5 text-xl text-primary" aria-hidden="true">search</span>
  <div>
  <h2 className="font-headline-sm text-base text-on-surface">Buscar jogadores</h2>
  </div>
@@ -299,7 +299,7 @@ export default function FriendsPage() {
  }}
  >
  <div className="relative min-w-0 flex-1">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-primary">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-primary" aria-hidden="true">
  search
  </span>
  <input
@@ -314,14 +314,14 @@ export default function FriendsPage() {
  />
  </div>
  <button type="submit" className="btn-primary shrink-0 text-xs">
- <span className="material-symbols-outlined text-sm">search</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">search</span>
  Buscar
  </button>
  </form>
 
  <div className="flex flex-wrap items-center gap-3 border-t border-outline-variant/25 pt-3 text-xs">
  <span className="flex items-center gap-1 text-on-surface-variant">
- <span className="material-symbols-outlined text-sm text-secondary">filter_alt</span>
+ <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">filter_alt</span>
  Filtros:
  </span>
  <label className="flex items-center gap-1.5 text-on-surface-variant">
@@ -372,7 +372,7 @@ export default function FriendsPage() {
  : 'border-outline-variant/40 text-on-surface-variant hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">view_list</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">view_list</span>
  </button>
  <button
  type="button"
@@ -383,7 +383,7 @@ export default function FriendsPage() {
  : 'border-outline-variant/40 text-on-surface-variant hover:text-on-surface'
  }`}
  >
- <span className="material-symbols-outlined text-base">grid_view</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">grid_view</span>
  </button>
  </div>
  </div>
@@ -408,7 +408,7 @@ export default function FriendsPage() {
  <li key={row.key} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
  <div className="flex min-w-0 items-center gap-3">
  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-high text-secondary">
- <span className="material-symbols-outlined text-lg">person</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">person</span>
  </div>
  <div className="min-w-0">
  <div className="flex flex-wrap items-center gap-2">
@@ -461,7 +461,7 @@ export default function FriendsPage() {
  >
  <div className="flex items-start gap-3">
  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-high text-secondary">
- <span className="material-symbols-outlined text-lg">person</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">person</span>
  </div>
  <div className="min-w-0 flex-1">
  <div className="flex flex-wrap items-center gap-1.5">
@@ -569,13 +569,13 @@ export default function FriendsPage() {
  <aside className="space-y-4 lg:col-span-4">
  <section className="mesa-panel space-y-3 p-4">
  <h2 className="flex items-center gap-2 font-headline-sm text-base text-on-surface">
- <span className="material-symbols-outlined text-lg text-primary">bar_chart</span>
+ <span className="material-symbols-outlined text-lg text-primary" aria-hidden="true">bar_chart</span>
  Resumo da rede
  </h2>
  <div className="grid auto-rows-fr grid-cols-2 gap-2.5">
  <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/30 bg-surface-container-lowest/45 p-3">
  <div className="flex items-center gap-2">
- <span className="material-symbols-outlined text-lg text-primary">group</span>
+ <span className="material-symbols-outlined text-lg text-primary" aria-hidden="true">group</span>
  <span className="font-serif text-xl text-on-surface">{friendsList.length}</span>
  </div>
  <p className="mt-1 text-xs font-medium text-on-surface">Amigos</p>
@@ -584,7 +584,7 @@ export default function FriendsPage() {
 
  <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/30 bg-surface-container-lowest/45 p-3">
  <div className="flex items-center gap-2">
- <span className="material-symbols-outlined text-lg text-primary">mail</span>
+ <span className="material-symbols-outlined text-lg text-primary" aria-hidden="true">mail</span>
  <span className="font-serif text-xl text-on-surface">{incomingList.length}</span>
  </div>
  <p className="mt-1 text-xs font-medium text-on-surface">Recebidas</p>
@@ -593,7 +593,7 @@ export default function FriendsPage() {
 
  <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/30 bg-surface-container-lowest/45 p-3">
  <div className="flex items-center gap-2">
- <span className="material-symbols-outlined text-lg text-secondary">send</span>
+ <span className="material-symbols-outlined text-lg text-secondary" aria-hidden="true">send</span>
  <span className="font-serif text-xl text-on-surface">{outgoingList.length}</span>
  </div>
  <p className="mt-1 text-xs font-medium text-on-surface">Enviadas</p>
@@ -602,7 +602,7 @@ export default function FriendsPage() {
 
  <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/30 bg-surface-container-lowest/45 p-3">
  <div className="flex items-center gap-2">
- <span className="material-symbols-outlined text-lg text-secondary">person_search</span>
+ <span className="material-symbols-outlined text-lg text-secondary" aria-hidden="true">person_search</span>
  <span className="font-serif text-xl text-on-surface">{found.length}</span>
  </div>
  <p className="mt-1 text-xs font-medium text-on-surface">Encontrados</p>
@@ -613,11 +613,11 @@ export default function FriendsPage() {
 
  <section className="mesa-panel space-y-2.5 p-4">
  <h2 className="flex items-center gap-2 font-headline-sm text-base text-on-surface">
- <span className="material-symbols-outlined text-lg text-primary">bolt</span>
+ <span className="material-symbols-outlined text-lg text-primary" aria-hidden="true">bolt</span>
  Ações rápidas
  </h2>
  <button type="button" className="btn-primary w-full justify-center text-xs" onClick={focusSearch}>
- <span className="material-symbols-outlined text-sm">person_add</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">person_add</span>
  Adicionar amigo / jogador
  </button>
  <button
@@ -628,7 +628,7 @@ export default function FriendsPage() {
  void copyText(idText, 'Convite copiado para a área de transferência.')
  }}
  >
- <span className="material-symbols-outlined text-sm">share</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">share</span>
  Copiar convite com meu ID
  </button>
  <button
@@ -636,7 +636,7 @@ export default function FriendsPage() {
  className="btn-secondary w-full justify-center text-xs"
  onClick={() => setShowMyCode((v) => !v)}
  >
- <span className="material-symbols-outlined text-sm">qr_code_2</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">qr_code_2</span>
  {showMyCode ? 'Ocultar meu código' : 'Mostrar meu código'}
  </button>
  {showMyCode ? (
@@ -657,7 +657,7 @@ export default function FriendsPage() {
 
  <section className="mesa-panel space-y-1.5 p-4">
  <h2 className="flex items-center gap-2 font-headline-sm text-sm text-on-surface">
- <span className="material-symbols-outlined text-base text-primary">info</span>
+ <span className="material-symbols-outlined text-base text-primary" aria-hidden="true">info</span>
  Dica
  </h2>
  <p className="text-xs leading-relaxed text-on-surface-variant">
@@ -711,7 +711,7 @@ function RowAction({
  className="btn-secondary"
  onClick={() => setConfirmRemove(row.targetKey)}
  >
- <span className="material-symbols-outlined text-sm">delete</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">delete</span>
  Remover
  </button>
  )
@@ -766,7 +766,7 @@ function RowAction({
  disabled={busy}
  onClick={() => onRequest(row.targetKey)}
  >
- <span className="material-symbols-outlined text-sm">person_add</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">person_add</span>
  Convidar
  </button>
  )

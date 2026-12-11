@@ -1,10 +1,12 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app, ensureReady } from '../../backend/src/index.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { creditCoins } from '../../backend/src/services/courtStore.js'
-import { getCharacter, upsertCharacter } from '../../backend/src/services/profileStore.js'
+import { getCharacter, publicPlayerId, upsertCharacter } from '../../backend/src/services/profileStore.js'
 
 const ADMIN_EMAIL = 'admin@hardening.test'
 const NARRATOR_EMAIL = 'narrador@hardening.test'
@@ -335,5 +337,249 @@ describe('audit security & domain hardening regressions', () => {
       .set('Authorization', playerAuth)
       .send({ kind: 'declaration', summary: 'Observo o pátio em silêncio.' })
     expect(normalAction.status).toBe(201)
+  })
+
+  it('F-01..F-04/F-06/F-09/F-10/F-11: closes session scraping, vital dice exploit, infinite heal, approved-sheet locks, scoped downloads, API boundaries and LGPD export/deletion', async () => {
+    // F-11: API always responds with Cache-Control: no-store, private
+    const newsRes = await request(app).get('/api/v1/news').set('Authorization', playerAuth)
+    expect(newsRes.headers['cache-control']).toContain('no-store')
+
+    // F-02: reject forged vital die like D99999
+    const forgedDie = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', playerAuth)
+      .send({
+        name: 'Forjador',
+        species: 'Vampiro',
+        hp: { current: 10, max: 10 },
+        vitals: { hpDie: 'D99999', manaDie: 'D10' },
+      })
+    expect(forgedDie.status).toBe(400)
+
+    // F-01: unassociated private session cannot be scraped with <4 chars and never exposes seatedNames
+    const privSess = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', narratorAuth)
+      .send({
+        title: 'Conclave Secreto de Praga',
+        chronicleName: 'Crônica Praga',
+        scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+        listing: 'private',
+      })
+    expect(privSess.status).toBe(201)
+    const outsiderAuth = authHeader('estranho@hardening.test', 'Estranho')
+    const shortQuery = await request(app)
+      .get('/api/v1/court/session-board?q=Co')
+      .set('Authorization', outsiderAuth)
+    expect(shortQuery.status).toBe(200)
+    const shortSessions = [
+      ...(shortQuery.body.publicTables ?? []),
+      ...(shortQuery.body.friendTables ?? []),
+    ]
+    expect(shortSessions.some((s: { id: string }) => s.id === privSess.body.id)).toBe(false)
+
+    const validQuery = await request(app)
+      .get('/api/v1/court/session-board?q=Praga')
+      .set('Authorization', outsiderAuth)
+    expect(validQuery.status).toBe(200)
+    const validSessions = [
+      ...(validQuery.body.publicTables ?? []),
+      ...(validQuery.body.friendTables ?? []),
+    ]
+    const foundPriv = validSessions.find((s: { id: string }) => s.id === privSess.body.id)
+    expect(foundPriv).toBeDefined()
+    expect(foundPriv.seatedNames).toEqual([])
+
+    // F-03: usable item without charges that heals moves to cooldown after use (no infinite heal)
+    const healerChar = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', playerAuth)
+      .send({ name: 'Curandeiro', species: 'Mortal', hp: { current: 3, max: 10 } })
+    expect(healerChar.status).toBe(201)
+    const hc = getCharacter(PLAYER_EMAIL, healerChar.body.id)!
+    await upsertCharacter(PLAYER_EMAIL, {
+      ...hc,
+      approval: 'approved',
+      inventory: [
+        {
+          id: 'amulet-heal-1',
+          name: 'Amuleto de Sangue',
+          category: 'trinket',
+          rarity: 'raro',
+          weightKg: 0.2,
+          status: 'ok',
+          statsLabel: 'Recupera +4 HP ao usar',
+        },
+      ],
+    })
+    const firstUse = await request(app)
+      .post(`/api/v1/me/characters/${hc.id}/items/amulet-heal-1/action`)
+      .set('Authorization', playerAuth)
+      .send({ action: 'use' })
+    expect(firstUse.status).toBe(200)
+    expect(firstUse.body.hp.current).toBe(7)
+    expect(firstUse.body.inventory[0].status).toBe('cooldown')
+
+    const secondUse = await request(app)
+      .post(`/api/v1/me/characters/${hc.id}/items/amulet-heal-1/action`)
+      .set('Authorization', playerAuth)
+      .send({ action: 'use' })
+    expect(secondUse.status).toBe(400)
+
+    // F-04b: approved sheet blocks player balanceStats mutation
+    const balanceCheat = await request(app)
+      .patch(`/api/v1/me/characters/${hc.id}`)
+      .set('Authorization', playerAuth)
+      .send({ balanceStats: { combat: 10 } })
+    expect(balanceCheat.status).toBe(403)
+
+    // F-04a: approved sheet blocks linking grimoire from archive
+    const grim = await request(app)
+      .post('/api/v1/admin/chronicle/entities')
+      .set('Authorization', adminAuth)
+      .send({
+        kind: 'archive',
+        archiveCategory: 'rituals',
+        classification: 'grimoire',
+        name: 'Grimório Proibido Teste',
+        description: 'Ritual de teste',
+      })
+    expect(grim.status).toBe(201)
+    await request(app)
+      .post(`/api/v1/admin/chronicle/entities/${grim.body.id}/publish`)
+      .set('Authorization', adminAuth)
+      .expect(200)
+    const linkApproved = await request(app)
+      .post(`/api/v1/me/characters/${hc.id}/link-archive`)
+      .set('Authorization', playerAuth)
+      .send({ entityId: grim.body.id })
+    expect(linkApproved.status).toBe(403)
+
+    // F-06: explicitly narrator-scoped sheets download is hidden from unrelated players
+    const scopedSheet = await request(app)
+      .post('/api/v1/admin/chronicle/entities')
+      .set('Authorization', narratorAuth)
+      .send({
+        kind: 'download',
+        downloadCategory: 'sheets',
+        sheetType: 'Vampiro',
+        name: 'Ficha Exclusiva Narrador',
+        fileName: 'exclusiva.pdf',
+        fileUrl: 'https://cdn.example.org/exclusiva.pdf',
+        narratorScope: NARRATOR_EMAIL,
+      })
+    expect(scopedSheet.status).toBe(201)
+    await request(app)
+      .post(`/api/v1/admin/chronicle/entities/${scopedSheet.body.id}/publish`)
+      .set('Authorization', narratorAuth)
+      .expect(200)
+    const outsiderDownloads = await request(app)
+      .get('/api/v1/content/downloads?category=sheets')
+      .set('Authorization', outsiderAuth)
+    expect(outsiderDownloads.status).toBe(200)
+    expect(outsiderDownloads.body.files.some((f: { id: string }) => f.id === scopedSheet.body.id)).toBe(false)
+
+    // F-09: narrator blocked from global broadcast, /board, sync-from-database, non-shop auction & invalid scheduledAt; draft shop-stock returns 404
+    const narratorBroadcast = await request(app)
+      .post('/api/v1/notifications/send')
+      .set('Authorization', narratorAuth)
+      .send({ title: 'Spam', message: 'Bloqueado' })
+    expect(narratorBroadcast.status).toBe(403)
+
+    const narratorBoard = await request(app).get('/api/v1/admin/chronicle/board').set('Authorization', narratorAuth)
+    expect(narratorBoard.status).toBe(403)
+
+    const narratorSync = await request(app)
+      .post('/api/v1/admin/chronicle/entities/sync-from-database')
+      .set('Authorization', narratorAuth)
+    expect(narratorSync.status).toBe(403)
+
+    const badSchedule = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', narratorAuth)
+      .send({ title: 'Data Quebrada', scheduledAt: 'data-invalida' })
+    expect(badSchedule.status).toBe(400)
+
+    const badAuction = await request(app)
+      .post(`/api/v1/court/admin/sessions/${privSess.body.id}/auctions`)
+      .set('Authorization', narratorAuth)
+      .send({ entityId: grim.body.id, requiredLevel: 1, minutes: 10 })
+    expect(badAuction.status).toBe(400)
+
+    const draftItem = await request(app)
+      .post('/api/v1/admin/chronicle/entities')
+      .set('Authorization', adminAuth)
+      .send({ kind: 'equipment', shopCategory: 'gear', name: 'Item Rascunho Secreto' })
+    expect(draftItem.status).toBe(201)
+    const draftStock = await request(app)
+      .get(`/api/v1/wallets/shop-stock/${draftItem.body.id}`)
+      .set('Authorization', playerAuth)
+    expect(draftStock.status).toBe(404)
+
+    // F-10: narrator character-reviews redacts raw email and supports publicId route param
+    const reviewsRes = await request(app)
+      .get('/api/v1/admin/chronicle/character-reviews')
+      .set('Authorization', narratorAuth)
+    expect(reviewsRes.status).toBe(200)
+    for (const row of reviewsRes.body as Array<{ email?: string; playerId?: string }>) {
+      expect(row.email).toBeUndefined()
+      expect(row.playerId).toBeTruthy()
+    }
+    const reviewByPubId = await request(app)
+      .post(`/api/v1/admin/chronicle/characters/${publicPlayerId(PLAYER_EMAIL)}/${hc.id}/review`)
+      .set('Authorization', adminAuth)
+      .send({ status: 'approved', note: 'OK via publicId' })
+    expect(reviewByPubId.status).toBe(200)
+
+    // Auth password strength + server logout + LGPD export & deletion
+    const weakReg = await request(app).post('/api/v1/auth/register').send({
+      displayName: 'Fraco',
+      email: 'fraco@hardening.test',
+      password: 'password',
+      termsAccepted: true,
+    })
+    expect(weakReg.status).toBe(400)
+
+    const lgpdEmail = 'titular.lgpd@hardening.test'
+    const lgpdReg = await request(app).post('/api/v1/auth/register').send({
+      displayName: 'Titular LGPD',
+      email: lgpdEmail,
+      password: 'SenhaForte2026',
+      termsAccepted: true,
+      marketingOptIn: false,
+    })
+    expect(lgpdReg.status).toBe(201)
+    const lgpdToken = `Bearer ${lgpdReg.body.accessToken as string}`
+
+    const expRes = await request(app).get('/api/v1/me/export').set('Authorization', lgpdToken)
+    expect(expRes.status).toBe(200)
+    expect(expRes.body.schemaVersion).toBe('lgpd-export-v1')
+    expect(expRes.body.account.email).toBe(lgpdEmail)
+    expect(expRes.body.account.termsVersion).toBe('2026-12-11')
+    expect(expRes.body.profile.preferences.visibility).toBe('private')
+
+    const logoutRes = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Authorization', lgpdToken)
+      .send({ scope: 'local' })
+    expect(logoutRes.status).toBe(200)
+    expect(logoutRes.body.ok).toBe(true)
+
+    const delRes = await request(app)
+      .delete('/api/v1/me/account')
+      .set('Authorization', lgpdToken)
+      .send({ confirm: 'excluir-minha-conta' })
+    expect(delRes.status).toBe(200)
+    expect(delRes.body.ok).toBe(true)
+
+    // Migration 20261211120000 exists with CHECK, REVOKE, indexes and append-only audit trigger
+    const sqlPath = path.resolve(
+      process.cwd(),
+      'supabase/migrations/20261211120000_hardening_constraints_rls_audit.sql',
+    )
+    const sql = fs.readFileSync(sqlPath, 'utf8')
+    expect(sql).toMatch(/revoke all on all tables in schema public from anon, authenticated/i)
+    expect(sql).toMatch(/beladona_guard_audit_immutability/i)
+    expect(sql).toMatch(/set search_path = ''/i)
   })
 })

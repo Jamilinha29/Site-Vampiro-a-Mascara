@@ -54,7 +54,9 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
     const body = z
       .object({
         preview: z.boolean().optional().default(false),
-        sheets: z.record(z.string(), z.array(entrySchema).max(1000)),
+        sheets: z
+          .record(z.string(), z.array(entrySchema).max(1000))
+          .refine((s) => Object.keys(s).length <= 20, 'Máximo de 20 abas por importação.'),
       })
       .parse(req.body)
 

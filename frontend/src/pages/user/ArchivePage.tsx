@@ -463,7 +463,7 @@ export default function ArchivePage() {
  >
  <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
  {item.imageUrl ? (
- <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={item.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
  <div className="flex h-full items-center justify-center bg-[radial-gradient(circle_at_center,#2a1810,#090909)]">
  <span className="material-symbols-outlined text-3xl text-on-surface-variant/30" aria-hidden="true">auto_stories</span>
@@ -523,9 +523,9 @@ export default function ArchivePage() {
  <div className="relative">
  <div className="flex h-48 items-center justify-center bg-surface-container-lowest">
  {selected.imageUrl ? (
- <img src={selected.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={selected.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
- <span className="material-symbols-outlined text-5xl text-white/25">auto_stories</span>
+ <span className="material-symbols-outlined text-5xl text-white/25" aria-hidden="true">auto_stories</span>
  )}
  </div>
  <span
@@ -611,7 +611,7 @@ export default function ArchivePage() {
  disabled={!primary || linkToSheet.isPending}
  onClick={() => linkToSheet.mutate(selected)}
  >
- <span className="material-symbols-outlined text-sm">menu_book</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">menu_book</span>
  {linkToSheet.isPending ? 'Vinculando…' : 'Vincular à ficha'}
  </button>
  <button
@@ -621,7 +621,7 @@ export default function ArchivePage() {
  }`}
  onClick={() => toggleSavedGrimoire(selected)}
  >
- <span className="material-symbols-outlined text-sm">
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">
  {savedGrimoireIds.includes(selected.id) ? 'bookmark_added' : 'bookmark'}
  </span>
  {savedGrimoireIds.includes(selected.id) ? 'Salvo no grimório' : 'Salvar no grimório'}

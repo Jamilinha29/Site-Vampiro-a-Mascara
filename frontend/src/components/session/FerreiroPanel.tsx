@@ -175,6 +175,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  {auction.status === 'open' ? (
  <div className="mt-2 flex flex-wrap items-center gap-2">
  <input
+ aria-label={`Valor do lance para ${auction.itemName}`}
  type="number"
  min={1}
  className="input-feudal w-20 py-1 pl-2 text-xs normal-case"
@@ -185,6 +186,7 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  disabled={locked || !isLive}
  />
  <select
+ aria-label={`Moeda do lance para ${auction.itemName}`}
  className="input-feudal py-1 pl-2 text-xs normal-case"
  value={bidCoinByAuction[auction.id] ?? 'silver'}
  onChange={(e) =>

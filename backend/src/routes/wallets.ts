@@ -2,10 +2,12 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { z } from 'zod'
 import { requireUser, type RequestUser } from '../middlewares/optionalUser.js'
 import {
+  entityMatchesCatalogScope,
   getEntity,
   getScheduledSession,
   getSessionLiveBrief,
   refreshEntitiesFromDatabase,
+  resolveCatalogScopeForViewer,
   syncSessionsIfStale,
 } from '../services/chronicleStore.js'
 import { getCourtWallet, listCourtLedger, shopLevelOf, syncCourtIfStale } from '../services/courtStore.js'
@@ -71,10 +73,19 @@ walletsRouter.get(
     const seatedChar = activeSeat ? getCharacter(user.email, activeSeat.characterId) : null
     const brief = activeSeat ? getSessionLiveBrief(activeSeat.sessionId) : null
     const entity = getEntity(entityId)
+    const scopeContexts = resolveCatalogScopeForViewer(user.email, openSession?.id, user.role)
+    if (
+      !entity ||
+      entity.visibility !== 'published' ||
+      !entityMatchesCatalogScope(entity, scopeContexts)
+    ) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado.', { requestId: req.requestId }))
+      return
+    }
     res.json({
       remaining: remainingStock(entityId),
       ownedByYou: getPurchaseCount(user.email, entityId),
-      requiredLevel: entity ? shopLevelOf(entity) : 1,
+      requiredLevel: shopLevelOf(entity),
       openSeatCount: seats.length,
       openSessionId: openSession?.id ?? null,
       openSessionTitle: openSession?.title ?? null,

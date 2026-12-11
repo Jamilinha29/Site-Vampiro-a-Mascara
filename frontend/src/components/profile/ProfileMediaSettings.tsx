@@ -14,6 +14,7 @@ export function ProfileMediaSettings({ avatarUrl, bannerUrl, compact = false }: 
  <div className="space-y-3">
  <input
  ref={media.bannerInputRef}
+ aria-label="Enviar imagem de banner do perfil"
  type="file"
  accept="image/png,image/jpeg,image/webp"
  className="sr-only"
@@ -24,6 +25,7 @@ export function ProfileMediaSettings({ avatarUrl, bannerUrl, compact = false }: 
  />
  <input
  ref={media.avatarInputRef}
+ aria-label="Enviar imagem de avatar do perfil"
  type="file"
  accept="image/png,image/jpeg,image/webp"
  className="sr-only"
@@ -46,7 +48,7 @@ export function ProfileMediaSettings({ avatarUrl, bannerUrl, compact = false }: 
  {avatarUrl ? (
  <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-2xl text-outline">
+ <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
  person
  </span>
  )}

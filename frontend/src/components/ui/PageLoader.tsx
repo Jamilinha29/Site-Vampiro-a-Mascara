@@ -5,7 +5,7 @@ export function PageLoader() {
       role="status"
       aria-live="polite"
     >
-      <span className="material-symbols-outlined animate-pulse text-3xl text-secondary">
+      <span className="material-symbols-outlined animate-pulse text-3xl text-secondary" aria-hidden="true">
         hourglass_empty
       </span>
       <p className="font-label-sm text-xs uppercase tracking-widest">Evocando o grimório…</p>

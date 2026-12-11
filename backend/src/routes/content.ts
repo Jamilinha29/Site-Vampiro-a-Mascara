@@ -27,6 +27,7 @@ import {
 } from '../services/chronicleStore.js'
 import { errorPayload } from '../services/errors.js'
 import { readableImageUrl, withReadableImages } from '../services/mediaStorage.js'
+import { recordOperation } from '../services/operationLog.js'
 import { getProfile, syncProfilesIfStale } from '../services/profileStore.js'
 import { listRolls, rollForSession, syncRollsIfStale } from '../services/sessionRolls.js'
 
@@ -133,6 +134,14 @@ contentRouter.get('/downloads/:entityId/link', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Não foi possível renovar o link deste arquivo.', { requestId: req.requestId }))
       return
     }
+    recordOperation({
+      email: req.user!.email,
+      actorEmail: req.user!.email,
+      kind: 'action',
+      summary: `Download autorizado: ${entity.fileName ?? entity.name}`,
+      entityId: entity.id,
+      sessionId,
+    })
     res.json({ url, fileName: entity.fileName ?? entity.name })
   } catch (e) {
     next(e)

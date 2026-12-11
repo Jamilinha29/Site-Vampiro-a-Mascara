@@ -10,7 +10,7 @@ import {
 import { recordOperationStrict } from './operationLog.js'
 import { computeCharacterBalanceFromSheet } from './characterBalance.js'
 import { readRules } from './rulesState.js'
-import { mirrorProfileToSql } from './profileSqlMirror.js'
+import { deleteProfileFromSql, mirrorProfileToSql } from './profileSqlMirror.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 import {
@@ -182,6 +182,8 @@ export function defaultIdentity(): CharacterIdentity {
   }
 }
 
+export const CURRENT_TERMS_VERSION = '2026-12-11'
+
 export type UserProfile = {
   userId: string
   email: string
@@ -190,6 +192,9 @@ export type UserProfile = {
   handle: string
   role: 'player' | 'narrator' | 'admin'
   memberSince: string
+  termsAcceptedAt?: string | null
+  termsVersion?: string | null
+  marketingOptIn?: boolean
   avatarUrl: string | null
   bannerUrl: string | null
   badges: string[]
@@ -458,7 +463,7 @@ const defaultPreferences = (): UserProfile['preferences'] => ({
   fiefOrigin: null,
   narrativePreference: null,
   bio: null,
-  visibility: 'court',
+  visibility: 'private',
   notifySessions: true,
   notifyChronicle: true,
   courtTitle: null,
@@ -876,6 +881,14 @@ export async function patchCharacter(
     const nextInventory = rest.inventory
       ? mergeOwnedInventory(current.inventory ?? [], rest.inventory)
       : (current.inventory ?? [])
+
+    if (
+      current.approval === 'approved' &&
+      rest.balanceStats !== undefined &&
+      JSON.stringify(rest.balanceStats) !== JSON.stringify(current.balanceStats ?? null)
+    ) {
+      throw new ForbiddenError('Ficha aprovada não permite alterar atributos de equilíbrio sem revisão do mestre.')
+    }
 
     const nextRevision = (current.sheetRevision ?? 0) + 1
     const updatedChar: ProfileCharacter = {
@@ -1736,8 +1749,10 @@ export async function performInventoryItemAction(params: {
       if (item.status === 'cooldown') {
         throw new ValidationError('Item em recarga neste momento.')
       }
+      let appliedEffectOrRecovery = false
       const duration = durationOf(item)
       if (duration.turns || duration.minutes) {
+        appliedEffectOrRecovery = true
         const active = liveEffects(character.effects)
         active.unshift({
           id: randomUUID(),
@@ -1757,18 +1772,23 @@ export async function performInventoryItemAction(params: {
       const fullText = `${item.name} ${labelText}`
       const hpMatch = /\+\s*(\d{1,3})\s*(?:hp|vida|vitalidade)/i.exec(labelText)
       if (hpMatch) {
+        appliedEffectOrRecovery = true
         character.hp.current = Math.min(character.hp.max, character.hp.current + Number(hpMatch[1]))
       } else if (params.action === 'consume' && /cura|vitalidade|vida|\bhp\b/i.test(fullText)) {
+        appliedEffectOrRecovery = true
         character.hp.current = Math.min(character.hp.max, character.hp.current + 10)
       }
       const manaMatch = /\+\s*(\d{1,3})\s*(?:mana|glamour)/i.exec(labelText)
       if (manaMatch && character.mana) {
+        appliedEffectOrRecovery = true
         character.mana.current = Math.min(character.mana.max, character.mana.current + Number(manaMatch[1]))
       } else if (params.action === 'consume' && character.mana && /mana|energia|glamour/i.test(fullText)) {
+        appliedEffectOrRecovery = true
         character.mana.current = Math.min(character.mana.max, character.mana.current + 10)
       }
       const bloodMatch = /\+\s*(\d{1,3})\s*(?:sangue)/i.exec(labelText)
       if (bloodMatch && character.blood) {
+        appliedEffectOrRecovery = true
         character.blood.current = Math.min(character.blood.max, character.blood.current + Number(bloodMatch[1]))
       }
 
@@ -1781,13 +1801,15 @@ export async function performInventoryItemAction(params: {
           character.inventory.splice(itemIdx, 1)
         }
       } else {
-        // action === 'use' (ex.: relíquia, ferramenta, ritual com cargas)
+        // action === 'use' (ex.: relíquia, ferramenta, ritual com cargas ou uso único até recarga)
         if (item.charges != null) {
           if (item.charges <= 0) {
             throw new ValidationError('Este item está sem cargas disponíveis.')
           }
           item.charges -= 1
           if (item.charges === 0) item.status = 'cooldown'
+        } else if (appliedEffectOrRecovery) {
+          item.status = 'cooldown'
         }
       }
     }
@@ -1824,13 +1846,13 @@ export async function linkPublishedArchiveItemToCharacter(params: {
     const profile = getProfile(params.email)
     const character = profile?.characters.find((c) => c.id === params.characterId)
     if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    if (character.approval === 'approved') {
+      throw new ForbiddenError('Ficha aprovada não recebe vínculo novo sem revisão do mestre.')
+    }
     if (params.entity.classification === 'grimoire') {
       const skills = character.createdSkills ?? []
       if (skills.some((skill) => skill.name.trim().toLowerCase() === params.entity.name.trim().toLowerCase())) {
         throw new ConflictError(`“${params.entity.name}” já está nas habilidades de ${character.name}.`)
-      }
-      if (character.approval === 'approved') {
-        throw new ForbiddenError('Ficha aprovada não recebe habilidade nova sem revisão do mestre.')
       }
       const cap = Math.max(skills.length, 8 + Math.max(1, character.level))
       if (skills.length >= cap) {
@@ -2034,6 +2056,70 @@ function labelForAxis(key: string) {
     interpretacao: 'Interpretação',
   }
   return map[key] ?? key
+}
+
+export async function recordRegistrationConsent(
+  email: string,
+  params: { termsAcceptedAt?: string; termsVersion?: string; marketingOptIn?: boolean },
+): Promise<UserProfile | null> {
+  return runProfileMutation(async () => {
+    const key = findProfileKey(email)
+    if (!key) return null
+    const p = profiles.get(key)!
+    p.termsAcceptedAt = params.termsAcceptedAt ?? new Date().toISOString()
+    p.termsVersion = params.termsVersion ?? CURRENT_TERMS_VERSION
+    if (params.marketingOptIn !== undefined) {
+      p.marketingOptIn = Boolean(params.marketingOptIn)
+    }
+    await commitProfiles([p])
+    return p
+  })
+}
+
+export async function deleteProfileRecord(email: string): Promise<{
+  removed: boolean
+  mediaUrls: string[]
+  publicId: string | null
+}> {
+  return runProfileMutation(async () => {
+    const key = findProfileKey(email)
+    if (!key) return { removed: false, mediaUrls: [], publicId: null }
+    const existing = profiles.get(key)!
+    const mediaUrls: string[] = []
+    if (existing.avatarUrl) mediaUrls.push(existing.avatarUrl)
+    if (existing.bannerUrl) mediaUrls.push(existing.bannerUrl)
+    for (const ch of existing.characters) {
+      if (ch.portraitUrl) mediaUrls.push(ch.portraitUrl)
+    }
+    const pubId = existing.publicId ?? publicPlayerId(existing.email)
+    const normalizedPrefix = `${existing.email.trim().toLowerCase()}::`
+    let revisionsChanged = false
+    for (const rKey of [...revisionsByChar.keys()]) {
+      if (rKey.startsWith(normalizedPrefix)) {
+        revisionsByChar.delete(rKey)
+        revisionsChanged = true
+      }
+    }
+    profiles.delete(key)
+    await commitProfiles()
+    if (revisionsChanged) {
+      const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
+      await commitDocument(REVISIONS_DOC, allRevs).catch(() => undefined)
+    }
+    await deleteProfileFromSql(existing.email).catch(() => undefined)
+    const sb = getSupabaseAdmin()
+    if (
+      sb &&
+      Date.now() >= revisionsTableUnavailableUntil &&
+      (process.env.NODE_ENV !== 'test' || process.env.BELADONA_TEST_USE_ENV === 'true')
+    ) {
+      await sb.from('RevisoesPersonagem').delete().eq('profile_email', existing.email.trim().toLowerCase()).then(
+        () => undefined,
+        () => undefined,
+      )
+    }
+    return { removed: true, mediaUrls, publicId: pubId }
+  })
 }
 
 export { labelForAxis }

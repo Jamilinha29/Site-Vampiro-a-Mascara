@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { BrandLogo } from '../brand/BrandLogo'
@@ -47,6 +47,8 @@ export function AppSidebarShell({
 }: Props) {
   const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null)
   const [offline, setOffline] = useState(!navigator.onLine)
+  const drawerRef = useRef<HTMLElement | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const location = useLocation()
   const drawerOpen = drawerOpenPath === location.pathname
   const setDrawerOpen = (open: boolean) => setDrawerOpenPath(open ? location.pathname : null)
@@ -73,14 +75,40 @@ export function AppSidebarShell({
   useEffect(() => {
     if (!drawerOpen) return
     const prevOverflow = document.body.style.overflow
+    const triggerEl = menuTriggerRef.current
     document.body.style.overflow = 'hidden'
+    const closeBtn = drawerRef.current?.querySelector<HTMLElement>('button[aria-label="Fechar menu lateral"]')
+    closeBtn?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpenPath(null)
+      if (e.key === 'Escape') {
+        setDrawerOpenPath(null)
+        return
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusable = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        )
+        if (!focusable.length) return
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (e.shiftKey) {
+          if (document.activeElement === first || !drawerRef.current.contains(document.activeElement)) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (document.activeElement === last || !drawerRef.current.contains(document.activeElement)) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => {
       document.body.style.overflow = prevOverflow
       window.removeEventListener('keydown', onKey)
+      triggerEl?.focus?.()
     }
   }, [drawerOpen])
 
@@ -169,7 +197,7 @@ export function AppSidebarShell({
                     end={item.end}
                     className={({ isActive }) =>
                       [
-                        'flex items-center gap-2 rounded-md border px-2 py-1 text-[11.5px] leading-tight transition',
+                        'flex min-h-7 items-center gap-2 rounded-md border px-2 py-1 text-[11.5px] leading-tight transition',
                         isActive
                           ? 'border-primary-container/50 bg-primary-container/20 font-medium text-on-surface shadow-[inset_0_0_0_1px_rgba(255,179,179,0.08)]'
                           : 'border-transparent text-on-surface-variant hover:bg-surface-container-low/80 hover:text-on-surface',
@@ -261,6 +289,12 @@ export function AppSidebarShell({
 
   return (
     <div className="flex min-h-svh min-h-dvh w-full min-w-0 bg-surface-container-lowest text-on-surface">
+      <a
+        href="#conteudo-principal"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-md focus:border focus:border-secondary focus:bg-surface-container focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-surface focus:shadow-lg"
+      >
+        Pular para o conteúdo principal
+      </a>
       <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 border-r border-outline-variant/30 lg:block xl:w-60">
         {sidebarContent}
       </aside>
@@ -273,7 +307,10 @@ export function AppSidebarShell({
             className="fixed inset-0 bg-black/70 backdrop-blur-xs"
             onClick={() => setDrawerOpen(false)}
           />
-          <aside className="relative z-10 h-full w-64 max-w-[82vw] border-r border-outline-variant/40 bg-surface-container-lowest shadow-2xl">
+          <aside
+            ref={drawerRef}
+            className="relative z-10 h-full w-64 max-w-[82vw] border-r border-outline-variant/40 bg-surface-container-lowest shadow-2xl"
+          >
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
@@ -298,6 +335,7 @@ export function AppSidebarShell({
           <div className="flex h-12 w-full items-center justify-between gap-3 px-[clamp(1rem,2.5vw,2.5rem)]">
             <div className="flex min-w-0 items-center gap-3">
               <button
+                ref={menuTriggerRef}
                 type="button"
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-outline-variant/40 text-on-surface-variant hover:border-secondary/50 hover:text-on-surface lg:hidden"
                 onClick={() => setDrawerOpen(true)}
@@ -320,7 +358,7 @@ export function AppSidebarShell({
           </div>
         </header>
 
-        <main className="w-full min-h-0 min-w-0 flex-1 px-[clamp(1rem,2.5vw,2.5rem)] py-5 sm:py-6">
+        <main id="conteudo-principal" className="w-full min-h-0 min-w-0 flex-1 px-[clamp(1rem,2.5vw,2.5rem)] py-5 sm:py-6">
           <Outlet />
         </main>
 

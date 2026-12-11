@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: beladona-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
@@ -64,10 +64,11 @@ jobs:
       - run: docker compose -f compose.test.yaml build
       - run: docker compose -f compose.test.yaml run --rm tests
 
-  supabase-migrate:
+  check-migrations:
     runs-on: ubuntu-latest
-    needs: [verify, frontend, backend]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,13 +94,19 @@ jobs:
             echo "Nenhuma migração neste push — passo ignorado."
           fi
 
+  supabase-migrate:
+    runs-on: ubuntu-latest
+    environment: production
+    needs: [verify, frontend, backend, docker-test, check-migrations]
+    if: needs.check-migrations.outputs.run == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: supabase/setup-cli@v1
-        if: steps.gate.outputs.run == 'true'
         with:
           version: latest
 
       - name: Aplicar migrações no projeto remoto
-        if: steps.gate.outputs.run == 'true'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}

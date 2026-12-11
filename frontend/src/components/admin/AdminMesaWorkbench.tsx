@@ -464,7 +464,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  listingMutation.mutate((session.listing ?? 'private') === 'public' ? 'private' : 'public')
  }
  >
- <span className="material-symbols-outlined text-sm">
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">
  {(session.listing ?? 'private') === 'public' ? 'public' : 'lock'}
  </span>
  {(session.listing ?? 'private') === 'public' ? 'Pública · Tornar privada' : 'Privada · Tornar pública'}

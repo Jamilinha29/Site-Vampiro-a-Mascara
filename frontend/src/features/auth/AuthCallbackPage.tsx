@@ -8,7 +8,7 @@ import {
  peekPendingAuthRemember,
  resolvePostAuthDestination,
 } from '../../lib/authRedirect'
-import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
+import { getSupabaseBrowser, loadSupabaseBrowser } from '../../lib/supabaseBrowser'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
@@ -39,7 +39,7 @@ export function AuthCallbackPage() {
  useEffect(() => {
  let active = true
  async function finalize() {
- const sb = getSupabaseBrowser()
+ const sb = getSupabaseBrowser() ?? (await loadSupabaseBrowser())
  if (!sb) {
  if (active) setError('Autenticação Supabase não configurada neste navegador.')
  return
@@ -62,6 +62,9 @@ export function AuthCallbackPage() {
 
  const oauthError = params.get('error') || hashParams.get('error')
  const oauthErrorDesc = params.get('error_description') || hashParams.get('error_description')
+ if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
+ window.history.replaceState({}, document.title, window.location.pathname)
+ }
  if (oauthError || oauthErrorDesc) {
  if (active) setError(formatProviderError(oauthError, oauthErrorDesc))
  return
@@ -174,7 +177,7 @@ export function AuthCallbackPage() {
  <div className="auth-portal-shell relative flex w-full min-w-0 flex-col overflow-hidden bg-surface-container-lowest text-on-surface">
  <AuthAmbient />
  <AuthHeader />
- <main className="safe-pb relative z-10 flex min-h-0 w-full flex-1 items-center justify-center p-6">
+ <main id="conteudo-principal" className="safe-pb relative z-10 flex min-h-0 w-full flex-1 items-center justify-center p-6">
  <div className="w-full max-w-md space-y-4 rounded-xl border border-outline-variant bg-surface-container-low/95 p-8 text-center shadow-2xl backdrop-blur-md">
  <p className="font-label-sm text-xs tracking-[0.25em] text-secondary uppercase">Crônicas de Beladona</p>
  <h1 className="font-serif text-xl font-semibold text-on-surface">

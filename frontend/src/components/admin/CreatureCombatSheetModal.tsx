@@ -187,7 +187,7 @@ export function CreatureCombatSheetModal({
 
  <section className="rounded border border-outline-variant/40 bg-surface-container-lowest/40 p-4">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
- <span className="material-symbols-outlined text-sm">casino</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">casino</span>
  Habilidades
  </p>
 

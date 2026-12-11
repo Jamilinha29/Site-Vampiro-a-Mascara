@@ -886,3 +886,69 @@ export async function closeAuction(auctionId: string) {
     return { ok: true as const, auction: sanitizeAuction(auction) }
   })
 }
+
+export function exportCourtDataForUser(email: string) {
+  const key = emailKey(email)
+  return {
+    wallet: getCourtWallet(email),
+    ledger: state.ledger.filter((row) => emailKey(row.email) === key),
+    friends: listFriendCards(email),
+    pendingIncoming: listPendingFor(email),
+    pendingOutgoing: listOutgoingFor(email),
+    achievements: state.unlocks
+      .filter((u) => emailKey(u.email) === key)
+      .map((u) => {
+        const meta = state.achievements.find((a) => a.id === u.achievementId)
+        return {
+          achievementId: u.achievementId,
+          title: meta?.title ?? u.achievementId,
+          description: meta?.description ?? '',
+          unlockedAt: u.unlockedAt,
+        }
+      }),
+  }
+}
+
+export async function purgeUserCourtData(email: string) {
+  return runCourtMutation(async () => {
+    const key = emailKey(email)
+    let changed = false
+    for (const walletKey of Object.keys(state.wallets)) {
+      if (emailKey(walletKey) === key) {
+        delete state.wallets[walletKey]
+        changed = true
+      }
+    }
+    const nextLedger = state.ledger.filter((row) => emailKey(row.email) !== key)
+    if (nextLedger.length !== state.ledger.length) {
+      state.ledger = nextLedger
+      changed = true
+    }
+    const nextFriends = state.friends.filter((f) => emailKey(f.a) !== key && emailKey(f.b) !== key)
+    if (nextFriends.length !== state.friends.length) {
+      state.friends = nextFriends
+      changed = true
+    }
+    const nextUnlocks = state.unlocks.filter((u) => emailKey(u.email) !== key)
+    if (nextUnlocks.length !== state.unlocks.length) {
+      state.unlocks = nextUnlocks
+      changed = true
+    }
+    for (const auction of state.auctions) {
+      if (auction.winnerEmail && emailKey(auction.winnerEmail) === key) {
+        auction.winnerEmail = null
+        auction.winnerLabel = 'Conta excluída'
+        changed = true
+      }
+      for (const bid of auction.bids) {
+        if (bid.bidderEmail && emailKey(bid.bidderEmail) === key) {
+          bid.bidderEmail = null
+          bid.displayName = 'Conta excluída'
+          if (auction.status === 'open') bid.withdrawn = true
+          changed = true
+        }
+      }
+    }
+    if (changed) await saveCourt()
+  })
+}

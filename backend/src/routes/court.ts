@@ -216,7 +216,7 @@ courtRouter.get('/session-board', async (req, res, next) => {
     }
     const friends = new Set(friendEmails(me).map((e) => e.toLowerCase()))
     const rows = listScheduledSessionsForManager({ email: me, role: 'admin' }).filter((s) => s.status !== 'closed')
-    const card = (s: (typeof rows)[number]) => {
+    const card = (s: (typeof rows)[number], options?: { redactSeated?: boolean }) => {
       const narrator = s.narratorEmail ? loadProfile(s.narratorEmail) : null
       const seated = (s.seats ?? []).filter((seat) => !seat.leftAt)
       const myActiveSeat = seated.find((seat) => seat.email.toLowerCase() === me.toLowerCase()) ?? null
@@ -231,7 +231,7 @@ courtRouter.get('/session-board', async (req, res, next) => {
         status: s.status,
         listing: s.listing ?? 'private',
         narratorName: narrator?.displayName ?? 'Narrador',
-        seatedNames: seated.map((seat) => seat.displayName),
+        seatedNames: options?.redactSeated ? [] : seated.map((seat) => seat.displayName),
         hasConfirmedPresence,
         hasUnlockedCode,
         scheduledTimeReached,
@@ -245,36 +245,45 @@ courtRouter.get('/session-board', async (req, res, next) => {
           : null,
       }
     }
-    const matches = (s: (typeof rows)[number], dto: ReturnType<typeof card>) => {
+    const matches = (
+      s: (typeof rows)[number],
+      dto: ReturnType<typeof card>,
+      allowSocialMatch = true,
+    ) => {
       if (!q) return true
-      const blob = [
-        s.title,
-        s.chronicleName ?? '',
-        s.tableMeta?.campaignName ?? '',
-        dto.title,
-        dto.narratorName,
-        ...dto.seatedNames,
-      ]
-        .join(' ')
-        .toLowerCase()
-      if (blob.includes(q)) return true
-      return Boolean(s.accessCode && s.accessCode.trim().toLowerCase() === q)
+      if (s.accessCode && s.accessCode.trim().toLowerCase() === q) return true
+      const fields = allowSocialMatch
+        ? [s.title, s.chronicleName ?? '', s.tableMeta?.campaignName ?? '', dto.title, dto.narratorName, ...dto.seatedNames]
+        : [s.title, s.chronicleName ?? '', s.tableMeta?.campaignName ?? '', dto.title]
+      const blob = fields.join(' ').toLowerCase()
+      return blob.includes(q)
+    }
+    const isAssociatedPrivate = (s: (typeof rows)[number]) => {
+      const meLower = me.toLowerCase()
+      if (req.user!.role === 'admin') return true
+      if (s.narratorEmail && s.narratorEmail.toLowerCase() === meLower) return true
+      if ((s.coNarratorEmails ?? []).some((e) => e.toLowerCase() === meLower)) return true
+      if (hasConfirmedSessionPresence(s, me) || hasUnlockedSession(s, me)) return true
+      if ((s.seats ?? []).some((seat) => !seat.leftAt && seat.email.toLowerCase() === meLower)) return true
+      if (s.narratorEmail && friends.has(s.narratorEmail.toLowerCase())) return true
+      if ((s.seats ?? []).some((seat) => !seat.leftAt && friends.has(seat.email.toLowerCase()))) return true
+      return false
     }
     const publicTables = rows
       .filter((s) => (s.listing ?? 'private') === 'public')
       .map((s) => ({ raw: s, dto: card(s) }))
-      .filter(({ raw, dto }) => matches(raw, dto))
+      .filter(({ raw, dto }) => matches(raw, dto, true))
       .map(({ dto }) => dto)
     const friendTables = rows
       .filter((s) => (s.listing ?? 'private') !== 'public')
-      .filter((s) => {
-        if (s.narratorEmail && friends.has(s.narratorEmail.toLowerCase())) return true
-        if ((s.seats ?? []).some((seat) => !seat.leftAt && friends.has(seat.email.toLowerCase()))) return true
-        return q.length >= 2
+      .flatMap((s) => {
+        const associated = isAssociatedPrivate(s)
+        const exactCode = Boolean(q && s.accessCode && s.accessCode.trim().toLowerCase() === q)
+        if (!associated && !exactCode && q.length < 4) return []
+        const dto = card(s, { redactSeated: !associated })
+        if (!matches(s, dto, associated)) return []
+        return [dto]
       })
-      .map((s) => ({ raw: s, dto: card(s) }))
-      .filter(({ raw, dto }) => matches(raw, dto))
-      .map(({ dto }) => dto)
     res.json({ publicTables, friendTables })
   } catch (e) {
     next(e)
@@ -487,6 +496,8 @@ admin.post('/grant-coins', async (req, res, next) => {
       .object({
         sessionId: z.string().min(1),
         participantDisplayName: z.string().min(1),
+        characterId: z.string().min(1).optional(),
+        playerId: z.string().min(1).optional(),
         coin: coinSchema,
         amount: z.number().int().min(1).max(100000),
         operationId: z.string().trim().min(4).max(160).optional(),
@@ -501,10 +512,27 @@ admin.post('/grant-coins', async (req, res, next) => {
       )
       return
     }
-    const seat =
-      (session.seats ?? []).find(
-        (s) => !s.leftAt && s.displayName.trim().toLowerCase() === body.participantDisplayName.trim().toLowerCase(),
-      ) ?? null
+    const activeSeats = (session.seats ?? []).filter((s) => !s.leftAt)
+    let seat = body.characterId
+      ? (activeSeats.find((s) => s.characterId === body.characterId) ?? null)
+      : null
+    if (!seat && body.playerId) {
+      seat = activeSeats.find((s) => publicPlayerId(s.email) === body.playerId) ?? null
+    }
+    if (!seat) {
+      const byName = activeSeats.filter(
+        (s) => s.displayName.trim().toLowerCase() === body.participantDisplayName.trim().toLowerCase(),
+      )
+      if (byName.length > 1) {
+        res.status(409).json(
+          errorPayload('CONFLICT', 'Há mais de um participante com esse nome na mesa. Informe o identificador do personagem.', {
+            requestId: req.requestId,
+          }),
+        )
+        return
+      }
+      seat = byName[0] ?? null
+    }
     if (!seat) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Jogador sem assento na mesa.', { requestId: req.requestId }))
       return
@@ -611,6 +639,32 @@ admin.post('/sessions/:sessionId/auctions', async (req, res, next) => {
       .parse(req.body)
     if (!getScheduledSession(req.params.sessionId)) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Sessão não encontrada', { requestId: req.requestId }))
+      return
+    }
+    const auctionEntity = getEntity(body.entityId)
+    if (!auctionEntity) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado', { requestId: req.requestId }))
+      return
+    }
+    if (auctionEntity.kind !== 'equipment' && auctionEntity.kind !== 'consumable') {
+      res.status(400).json(
+        errorPayload('VALIDATION_ERROR', 'Somente equipamentos ou consumíveis podem ir a leilão.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
+    const viewerEmail = req.user!.email.trim().toLowerCase()
+    const canAuctionEntity =
+      req.user!.role === 'admin' ||
+      !auctionEntity.narratorScope ||
+      auctionEntity.narratorScope.trim().toLowerCase() === viewerEmail
+    if (!canAuctionEntity) {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Sem permissão para leiloar um item exclusivo de outro narrador.', {
+          requestId: req.requestId,
+        }),
+      )
       return
     }
     const result = await releaseAuction({

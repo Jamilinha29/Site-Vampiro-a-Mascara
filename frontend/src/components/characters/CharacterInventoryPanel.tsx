@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
 import { StatBar } from '../domain/StatBar'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 const CATEGORIES = [
  { id: 'all', label: 'Todos' },
@@ -45,6 +46,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  const [category, setCategory] = useState<(typeof CATEGORIES)[number]['id']>('all')
  const [sort, setSort] = useState<'rarity' | 'name' | 'weight'>('rarity')
  const [inspectItem, setInspectItem] = useState<CharacterInventoryItem | null>(null)
+ const [confirmDiscardItem, setConfirmDiscardItem] = useState<CharacterInventoryItem | null>(null)
 
  useEffect(() => {
  if (!inspectItem) return
@@ -147,12 +149,14 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <section className="mesa-panel flex h-full flex-col justify-between space-y-3 p-4 sm:p-5">
  <div className="flex flex-wrap items-center gap-2">
  <input
+ aria-label="Buscar item no inventário"
  className="input-feudal min-w-[10rem] flex-1 pl-4"
  placeholder="Buscar por item, insumo ou ferramenta…"
  value={query}
  onChange={(e) => setQuery(e.target.value)}
  />
  <select
+ aria-label="Ordenar inventário"
  className="input-feudal w-auto min-w-[9rem] pl-3"
  value={sort}
  onChange={(e) => setSort(e.target.value as typeof sort)}
@@ -384,7 +388,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  type="button"
  className="text-xs text-primary underline hover:opacity-80 disabled:opacity-50"
  disabled={busy}
- onClick={() => void runAction(inspectItem, 'discard')}
+ onClick={() => setConfirmDiscardItem(inspectItem)}
  >
  Descartar item permanentemente
  </button>
@@ -395,6 +399,24 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  </div>
  </div>
  ) : null}
+ <ConfirmDialog
+ open={Boolean(confirmDiscardItem)}
+ title="Descartar item permanentemente?"
+ description={
+ confirmDiscardItem
+ ? `Você perderá “${confirmDiscardItem.name}” da mochila sem reembolso.`
+ : ''
+ }
+ confirmLabel="Descartar"
+ busy={busy}
+ onCancel={() => setConfirmDiscardItem(null)}
+ onConfirm={() => {
+ if (!confirmDiscardItem) return
+ const target = confirmDiscardItem
+ setConfirmDiscardItem(null)
+ void runAction(target, 'discard')
+ }}
+ />
  </div>
  )
 }

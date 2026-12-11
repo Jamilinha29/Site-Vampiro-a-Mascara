@@ -6,6 +6,7 @@ import { readDownloadFile, readProfileImageFile } from '../../lib/profileMedia'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { ChronicleEntity, CreateEntityPayload, EntityKind } from '../../types/chronicle'
 import { api } from '../../services/api'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 function parseAbilitiesList(raw: string): string[] {
   return raw
@@ -283,6 +284,7 @@ function AdminEntityPanelForm({
       setError(e.message)
     },
   })
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
 
   function submit() {
     if (!name.trim()) return
@@ -732,7 +734,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -775,7 +777,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -811,7 +813,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -848,7 +850,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
+ <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -861,6 +863,24 @@ function AdminEntityPanelForm({
  )}
  </div>
  )}
+ <ConfirmDialog
+ open={Boolean(confirmDelete)}
+ title="Excluir registro?"
+ description={
+ confirmDelete
+ ? `O registro “${confirmDelete.name}” será removido permanentemente do acervo.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={remove.isPending}
+ onCancel={() => setConfirmDelete(null)}
+ onConfirm={() => {
+ if (!confirmDelete) return
+ const id = confirmDelete.id
+ setConfirmDelete(null)
+ remove.mutate(id)
+ }}
+ />
  </section>
  )
 }

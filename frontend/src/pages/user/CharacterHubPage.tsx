@@ -212,7 +212,7 @@ export default function CharacterHubPage() {
  <img src={character.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
  <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center">
- <span className="material-symbols-outlined text-3xl text-outline-variant">add_a_photo</span>
+ <span className="material-symbols-outlined text-3xl text-outline-variant" aria-hidden="true">add_a_photo</span>
  <span className="text-xs text-on-surface-variant">Adicionar retrato</span>
  </div>
  )}

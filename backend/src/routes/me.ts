@@ -1,7 +1,13 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../middlewares/optionalUser.js'
-import { readSavedFilters, syncFiltersIfStale, syncRulesIfStale, writeSavedFilters } from '../services/campaignExtras.js'
+import {
+  deleteSavedFiltersForUser,
+  readSavedFilters,
+  syncFiltersIfStale,
+  syncRulesIfStale,
+  writeSavedFilters,
+} from '../services/campaignExtras.js'
 import {
   confirmSessionPresence,
   entityMatchesCatalogScope,
@@ -11,6 +17,7 @@ import {
   leaveSessionSeat,
   listEntities,
   listPublishedSessionsForPlayers,
+  purgeUserFromSessions,
   recordSessionAction,
   refreshEntitiesFromDatabase,
   replaceSessionCharacter,
@@ -19,14 +26,17 @@ import {
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
+import { exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
 import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { errorPayload, ValidationError } from '../services/errors.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
-import { listOperationsFor, syncOperationsIfStale } from '../services/operationLog.js'
+import { purgeUserNotificationReads } from '../services/notificationStore.js'
+import { listOperationsFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
 import {
   STARTING_CHARACTER_XP,
+  deleteProfileRecord,
   ensureProfile,
   getCharacter,
   getCharacterBalanceStats,
@@ -48,6 +58,7 @@ import {
 import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
 import { readRules } from '../services/rulesState.js'
 import { classFromHouse, listSubclassesForClass } from '../services/subclassCatalog.js'
+import { deleteSupabaseAuthUser, invalidateAuthTokenCache } from '../services/supabaseAuth.js'
 
 export const meRouter = Router()
 
@@ -203,10 +214,23 @@ const createdSkillSchema = z.object({
   prerequisiteKey: z.string().max(120).optional(),
 })
 
+const ALLOWED_VITAL_DICE: Record<string, number> = {
+  D4: 4,
+  D6: 6,
+  D8: 8,
+  D10: 10,
+  D12: 12,
+  D20: 20,
+}
+
 function parseDieSides(die?: string | null): number | null {
-  if (!die) return null
-  const m = /^D(\d+)$/i.exec(die.trim())
-  return m ? Number(m[1]) : null
+  if (!die || !die.trim()) return null
+  const normalized = die.trim().toUpperCase()
+  const sides = ALLOWED_VITAL_DICE[normalized]
+  if (!sides) {
+    throw new ValidationError('Dado vital inválido. Escolha entre D4, D6, D8, D10, D12 ou D20.')
+  }
+  return sides
 }
 
 const createCharacterSchema = z.object({
@@ -738,9 +762,13 @@ meRouter.get('/dashboard', async (req, res, next) => {
 meRouter.post('/sessions/:sessionId/presence', async (req, res, next) => {
   try {
     const key = `session-presence:${req.user!.email.toLowerCase()}`
-    const rate = await checkSharedRateLimit(key, 15 * 60_000, 15)
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSec))
+    const ipKey = `session-presence-ip:${req.ip ?? 'unknown'}`
+    const [rate, ipRate] = await Promise.all([
+      checkSharedRateLimit(key, 15 * 60_000, 15),
+      checkSharedRateLimit(ipKey, 15 * 60_000, 60),
+    ])
+    if (!rate.allowed || !ipRate.allowed) {
+      res.setHeader('Retry-After', String(Math.max(rate.retryAfterSec, ipRate.retryAfterSec)))
       res.status(429).json(
         errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
           requestId: req.requestId,
@@ -785,9 +813,13 @@ meRouter.post('/sessions/:sessionId/presence', async (req, res, next) => {
 meRouter.post('/sessions/:sessionId/join', async (req, res, next) => {
   try {
     const key = `session-join:${req.user!.email.toLowerCase()}`
-    const rate = await checkSharedRateLimit(key, 15 * 60_000, 10)
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSec))
+    const ipKey = `session-join-ip:${req.ip ?? 'unknown'}`
+    const [rate, ipRate] = await Promise.all([
+      checkSharedRateLimit(key, 15 * 60_000, 10),
+      checkSharedRateLimit(ipKey, 15 * 60_000, 40),
+    ])
+    if (!rate.allowed || !ipRate.allowed) {
+      res.setHeader('Retry-After', String(Math.max(rate.retryAfterSec, ipRate.retryAfterSec)))
       res.status(429).json(
         errorPayload('RATE_LIMITED', 'Muitas tentativas seguidas. Espere alguns minutos.', {
           requestId: req.requestId,
@@ -905,6 +937,103 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
       name: character.name,
     })
     res.json(updated ? toParticipantSessionDTO(updated, req.user!.email) : null)
+  } catch (e) {
+    next(e)
+  }
+})
+
+meRouter.get('/export', async (req, res, next) => {
+  try {
+    const email = req.user!.email
+    await Promise.all([
+      syncProfilesIfStale({ fresh: true }),
+      syncCourtIfStale(),
+      syncFiltersIfStale(),
+      syncOperationsIfStale(),
+    ])
+    const profile = await ensureProfile(email, req.user!.displayName, req.user!.role)
+    const court = exportCourtDataForUser(email)
+    const savedFilters = readSavedFilters(email)
+    const operations = listOperationsFor(email, { email, role: req.user!.role }, { limit: 200 })
+    const payload = {
+      schemaVersion: 'lgpd-export-v1',
+      exportedAt: new Date().toISOString(),
+      controller: 'As Crônicas de Beladona',
+      legalNotice: 'Exportação de dados pessoais em formato estruturado (LGPD, Art. 18, II e V).',
+      account: {
+        userId: req.user!.userId,
+        publicId: publicPlayerId(profile.email),
+        email: profile.email,
+        displayName: profile.displayName,
+        handle: profile.handle,
+        role: profile.role,
+        memberSince: profile.memberSince,
+        termsAcceptedAt: profile.termsAcceptedAt ?? null,
+        termsVersion: profile.termsVersion ?? null,
+        marketingOptIn: Boolean(profile.marketingOptIn),
+      },
+      profile: {
+        avatarUrl: profile.avatarUrl,
+        bannerUrl: profile.bannerUrl,
+        badges: profile.badges,
+        preferences: profile.preferences,
+        accountMetrics: profile.accountMetrics,
+        lineageStats: profile.lineageStats,
+      },
+      characters: profile.characters,
+      court,
+      savedFilters,
+      operations,
+    }
+    res.setHeader('Cache-Control', 'no-store, private')
+    res.setHeader('Content-Disposition', 'attachment; filename="beladona-meus-dados.json"')
+    res.json(payload)
+    void recordOperation({
+      email,
+      actorEmail: email,
+      kind: 'action',
+      summary: 'Exportou pacote de dados pessoais (LGPD)',
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+meRouter.delete('/account', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        confirm: z.literal('excluir-minha-conta'),
+      })
+      .parse(req.body ?? {})
+    void body
+    const email = req.user!.email
+    const userId = req.user!.userId
+    const authHeader = req.headers.authorization
+
+    const removedProfile = await deleteProfileRecord(email)
+    for (const url of removedProfile.mediaUrls) {
+      await deleteStoredMedia(url, {
+        allowedBuckets: [PROFILE_BUCKET],
+        ownerEmail: email,
+        allowLegacyPath: !isProfileMediaReferencedByOthers(url, email),
+      }).catch(() => undefined)
+    }
+    await Promise.all([
+      purgeUserCourtData(email),
+      purgeUserFromSessions(email),
+      deleteSavedFiltersForUser(email),
+      purgeUserNotificationReads(email),
+    ])
+    await deleteSupabaseAuthUser(userId)
+    invalidateAuthTokenCache({ token: authHeader, email })
+    void recordOperation({
+      email: 'anonimizado',
+      actorEmail: 'titular',
+      kind: 'action',
+      summary: 'Conta excluída a pedido do titular (LGPD Art. 18, VI)',
+    })
+    res.json({ ok: true, deletedAt: new Date().toISOString() })
   } catch (e) {
     next(e)
   }

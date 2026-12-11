@@ -17,6 +17,12 @@ export function AuthAmbient() {
 export function AuthHeader() {
   return (
     <>
+      <a
+        href="#conteudo-principal"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-md focus:border focus:border-secondary focus:bg-surface-container focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-surface focus:shadow-lg"
+      >
+        Pular para o conteúdo principal
+      </a>
       <header className="safe-pt relative z-20 flex min-h-[5.25rem] w-full min-w-0 shrink-0 items-center justify-between gap-4 border-b border-outline-variant/40 bg-surface-container-lowest/85 px-[clamp(1.25rem,4vw,4.5rem)] py-3 shadow-md backdrop-blur-md">
         <Link
           to="/"

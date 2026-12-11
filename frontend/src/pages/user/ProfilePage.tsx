@@ -102,7 +102,7 @@ export default function ProfilePage() {
  {pub.avatarUrl ? (
  <img src={pub.avatarUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-4xl text-outline-variant">person</span>
+ <span className="material-symbols-outlined text-4xl text-outline-variant" aria-hidden="true">person</span>
  )}
  </div>
  <div className="min-w-0 flex-1 pt-1">
@@ -166,7 +166,7 @@ export default function ProfilePage() {
  {profile.avatarUrl ? (
  <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-4xl text-outline">person</span>
+ <span className="material-symbols-outlined text-4xl text-outline" aria-hidden="true">person</span>
  )}
  <span className="absolute right-1 bottom-1 h-3 w-3 rounded-full border-2 border-surface bg-success" title="Online" />
  </div>
@@ -361,7 +361,7 @@ export default function ProfilePage() {
  {ch.portraitUrl ? (
  <img src={ch.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-2xl text-outline">face</span>
+ <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">face</span>
  )}
  </div>
  <div className="min-w-0">

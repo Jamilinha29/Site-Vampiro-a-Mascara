@@ -9,6 +9,7 @@ import {
  type ParsedReferenceDraft,
 } from '../../lib/spreadsheetImport'
 import { api, type ReferenceEntry } from '../../services/api'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 
 const KINDS = [
  { id: 'faith', label: 'Fé', extra: 'faith' as const },
@@ -69,6 +70,7 @@ export default function AdminReferencePage() {
  const [groupFilter, setGroupFilter] = useState('')
  const [statusFilter, setStatusFilter] = useState('')
  const [editingSavedId, setEditingSavedId] = useState<string | null>(null)
+ const [confirmDeleteRow, setConfirmDeleteRow] = useState<ReferenceEntry | null>(null)
  const [savedDraft, setSavedDraft] = useState<Draft>(emptyDraft())
  const [message, setMessage] = useState<string | null>(null)
  const meta = KINDS.find((item) => item.id === kind) ?? KINDS[0]
@@ -663,7 +665,7 @@ export default function AdminReferencePage() {
  onChangeDraft={setSavedDraft}
  onCancelEdit={() => setEditingSavedId(null)}
  onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => deleteSaved.mutate(row)}
+ onDelete={(row) => setConfirmDeleteRow(row)}
  onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
  />
  <FaithColumn
@@ -677,7 +679,7 @@ export default function AdminReferencePage() {
  onChangeDraft={setSavedDraft}
  onCancelEdit={() => setEditingSavedId(null)}
  onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => deleteSaved.mutate(row)}
+ onDelete={(row) => setConfirmDeleteRow(row)}
  onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
  />
  </div>
@@ -693,7 +695,7 @@ export default function AdminReferencePage() {
  onChangeDraft={setSavedDraft}
  onCancelEdit={() => setEditingSavedId(null)}
  onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => deleteSaved.mutate(row)}
+ onDelete={(row) => setConfirmDeleteRow(row)}
  onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
  />
  ) : null}
@@ -705,10 +707,11 @@ export default function AdminReferencePage() {
  <div className="mt-3 space-y-3">
  <div className="flex flex-wrap gap-3">
  <div className="relative min-w-[220px] flex-1 max-w-md">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
  </span>
  <input
+ aria-label="Buscar itens salvos no catálogo"
  className="input-feudal w-full pl-10"
  placeholder="Buscar por nome, chave ou descrição…"
  value={savedQuery}
@@ -911,7 +914,7 @@ export default function AdminReferencePage() {
  type="button"
  className="text-xs text-on-surface-variant underline transition hover:text-primary disabled:opacity-50"
  disabled={deleteSaved.isPending}
- onClick={() => deleteSaved.mutate(row)}
+ onClick={() => setConfirmDeleteRow(row)}
  >
  Excluir
  </button>
@@ -931,6 +934,24 @@ export default function AdminReferencePage() {
  </div>
  )}
  </section>
+ <ConfirmDialog
+ open={Boolean(confirmDeleteRow)}
+ title="Excluir item do catálogo?"
+ description={
+ confirmDeleteRow
+ ? `O registro “${confirmDeleteRow.name}” será removido permanentemente desta categoria.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={deleteSaved.isPending}
+ onCancel={() => setConfirmDeleteRow(null)}
+ onConfirm={() => {
+ if (!confirmDeleteRow) return
+ const row = confirmDeleteRow
+ setConfirmDeleteRow(null)
+ deleteSaved.mutate(row)
+ }}
+ />
  </div>
  )
 }

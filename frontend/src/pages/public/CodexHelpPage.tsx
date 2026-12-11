@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { ViewportPageShell } from '../../components/layout/ViewportPageShell'
 import { FALLBACK_COMPENDIUM } from '../../hooks/useCompendium'
+import { usePageMeta } from '../../hooks/usePageMeta'
 import { api, type CompendiumPayload } from '../../services/api'
 
 const CODEX_SECTIONS = [
@@ -57,7 +58,7 @@ const CODEX_SECTIONS = [
     items: [
       'Conecte-se com aliados e narradores pela aba Alianças para acompanhar encontros do grupo e combinar novas sessões.',
       'Desbloqueie conquistas marcantes durante a crônica e visualize suas estatísticas e gráfico radar no Perfil.',
-      'Precisa de ajuda com sua conta ou recuperação de acesso? Conte com o Suporte de acesso na página inicial.',
+      'Precisa de ajuda com sua conta, privacidade (LGPD) ou recuperação de acesso? Consulte a Política de Privacidade, os Termos de Uso ou a tela de Recuperação de Senha.',
     ],
   },
 ] as const
@@ -81,6 +82,11 @@ const PRACTICAL_EXAMPLES = [
 ] as const
 
 export default function CodexHelpPage() {
+  usePageMeta({
+    title: 'Códice e Guia Completo · As Crônicas de Beladona',
+    description:
+      'Guia de regras, atributos, perícias, ofícios, recursos, condições e funcionamento das mesas ao vivo de As Crônicas de Beladona.',
+  })
   const [compendium, setCompendium] = useState<CompendiumPayload>(FALLBACK_COMPENDIUM)
   const [cat, setCat] = useState<'attributes' | 'abilities' | 'crafts' | 'resources' | 'conditions'>('attributes')
   const [search, setSearch] = useState('')
@@ -166,6 +172,7 @@ export default function CodexHelpPage() {
               <h2 className="font-serif text-xl text-on-surface">Compêndio de Regras &amp; Exemplos de Mesa</h2>
             </div>
             <input
+              aria-label="Filtrar termo no compêndio"
               className="input-feudal w-full max-w-xs pl-3 text-xs normal-case"
               placeholder="Filtrar termo no compêndio…"
               value={search}

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
 import { useToast } from '../../components/ui/useToast'
-import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
+import { getSupabaseBrowser, loadSupabaseBrowser } from '../../lib/supabaseBrowser'
 import { api } from '../../services/api'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
 
@@ -166,7 +166,7 @@ function PasswordField({
 export default function RecoverPage() {
  const [params] = useSearchParams()
  const { push } = useToast()
- const parsedUrl = extractRecoveryTokenFromUrl(params)
+ const [parsedUrl] = useState(() => extractRecoveryTokenFromUrl(params))
  const [exchangedToken, setExchangedToken] = useState('')
  const [exchangeError, setExchangeError] = useState('')
  const [hasSupabaseRecoverySession, setHasSupabaseRecoverySession] = useState(false)
@@ -178,15 +178,24 @@ export default function RecoverPage() {
  const [sent, setSent] = useState(false)
  const [done, setDone] = useState(false)
 
+ useEffect(() => {
+ if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
+ window.history.replaceState({}, document.title, window.location.pathname)
+ }
+ }, [])
+
  const token = exchangedToken || parsedUrl.token
  const tokenHash = parsedUrl.tokenHash
  const code = parsedUrl.code
  const urlError = exchangeError || parsedUrl.urlError
 
  useEffect(() => {
- const sb = getSupabaseBrowser()
- if (!sb) return
  let active = true
+ let unsubscribe: (() => void) | null = null
+
+ void (async () => {
+ const sb = getSupabaseBrowser() ?? (await loadSupabaseBrowser())
+ if (!sb || !active) return
 
  const { data: authSub } = sb.auth.onAuthStateChange((event, session) => {
  if (!active) return
@@ -195,6 +204,7 @@ export default function RecoverPage() {
  setExchangedToken(session.access_token)
  }
  })
+ unsubscribe = () => authSub.subscription.unsubscribe()
 
  if (code) {
  let pending = recoveryExchangeCache.get(code)
@@ -205,7 +215,7 @@ export default function RecoverPage() {
  }))
  recoveryExchangeCache.set(code, pending)
  }
- void pending.then(({ accessToken, error }) => {
+ const { accessToken, error } = await pending
  if (!active) return
  if (error) {
  setExchangeError(error)
@@ -215,12 +225,12 @@ export default function RecoverPage() {
  setHasSupabaseRecoverySession(true)
  setExchangedToken(accessToken)
  }
- })
  }
+ })()
 
  return () => {
  active = false
- authSub.subscription.unsubscribe()
+ unsubscribe?.()
  }
  }, [code])
 
@@ -241,7 +251,7 @@ export default function RecoverPage() {
  throw new Error('As duas senhas não conferem.')
  }
  if (hasSupabaseRecoverySession) {
- const sb = getSupabaseBrowser()
+ const sb = getSupabaseBrowser() ?? (await loadSupabaseBrowser())
  if (sb) {
  const { error } = await sb.auth.updateUser({ password })
  if (error) {
@@ -264,7 +274,7 @@ export default function RecoverPage() {
  <div className="auth-portal-shell relative flex w-full min-w-0 flex-col overflow-hidden bg-surface-container-lowest text-on-surface selection:bg-primary-container selection:text-white">
  <AuthAmbient />
  <AuthHeader />
- <main className="safe-pb relative z-10 flex min-h-0 w-full flex-1 items-center justify-center px-[clamp(1.25rem,4vw,4.5rem)] py-6 sm:py-10">
+ <main id="conteudo-principal" className="safe-pb relative z-10 flex min-h-0 w-full flex-1 items-center justify-center px-[clamp(1.25rem,4vw,4.5rem)] py-6 sm:py-10">
  {hasResetMode ? (
  <RecoveryCardShell
  title="Redefinir senha"

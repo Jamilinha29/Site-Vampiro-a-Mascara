@@ -540,7 +540,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
  {character.portraitUrl ? (
  <img src={character.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-3xl text-outline">
+ <span className="material-symbols-outlined text-3xl text-outline" aria-hidden="true">
  face
  </span>
  )}
@@ -1111,7 +1111,7 @@ function SessionPanel({
  return (
  <section className={`mesa-panel flex flex-col p-4 sm:p-5 ${className}`}>
  <div className="mb-3 flex items-center gap-2">
- <span className="material-symbols-outlined text-secondary">{icon}</span>
+ <span className="material-symbols-outlined text-secondary" aria-hidden="true">{icon}</span>
  <h2 className="font-label-sm text-[0.65rem] tracking-wider text-secondary uppercase">{title}</h2>
  </div>
  {children}
@@ -1122,7 +1122,7 @@ function SessionPanel({
 function SessionChip({ icon, children }: { icon: string; children: React.ReactNode }) {
  return (
  <span className="inline-flex items-center gap-1 rounded-full border border-outline-variant/40 px-2.5 py-1 text-xs">
- <span className="material-symbols-outlined text-sm text-secondary">{icon}</span>
+ <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">{icon}</span>
  {children}
  </span>
  )

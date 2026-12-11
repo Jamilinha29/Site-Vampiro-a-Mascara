@@ -145,3 +145,15 @@ export function scheduleProfileSqlMirror() {
     })
   }, 1200)
 }
+
+export async function deleteProfileFromSql(email: string) {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  const admin = getSupabaseAdmin()
+  if (!admin) return
+  const normalized = email.trim().toLowerCase()
+  const candidates = resolvedProfileTable ? [resolvedProfileTable] : PROFILE_TABLES
+  for (const table of candidates) {
+    const { error } = await admin.from(table).delete().eq('email', normalized)
+    if (!error) break
+  }
+}

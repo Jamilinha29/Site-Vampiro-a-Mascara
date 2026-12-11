@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ProfileMediaSettings } from '../../components/profile/ProfileMediaSettings'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import type { UserProfile } from '../../types/profile'
@@ -28,11 +29,42 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  const [narrativePreference, setNarrativePreference] = useState(profile.preferences.narrativePreference ?? '')
  const [bio, setBio] = useState(profile.preferences.bio ?? '')
  const [visibility, setVisibility] = useState<UserProfile['preferences']['visibility']>(
- profile.preferences.visibility ?? 'court',
+ profile.preferences.visibility ?? 'private',
  )
  const [notifySessions, setNotifySessions] = useState(profile.preferences.notifySessions ?? true)
  const [notifyChronicle, setNotifyChronicle] = useState(profile.preferences.notifyChronicle ?? true)
  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null)
+ const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+
+ const exportData = useMutation({
+ mutationFn: () => api.exportMyData(),
+ onSuccess: (data) => {
+ const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+ const url = URL.createObjectURL(blob)
+ const link = document.createElement('a')
+ link.href = url
+ link.download = 'beladona-meus-dados.json'
+ document.body.appendChild(link)
+ link.click()
+ link.remove()
+ URL.revokeObjectURL(url)
+ setFeedback({ text: 'Exportação concluída (beladona-meus-dados.json).', isError: false })
+ },
+ onError: (e: Error) => setFeedback({ text: e.message || 'Falha ao exportar dados.', isError: true }),
+ })
+
+ const deleteAccount = useMutation({
+ mutationFn: () => api.deleteMyAccount(),
+ onSuccess: () => {
+ setConfirmDeleteOpen(false)
+ logout()
+ navigate('/', { replace: true })
+ },
+ onError: (e: Error) => {
+ setConfirmDeleteOpen(false)
+ setFeedback({ text: e.message || 'Não foi possível excluir a conta.', isError: true })
+ },
+ })
 
  const saveAccount = useMutation({
  mutationFn: async () => {
@@ -153,7 +185,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  >
  <option value="private">Privado — só você</option>
  <option value="court">Corte — jogadores da mesa</option>
- <option value="open">Aberto — quando perfis públicos existirem</option>
+ <option value="open">Aberto — perfil visível na corte</option>
  </select>
  </label>
  <div className="mt-3 space-y-2 text-sm">
@@ -208,6 +240,53 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <p className={`mt-2 text-xs ${feedback.isError ? 'text-primary' : 'text-secondary'}`}>{feedback.text}</p>
  ) : null}
  </SettingsSection>
+
+ <SettingsSection title="Privacidade e dados pessoais (LGPD)">
+ <p className="text-sm text-on-surface-variant">
+ Exercite seus direitos garantidos pela Lei Geral de Proteção de Dados (Lei nº 13.709/2018): exporte uma cópia
+ completa dos seus dados ou solicite a eliminação definitiva da conta.
+ </p>
+ <div className="mt-3 flex flex-wrap gap-2">
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ disabled={exportData.isPending}
+ onClick={() => exportData.mutate()}
+ >
+ {exportData.isPending ? 'Gerando JSON…' : 'Exportar meus dados (JSON)'}
+ </button>
+ <button
+ type="button"
+ className="rounded border border-primary/50 bg-primary/10 px-3.5 py-2 text-xs font-semibold text-primary transition hover:bg-primary/20 disabled:opacity-50"
+ disabled={deleteAccount.isPending}
+ onClick={() => setConfirmDeleteOpen(true)}
+ >
+ {deleteAccount.isPending ? 'Excluindo…' : 'Excluir minha conta'}
+ </button>
+ </div>
+ <p className="mt-3 text-xs text-on-surface-variant">
+ Documentos vigentes:{' '}
+ <Link to="/privacidade" className="text-secondary underline">
+ Política de Privacidade
+ </Link>{' '}
+ ·{' '}
+ <Link to="/termos" className="text-secondary underline">
+ Termos de Uso
+ </Link>
+ </p>
+ </SettingsSection>
+
+ <ConfirmDialog
+ open={confirmDeleteOpen}
+ title="Excluir conta definitivamente?"
+ description="Esta ação é irreversível: seu perfil, fichas, revisões, carteira, alianças, mídias e acesso serão apagados permanentemente."
+ confirmLabel="Excluir minha conta"
+ cancelLabel="Cancelar"
+ tone="danger"
+ busy={deleteAccount.isPending}
+ onCancel={() => setConfirmDeleteOpen(false)}
+ onConfirm={() => deleteAccount.mutate()}
+ />
  </div>
  )
 }

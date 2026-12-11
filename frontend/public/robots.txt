@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /ajuda/codice
+Allow: /termos
+Allow: /privacidade
+Disallow: /user/
+Disallow: /admin/
+Disallow: /auth/
+Disallow: /api/
+
+Sitemap: /sitemap.xml

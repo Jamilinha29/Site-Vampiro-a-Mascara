@@ -41,7 +41,7 @@ function CharacterCard({
  {item.portraitUrl ? (
  <img src={item.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
- <span className="material-symbols-outlined text-2xl text-outline">
+ <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
  face
  </span>
  )}

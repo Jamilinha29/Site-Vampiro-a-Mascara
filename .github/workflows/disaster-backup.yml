@@ -24,31 +24,29 @@ jobs:
           if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SECRET_KEY" ] && [ -n "$BELADONA_BACKUP_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Secrets de backup externo ainda não configurados — passo ignorado."
+            echo "::error::Secrets obrigatórios de backup (SUPABASE_URL, SUPABASE_SECRET_KEY, BELADONA_BACKUP_KEY) não configurados."
+            exit 1
           fi
 
       - uses: actions/setup-node@v4
-        if: steps.gate.outputs.ready == 'true'
         with:
           node-version: 22
           cache: npm
 
-      - if: steps.gate.outputs.ready == 'true'
-        run: npm ci
+      - run: npm ci
 
-      - name: Export encrypted backup
-        if: steps.gate.outputs.ready == 'true'
+      - name: Export encrypted backup and verify manifest
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           BELADONA_BACKUP_KEY: ${{ secrets.BELADONA_BACKUP_KEY }}
           BELADONA_BACKUP_DIR: ${{ runner.temp }}/beladona-backups
           BELADONA_EXTERNAL_BACKUP_TARGET: github-actions-artifact
-        run: npm run backup:export
+        run: |
+          npm run backup:export
+          npm run backup:check
 
       - name: Upload encrypted disaster backup and manifest (30-day retention)
-        if: steps.gate.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: beladona-disaster-backup

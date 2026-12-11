@@ -14,6 +14,7 @@ import type { AttributeMod, CreateEntityPayload, EntityKind } from '../../types/
 import { api } from '../../services/api'
 import { useCompendium } from '../../hooks/useCompendium'
 import { useReferenceNames } from '../../hooks/useReferenceNames'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 type ShopTab = 'gear' | 'relic' | 'services' | 'consumables'
 
@@ -21,6 +22,7 @@ export function AdminShopEditor() {
  const qc = useQueryClient()
  const [tab, setTab] = useState<ShopTab>('gear')
  const [editingId, setEditingId] = useState<string | null>(null)
+ const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
  const [name, setName] = useState('')
  const [description, setDescription] = useState('')
  const [imageUrl, setImageUrl] = useState<string | undefined>()
@@ -653,7 +655,7 @@ export function AdminShopEditor() {
  type="button"
  className="text-xs underline text-on-surface-variant disabled:opacity-40"
  disabled={remove.isPending}
- onClick={() => remove.mutate(item.id)}
+ onClick={() => setConfirmDelete({ id: item.id, name: item.name })}
  >
  Excluir
  </button>
@@ -663,6 +665,24 @@ export function AdminShopEditor() {
  {filtered.length === 0 ? <li className="text-sm text-on-surface-variant">Nenhum item nesta vitrine.</li> : null}
  </ul>
  </section>
+ <ConfirmDialog
+ open={Boolean(confirmDelete)}
+ title="Excluir item da loja?"
+ description={
+ confirmDelete
+ ? `O item “${confirmDelete.name}” será removido permanentemente do catálogo da loja.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={remove.isPending}
+ onCancel={() => setConfirmDelete(null)}
+ onConfirm={() => {
+ if (!confirmDelete) return
+ const id = confirmDelete.id
+ setConfirmDelete(null)
+ remove.mutate(id)
+ }}
+ />
  </div>
  )
 }

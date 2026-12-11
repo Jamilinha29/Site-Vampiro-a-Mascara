@@ -25,18 +25,43 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const titleId = useId()
   const descId = useId()
+  const dialogRef = useRef<HTMLDivElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (!open) return
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancelRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) {
         onCancel()
+        return
+      }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        )
+        if (focusable.length === 0) return
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (event.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            event.preventDefault()
+            last.focus()
+          }
+        } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+          event.preventDefault()
+          first.focus()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      previouslyFocused?.focus?.()
+    }
   }, [open, busy, onCancel])
 
   if (!open) return null
@@ -52,7 +77,10 @@ export function ConfirmDialog({
         if (event.target === event.currentTarget && !busy) onCancel()
       }}
     >
-      <div className="card-surface w-full max-w-md space-y-4 border-outline-variant/60 p-5 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="card-surface w-full max-w-md space-y-4 border-outline-variant/60 p-5 shadow-2xl"
+      >
         <div className="space-y-1.5">
           <h2 id={titleId} className="font-headline-sm text-lg text-on-surface">
             {title}

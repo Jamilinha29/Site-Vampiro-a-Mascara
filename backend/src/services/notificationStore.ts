@@ -251,3 +251,19 @@ export async function markAllNotificationsRead(email: string) {
   const all = listNotificationsForUser(email).map((n) => n.id)
   await markNotificationsRead(email, all)
 }
+
+export async function purgeUserNotificationReads(email: string) {
+  return runExclusive('store:notices-reads', async () => {
+    await syncNotificationReadsIfStale()
+    const key = emailKey(email)
+    if (!readByUser.has(key)) return
+    const prev = readByUser.get(key)
+    readByUser.delete(key)
+    try {
+      await persistReads()
+    } catch (err) {
+      if (prev) readByUser.set(key, prev)
+      throw err
+    }
+  })
+}

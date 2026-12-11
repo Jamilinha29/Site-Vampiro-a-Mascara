@@ -426,11 +426,22 @@ export const api = {
     archiveRarity?: string
     savedGrimoireIds?: string[]
   }) => request<Record<string, unknown>>('/api/v1/me/filters', { method: 'PUT', body: JSON.stringify(body) }),
+  logout: (scope: 'local' | 'global' = 'local') =>
+    request<{ ok: true }>('/api/v1/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
+    }),
+  exportMyData: () => request<Record<string, unknown>>('/api/v1/me/export'),
+  deleteMyAccount: () =>
+    request<{ ok: true; deletedAt: string }>('/api/v1/me/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: 'excluir-minha-conta' }),
+    }),
   adminListCharacterReviews: () =>
     request<
       Array<{
-        email: string
-        playerId?: string
+        email?: string
+        playerId: string
         displayName: string
         characterId: string
         name: string
@@ -470,12 +481,12 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
   adminReviewCharacter: (
-    email: string,
+    playerRef: string,
     characterId: string,
     body: { status: 'approved' | 'changes'; note?: string },
   ) =>
     request<import('../types/profile').ProfileCharacterSummary>(
-      `/api/v1/admin/chronicle/characters/${encodeURIComponent(email)}/${encodeURIComponent(characterId)}/review`,
+      `/api/v1/admin/chronicle/characters/${encodeURIComponent(playerRef)}/${encodeURIComponent(characterId)}/review`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
   adminListNotices: () =>

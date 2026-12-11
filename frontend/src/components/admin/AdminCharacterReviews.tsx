@@ -21,8 +21,8 @@ export function AdminCharacterReviews() {
  queryFn: () => api.adminListCharacterReviews(),
  })
  const review = useMutation({
- mutationFn: (input: { email: string; characterId: string; status: 'approved' | 'changes'; note?: string }) =>
- api.adminReviewCharacter(input.email, input.characterId, { status: input.status, note: input.note }),
+ mutationFn: (input: { playerRef: string; characterId: string; status: 'approved' | 'changes'; note?: string }) =>
+ api.adminReviewCharacter(input.playerRef, input.characterId, { status: input.status, note: input.note }),
  onSuccess: async (_row, input) => {
  await queryClient.invalidateQueries({ queryKey: ['admin-character-reviews'] })
  void queryClient.invalidateQueries({ queryKey: adminQueryKeys.playerCharacters })
@@ -74,7 +74,8 @@ export function AdminCharacterReviews() {
  {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando fichas…</p> : null}
  <ul className="mt-2 max-h-96 flex-1 space-y-3 overflow-y-auto">
  {filtered.map((row) => {
- const key = `${row.email}:${row.characterId}`
+ const playerRef = row.playerId || row.email || ''
+ const key = `${playerRef}:${row.characterId}`
  return (
  <li key={key} className="rounded-lg border border-white/10 p-3">
  <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -119,7 +120,7 @@ export function AdminCharacterReviews() {
  disabled={review.isPending || row.approval === 'approved'}
  onClick={() =>
  review.mutate({
- email: row.email,
+ playerRef,
  characterId: row.characterId,
  status: 'approved',
  note: notes[key],
@@ -134,7 +135,7 @@ export function AdminCharacterReviews() {
  disabled={review.isPending}
  onClick={() =>
  review.mutate({
- email: row.email,
+ playerRef,
  characterId: row.characterId,
  status: 'changes',
  note: notes[key],

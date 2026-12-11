@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../middlewares/optionalUser.js'
-import { requireNarrator } from '../middlewares/requireNarrator.js'
+import { requireAdmin, requireNarrator } from '../middlewares/requireNarrator.js'
 import { syncSessionsIfStale } from '../services/chronicleStore.js'
 import { requestTimeZone } from '../services/dateFormat.js'
 import {
@@ -50,7 +50,7 @@ const sendSchema = z.object({
   message: z.string().trim().min(1).max(500),
 })
 
-notificationsRouter.post('/send', requireNarrator, async (req, res, next) => {
+notificationsRouter.post('/send', requireAdmin, async (req, res, next) => {
   try {
     const body = sendSchema.parse(req.body)
     const created = await createSentNotice({

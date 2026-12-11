@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
+import { usePageMeta } from '../../hooks/usePageMeta'
 import { isSessionExpired, useAuthStore } from '../../stores/authStore'
 
 const PILLARS = [
@@ -72,6 +73,8 @@ const FOOTER_LINK_COLUMNS = [
       { label: 'Recursos', to: '/#plataforma' },
       { label: 'Primeiros passos', to: '/#jornada' },
       { label: 'Códice completo', to: '/ajuda/codice' },
+      { label: 'Termos de uso', to: '/termos' },
+      { label: 'Privacidade (LGPD)', to: '/privacidade' },
     ],
   },
   {
@@ -83,17 +86,6 @@ const FOOTER_LINK_COLUMNS = [
       { label: 'Painel do jogador', to: '/user' },
       { label: 'Forjar personagem', to: '/user/characters/new/lineage' },
       { label: 'Sessões e mesas', to: '/user/sessions' },
-    ],
-  },
-  {
-    title: 'Acervo',
-    links: [
-      { label: 'Glossário e Grimório', to: '/user/archive' },
-      { label: 'Bestiário', to: '/user/archive?section=bestiary' },
-      { label: 'Mercado', to: '/user/shop' },
-      { label: 'Compêndio e Fichas', to: '/user/downloads' },
-      { label: 'Alianças', to: '/user/friends' },
-      { label: 'Portal do narrador', to: '/admin' },
     ],
   },
 ] as const
@@ -148,11 +140,14 @@ function getCarouselCardsPerView(): number {
 }
 
 export default function HomePage() {
+  usePageMeta({
+    title: 'As Crônicas de Beladona — RPG de Fantasia Sombria',
+    description:
+      'Forje sua ficha guiada em 6 etapas, participe de mesas virtuais ao vivo, negocie no Ferreiro e consulte o acervo de As Crônicas de Beladona.',
+  })
   const session = useAuthStore((s) => s.session)
   const logout = useAuthStore((s) => s.logout)
   const activeSession = session && !isSessionExpired(session) ? session : null
-  const isStaff = activeSession?.role === 'narrator' || activeSession?.role === 'admin'
-  const alliancesTo = !activeSession ? '/auth/login' : isStaff ? '/admin/users' : '/user/friends'
 
   const headerRef = useRef<HTMLElement | null>(null)
   const scrollLockUntilRef = useRef(0)
@@ -374,6 +369,12 @@ export default function HomePage() {
 
   return (
     <div className="min-h-svh min-h-dvh w-full min-w-0 bg-surface-container-lowest text-on-surface">
+      <a
+        href="#conteudo-principal"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-md focus:border focus:border-secondary focus:bg-surface-container focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-surface focus:shadow-lg"
+      >
+        Pular para o conteúdo principal
+      </a>
       <header
         ref={headerRef}
         className="safe-pt sticky top-0 z-50 border-b border-outline-variant/25 bg-surface-container-lowest/90 backdrop-blur-md"
@@ -459,6 +460,7 @@ export default function HomePage() {
         </nav>
       </header>
 
+      <main id="conteudo-principal">
       <section
         id="topo"
         className={`relative ${FULL_SECTION_CLASS} overflow-hidden border-b border-outline-variant/20`}
@@ -536,7 +538,7 @@ export default function HomePage() {
               to="/ajuda/codice"
               className="btn-secondary mt-3 inline-flex rounded-md border-outline-variant/50 px-5"
             >
-              <span className="material-symbols-outlined text-lg text-secondary">menu_book</span>
+              <span className="material-symbols-outlined text-lg text-secondary" aria-hidden="true">menu_book</span>
               Consultar o códice
             </Link>
           </div>
@@ -639,7 +641,7 @@ export default function HomePage() {
                 </span>
               </button>
 
-              <div className="flex items-center gap-2" role="tablist" aria-label="Páginas de recursos">
+              <div className="flex items-center gap-1" role="tablist" aria-label="Páginas de recursos">
                 {Array.from({ length: totalCarouselPages }, (_, idx) => {
                   const isCurrent = idx === safeCarouselPage
                   return (
@@ -650,12 +652,17 @@ export default function HomePage() {
                       aria-selected={isCurrent}
                       aria-label={`Página ${idx + 1} de recursos`}
                       onClick={() => goToCarouselPage(idx)}
-                      className={`h-1.5 rounded-full transition-all duration-180 motion-reduce:transition-none ${
-                        isCurrent
-                          ? 'w-7 bg-[#a48554]'
-                          : 'w-2 bg-outline-variant/55 hover:bg-outline/80'
-                      }`}
-                    />
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`block h-1.5 rounded-full transition-all duration-180 motion-reduce:transition-none ${
+                          isCurrent
+                            ? 'w-7 bg-[#a48554]'
+                            : 'w-2 bg-outline-variant/55 hover:bg-outline/80'
+                        }`}
+                      />
+                    </button>
                   )
                 })}
               </div>
@@ -737,6 +744,7 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+      </main>
 
       <footer
         id="suporte"
@@ -744,7 +752,7 @@ export default function HomePage() {
       >
         <div className={PAGE_CONTAINER}>
           <div className="grid gap-10 lg:grid-cols-12">
-            <div className="flex flex-col items-start gap-4 lg:col-span-3">
+            <div className="flex flex-col items-start gap-4 lg:col-span-4">
               <Link
                 to="/"
                 onClick={(event) => scrollToSection('topo', event)}
@@ -763,7 +771,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="grid gap-8 sm:grid-cols-3 lg:col-span-9">
+            <div className="grid gap-8 sm:grid-cols-2 lg:col-span-8">
               {FOOTER_LINK_COLUMNS.map((col) => (
                 <div key={col.title}>
                   <p className="font-label-sm text-xs font-bold tracking-[0.18em] text-secondary uppercase">
@@ -796,7 +804,7 @@ export default function HomePage() {
                             </Link>
                           ) : (
                             <Link
-                              to={item.to === '/user/friends' ? alliancesTo : item.to}
+                              to={item.to}
                               className="transition hover:text-secondary"
                             >
                               {item.label}
@@ -813,7 +821,7 @@ export default function HomePage() {
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/20 pt-5 text-xs text-outline">
             <span>As Crônicas de Beladona · Desenvolvido por Jamili Gabriela</span>
-            <span>Crônica sombria · Mesa ao vivo</span>
+            <span>Projeto de fã não oficial (World of Darkness Dark Pack) · Mesa ao vivo</span>
           </div>
         </div>
       </footer>

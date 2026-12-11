@@ -92,7 +92,7 @@ export default function ReviewStepPage() {
     <CharacterWizardLayout>
       <div className="mb-6 flex flex-col gap-4 rounded-lg border border-secondary/35 bg-secondary/5 p-5 sm:flex-row sm:items-center">
         <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded border border-outline-variant/40 bg-surface-container-lowest">
-          <span className="material-symbols-outlined text-4xl text-secondary">person</span>
+          <span className="material-symbols-outlined text-4xl text-secondary" aria-hidden="true">person</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +129,7 @@ export default function ReviewStepPage() {
             to={link.path}
             className="inline-flex items-center gap-1 rounded border border-outline-variant/40 bg-surface-container-low px-3 py-1.5 text-[11px] text-on-surface transition hover:border-secondary hover:text-secondary"
           >
-            <span className="material-symbols-outlined text-sm">edit</span>
+            <span className="material-symbols-outlined text-sm" aria-hidden="true">edit</span>
             Editar {link.label}
           </Link>
         ))}

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
 import { api, type CampaignRules } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/useToast'
 
 const kinds = [
@@ -280,7 +281,11 @@ export default function AdminCampaignPage() {
  const [secret, setSecret] = useState('')
  const [audienceEmail, setAudienceEmail] = useState('')
 
- const board = useQuery({ queryKey: ['campaign-board'], queryFn: () => api.adminListBoard() })
+ const board = useQuery({
+ queryKey: ['campaign-board'],
+ queryFn: () => api.adminListBoard(),
+ enabled: isAdmin,
+ })
  const rules = useQuery({
  queryKey: ['campaign-rules'],
  queryFn: () => api.adminGetRules(),
@@ -290,6 +295,7 @@ export default function AdminCampaignPage() {
  const npcs = useQuery({ queryKey: ['admin-entities', 'npc'], queryFn: () => api.adminListEntities('npc') })
  const players = useQuery({ queryKey: ['admin-registered-players'], queryFn: () => api.adminListRegisteredPlayers() })
  const [removingCardId, setRemovingCardId] = useState<string | null>(null)
+ const [confirmRemoveCard, setConfirmRemoveCard] = useState<{ id: string; title: string } | null>(null)
  const [savingSecret, setSavingSecret] = useState(false)
  const [advancingTurn, setAdvancingTurn] = useState(false)
 
@@ -379,14 +385,7 @@ export default function AdminCampaignPage() {
  type="button"
  className="btn-secondary text-xs"
  disabled={removingCardId === card.id}
- onClick={() => {
- setRemovingCardId(card.id)
- void api
- .adminRemoveBoardCard(card.id)
- .then(() => queryClient.invalidateQueries({ queryKey: ['campaign-board'] }))
- .catch((err: Error) => push(err.message || 'Erro ao remover cartão.', 'error'))
- .finally(() => setRemovingCardId((cur) => (cur === card.id ? null : cur)))
- }}
+ onClick={() => setConfirmRemoveCard({ id: card.id, title: card.title })}
  >
  Remover
  </button>
@@ -535,6 +534,31 @@ export default function AdminCampaignPage() {
  )}
  </section>
  </div>
+ <ConfirmDialog
+ open={Boolean(confirmRemoveCard)}
+ title="Remover cartão do quadro?"
+ description={
+ confirmRemoveCard
+ ? `O cartão “${confirmRemoveCard.title}” será removido permanentemente do quadro da campanha.`
+ : ''
+ }
+ confirmLabel="Remover"
+ busy={Boolean(confirmRemoveCard && removingCardId === confirmRemoveCard.id)}
+ onCancel={() => setConfirmRemoveCard(null)}
+ onConfirm={() => {
+ if (!confirmRemoveCard) return
+ const target = confirmRemoveCard
+ setRemovingCardId(target.id)
+ void api
+ .adminRemoveBoardCard(target.id)
+ .then(() => {
+ setConfirmRemoveCard(null)
+ return queryClient.invalidateQueries({ queryKey: ['campaign-board'] })
+ })
+ .catch((err: Error) => push(err.message || 'Erro ao remover cartão.', 'error'))
+ .finally(() => setRemovingCardId((cur) => (cur === target.id ? null : cur)))
+ }}
+ />
  </div>
  )
 }

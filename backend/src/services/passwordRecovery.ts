@@ -1,4 +1,8 @@
-import { createSupabaseAuthClient, isSupabaseAuthConfigured } from './supabaseAuth.js'
+import {
+  createSupabaseAuthClient,
+  invalidateAuthTokenCache,
+  isSupabaseAuthConfigured,
+} from './supabaseAuth.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 
 export const RECOVERY_PUBLIC_MESSAGE =
@@ -96,6 +100,10 @@ export async function confirmPasswordRecovery(
     if (updateErr) {
       return { ok: false as const, message: 'Não foi possível gravar o selo novo. Peça outro corvo.' }
     }
+    invalidateAuthTokenCache({ email: data.user.email ?? undefined })
+    if (data.session?.access_token) {
+      await admin.auth.admin.signOut(data.session.access_token, 'global').catch(() => undefined)
+    }
     return { ok: true as const }
   }
 
@@ -115,5 +123,7 @@ export async function confirmPasswordRecovery(
   if (updateErr) {
     return { ok: false as const, message: 'Não foi possível gravar o selo novo. Peça outro corvo.' }
   }
+  invalidateAuthTokenCache({ token: tokenOrHash, email: data.user.email ?? undefined })
+  await admin.auth.admin.signOut(tokenOrHash, 'global').catch(() => undefined)
   return { ok: true as const }
 }

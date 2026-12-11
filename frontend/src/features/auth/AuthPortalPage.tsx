@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { useMutation } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useAuthStore, type AuthSession } from '../../stores/authStore'
-import { getSupabaseBrowser } from '../../lib/supabaseBrowser'
+import { getSupabaseBrowser, loadSupabaseBrowser } from '../../lib/supabaseBrowser'
 import {
   resolvePostAuthDestination,
   savePendingAuthFlow,
@@ -12,6 +12,7 @@ import {
 } from '../../lib/authRedirect'
 import { useToast } from '../../components/ui/useToast'
 import { BrandLogo } from '../../components/brand/BrandLogo'
+import { usePageMeta } from '../../hooks/usePageMeta'
 import { AuthAmbient, AuthHeader } from './AuthChrome'
 
 function sessionFromLogin(data: {
@@ -41,8 +42,15 @@ type Props = {
 }
 
 export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
- const [overrideMode, setOverrideMode] = useState<{ base: Mode; mode: Mode } | null>(null)
- const mode = overrideMode && overrideMode.base === initialMode ? overrideMode.mode : initialMode
+  const [overrideMode, setOverrideMode] = useState<{ base: Mode; mode: Mode } | null>(null)
+  const mode = overrideMode && overrideMode.base === initialMode ? overrideMode.mode : initialMode
+  usePageMeta({
+    title:
+      mode === 'register'
+        ? 'Criar conta · As Crônicas de Beladona'
+        : 'Entrar na crônica · As Crônicas de Beladona',
+    description: 'Acesse sua conta ou crie seu registro em As Crônicas de Beladona.',
+  })
  const setMode = (next: Mode) => setOverrideMode({ base: initialMode, mode: next })
  const location = useLocation()
  const [searchParams] = useSearchParams()
@@ -68,7 +76,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  onSuccess: (data) => {
  const role = data.role as AuthSession['role']
  if (role !== 'narrator' && role !== 'admin') {
- push('Este correio não possui selo de narrador. Use narrador@… ou mestre@…', 'error')
+ push('Esta conta não possui permissão de narrador ou administrador.', 'error')
  return
  }
  setSession(sessionFromLogin({ ...data, role }), false)
@@ -102,7 +110,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  <div className="auth-portal auth-portal-shell auth-portal-compact relative flex w-full min-w-0 flex-col overflow-hidden bg-surface-container-lowest text-on-surface selection:bg-primary-container selection:text-white">
  <AuthAmbient />
  <AuthHeader />
- <main className="auth-portal-main">
+ <main id="conteudo-principal" className="auth-portal-main">
  <div className="auth-portal-fit">
  <div className="auth-portal-card relative shrink-0 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low/95 shadow-2xl backdrop-blur-md">
  <div className="grid w-full grid-cols-1 lg:min-h-[37.5rem] lg:grid-cols-2 lg:items-stretch">
@@ -148,7 +156,7 @@ function TabSwitcher({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void
  : 'border border-transparent font-semibold text-on-surface-variant hover:bg-surface-container/70 hover:text-primary'
  }`}
  >
- <span className="material-symbols-outlined text-lg">vpn_key</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">vpn_key</span>
  Entrar
  </button>
  <button
@@ -160,7 +168,7 @@ function TabSwitcher({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void
  : 'border border-transparent font-semibold text-on-surface-variant hover:bg-surface-container/70 hover:text-primary'
  }`}
  >
- <span className="material-symbols-outlined text-lg">history_edu</span>
+ <span className="material-symbols-outlined text-lg" aria-hidden="true">history_edu</span>
  Criar conta
  </button>
  </div>
@@ -201,13 +209,13 @@ function LoginColumn({
  <>
  <div className="auth-portal-heading mb-4 flex items-center justify-between gap-2 border-b border-outline-variant/40 pb-3">
  <div className="flex min-w-0 items-center gap-2.5">
- <span className="material-symbols-outlined shrink-0 text-2xl text-secondary">military_tech</span>
+ <span className="material-symbols-outlined shrink-0 text-2xl text-secondary" aria-hidden="true">military_tech</span>
  <div className="min-w-0">
- <h2 className="font-headline-sm text-lg font-bold tracking-wider text-secondary uppercase md:text-xl">
+ <h1 className="font-headline-sm text-lg font-bold tracking-wider text-secondary uppercase md:text-xl">
  Login do mestre
- </h2>
+ </h1>
  <p className="auth-portal-subtitle text-xs font-medium tracking-wide text-on-surface-variant">
- Correio narrador@… ou mestre@…
+ Acesso exclusivo para contas com papel de narrador ou administrador
  </p>
  </div>
  </div>
@@ -225,11 +233,11 @@ function LoginColumn({
  <>
  <div className="auth-portal-heading mb-4 flex items-center border-b border-outline-variant/40 pb-3">
  <div className="flex min-w-0 items-center gap-2.5">
- <span className="material-symbols-outlined shrink-0 text-2xl text-primary">vpn_key</span>
+ <span className="material-symbols-outlined shrink-0 text-2xl text-primary" aria-hidden="true">vpn_key</span>
  <div className="min-w-0">
- <h2 className="font-headline-sm text-xl font-semibold text-on-surface md:text-2xl">
+ <h1 className="font-headline-sm text-xl font-semibold text-on-surface md:text-2xl">
  Boas-vindas à sua crônica
- </h2>
+ </h1>
  <p className="auth-portal-subtitle mt-0.5 text-sm text-on-surface-variant">
  Entre para continuar a sua história.
  </p>
@@ -244,7 +252,7 @@ function LoginColumn({
  }}
  >
  <Field label="E-mail de acesso" required hint="ex: valerius@corte-noturna.org" id={emailId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">shield_person</span>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">shield_person</span>
  <input
  id={emailId}
  type="email"
@@ -256,7 +264,7 @@ function LoginColumn({
  />
  </Field>
  <Field label="Senha" required id={passId} action={<Link to="/auth/recover" className="text-xs text-secondary hover:underline">Esqueci minha senha</Link>}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">lock</span>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
  <input
  id={passId}
  type={showPass ? 'text' : 'password'}
@@ -267,7 +275,7 @@ function LoginColumn({
  autoComplete="current-password"
  />
  <button type="button" className="absolute right-3.5 text-outline hover:text-on-surface" onClick={() => setShowPass((s) => !s)} aria-label="Revelar senha">
- <span className="material-symbols-outlined text-xl">{showPass ? 'visibility_off' : 'visibility'}</span>
+ <span className="material-symbols-outlined text-xl" aria-hidden="true">{showPass ? 'visibility_off' : 'visibility'}</span>
  </button>
  </Field>
  <label className="flex cursor-pointer items-center gap-2.5 text-xs text-on-surface-variant sm:text-sm">
@@ -280,7 +288,7 @@ function LoginColumn({
  Lembrar sessão
  </label>
  <button type="submit" className="btn-primary w-full normal-case tracking-normal" disabled={loading}>
- <span className="material-symbols-outlined text-xl">meeting_room</span>
+ <span className="material-symbols-outlined text-xl" aria-hidden="true">meeting_room</span>
  {loading ? 'Abrindo…' : 'Entrar na crônica'}
  </button>
  </form>
@@ -347,10 +355,10 @@ function AdminMasterPanel({
  <div className={bare ? `space-y-3 ${className}` : `space-y-2.5 rounded-lg border border-secondary/35 bg-secondary/5 p-3 sm:p-4 ${className}`}>
  {bare ? null : (
  <div className="flex items-center gap-2 border-b border-secondary/20 pb-2">
- <span className="material-symbols-outlined text-secondary">military_tech</span>
+ <span className="material-symbols-outlined text-secondary" aria-hidden="true">military_tech</span>
  <div>
  <p className="text-xs font-bold tracking-wider text-secondary uppercase">Login do mestre</p>
- <p className="text-[11px] text-on-surface-variant">Use correio narrador@… ou mestre@…</p>
+ <p className="text-[11px] text-on-surface-variant">Acesso restrito a contas de narrador ou administrador</p>
  </div>
  </div>
  )}
@@ -362,7 +370,7 @@ function AdminMasterPanel({
  }}
  >
  <Field label="Correio do conclave" required id={adminEmailId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">shield_person</span>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">shield_person</span>
  <input
  id={adminEmailId}
  type="email"
@@ -370,12 +378,12 @@ function AdminMasterPanel({
  value={adminEmail}
  onChange={(e) => setAdminEmail(e.target.value)}
  required
- autoComplete="username"
- placeholder="narrador@beladona.local"
+ autoComplete="email"
+ placeholder="seu-email@dominio.com"
  />
  </Field>
  <Field label="Selo secreto" required id={adminPassId}>
- <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline">lock</span>
+ <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
  <input
  id={adminPassId}
  type="password"
@@ -422,7 +430,7 @@ function GoogleAuthButton({
  const [busy, setBusy] = useState(false)
 
  async function handleGoogle() {
- const sb = getSupabaseBrowser()
+ const sb = getSupabaseBrowser() ?? (await loadSupabaseBrowser())
  if (!sb) {
  push('Entrada pelo Google não está configurada neste ambiente.', 'info')
  return
@@ -484,7 +492,7 @@ function RegisterColumn({
  const [displayName, setDisplayName] = useState('')
  const [email, setEmail] = useState('')
  const [password, setPassword] = useState('')
- const [terms, setTerms] = useState(true)
+ const [terms, setTerms] = useState(false)
  const [marketing, setMarketing] = useState(false)
 
  if (mode !== 'register') return null
@@ -495,11 +503,11 @@ function RegisterColumn({
  <TabSwitcher mode={mode} setMode={setMode} />
  <div className="auth-portal-heading mb-4 flex items-center border-b border-outline-variant/40 pb-3">
  <div className="flex min-w-0 items-center gap-2.5">
- <span className="material-symbols-outlined shrink-0 text-2xl text-secondary">history_edu</span>
+ <span className="material-symbols-outlined shrink-0 text-2xl text-secondary" aria-hidden="true">history_edu</span>
  <div className="min-w-0">
- <h2 className="font-headline-sm text-xl font-semibold text-on-surface md:text-2xl">
+ <h1 className="font-headline-sm text-xl font-semibold text-on-surface md:text-2xl">
  Criar conta
- </h2>
+ </h1>
  <p className="auth-portal-subtitle mt-0.5 text-sm text-on-surface-variant">
  Seu próximo capítulo começa aqui.
  </p>
@@ -521,32 +529,53 @@ function RegisterColumn({
  >
  <Field label="Nome de exibição" required id={regNameId}>
  <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">assignment_ind</span>
- <input id={regNameId} className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required placeholder="Preencha com seu nome" />
+ <input id={regNameId} className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoComplete="name" placeholder="Preencha com seu nome" />
  </Field>
  <Field label="E-mail" required id={regEmailId}>
  <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">mail</span>
- <input id={regEmailId} type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required />
+ <input id={regEmailId} type="email" className="input-feudal" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
  </Field>
  <Field label="Senha" required id={regPassId}>
  <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-outline" aria-hidden="true">lock</span>
- <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder="Mínimo de 8 caracteres" />
+ <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" placeholder="Mínimo 8 caracteres (letras e números)" />
  </Field>
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
  <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
- Aceito as Tradições de Caim e os Estatutos de Beladona.
+ <span>
+ Li e aceito os{' '}
+ <Link to="/termos" target="_blank" rel="noreferrer" className="text-secondary underline hover:opacity-90">
+ Termos de Uso
+ </Link>{' '}
+ e a{' '}
+ <Link to="/privacidade" target="_blank" rel="noreferrer" className="text-secondary underline hover:opacity-90">
+ Política de Privacidade
+ </Link>
+ .
+ </span>
  </label>
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
  <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
- Desejo receber avisos da crônica por corvo mensageiro.
+ Desejo receber avisos da crônica por e-mail (opcional).
  </label>
  <button type="submit" className="btn-primary w-full normal-case tracking-normal" disabled={loading}>
- <span className="material-symbols-outlined text-xl">history_edu</span>
+ <span className="material-symbols-outlined text-xl" aria-hidden="true">history_edu</span>
  {loading ? 'Criando…' : 'Criar conta'}
  </button>
  </form>
- <div className="mt-4 w-full space-y-3">
+ <div className="mt-4 w-full space-y-2.5">
  <AuthOuDivider />
  <GoogleAuthButton context="register" className="w-full" />
+ <p className="text-center text-[11px] leading-snug text-on-surface-variant">
+ Ao continuar com Google, você concorda com nossos{' '}
+ <Link to="/termos" className="text-secondary underline">
+ Termos
+ </Link>{' '}
+ e{' '}
+ <Link to="/privacidade" className="text-secondary underline">
+ Privacidade
+ </Link>
+ .
+ </p>
  </div>
  </div>
  </div>
@@ -604,7 +633,7 @@ function SliderPanel({ mode }: { mode: Mode }) {
  <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-primary-container/20 via-surface-container-high/90 to-surface-container-lowest" />
  <div className="relative z-10 flex w-full items-center justify-between border-b border-outline-variant/30 pb-3 text-xs tracking-widest uppercase">
  <span className="flex items-center gap-1.5 text-secondary">
- <span className="material-symbols-outlined text-base text-primary">token</span>
+ <span className="material-symbols-outlined text-base text-primary" aria-hidden="true">token</span>
  Um universo compartilhado
  </span>
  <span className="text-outline">Beladona</span>
@@ -623,7 +652,7 @@ function SliderPanel({ mode }: { mode: Mode }) {
  </div>
  <div className="relative z-10 flex w-full items-center justify-between border-t border-outline-variant/30 pt-3 text-xs text-outline">
  <span className="flex items-center gap-1.5 text-on-surface-variant">
- <span className="material-symbols-outlined text-sm text-primary">verified_user</span>
+ <span className="material-symbols-outlined text-sm text-primary" aria-hidden="true">verified_user</span>
  Fichas · Sessões · Acervo
  </span>
  <span className="flex items-center gap-1.5 text-secondary">

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useCompendium } from '../../hooks/useCompendium'
 import type { CreatedSkill } from '../../types/profile'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 const DICE = ['D4', 'D6', 'D8', 'D10', 'D12', '2D10', 'D20'] as const
 const ATTRIBUTES = [
@@ -42,6 +43,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  const [editingId, setEditingId] = useState<string | null>(null)
  const [creating, setCreating] = useState(false)
  const [draft, setDraft] = useState(emptyDraft())
+ const [confirmDeleteSkill, setConfirmDeleteSkill] = useState<CreatedSkill | null>(null)
 
  const prerequisiteOptions = useMemo(() => {
  const items: Array<{ key: string; label: string }> = []
@@ -294,7 +296,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  type="button"
  className="text-xs text-on-surface-variant underline"
  disabled={busy}
- onClick={() => void remove(skill.id)}
+ onClick={() => setConfirmDeleteSkill(skill)}
  >
  Excluir
  </button>
@@ -307,6 +309,24 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  ))}
  </ul>
  )}
+ <ConfirmDialog
+ open={Boolean(confirmDeleteSkill)}
+ title="Excluir habilidade?"
+ description={
+ confirmDeleteSkill
+ ? `A habilidade “${confirmDeleteSkill.name}” será removida desta ficha.`
+ : ''
+ }
+ confirmLabel="Excluir"
+ busy={busy}
+ onCancel={() => setConfirmDeleteSkill(null)}
+ onConfirm={() => {
+ if (!confirmDeleteSkill) return
+ const target = confirmDeleteSkill
+ setConfirmDeleteSkill(null)
+ void remove(target.id)
+ }}
+ />
  </div>
  )
 }

@@ -11,6 +11,24 @@ export default defineConfig(({ mode }) => {
   return {
     envDir,
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/@supabase/')) return 'vendor-supabase'
+            if (id.includes('node_modules/@tanstack/')) return 'vendor-query'
+            if (
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/react-router') ||
+              id.includes('node_modules/react/')
+            ) {
+              return 'vendor-react'
+            }
+            return undefined
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       proxy: {

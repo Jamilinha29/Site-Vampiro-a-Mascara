@@ -395,6 +395,22 @@ export async function writeSavedFilters(email: string, patch: SavedFilter) {
   })
 }
 
+export async function deleteSavedFiltersForUser(email: string) {
+  return runExclusive('store:filters', async () => {
+    await syncFiltersIfStale()
+    const key = email.trim().toLowerCase()
+    if (!filters.has(key)) return
+    const prev = filters.get(key)
+    filters.delete(key)
+    try {
+      await commitDocument('player-filters', Object.fromEntries(filters))
+    } catch (err) {
+      if (prev) filters.set(key, prev)
+      throw err
+    }
+  })
+}
+
 export function collectStorageManifest() {
   const urls = new Set<string>()
   const note = (value?: string | null) => {

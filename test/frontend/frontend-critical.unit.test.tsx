@@ -40,6 +40,9 @@ import RecoverPage from '../../frontend/src/features/auth/RecoverPage'
 import CodexHelpPage from '../../frontend/src/pages/public/CodexHelpPage'
 import AdminReferencePage from '../../frontend/src/pages/admin/AdminReferencePage'
 import AdminSessionsPage from '../../frontend/src/pages/admin/AdminSessionsPage'
+import TermsPage from '../../frontend/src/pages/public/TermsPage'
+import PrivacyPage from '../../frontend/src/pages/public/PrivacyPage'
+import SettingsPage from '../../frontend/src/pages/user/SettingsPage'
 
 describe('frontend auth storage, progression, API error contract & modals (T21-T33)', () => {
   beforeEach(() => {
@@ -453,6 +456,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(stepCards[1]).toHaveAttribute('data-touch-active', 'false')
 
     expect(screen.queryByText('Criar minha conta')).toBeNull()
+    expect(screen.queryByText('Acervo')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Suporte de acesso' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Conclave' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Central de contato' })).toBeNull()
@@ -907,6 +911,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    const dialog1 = screen.getByRole('dialog')
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Excluir' }))
     expect(await screen.findByText('Item excluído.')).toBeInTheDocument()
     expect(deleteSpy).toHaveBeenCalledWith('faith', 'faith-1')
 
@@ -925,6 +931,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    const dialog2 = screen.getByRole('dialog')
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Excluir' }))
     expect(await screen.findByText('Item excluído.')).toBeInTheDocument()
     expect(deleteSpy).toHaveBeenCalledWith('magic', 'magic-1')
   })
@@ -1027,16 +1035,19 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
   })
 
-  it('HomePage routes Alianças to /auth/login when unauthenticated or expired and AuthPortalPage returns to requested destination', async () => {
-    // 1) Unauthenticated HomePage routes Alianças through /auth/login with state.from
+  it('HomePage routes private footer links to /auth/login when unauthenticated or expired and AuthPortalPage returns to requested destination', async () => {
+    // 1) Unauthenticated HomePage routes private Área do Jogador links through /auth/login with state.from
     render(
       <MemoryRouter>
         <HomePage />
       </MemoryRouter>,
     )
-    const alliancesLinks = screen.getAllByRole('link', { name: 'Alianças' })
-    expect(alliancesLinks.length).toBeGreaterThan(0)
-    for (const link of alliancesLinks) {
+    const privateFooterLinks = [
+      screen.getByRole('link', { name: 'Painel do jogador' }),
+      screen.getByRole('link', { name: 'Forjar personagem' }),
+      screen.getByRole('link', { name: 'Sessões e mesas' }),
+    ]
+    for (const link of privateFooterLinks) {
       expect(link).toHaveAttribute('href', '/auth/login')
     }
 
@@ -1192,9 +1203,11 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     // 1) Configured Supabase client: register mode shows Google button, sends clean redirectTo, and saves flow
     const signInWithOAuth = vi.fn().mockResolvedValue({ data: { provider: 'google', url: 'https://accounts.google.com/o/oauth2/auth' }, error: null })
-    const sbSpy = vi.spyOn(supabaseMod, 'getSupabaseBrowser').mockReturnValue({
+    const mockSbClient = {
       auth: { signInWithOAuth, signOut: vi.fn().mockResolvedValue({ error: null }) },
-    } as never)
+    } as never
+    const sbSpy = vi.spyOn(supabaseMod, 'getSupabaseBrowser').mockReturnValue(mockSbClient)
+    const sbLoadSpy = vi.spyOn(supabaseMod, 'loadSupabaseBrowser').mockResolvedValue(mockSbClient)
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -1218,6 +1231,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     // 2) Missing/placeholder Supabase config: warns cleanly instead of crashing
     sbSpy.mockReturnValue(null)
+    sbLoadSpy.mockResolvedValue(null)
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={['/auth/login']}>
@@ -1232,7 +1246,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     cleanup()
 
     // 3) AuthCallbackPage surfaces cancelled/provider errors cleanly without throwing
-    sbSpy.mockReturnValue({ auth: { signOut: vi.fn().mockResolvedValue({ error: null }) } } as never)
+    const callbackClient = { auth: { signOut: vi.fn().mockResolvedValue({ error: null }) } } as never
+    sbSpy.mockReturnValue(callbackClient)
+    sbLoadSpy.mockResolvedValue(callbackClient)
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={['/auth/callback?error=access_denied&error_description=User+denied']}>
@@ -1246,6 +1262,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(await screen.findByText(/A autorização com o Google foi cancelada/i)).toBeInTheDocument()
     cleanup()
     sbSpy.mockRestore()
+    sbLoadSpy.mockRestore()
 
     // 4) Pending adm flow persisted via authRedirect works without URL query string
     savePendingAuthFlow('adm')
@@ -1557,5 +1574,105 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(custom.xp.toNext).toBeGreaterThan(0)
     expect(custom.needsSubclassChoice).toBe(true)
     expect(custom.needsSecondarySubclassChoice).toBe(true)
+  })
+
+  it('renders TermsPage (with Dark Pack notice), PrivacyPage (LGPD), unchecked terms default in AuthPortalPage, and LGPD controls in SettingsPage', async () => {
+    render(
+      <MemoryRouter>
+        <TermsPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('heading', { name: 'Termos de Uso' })).toBeInTheDocument()
+    expect(screen.getAllByText(/Dark Pack/i).length).toBeGreaterThan(0)
+    cleanup()
+
+    render(
+      <MemoryRouter>
+        <PrivacyPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('heading', { name: 'Política de Privacidade' })).toBeInTheDocument()
+    expect(screen.getByText(/13\.709\/2018/)).toBeInTheDocument()
+    cleanup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/auth/register']}>
+          <ToastProvider>
+            <AuthPortalPage mode="register" />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const checkboxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(checkboxes[0]?.checked).toBe(false)
+    expect(screen.getByRole('link', { name: 'Termos de Uso' })).toHaveAttribute('href', '/termos')
+    expect(screen.getByRole('link', { name: 'Política de Privacidade' })).toHaveAttribute('href', '/privacidade')
+    expect(screen.queryByText(/narrador@/)).toBeNull()
+    cleanup()
+
+    useAuthStore.getState().setSession(
+      {
+        accessToken: 'tok-lgpd',
+        userId: 'u-lgpd',
+        email: 'lgpd@beladona.test',
+        displayName: 'Jogador LGPD',
+        role: 'player',
+      },
+      false,
+    )
+    vi.spyOn(api, 'getMeProfile').mockResolvedValue({
+      userId: 'u-lgpd',
+      email: 'lgpd@beladona.test',
+      publicId: '1234567890',
+      displayName: 'Jogador LGPD',
+      handle: '@jogador_lgpd',
+      role: 'player',
+      memberSince: '2026-12-01T00:00:00.000Z',
+      avatarUrl: null,
+      bannerUrl: null,
+      badges: [],
+      preferences: {
+        fiefOrigin: null,
+        narrativePreference: null,
+        bio: null,
+        visibility: 'private',
+        notifySessions: true,
+        notifyChronicle: true,
+        courtTitle: null,
+        chronicleSlogan: null,
+        archiveFocus: null,
+        defaultRpgTitle: null,
+      },
+      accountMetrics: { characters: null, sessions: null, chronicles: null, totalXp: null },
+      lineageStats: {
+        charactersCreated: null,
+        sessionsParticipated: null,
+        hoursPlayed: null,
+        chronicleWins: null,
+        xpAccumulated: null,
+        favoriteClass: null,
+      },
+      characters: [],
+    })
+    const deleteSpy = vi.spyOn(api, 'deleteMyAccount').mockResolvedValue({
+      ok: true,
+      deletedAt: '2026-12-11T12:00:00.000Z',
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Privacidade e dados pessoais \(LGPD\)/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Exportar meus dados/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir minha conta' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir minha conta' }))
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1))
   })
 })

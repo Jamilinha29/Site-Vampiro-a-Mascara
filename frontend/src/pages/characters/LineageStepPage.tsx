@@ -101,9 +101,9 @@ export default function LineageStepPage() {
                     selected ? 'border-primary-container bg-primary-container' : 'border-outline-variant'
                   }`}
                 >
-                  {selected ? <span className="material-symbols-outlined text-sm text-white">check</span> : null}
+                  {selected ? <span className="material-symbols-outlined text-sm text-white" aria-hidden="true">check</span> : null}
                 </span>
-                <span className="material-symbols-outlined text-2xl text-secondary">{s.icon}</span>
+                <span className="material-symbols-outlined text-2xl text-secondary" aria-hidden="true">{s.icon}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="font-serif text-lg text-on-surface">{s.label}</span>
@@ -180,10 +180,11 @@ export default function LineageStepPage() {
           hint="Catálogo dos clãs canônicos disponíveis na criação."
           action={
             <div className="relative w-full max-w-xs">
-              <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant">
+              <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
                 search
               </span>
               <input
+                aria-label="Filtrar clãs"
                 className="input-feudal py-2 pl-10 text-sm normal-case"
                 placeholder="Filtrar clãs…"
                 value={clanQuery}

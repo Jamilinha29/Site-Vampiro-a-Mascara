@@ -110,7 +110,7 @@ function BestiaryCard({
  >
  <div className="relative h-40 overflow-hidden bg-surface-container-lowest">
  {entity.imageUrl ? (
- <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
  <div className="flex h-full items-center justify-center bg-[radial-gradient(circle_at_center,#1a2420,#090909)]">
  <span className="material-symbols-outlined text-4xl text-on-surface-variant/30" aria-hidden="true">pest_control</span>
@@ -213,7 +213,7 @@ export function BestiaryDetail({
  <div className="overflow-hidden rounded border border-outline-variant/40 bg-surface-container-high">
  <div className="flex aspect-square items-center justify-center">
  {entity.imageUrl ? (
- <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" />
+ <img src={entity.imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
  ) : (
  <span className="material-symbols-outlined text-5xl text-outline-variant" aria-hidden="true">pest_control</span>
  )}
@@ -283,7 +283,7 @@ export function BestiaryDetail({
  </div>
  <div className="rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-4">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
- <span className="material-symbols-outlined text-sm">menu_book</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">menu_book</span>
  Informações públicas
  </p>
  <p className="mt-3 text-sm leading-relaxed text-on-surface-variant">
@@ -302,7 +302,7 @@ export function BestiaryDetail({
  <div className="mt-3 grid gap-3 sm:grid-cols-2">
  <div className="rounded border border-secondary/30 bg-surface-container-lowest/40 p-3">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase">
- <span className="material-symbols-outlined text-sm">swords</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">swords</span>
  Ataque principal
  </p>
  <p className="mt-2 text-sm text-on-surface">{entity.primaryAttackName?.trim() || '—'}</p>
@@ -312,7 +312,7 @@ export function BestiaryDetail({
  </div>
  <div className="rounded border border-secondary/30 bg-surface-container-lowest/40 p-3">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase">
- <span className="material-symbols-outlined text-sm">bolt</span>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">bolt</span>
  Ataque secundário
  </p>
  <p className="mt-2 text-sm text-on-surface">{entity.secondaryAttackName?.trim() || '—'}</p>

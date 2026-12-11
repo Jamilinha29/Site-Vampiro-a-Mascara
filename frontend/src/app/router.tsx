@@ -8,8 +8,11 @@ import { PageLoader } from '../components/ui/PageLoader'
 import { Error403Page } from '../pages/errors/Error403Page'
 import { Error404Page } from '../pages/errors/Error404Page'
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary'
-import { AuthCallbackPage } from '../features/auth/AuthCallbackPage'
 import { Error500Page } from '../pages/errors/Error500Page'
+
+const AuthCallbackPage = lazy(() =>
+  import('../features/auth/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
+)
 
 const HomePage = lazy(() => import('../pages/public/HomePage'))
 const AuthPortalPage = lazy(() => import('../features/auth/AuthPortalPage'))
@@ -49,6 +52,8 @@ const SettingsPage = lazy(() => import('../pages/user/SettingsPage'))
 const FriendsPage = lazy(() => import('../pages/user/FriendsPage'))
 const AdminAchievementsPage = lazy(() => import('../pages/admin/AdminAchievementsPage'))
 const CodexHelpPage = lazy(() => import('../pages/public/CodexHelpPage'))
+const TermsPage = lazy(() => import('../pages/public/TermsPage'))
+const PrivacyPage = lazy(() => import('../pages/public/PrivacyPage'))
 
 function Lazy({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<PageLoader />}>{children}</Suspense>
@@ -89,12 +94,28 @@ export function AppRouter() {
         }
       />
         <Route path="/auth/recover" element={<Lazy><RecoverPage /></Lazy>} />
-        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/auth/callback" element={<Lazy><AuthCallbackPage /></Lazy>} />
       <Route
         path="/ajuda/codice"
         element={
           <Lazy>
             <CodexHelpPage />
+          </Lazy>
+        }
+      />
+      <Route
+        path="/termos"
+        element={
+          <Lazy>
+            <TermsPage />
+          </Lazy>
+        }
+      />
+      <Route
+        path="/privacidade"
+        element={
+          <Lazy>
+            <PrivacyPage />
           </Lazy>
         }
       />

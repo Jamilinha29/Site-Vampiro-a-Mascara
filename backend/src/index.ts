@@ -14,7 +14,6 @@ import { courtRouter } from './routes/court.js'
 import { meRouter } from './routes/me.js'
 import { newsRouter } from './routes/news.js'
 import { notificationsRouter } from './routes/notifications.js'
-import { registrationsRouter } from './routes/registrations.js'
 import { sessionsRouter } from './routes/sessions.js'
 import { walletsRouter } from './routes/wallets.js'
 import { hydrateCampaignExtras } from './services/campaignExtras.js'
@@ -52,6 +51,22 @@ app.use(
 )
 app.use(express.json({ limit: '4mb' }))
 app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cache-Control', 'no-store, private')
+  res.setHeader('Pragma', 'no-cache')
+  next()
+})
+if (process.env.NODE_ENV !== 'test') {
+  app.use(
+    '/api/v1',
+    rateLimit({
+      windowMs: 60 * 1000,
+      max: 300,
+      standardHeaders: true,
+      legacyHeaders: false,
+    }),
+  )
+}
+app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
   void ensureReady()
     .then(() => next())
     .catch((err) => {
@@ -66,7 +81,6 @@ app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
     })
 })
 app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 100 }), authRouter)
-app.use('/api/v1/registrations', rateLimit({ windowMs: 60 * 1000, max: 20 }), registrationsRouter)
 
 let readyInitialized = false
 let readyInFlight: Promise<void> | null = null
@@ -198,9 +212,18 @@ const standalone =
 if (standalone) {
   void ready
     .then(() => {
-      app.listen(port, '0.0.0.0', () => {
+      const server = app.listen(port, '0.0.0.0', () => {
         console.log(`Beladona API listening on ${port}`)
       })
+      const shutdown = (signal: string) => {
+        console.log(`[shutdown] sinal ${signal} recebido; encerrando servidor HTTP com segurança.`)
+        server.close(() => {
+          process.exit(0)
+        })
+        setTimeout(() => process.exit(1), 10_000).unref()
+      }
+      process.once('SIGTERM', () => shutdown('SIGTERM'))
+      process.once('SIGINT', () => shutdown('SIGINT'))
     })
     .catch((err) => {
       console.error('[startup] encerrando por configuração inválida:', err instanceof Error ? err.message : err)

@@ -84,7 +84,7 @@ import {
   storeCatalogImage,
   withReadableImages,
 } from '../../services/mediaStorage.js'
-import { listOperationsForSession, syncOperationsIfStale } from '../../services/operationLog.js'
+import { listOperationsForSession, recordOperation, syncOperationsIfStale } from '../../services/operationLog.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateLimitStore.js'
 import {
   MAX_CHARACTER_LEVEL,
@@ -137,6 +137,7 @@ function resolveNarratorScopeForWrite(
   user: { email: string; role: string },
   kind: string,
   requested: string | null | undefined,
+  downloadCategory?: string,
 ): string | null {
   const normalized = requested?.trim().toLowerCase() || null
   if (user.role === 'admin') return normalized
@@ -144,7 +145,9 @@ function resolveNarratorScopeForWrite(
     throw new ValidationError('Sem permissão para vincular este item a outro mestre.')
   }
   if (requested === null) return null
-  if (requested === undefined && kind !== 'equipment' && kind !== 'consumable') {
+  const isGlobalCompendiumDownload =
+    kind === 'download' && (downloadCategory === 'sheets' || downloadCategory === 'rules')
+  if (requested === undefined && kind !== 'equipment' && kind !== 'consumable' && !isGlobalCompendiumDownload) {
     return user.email.trim().toLowerCase()
   }
   return normalized
@@ -235,12 +238,18 @@ const entitySchema = z.object({
   narratorScope: z.string().email().nullable().optional(),
 })
 
+const FORBIDDEN_IMPORT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function mapImportRow(row: unknown, fieldMap?: Record<string, string>) {
   if (!row || typeof row !== 'object' || !fieldMap) return row
   const source = row as Record<string, unknown>
-  const out: Record<string, unknown> = { ...source }
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
+  for (const [key, value] of Object.entries(source)) {
+    if (!FORBIDDEN_IMPORT_KEYS.has(key)) out[key] = value
+  }
   for (const [from, to] of Object.entries(fieldMap)) {
-    if (from in source) out[to] = source[from]
+    if (FORBIDDEN_IMPORT_KEYS.has(from) || FORBIDDEN_IMPORT_KEYS.has(to)) continue
+    if (Object.prototype.hasOwnProperty.call(source, from)) out[to] = source[from]
   }
   return out
 }
@@ -278,7 +287,12 @@ adminChronicleRouter.post('/entities', async (req, res, next) => {
       body.kind === 'download' && body.fileUrl
         ? await storeCatalogDownloadFile(id, body.fileUrl, undefined, downloadStorageFolder(body))
         : validateNonDownloadFileUrl(body.fileUrl)
-    const narratorScope = resolveNarratorScopeForWrite(req.user!, body.kind, body.narratorScope)
+    const narratorScope = resolveNarratorScopeForWrite(
+      req.user!,
+      body.kind,
+      body.narratorScope,
+      body.downloadCategory,
+    )
     const created = await createEntity({
       ...body,
       id,
@@ -388,7 +402,12 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
         row.kind === 'download' && row.fileUrl
           ? await storeCatalogDownloadFile(id, row.fileUrl, undefined, downloadStorageFolder(row))
           : validateNonDownloadFileUrl(row.fileUrl)
-      const narratorScope = resolveNarratorScopeForWrite(req.user!, row.kind, row.narratorScope)
+      const narratorScope = resolveNarratorScopeForWrite(
+        req.user!,
+        row.kind,
+        row.narratorScope,
+        row.downloadCategory,
+      )
       created.push(
         await createEntity({
           ...row,
@@ -407,7 +426,7 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
   }
 })
 
-adminChronicleRouter.post('/entities/sync-from-database', async (_req, res, next) => {
+adminChronicleRouter.post('/entities/sync-from-database', requireAdmin, async (_req, res, next) => {
   try {
     await hydrateEntitiesFromDatabase()
     res.json({ ok: true })
@@ -432,7 +451,12 @@ adminChronicleRouter.patch('/entities/:id', async (req, res, next) => {
     const { imageUrl: rawImageUrl, ...restBody } = body
     const patch: Partial<Omit<typeof current, 'id' | 'createdAt'>> = { ...restBody }
     if (body.narratorScope !== undefined) {
-      patch.narratorScope = resolveNarratorScopeForWrite(req.user!, current.kind, body.narratorScope)
+      patch.narratorScope = resolveNarratorScopeForWrite(
+        req.user!,
+        current.kind,
+        body.narratorScope,
+        body.downloadCategory ?? current.downloadCategory,
+      )
     }
     if (rawImageUrl !== undefined) {
       if (rawImageUrl === null || rawImageUrl === '') {
@@ -566,7 +590,7 @@ const handoutSchema = z.object({
 adminChronicleRouter.get('/handouts', (req, res) => {
   const rows = listHandouts(true).filter((h) => {
     if (req.user!.role === 'admin') return true
-    if (!h.scheduledSessionId) return !h.narratorEmail || h.narratorEmail.toLowerCase() === req.user!.email.toLowerCase()
+    if (!h.scheduledSessionId) return Boolean(h.narratorEmail) && h.narratorEmail!.toLowerCase() === req.user!.email.toLowerCase()
     return isSessionManager(h.scheduledSessionId, req.user!)
   })
   res.json(rows)
@@ -592,8 +616,7 @@ adminChronicleRouter.patch('/handouts/:id', async (req, res, next) => {
       requireSessionManager(existing.scheduledSessionId, req.user!)
     } else if (
       req.user!.role !== 'admin' &&
-      existing.narratorEmail &&
-      existing.narratorEmail.toLowerCase() !== req.user!.email.toLowerCase()
+      (!existing.narratorEmail || existing.narratorEmail.toLowerCase() !== req.user!.email.toLowerCase())
     ) {
       res.status(403).json(errorPayload('FORBIDDEN', 'Sem permissão neste handout.', { requestId: req.requestId }))
       return
@@ -637,8 +660,7 @@ adminChronicleRouter.get('/handouts/:id', (req, res, next) => {
       requireSessionManager(row.scheduledSessionId, req.user!)
     } else if (
       req.user!.role !== 'admin' &&
-      row.narratorEmail &&
-      row.narratorEmail.toLowerCase() !== req.user!.email.toLowerCase()
+      (!row.narratorEmail || row.narratorEmail.toLowerCase() !== req.user!.email.toLowerCase())
     ) {
       res.status(403).json(errorPayload('FORBIDDEN', 'Sem permissão neste handout.', { requestId: req.requestId }))
       return
@@ -717,7 +739,11 @@ const sessionTableMetaSchema = z.object({
 
 const scheduledSchema = z.object({
   title: z.string().min(1).max(200),
-  scheduledAt: z.string().min(1),
+  scheduledAt: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Data/hora da sessão inválida.'),
   chronicleName: z.string().min(1).max(120).optional(),
   tableMeta: sessionTableMetaSchema.optional(),
   listing: z.enum(['public', 'private']).optional(),
@@ -1139,6 +1165,8 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
       .object({
         sessionId: z.string().min(1),
         participantDisplayName: z.string().min(1),
+        characterId: z.string().min(1).optional(),
+        playerId: z.string().min(1).optional(),
         amount: z.number().int().min(1).max(250),
         operationId: z.string().trim().min(4).max(160).optional(),
       })
@@ -1152,12 +1180,27 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
       return
     }
 
-    const seat =
-      (session.seats ?? []).find(
-        (s) =>
-          !s.leftAt &&
-          s.displayName.trim().toLowerCase() === body.participantDisplayName.trim().toLowerCase(),
-      ) ?? null
+    const activeSeats = (session.seats ?? []).filter((s) => !s.leftAt)
+    let seat = body.characterId
+      ? (activeSeats.find((s) => s.characterId === body.characterId) ?? null)
+      : null
+    if (!seat && body.playerId) {
+      seat = activeSeats.find((s) => publicPlayerId(s.email) === body.playerId) ?? null
+    }
+    if (!seat) {
+      const byName = activeSeats.filter(
+        (s) => s.displayName.trim().toLowerCase() === body.participantDisplayName.trim().toLowerCase(),
+      )
+      if (byName.length > 1) {
+        res.status(409).json(
+          errorPayload('CONFLICT', 'Há mais de um participante com esse nome na mesa. Informe o identificador do personagem.', {
+            requestId: req.requestId,
+          }),
+        )
+        return
+      }
+      seat = byName[0] ?? null
+    }
 
     if (!seat) {
       res.status(404).json(
@@ -1231,14 +1274,21 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
   }
 })
 
+function resolvePlayerEmailParam(param: string): string {
+  const raw = param.trim()
+  const byPublicId = listProfiles().find((p) => publicPlayerId(p.email) === raw)
+  return byPublicId ? byPublicId.email : raw
+}
+
 adminChronicleRouter.get('/character-reviews', (req, res) => {
+  const isAdmin = req.user!.role === 'admin'
   const rows = listProfiles()
     .filter((profile) => canInspectPlayer(req.user!, profile.email))
     .flatMap((profile) =>
       profile.characters
         .filter((character) => character.approval || character.needsRuleReview)
         .map((character) => ({
-          email: profile.email,
+          ...(isAdmin ? { email: profile.email } : {}),
           playerId: publicPlayerId(profile.email),
           displayName: profile.displayName,
           characterId: character.id,
@@ -1263,7 +1313,7 @@ adminChronicleRouter.get('/character-reviews', (req, res) => {
 
 adminChronicleRouter.post('/characters/:email/:characterId/review', async (req, res, next) => {
   try {
-    const targetEmail = req.params.email
+    const targetEmail = resolvePlayerEmailParam(req.params.email)
     if (!canInspectPlayer(req.user!, targetEmail)) {
       res.status(403).json(
         errorPayload('FORBIDDEN', 'Você só pode revisar personagens de jogadores da sua mesa ou corte.', {
@@ -1293,7 +1343,7 @@ adminChronicleRouter.post('/characters/:email/:characterId/review', async (req, 
 })
 
 adminChronicleRouter.get('/characters/:email/:characterId/revisions', (req, res) => {
-  const targetEmail = req.params.email
+  const targetEmail = resolvePlayerEmailParam(req.params.email)
   if (!canInspectPlayer(req.user!, targetEmail)) {
     res.status(403).json(
       errorPayload('FORBIDDEN', 'Sem permissão para consultar revisões deste personagem.', {
@@ -1307,6 +1357,7 @@ adminChronicleRouter.get('/characters/:email/:characterId/revisions', (req, res)
 
 adminChronicleRouter.post('/characters/:email/:characterId/restore-revision', requireAdmin, async (req, res, next) => {
   try {
+    const targetEmail = resolvePlayerEmailParam(String(req.params.email))
     const body = z
       .object({
         revisionId: z.string().min(1),
@@ -1315,7 +1366,7 @@ adminChronicleRouter.post('/characters/:email/:characterId/restore-revision', re
       })
       .parse(req.body)
     const out = await restoreCharacterRevision({
-      email: String(req.params.email),
+      email: targetEmail,
       characterId: String(req.params.characterId),
       revisionId: body.revisionId,
       actorEmail: req.user!.email,
@@ -1338,6 +1389,12 @@ adminChronicleRouter.get('/backup', requireAdmin, async (req, res, next) => {
       refreshEntitiesFromDatabase(),
     ])
     res.json(campaignSnapshot(req.user!))
+    void recordOperation({
+      email: req.user!.email,
+      actorEmail: req.user!.email,
+      kind: 'backup',
+      summary: 'Exportou cópia completa da campanha (GET /backup)',
+    })
   } catch (e) {
     next(e)
   }
@@ -1387,7 +1444,7 @@ adminChronicleRouter.post('/backup/restore', requireAdmin, async (req, res, next
   }
 })
 
-adminChronicleRouter.get('/board', async (_req, res, next) => {
+adminChronicleRouter.get('/board', requireAdmin, async (_req, res, next) => {
   try {
     await syncBoardIfStale()
     res.json(listBoard())

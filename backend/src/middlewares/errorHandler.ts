@@ -2,6 +2,16 @@ import type { NextFunction, Request, Response } from 'express'
 import { ZodError } from 'zod'
 import { AppError, errorPayload } from '../services/errors.js'
 
+function scrubLogText(input: string | undefined): string | undefined {
+  if (!input) return input
+  return input
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted-jwt]')
+    .replace(/\bsb_secret_[A-Za-z0-9_-]+\b/g, '[redacted-secret]')
+    .replace(/\bre_[A-Za-z0-9_]{12,}\b/g, '[redacted-resend]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+}
+
 function zodDetails(err: ZodError) {
   return err.issues.map((issue) => ({
     field: issue.path.length ? issue.path.join('.') : undefined,
@@ -41,12 +51,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     if (err.status >= 500) {
       console.error(
         JSON.stringify({
+          timestamp: new Date().toISOString(),
           level: 'error',
           requestId,
           code: err.code,
           status: err.status,
-          message: err.message,
-          stack: err.stack,
+          message: scrubLogText(err.message),
+          stack: scrubLogText(err.stack),
         }),
       )
     }
@@ -63,11 +74,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   const rawMessage = err instanceof Error ? err.message : String(err)
   console.error(
     JSON.stringify({
+      timestamp: new Date().toISOString(),
       level: 'error',
       requestId,
       code: 'INTERNAL_ERROR',
-      message: rawMessage,
-      stack: err instanceof Error ? err.stack : undefined,
+      message: scrubLogText(rawMessage),
+      stack: err instanceof Error ? scrubLogText(err.stack) : undefined,
     }),
   )
 

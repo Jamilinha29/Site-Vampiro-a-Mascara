@@ -7,7 +7,11 @@ import {
   getRecoveryCapabilities,
   requestPasswordRecovery,
 } from '../services/passwordRecovery.js'
-import { ensureProfile } from '../services/profileStore.js'
+import {
+  CURRENT_TERMS_VERSION,
+  ensureProfile,
+  recordRegistrationConsent,
+} from '../services/profileStore.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
 import {
   allowDevAuth,
@@ -16,9 +20,35 @@ import {
   isSupabaseAuthConfigured,
   loginWithSupabase,
   registerWithSupabase,
+  resolveUserFromAuthHeader,
+  signOutSupabaseToken,
 } from '../services/supabaseAuth.js'
 
 export const authRouter = Router()
+
+const TRIVIAL_PASSWORDS = new Set([
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password1',
+  'password123',
+  'qwerty123',
+  'admin123',
+  'abcdef12',
+  'beladona1',
+])
+
+const strongPasswordSchema = z
+  .string()
+  .min(8, 'A senha precisa ter pelo menos 8 caracteres.')
+  .max(72, 'A senha deve ter no máximo 72 caracteres.')
+  .refine((v) => /[A-Za-zÀ-ÿ]/.test(v) && /\d/.test(v), {
+    message: 'Use pelo menos uma letra e um número na senha.',
+  })
+  .refine((v) => !/^(.)\1+$/.test(v) && !TRIVIAL_PASSWORDS.has(v.trim().toLowerCase()), {
+    message: 'Escolha uma senha menos previsível.',
+  })
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -28,7 +58,7 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   displayName: z.string().trim().min(2).max(80),
   email: z.string().email(),
-  password: z.string().min(8).max(200),
+  password: strongPasswordSchema,
   preferredClanId: z.union([z.string().uuid(), z.null(), z.literal('')]).optional(),
   termsAccepted: z.literal(true),
   marketingOptIn: z.boolean().optional(),
@@ -101,9 +131,18 @@ authRouter.post('/register', async (req, res, next) => {
       )
       return
     }
+    const consentPayload = {
+      termsAcceptedAt: new Date().toISOString(),
+      termsVersion: CURRENT_TERMS_VERSION,
+      marketingOptIn: Boolean(body.marketingOptIn),
+    }
     if (isSupabaseAuthConfigured()) {
       const result = await registerWithSupabase(body.email, body.password, body.displayName)
       if (!result.ok) {
+        if (result.pendingConfirmation) {
+          await ensureProfile(body.email, body.displayName, 'player')
+          await recordRegistrationConsent(body.email, consentPayload).catch(() => undefined)
+        }
         const status = result.pendingConfirmation ? 202 : 400
         res.status(status).json(
           errorPayload(result.pendingConfirmation ? 'PENDING_CONFIRMATION' : 'VALIDATION_ERROR', result.message, {
@@ -112,11 +151,13 @@ authRouter.post('/register', async (req, res, next) => {
         )
         return
       }
+      await recordRegistrationConsent(result.session.email, consentPayload).catch(() => undefined)
       res.status(201).json(result.session)
       return
     }
     const session = devLogin(body.email, body.displayName)
     const ensured = await ensureProfile(session.email, session.displayName)
+    await recordRegistrationConsent(session.email, consentPayload)
     res.status(201).json({ ...session, displayName: ensured.displayName || session.displayName })
   } catch (e) {
     next(e)
@@ -165,7 +206,7 @@ authRouter.post('/recover/confirm', async (req, res, next) => {
       .object({
         token: z.string().min(10).optional(),
         tokenHash: z.string().min(10).optional(),
-        password: z.string().min(8).max(72),
+        password: strongPasswordSchema,
       })
       .refine((v) => Boolean(v.token || v.tokenHash), {
         message: 'Token de recuperação obrigatório.',
@@ -214,6 +255,27 @@ authRouter.post('/refresh', async (req, res, next) => {
       refreshToken: data.session.refresh_token,
       expiresAt: data.session.expires_at ?? undefined,
     })
+  } catch (e) {
+    next(e)
+  }
+})
+
+authRouter.post('/logout', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        scope: z.enum(['local', 'global']).optional(),
+      })
+      .parse(req.body ?? {})
+    const authHeader = req.headers.authorization
+    const user = await resolveUserFromAuthHeader(authHeader).catch(() => null)
+    if (authHeader?.startsWith('Bearer ')) {
+      await signOutSupabaseToken(authHeader, {
+        scope: body.scope ?? 'local',
+        email: user?.email,
+      })
+    }
+    res.json({ ok: true })
   } catch (e) {
     next(e)
   }

@@ -25,9 +25,13 @@ sessionsRouter.post('/join-by-code', requireUser, async (req, res, next) => {
   try {
     const email = req.user!.email.toLowerCase()
     const key = `join-code:${email}`
-    const rate = await checkSharedRateLimit(key, WINDOW_MS, MAX_TRIES)
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSec))
+    const ipKey = `join-code-ip:${req.ip ?? 'unknown'}`
+    const [rate, ipRate] = await Promise.all([
+      checkSharedRateLimit(key, WINDOW_MS, MAX_TRIES),
+      checkSharedRateLimit(ipKey, WINDOW_MS, MAX_TRIES * 4),
+    ])
+    if (!rate.allowed || !ipRate.allowed) {
+      res.setHeader('Retry-After', String(Math.max(rate.retryAfterSec, ipRate.retryAfterSec)))
       res.status(429).json(
         errorPayload('RATE_LIMITED', 'Muitas tentativas. Espere alguns minutos.', { requestId: req.requestId }),
       )

@@ -374,7 +374,7 @@ export function isScheduledTimeReached(
   const raw = session.scheduledAt?.trim()
   if (!raw) return true
   const ts = Date.parse(raw)
-  if (Number.isNaN(ts)) return true
+  if (Number.isNaN(ts)) return false
   return nowMs >= ts
 }
 
@@ -772,7 +772,13 @@ export function listPublishedDownloads(category: DownloadCategory, email?: strin
   )
   const files =
     (category === 'sheets' || category === 'rules') && !sessionId
-      ? forPlayers(published.filter((entity) => !entity.chronicleScope?.trim() || entityMatchesCatalogScope(entity, contexts)))
+      ? forPlayers(
+          published.filter(
+            (entity) =>
+              (!entity.chronicleScope?.trim() && !entity.narratorScope?.trim()) ||
+              entityMatchesCatalogScope(entity, contexts),
+          ),
+        )
       : scopedPublished(published, contexts)
   if (category === 'handouts') {
     const sessionDocs = [...handouts.values()]
@@ -2412,4 +2418,35 @@ export function listPublishedSessionsForPlayers(
       return false
     })
     .map((s) => toParticipantSessionDTO(s, viewerEmail))
+}
+
+export async function purgeUserFromSessions(email: string) {
+  const key = email.trim().toLowerCase()
+  return runSessionMutation(async () => {
+    let changed = false
+    for (const [id, session] of scheduledSessions.entries()) {
+      const nextSeats = (session.seats ?? []).filter((s) => s.email.trim().toLowerCase() !== key)
+      const nextPresence = (session.presence ?? []).filter((p) => p.email.trim().toLowerCase() !== key)
+      const nextUnlocked = (session.unlockedUsers ?? []).filter((e) => e.trim().toLowerCase() !== key)
+      const nextCo = (session.coNarratorEmails ?? []).filter((e) => e.trim().toLowerCase() !== key)
+      if (
+        nextSeats.length !== (session.seats ?? []).length ||
+        nextPresence.length !== (session.presence ?? []).length ||
+        nextUnlocked.length !== (session.unlockedUsers ?? []).length ||
+        nextCo.length !== (session.coNarratorEmails ?? []).length
+      ) {
+        scheduledSessions.set(id, {
+          ...session,
+          seats: nextSeats,
+          presence: nextPresence,
+          unlockedUsers: nextUnlocked,
+          coNarratorEmails: nextCo,
+        })
+        changed = true
+      }
+    }
+    if (changed) {
+      await commitSessions()
+    }
+  })
 }

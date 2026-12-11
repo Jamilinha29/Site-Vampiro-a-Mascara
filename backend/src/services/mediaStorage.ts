@@ -361,14 +361,71 @@ export async function readableImageUrl(url?: string | null, download?: string | 
 export async function withReadableImages<
   T extends { imageUrl?: string | null; fileUrl?: string | null; fileName?: string | null },
 >(rows: T[]): Promise<T[]> {
+  if (rows.length === 0) return []
+  const sb = getSupabaseAdmin()
+  const signedImageCache = new Map<string, string | undefined>()
+
+  if (sb) {
+    const pathsByBucket = new Map<string, string[]>()
+    const rawRefsByBucket = new Map<string, Map<string, string[]>>()
+    for (const row of rows) {
+      if (row.imageUrl?.startsWith(PRIVATE_PREFIX)) {
+        const parsed = parsePrivateObjectRef(row.imageUrl)
+        if (!parsed) {
+          signedImageCache.set(row.imageUrl, undefined)
+          continue
+        }
+        const bucketMap = rawRefsByBucket.get(parsed.bucket) ?? new Map<string, string[]>()
+        const existing = bucketMap.get(parsed.path)
+        if (!existing) {
+          bucketMap.set(parsed.path, [row.imageUrl])
+          const list = pathsByBucket.get(parsed.bucket) ?? []
+          list.push(parsed.path)
+          pathsByBucket.set(parsed.bucket, list)
+        } else {
+          existing.push(row.imageUrl)
+        }
+        rawRefsByBucket.set(parsed.bucket, bucketMap)
+      }
+    }
+
+    await Promise.all(
+      [...pathsByBucket.entries()].map(async ([bucket, paths]) => {
+        if (paths.length < 2) return
+        try {
+          const storage = sb.storage.from(bucket)
+          if (typeof storage.createSignedUrls !== 'function') return
+          const { data, error } = await storage.createSignedUrls(paths, 10 * 60)
+          if (error || !Array.isArray(data)) return
+          const refsMap = rawRefsByBucket.get(bucket)
+          for (const entry of data) {
+            if (!entry?.path) continue
+            const rawRefs = refsMap?.get(entry.path) ?? []
+            for (const rawRef of rawRefs) {
+              signedImageCache.set(rawRef, entry.signedUrl || undefined)
+            }
+          }
+        } catch {
+          // Fallback individual abaixo via readableImageUrl
+        }
+      }),
+    )
+  }
+
   return Promise.all(
-    rows.map(async (row) => ({
-      ...row,
-      imageUrl: await readableImageUrl(row.imageUrl),
-      ...(row.fileUrl !== undefined
-        ? { fileUrl: await readableImageUrl(row.fileUrl, row.fileName || true) }
-        : {}),
-    })),
+    rows.map(async (row) => {
+      const imageUrl =
+        row.imageUrl && signedImageCache.has(row.imageUrl)
+          ? signedImageCache.get(row.imageUrl)
+          : await readableImageUrl(row.imageUrl)
+      return {
+        ...row,
+        imageUrl,
+        ...(row.fileUrl !== undefined
+          ? { fileUrl: await readableImageUrl(row.fileUrl, row.fileName || true) }
+          : {}),
+      }
+    }),
   )
 }
 

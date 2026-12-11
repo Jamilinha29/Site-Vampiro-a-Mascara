@@ -9,10 +9,26 @@ declare global {
   }
 }
 
+function redactPathPii(rawPath: string) {
+  return rawPath
+    .split('/')
+    .map((segment) => {
+      if (!segment) return segment
+      let decoded = segment
+      try {
+        decoded = decodeURIComponent(segment)
+      } catch {
+        // mantém segmento original se URI malformada
+      }
+      return decoded.includes('@') ? '[redacted-email]' : segment
+    })
+    .join('/')
+}
+
 function sanitizePath(rawUrl: string) {
   const qIndex = rawUrl.indexOf('?')
-  if (qIndex < 0) return rawUrl
-  const base = rawUrl.slice(0, qIndex)
+  const base = redactPathPii(qIndex < 0 ? rawUrl : rawUrl.slice(0, qIndex))
+  if (qIndex < 0) return base
   const params = new URLSearchParams(rawUrl.slice(qIndex + 1))
   const safeKeys = ['category', 'tier', 'kind', 'class', 'path', 'preview', 'limit', 'offset']
   const kept = new URLSearchParams()
@@ -51,6 +67,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
               ? 'client_error'
               : 'ok'
     const payload = {
+      timestamp: new Date().toISOString(),
       level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
       requestId,
       method: req.method,
