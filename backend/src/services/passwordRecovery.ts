@@ -8,19 +8,22 @@ import { getSupabaseAdmin } from './supabaseClient.js'
 export const RECOVERY_PUBLIC_MESSAGE =
   'Se este correio tiver uma conta com senha, enviaremos as instruções para redefinir o selo. O link expira conforme a política de segurança.'
 
+function normalizeOrigin(raw: string): string {
+  const clean = raw.trim().replace(/\/$/, '')
+  if (/^https?:\/\//i.test(clean)) return clean
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) return `http://${clean}`
+  return `https://${clean}`
+}
+
 export function appOrigin() {
   const explicit = process.env.PUBLIC_APP_URL?.trim()
-  if (explicit) return explicit.replace(/\/$/, '')
+  if (explicit) return normalizeOrigin(explicit)
   const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
-  if (vercelProd) {
-    return vercelProd.startsWith('http') ? vercelProd.replace(/\/$/, '') : `https://${vercelProd.replace(/\/$/, '')}`
-  }
+  if (vercelProd) return normalizeOrigin(vercelProd)
   const vercelUrl = process.env.VERCEL_URL?.trim()
-  if (vercelUrl) {
-    return vercelUrl.startsWith('http') ? vercelUrl.replace(/\/$/, '') : `https://${vercelUrl.replace(/\/$/, '')}`
-  }
+  if (vercelUrl) return normalizeOrigin(vercelUrl)
   const cors = process.env.CORS_ORIGIN?.split(',')[0]?.trim()
-  return (cors || 'http://localhost:5173').replace(/\/$/, '')
+  return normalizeOrigin(cors || 'http://localhost:5173')
 }
 
 /** Verifica se o JWT possui método de autenticação `recovery` em `amr` (impede uso de access_token comum). */

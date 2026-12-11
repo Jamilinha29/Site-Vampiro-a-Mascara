@@ -15,4 +15,5 @@ COPY docker/nginx.conf docker/nginx.conf
 COPY vercel.json ./
 COPY scripts scripts
 COPY supabase/migrations supabase/migrations
+COPY supabase/templates supabase/templates
 CMD ["npm", "run", "test:ci"]
