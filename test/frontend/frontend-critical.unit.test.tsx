@@ -1363,6 +1363,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
     const regGoogleBtn = screen.getByRole('button', { name: 'Google' })
     expect(regGoogleBtn.className).toContain('w-full')
+    expect(regContainer.innerHTML).toContain('btn-auth-submit')
     expect(regContainer.innerHTML).toContain('lg:grid-cols-2')
     expect(regContainer.innerHTML).not.toContain('lg:min-h-')
     expect(regContainer.innerHTML).toContain('sm:grid-cols-2')

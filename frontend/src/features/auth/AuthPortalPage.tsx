@@ -287,8 +287,8 @@ function LoginColumn({
  />
  Lembrar sessão
  </label>
- <button type="submit" className="btn-primary w-full normal-case tracking-normal" disabled={loading}>
- <span className="material-symbols-outlined text-xl" aria-hidden="true">meeting_room</span>
+ <button type="submit" className="btn-auth-submit" disabled={loading}>
+ <span className="material-symbols-outlined text-lg opacity-90" aria-hidden="true">meeting_room</span>
  {loading ? 'Abrindo…' : 'Entrar na crônica'}
  </button>
  </form>
@@ -395,7 +395,7 @@ function AdminMasterPanel({
  autoComplete="current-password"
  />
  </Field>
- <button type="submit" className="btn-primary w-full" disabled={adminLoading}>
+ <button type="submit" className="btn-auth-submit" disabled={adminLoading}>
  {adminLoading ? 'Validando…' : 'Entrar — Início do mestre'}
  </button>
  </form>
@@ -561,8 +561,8 @@ function RegisterColumn({
  Desejo receber avisos da crônica por e-mail (opcional).
  </label>
  </div>
- <button type="submit" className="btn-primary w-full normal-case tracking-normal" disabled={loading}>
- <span className="material-symbols-outlined text-xl" aria-hidden="true">history_edu</span>
+ <button type="submit" className="btn-auth-submit" disabled={loading}>
+ <span className="material-symbols-outlined text-lg opacity-90" aria-hidden="true">history_edu</span>
  {loading ? 'Criando…' : 'Criar conta'}
  </button>
  </form>
