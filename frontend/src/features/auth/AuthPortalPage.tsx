@@ -113,7 +113,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  <main id="conteudo-principal" className="auth-portal-main">
  <div className="auth-portal-fit">
  <div className="auth-portal-card relative shrink-0 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low/95 shadow-2xl backdrop-blur-md">
- <div className="grid w-full grid-cols-1 lg:min-h-[34rem] lg:grid-cols-2 lg:items-stretch">
+ <div className="grid w-full grid-cols-1 lg:grid-cols-2 lg:items-stretch">
  <LoginColumn
  mode={mode}
  setMode={setMode}
@@ -131,7 +131,7 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
  </div>
 
  <div
- className="slide-panel-transition absolute inset-y-0 right-0 z-30 hidden w-1/2 flex-col items-center justify-between gap-4 overflow-hidden border-outline-variant/40 bg-surface-container p-6 shadow-2xl lg:flex lg:p-7"
+ className="slide-panel-transition absolute inset-y-0 right-0 z-30 hidden w-1/2 flex-col items-center justify-between gap-4 overflow-hidden border-outline-variant/40 bg-surface-container p-[var(--auth-pad)] shadow-2xl lg:flex"
  style={{ transform: sliderTransform, borderRight: mode === 'register' ? '1px solid rgba(89,65,65,0.4)' : undefined, borderLeft: mode === 'login' ? '1px solid rgba(89,65,65,0.4)' : undefined }}
  >
  <SliderPanel mode={mode} />
@@ -202,7 +202,7 @@ function LoginColumn({
  if (mode !== 'login') return null
 
  return (
- <div className="auth-portal-column flex w-full flex-col justify-center lg:col-start-1">
+ <div className="auth-portal-column flex w-full flex-col justify-start lg:col-start-1">
  <div className="w-full">
  <TabSwitcher mode={mode} setMode={setMode} />
  {adminMode ? (
@@ -498,7 +498,7 @@ function RegisterColumn({
  if (mode !== 'register') return null
 
  return (
- <div className="auth-portal-column flex w-full flex-col justify-center lg:col-start-2">
+ <div className="auth-portal-column flex w-full flex-col justify-start lg:col-start-2">
  <div className="w-full">
  <TabSwitcher mode={mode} setMode={setMode} />
  <div className="auth-portal-heading mb-4 flex items-center border-b border-outline-variant/40 pb-3">
