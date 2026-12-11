@@ -289,7 +289,6 @@ function LoginColumn({
  Lembrar sessão
  </label>
  <button type="submit" className="btn-auth-submit w-full" disabled={loading}>
- <span className="material-symbols-outlined text-lg" aria-hidden="true">meeting_room</span>
  {loading ? 'Abrindo…' : 'Entrar na crônica'}
  </button>
  </form>
@@ -563,7 +562,6 @@ function RegisterColumn({
  </label>
  </div>
  <button type="submit" className="btn-auth-submit w-full" disabled={loading}>
- <span className="material-symbols-outlined text-lg" aria-hidden="true">history_edu</span>
  {loading ? 'Criando…' : 'Criar conta'}
  </button>
  </form>
