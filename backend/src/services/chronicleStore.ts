@@ -2420,6 +2420,29 @@ export function listPublishedSessionsForPlayers(
     .map((s) => toParticipantSessionDTO(s, viewerEmail))
 }
 
+export async function releaseCharacterFromSessions(email: string, characterId: string) {
+  const key = email.trim().toLowerCase()
+  return runSessionMutation(async () => {
+    let changed = false
+    const stamp = now()
+    for (const [id, session] of scheduledSessions.entries()) {
+      let seatChanged = false
+      const seats = (session.seats ?? []).map((seat) => {
+        if (seat.email.trim().toLowerCase() === key && seat.characterId === characterId && !seat.leftAt) {
+          seatChanged = true
+          return { ...seat, leftAt: stamp }
+        }
+        return seat
+      })
+      if (seatChanged) {
+        scheduledSessions.set(id, { ...session, seats })
+        changed = true
+      }
+    }
+    if (changed) await commitSessions()
+  })
+}
+
 export async function purgeUserFromSessions(email: string) {
   const key = email.trim().toLowerCase()
   return runSessionMutation(async () => {

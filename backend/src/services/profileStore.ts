@@ -724,6 +724,44 @@ export function getCharacter(email: string, characterId: string) {
   return listCharacters(email).find((c) => c.id === characterId) ?? null
 }
 
+export async function deleteOwnedCharacter(email: string, characterId: string) {
+  return runProfileMutation(async () => {
+    const p = getProfile(email)
+    if (!p) return null
+    const current = p.characters.find((c) => c.id === characterId)
+    if (!current) return null
+    const rest = p.characters.filter((c) => c.id !== characterId)
+    if (current.isPrimary && rest.length > 0 && !rest.some((c) => c.isPrimary)) {
+      rest[0] = { ...rest[0], isPrimary: true }
+    }
+    p.characters = rest
+    await commitProfiles([p])
+
+    const key = revKey(email, characterId)
+    if (revisionsByChar.delete(key)) {
+      const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
+      await commitDocument(REVISIONS_DOC, allRevs).catch(() => undefined)
+    }
+    const sb = getSupabaseAdmin()
+    if (
+      sb &&
+      Date.now() >= revisionsTableUnavailableUntil &&
+      (process.env.NODE_ENV !== 'test' || process.env.BELADONA_TEST_USE_ENV === 'true')
+    ) {
+      await sb
+        .from('RevisoesPersonagem')
+        .delete()
+        .eq('profile_email', email.trim().toLowerCase())
+        .eq('character_id', characterId)
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+    }
+    return { removed: true as const, portraitUrl: current.portraitUrl ?? null, name: current.name }
+  })
+}
+
 export async function patchCharacter(
   email: string,
   characterId: string,

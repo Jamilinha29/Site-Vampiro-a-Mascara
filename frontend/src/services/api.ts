@@ -749,6 +749,8 @@ export const api = {
       `/api/v1/me/characters/${encodeURIComponent(characterId)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
+  deleteCharacter: (characterId: string) =>
+    request<void>(`/api/v1/me/characters/${encodeURIComponent(characterId)}`, { method: 'DELETE' }),
   adminListRegisteredPlayers: () =>
     request<
       Array<{

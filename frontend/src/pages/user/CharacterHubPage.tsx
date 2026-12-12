@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation, NavLink, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { CharacterSheetPanel } from '../../components/characters/CharacterSheetPanel'
@@ -22,6 +22,7 @@ import {
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import type { CharacterInventoryItem, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { useAuthStore } from '../../stores/authStore'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/useToast'
 
 const TABS = [
@@ -35,6 +36,7 @@ type TabId = (typeof TABS)[number]['id']
 
 export default function CharacterHubPage() {
  const { characterId = '' } = useParams()
+ const navigate = useNavigate()
  const [printStamp, setPrintStamp] = useState<string | null>(null)
  const [printOpen, setPrintOpen] = useState(false)
  const [printTheme, setPrintTheme] = useState<SheetPrintTheme>('white')
@@ -52,6 +54,8 @@ export default function CharacterHubPage() {
  }
  }, [location.pathname, searchParams, setSearchParams])
  const [editOpen, setEditOpen] = useState(false)
+ const [deleteOpen, setDeleteOpen] = useState(false)
+ const [deleting, setDeleting] = useState(false)
  const [inventoryBusy, setInventoryBusy] = useState(false)
  const [submitBusy, setSubmitBusy] = useState(false)
 
@@ -149,6 +153,24 @@ export default function CharacterHubPage() {
  setEditOpen(false)
  } catch (err) {
  push(err instanceof Error ? err.message : 'Não foi possível salvar os dados.', 'error')
+ }
+ }
+
+ async function confirmDelete() {
+ if (!character || deleting) return
+ setDeleting(true)
+ try {
+ await api.deleteCharacter(character.id)
+ setDeleteOpen(false)
+ setEditOpen(false)
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ push(`${character.name} foi excluído.`, 'success')
+ navigate('/user/characters')
+ } catch (err) {
+ push(err instanceof Error ? err.message : 'Não foi possível excluir o personagem.', 'error')
+ } finally {
+ setDeleting(false)
  }
  }
 
@@ -520,13 +542,33 @@ export default function CharacterHubPage() {
  <button type="button" className="btn-secondary text-xs" onClick={() => setEditOpen(false)}>
  Cancelar
  </button>
- <button type="button" className="btn-primary text-xs" disabled={portrait.saving} onClick={() => void saveEdit()}>
+ <button type="button" className="btn-primary text-xs" disabled={portrait.saving || deleting} onClick={() => void saveEdit()}>
  Salvar
+ </button>
+ </div>
+ <div className="border-t border-outline-variant/40 pt-3">
+ <button
+ type="button"
+ className="text-xs font-semibold tracking-wider text-error uppercase underline-offset-2 hover:underline"
+ onClick={() => setDeleteOpen(true)}
+ >
+ Excluir personagem
  </button>
  </div>
  </div>
  </div>
  ) : null}
+ <ConfirmDialog
+ open={deleteOpen}
+ title="Excluir personagem"
+ description={`Excluir ${character.name}? A ficha, o inventário e o histórico saem desta conta. O personagem também deixa qualquer mesa em que esteja sentado. Essa exclusão não pode ser desfeita.`}
+ confirmLabel="Excluir"
+ busy={deleting}
+ onCancel={() => {
+ if (!deleting) setDeleteOpen(false)
+ }}
+ onConfirm={() => void confirmDelete()}
+ />
  <CharacterPrintDialog
  open={printOpen}
  theme={printTheme}

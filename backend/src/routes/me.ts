@@ -15,6 +15,7 @@ import {
   getEntity,
   joinSessionWithCode,
   leaveSessionSeat,
+  releaseCharacterFromSessions,
   listEntities,
   listPublishedSessionsForPlayers,
   purgeUserFromSessions,
@@ -36,6 +37,7 @@ import { purgeUserNotificationReads } from '../services/notificationStore.js'
 import { listOperationsFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
 import {
   STARTING_CHARACTER_XP,
+  deleteOwnedCharacter,
   deleteProfileRecord,
   ensureProfile,
   getCharacter,
@@ -388,6 +390,27 @@ const patchCharacterSchema = z.object({
   expectedRevision: z.number().int().min(0).optional(),
   createdSkills: z.array(createdSkillSchema).optional(),
   balanceStats: z.record(z.string(), z.number().min(0).max(10)).nullable().optional(),
+})
+
+meRouter.delete('/characters/:characterId', async (req, res, next) => {
+  try {
+    const removed = await deleteOwnedCharacter(req.user!.email, req.params.characterId)
+    if (!removed) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    await releaseCharacterFromSessions(req.user!.email, req.params.characterId)
+    if (removed.portraitUrl) {
+      void deleteStoredMedia(removed.portraitUrl, {
+        allowedBuckets: [PROFILE_BUCKET],
+        ownerEmail: req.user!.email,
+        allowLegacyPath: !isProfileMediaReferencedByOthers(removed.portraitUrl, req.user!.email),
+      })
+    }
+    res.status(204).end()
+  } catch (e) {
+    next(e)
+  }
 })
 
 meRouter.patch('/characters/:characterId', async (req, res, next) => {
