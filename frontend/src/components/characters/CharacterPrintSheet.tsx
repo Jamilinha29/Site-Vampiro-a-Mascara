@@ -88,34 +88,13 @@ function itemNotes(item: CharacterInventoryItem) {
     .join(' · ')
 }
 
-function Corner({ className }: { className: string }) {
-  return (
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
-      <path d="M4 36C18 34 30 22 34 6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M4 48C22 44 36 28 42 6" fill="none" stroke="currentColor" strokeWidth="0.7" />
-      <path d="M10 14c8 6 10 14 4 24" fill="none" stroke="currentColor" strokeWidth="0.8" />
-      <path d="M20 8c5 7 6 12 2 20" fill="none" stroke="currentColor" strokeWidth="0.6" />
-      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-      <circle cx="22" cy="18" r="1" fill="currentColor" />
-    </svg>
-  )
-}
-
 function Frame({ children }: { children: ReactNode }) {
   return (
     <section className="gothic-page">
       <div className="g-frame">
-        <Corner className="g-corner g-tl" />
-        <Corner className="g-corner g-tr" />
-        <Corner className="g-corner g-bl" />
-        <Corner className="g-corner g-br" />
         {children}
-        <div className="g-cross-row">
-          <svg className="g-cross" viewBox="0 0 40 48" aria-hidden="true">
-            <path d="M20 2v26M11 12h18" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M6 40c5-7 9-9 14-9s9 2 14 9" fill="none" stroke="currentColor" strokeWidth="0.8" />
-            <path d="M2 46c7-9 12-12 18-12s11 3 18 12" fill="none" stroke="currentColor" strokeWidth="0.7" />
-          </svg>
+        <div className="g-crest-row">
+          <img className="g-orn g-crest" src="/Impressão_A4/crest.png" alt="" />
         </div>
       </div>
     </section>
@@ -126,11 +105,12 @@ function SheetHeader({ kind }: { kind: SheetKind }) {
   return (
     <div className="g-head">
       <h1 className="g-title">
-        <span aria-hidden="true">✦</span>
+        <img className="g-orn g-star" src="/Impressão_A4/star.png" alt="" />
         VAMPIRO
-        <span aria-hidden="true">✦</span>
+        <img className="g-orn g-star" src="/Impressão_A4/star.png" alt="" />
       </h1>
       <p className="g-sub">A MÁSCARA — IDADE DAS TREVAS</p>
+      <img className="g-orn g-divider" src="/Impressão_A4/divider.png" alt="" />
       <div className="g-banner-wrap">
         <p className="g-banner">{BANNER[kind]}</p>
       </div>
@@ -253,12 +233,12 @@ function DotList({ rows }: { rows: DotRow[] }) {
   )
 }
 
-function Ruled({ lines, min }: { lines: string[]; min: number }) {
+function Ruled({ lines, min, roomy }: { lines: string[]; min: number; roomy?: boolean }) {
   const rows = pad(lines.filter((line) => line.trim().length > 0), min, '')
   return (
     <div>
       {rows.map((line, index) => (
-        <p key={`${index}-${line.slice(0, 12)}`} className="g-rule-line">
+        <p key={`${index}-${line.slice(0, 12)}`} className={roomy ? 'g-rule-line g-rule-write' : 'g-rule-line'}>
           {line}
         </p>
       ))}
@@ -885,7 +865,7 @@ function TraitColumns({ advantages, flaws }: { advantages: DotRow[]; flaws: stri
         <div>
           <p className="g-lab">Defeitos</p>
           {right.map((line, index) => (
-            <p key={index} className="g-rule-line">
+            <p key={index} className="g-rule-line g-rule-write">
               {line}
             </p>
           ))}
@@ -989,18 +969,18 @@ function SupplementPage({
               <div className="g-box">
                 <h3>5. Recursos</h3>
                 <Line label="Dinheiro / Recursos:" value={money && money.value > 0 ? `${money.value}` : ''} />
-                <Ruled lines={[character.identity?.backgroundsNote ?? '']} min={3} />
+                <Ruled lines={[character.identity?.backgroundsNote ?? '']} min={5} roomy />
               </div>
             </div>
           </div>
           <div className="g-grid-2" style={{ marginTop: '2mm' }}>
             <div className="g-box">
               <h3>6. História</h3>
-              <Ruled lines={model.history.length ? model.history : [`${character.species} · Nível ${character.level}`]} min={5} />
+              <Ruled lines={model.history.length ? model.history : [`${character.species} · Nível ${character.level}`]} min={7} roomy />
             </div>
             <div className="g-box">
               <h3>7. Descrição</h3>
-              <Ruled lines={model.description} min={5} />
+              <Ruled lines={model.description} min={7} roomy />
             </div>
           </div>
         </>
@@ -1039,7 +1019,7 @@ function SupplementPage({
               </div>
               <div className="g-box">
                 <h3>5. Defeitos</h3>
-                <Ruled lines={model.flaws} min={4} />
+                <Ruled lines={model.flaws} min={6} roomy />
               </div>
             </div>
           </div>
@@ -1079,17 +1059,18 @@ function SupplementPage({
                   (character.identity?.patrons ?? []).join(' · '),
                   character.identity?.backgroundsNote ?? '',
                 ]}
-                min={3}
+                min={5}
+                roomy
               />
             </div>
             <div className="g-box">
               <h3>9. História</h3>
-              <Ruled lines={model.history.length ? model.history : [`${character.species} · Nível ${character.level}`]} min={4} />
+              <Ruled lines={model.history.length ? model.history : [`${character.species} · Nível ${character.level}`]} min={6} roomy />
             </div>
           </div>
           <div className="g-box" style={{ marginTop: '2mm' }}>
             <h3>10. Descrição</h3>
-            <Ruled lines={model.description} min={3} />
+            <Ruled lines={model.description} min={6} roomy />
           </div>
         </>
       )}

@@ -236,13 +236,15 @@ function SectionCard({
  title,
  children,
  compact,
+ className,
 }: {
  title: string
  children: ReactNode
  compact?: boolean
+ className?: string
 }) {
  return (
- <section className={`mesa-panel flex h-full min-w-0 flex-col overflow-hidden ${compact ? 'space-y-2.5 p-3.5 sm:p-4' : 'space-y-3.5 p-4 sm:p-5'}`}>
+ <section className={`mesa-panel flex h-full min-w-0 flex-col overflow-hidden ${compact ? 'space-y-2.5 p-3.5 sm:p-4' : 'space-y-3.5 p-4 sm:p-5'} ${className ?? ''}`}>
  <h3 className="font-label-sm text-xs text-secondary uppercase">{title}</h3>
  {children}
  </section>
@@ -382,14 +384,18 @@ function AttributesAndAbilities(props: Props) {
  </div>
  </SectionCard>
 
- <div className="grid gap-4 lg:grid-cols-2">
+ <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
  {resolvedAbilityGroups.map((g) => {
  const category = g.category as AbilityCategory
  const skillItems = category === 'Perícias' ? g.items.filter((item) => item.key !== 'oficios') : g.items
  const used = countActiveAbilities(stats, g.items)
  const cap = limits[category]
  return (
- <SectionCard key={g.title} title={g.title}>
+ <SectionCard
+ key={g.title}
+ title={g.title}
+ className={category === 'Talentos' ? 'order-1' : category === 'Perícias' ? 'order-4' : 'order-3'}
+ >
  <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-outline-variant/20 pb-1.5">
  <p className="text-[11px] text-on-surface-variant">
  {category === 'Talentos'
@@ -483,7 +489,7 @@ function AttributesAndAbilities(props: Props) {
  </SectionCard>
  )
  })}
- <SectionCard title="Ofícios">
+ <SectionCard title="Ofícios" className="order-2">
  <p className="text-[11px] text-on-surface-variant">Ferreiro, alquimista, curandeiro, caçador e outros.</p>
  <p className="text-sm text-on-surface">{props.character.identity?.craftName || 'Nenhum ofício escolhido.'}</p>
  <ul className="space-y-2">
