@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import type { CharacterInventoryItem, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
+import type { ProfileCharacterSummary } from '../../types/profile'
 import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
 import { ABILITY_GROUPS, ATTRIBUTE_GROUPS } from '../../stores/characterWizardStore'
-import { PATH_KEY, SHEET_BACKGROUNDS, SHEET_VIRTUES, readSheetStat } from '../../lib/characterSheetStats'
+import { SHEET_VIRTUES } from '../../lib/characterSheetStats'
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import './characterPrint.css'
 
@@ -17,38 +17,23 @@ const THEMES: { id: SheetPrintTheme; label: string; hint: string; paper: string;
 const MAGIC_CLASSES = new Set(['Clérigo', 'Feiticeiro', 'Bardo', 'Arcanista', 'Devoto'])
 const MAGIC_WORD = /cl[eé]rig|feiticeir|arcan|bardo|devoto|mago|maga|brux|necrom|thaumat|invoc|druida/i
 
-function sheetUsesMagic(character: ProfileCharacterSummary) {
-  const names = [resolveCharacterClass(character), character.subclass, character.secondarySubclass]
-  return names.some((name) => Boolean(name && (MAGIC_CLASSES.has(name) || MAGIC_WORD.test(name))))
-}
-
-const EXTRA_BACKGROUNDS = [
-  { key: 'refugio', label: 'Refúgio' },
-  { key: 'dominio', label: 'Domínio' },
-  { key: 'influencia', label: 'Influência' },
-  { key: 'reputacao', label: 'Reputação' },
-  { key: 'mentor', label: 'Mentor' },
-  { key: 'criados', label: 'Séquito' },
+const ANTECEDENTS = [
+  'Recursos',
+  'Refúgio',
+  'Domínio',
+  'Aliados',
+  'Contatos',
+  'Influência',
+  'Reputação',
+  'Mentor',
+  'Séquito',
 ] as const
-
-const SLOT_LABEL: Record<NonNullable<CharacterInventoryItem['slot']>, string> = {
-  head: 'Cabeça',
-  torso: 'Tronco',
-  hands: 'Mãos',
-  feet: 'Pés',
-  rings: 'Anéis',
-  accessory: 'Acessório',
-}
 
 const BANNER: Record<SheetKind, string> = {
   vampire: 'VAMPÍRICO',
   mortal: 'MORTAL',
   other: 'OUTRAS RAÇAS',
 }
-
-type DotRow = { label: string; value: number; note?: string }
-type PowerRow = { name: string; cost: string; effect: string }
-type TableRow = Record<string, string>
 
 type SheetProps = {
   character: ProfileCharacterSummary
@@ -57,44 +42,9 @@ type SheetProps = {
   stamp?: string | null
 }
 
-function txt(value?: string | number | null) {
-  return value == null ? '' : String(value).trim()
-}
-
-function abilityLabel(key: string) {
-  for (const group of ABILITY_GROUPS) {
-    for (const item of group.items) {
-      if (item.key === key) return item.label
-    }
-  }
-  return key
-}
-
-function pad<T>(items: T[], min: number, blank: T): T[] {
-  if (items.length >= min) return items
-  return [...items, ...Array.from({ length: min - items.length }, () => blank)]
-}
-
-function skillCost(skill: CreatedSkill) {
-  const mod = skill.attributeMod >= 0 ? `+${skill.attributeMod}` : `${skill.attributeMod}`
-  const parts = [`${skill.die} ${skill.attribute} ${mod}`]
-  if ((skill.manaCost ?? 0) > 0) parts.push(`mana ${skill.manaCost}`)
-  if ((skill.bloodCost ?? 0) > 0) parts.push(`sangue ${skill.bloodCost}`)
-  if (skill.prerequisiteKey) parts.push(`req. ${skill.prerequisiteKey}`)
-  return parts.join(' · ')
-}
-
-function itemNotes(item: CharacterInventoryItem) {
-  return [
-    item.equipped ? 'equipado' : '',
-    item.slot ? SLOT_LABEL[item.slot] : '',
-    item.rarity,
-    item.durability ? `dur ${item.durability.current}/${item.durability.max}` : '',
-    item.charges != null ? `cargas ${item.charges}` : '',
-    item.weightKg ? `${item.weightKg} kg` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
+function sheetUsesMagic(character: ProfileCharacterSummary) {
+  const names = [resolveCharacterClass(character), character.subclass, character.secondarySubclass]
+  return names.some((name) => Boolean(name && (MAGIC_CLASSES.has(name) || MAGIC_WORD.test(name))))
 }
 
 function Frame({ children }: { children: ReactNode }) {
@@ -112,7 +62,7 @@ function Frame({ children }: { children: ReactNode }) {
 
 function SheetHeader({ kind }: { kind: SheetKind }) {
   return (
-    <div className="g-head">
+    <header className="g-head">
       <h1 className="g-title">
         <img className="g-orn g-star" src="/Impressão_A4/star.png" alt="" />
         VAMPIRO
@@ -123,708 +73,307 @@ function SheetHeader({ kind }: { kind: SheetKind }) {
       <div className="g-banner-wrap">
         <p className="g-banner">{BANNER[kind]}</p>
       </div>
-    </div>
+    </header>
   )
 }
 
 function Band({ children }: { children: string }) {
   return (
     <h2 className="g-band">
-      <i />
       <span>{children}</span>
-      <i />
     </h2>
   )
 }
 
-function Line({ label, value }: { label: string; value?: string | number | null }) {
-  if (!txt(value)) return null
+function IdLine({ label, value }: { label: string; value?: string | number | null }) {
+  const shown = value == null ? '' : String(value).trim()
   return (
     <p className="g-line">
       <span className="g-lab">{label}</span>
-      <span className="g-val">{txt(value)}</span>
+      <span className="g-val">{shown}</span>
     </p>
   )
 }
 
-function IdentityShell({ character, children }: { character: ProfileCharacterSummary; children: ReactNode }) {
+function EmptyDots({ count = 5 }: { count?: number }) {
   return (
-    <div className="g-top">
-      <div className="g-portrait">
-        {character.portraitUrl ? <img src={character.portraitUrl} alt="" /> : <span>Retrato</span>}
-      </div>
-      <div className="g-id">{children}</div>
-    </div>
-  )
-}
-
-function Dots({ value, max = 5 }: { value: number; max?: number }) {
-  const shown = Math.max(0, Math.min(max, Math.floor(value)))
-  return (
-    <span className="g-dots" aria-label={`${shown} de ${max}`}>
-      {Array.from({ length: max }, (_, i) => (
-        <i key={i} className={i < shown ? 'g-dot on' : 'g-dot'} />
+    <span className="g-dots" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => (
+        <i key={index} className="g-dot" />
       ))}
-      {value > max ? <em className="g-count">{value}</em> : null}
     </span>
   )
 }
 
-function Squares({
-  current,
-  max,
-  cap = 12,
-  showCount = true,
-}: {
-  current: number
-  max: number
-  cap?: number
-  showCount?: boolean
-}) {
-  const total = Math.max(1, Math.min(cap, max > 0 ? max : cap))
-  const filled =
-    max > cap ? Math.round((Math.max(0, current) / Math.max(max, 1)) * total) : Math.min(total, Math.max(0, current))
+function EmptyMarks({ count, kind }: { count: number; kind: 'sq' | 'drop' }) {
   return (
-    <span className="g-track" aria-label={showCount ? `${current} de ${max}` : undefined}>
-      {Array.from({ length: total }, (_, i) => (
-        <i key={i} className={i < filled ? 'g-sq on' : 'g-sq'} />
+    <span className="g-track" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => (
+        <i key={index} className={kind === 'sq' ? 'g-sq' : 'g-drop'} />
       ))}
-      {showCount ? (
-        <em>
-          {current}/{max}
-        </em>
-      ) : null}
     </span>
   )
 }
 
-function Drops({ current, max }: { current: number; max: number }) {
-  const total = Math.max(1, Math.min(10, max > 0 ? max : 10))
-  const filled = Math.min(total, Math.max(0, current))
-  return (
-    <span className="g-track" aria-label={`${current} de ${max}`}>
-      {Array.from({ length: total }, (_, i) => (
-        <i key={i} className={i < filled ? 'g-drop on' : 'g-drop'} />
-      ))}
-      <em>
-        {current}/{max}
-      </em>
-    </span>
-  )
-}
-
-function DotList({ rows }: { rows: DotRow[] }) {
+function AbilityColumn({ title, labels }: { title: string; labels: string[] }) {
   return (
     <div>
-      {rows.map((row, index) => (
-        <div key={`${row.label}-${index}`} className="g-ab">
-          <span className="g-ab-name" title={row.note ? `${row.label} · ${row.note}` : row.label}>
-            {row.label}
-            {row.note ? <small>{row.note}</small> : null}
-          </span>
-          <Dots value={row.value} />
+      <h3 className="g-col-title">{title}</h3>
+      {labels.map((label) => (
+        <div key={label} className="g-ab">
+          <span className="g-ab-name">{label}</span>
+          <EmptyDots />
         </div>
       ))}
     </div>
   )
 }
 
-function Ruled({ lines, min, roomy }: { lines: string[]; min: number; roomy?: boolean }) {
-  const rows = pad(lines.filter((line) => line.trim().length > 0), min, '')
+function WriteLines() {
   return (
-    <div>
-      {rows.map((line, index) => (
-        <p key={`${index}-${line.slice(0, 12)}`} className={roomy ? 'g-rule-line g-rule-write' : 'g-rule-line'}>
-          {line}
+    <div className="g-lines">
+      {Array.from({ length: 4 }, (_, index) => (
+        <p key={index} className="g-rule-line" />
+      ))}
+    </div>
+  )
+}
+
+function BlankFields({ labels }: { labels: string[] }) {
+  return (
+    <div className="g-lines">
+      {labels.map((label) => (
+        <p key={label} className="g-line">
+          <span className="g-lab">{label}</span>
+          <span className="g-val" />
         </p>
       ))}
     </div>
   )
 }
 
-function SimpleTable({ columns, rows }: { columns: { key: string; label: string }[]; rows: TableRow[] }) {
-  return (
-    <table className="g-table">
-      <thead>
-        <tr>
-          {columns.map((col) => (
-            <th key={col.key}>{col.label}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row, index) => (
-          <tr key={index}>
-            {columns.map((col) => (
-              <td key={col.key}>{row[col.key] ?? ''}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
-function buildSheetModel(character: ProfileCharacterSummary, playerName?: string) {
+function PageOne({ character, playerName }: { character: ProfileCharacterSummary; playerName?: string }) {
   const kind = resolveSheetKind(character.species)
   const resources = resolveResourceProfile(character.species)
-  const stats = character.balanceStats ?? {}
-  const idn = character.identity
-  const specialties = idn?.specialties ?? {}
-  const isFae = resources.showDreamEssence
+  const virtues = resources.showDreamEssence
+    ? [
+        { key: 'nobreza', label: 'Nobreza' },
+        { key: 'coragem', label: 'Coragem' },
+        { key: 'esperteza', label: 'Esperteza' },
+      ]
+    : SHEET_VIRTUES
+  const talentos = ABILITY_GROUPS.find((group) => group.category === 'Talentos')
+  const pericias = ABILITY_GROUPS.find((group) => group.category === 'Perícias')
+  const conhecimentos = ABILITY_GROUPS.find((group) => group.category === 'Conhecimentos')
 
-  const abilityRows = ABILITY_GROUPS.map((group) => ({
-    title: group.category,
-    rows: group.items.map((item) => {
-      const specs = specialties[item.key] ?? []
-      const craft = item.key === 'oficios' ? idn?.craftName : null
-      const note = [craft, ...specs].filter(Boolean).join(', ')
-      return { label: item.label, value: readSheetStat(stats, item.key), note: note || undefined }
-    }),
-  }))
-
-  const backgrounds = [...SHEET_BACKGROUNDS, ...EXTRA_BACKGROUNDS].map((item) => ({
-    label: item.label,
-    value: readSheetStat(stats, item.key),
-  }))
-
-  const virtues = (
-    isFae
-      ? [
-          { key: 'nobreza', label: 'Nobreza' },
-          { key: 'coragem', label: 'Coragem' },
-          { key: 'esperteza', label: 'Esperteza' },
-        ]
-        : SHEET_VIRTUES
-  ).map((item) => ({ label: item.label, value: readSheetStat(stats, item.key) }))
-
-  const skills = character.createdSkills ?? []
-  const inventory = character.inventory ?? []
-  const arsenal = inventory.filter((item) => item.category === 'weapon' || item.category === 'armor')
-  const rituals = inventory.filter((item) => item.category === 'ritual')
-  const bag = inventory.filter((item) => item.category !== 'weapon' && item.category !== 'armor' && item.category !== 'ritual')
-
-  const history = (character.history ?? []).map((event) => {
-    const when = Number.isNaN(Date.parse(event.at)) ? '' : new Date(event.at).toLocaleDateString('pt-BR')
-    return [when, event.title, event.detail].filter(Boolean).join(' — ')
-  })
-  const specialtyLines = Object.entries(specialties)
-    .filter(([, names]) => names.length > 0)
-    .map(([key, names]) => {
-      const label = abilityLabel(key)
-      return `${label}: ${names.join(', ')}`
-    })
-
-  const description = [
-    idn?.concept ? `Conceito: ${idn.concept}` : '',
-    idn?.ambition ? `Ambição: ${idn.ambition}` : '',
-    idn?.sireRelation ? `Relação com o senhor: ${idn.sireRelation}` : '',
-    specialtyLines.length ? `Especialidades: ${specialtyLines.join(' · ')}` : '',
-    idn?.backgroundsNote ?? '',
-    kind === 'mortal'
-      ? skills.map((skill) => `${skill.name} — ${skillCost(skill)} — ${skill.howItWorks}`).join(' ')
-      : '',
-  ].filter((line) => line.trim().length > 0)
-
-  const powers: PowerRow[] = skills.map((skill) => ({
-    name: skill.name,
-    cost: skillCost(skill),
-    effect: skill.howItWorks,
-  }))
-
-  const flaws = [idn?.secretWeakness ?? '', ...(character.effects ?? []).filter((e) => e.visibility !== 'private').map((e) => e.name)].filter(
-    (line) => line.trim().length > 0,
-  )
-
-  return {
-    kind,
-    resources,
-    isFae,
-    stats,
-    idn,
-    playerName: playerName || '',
-    abilityRows,
-    backgrounds,
-    virtues,
-    humanity: readSheetStat(stats, PATH_KEY),
-    skills,
-    arsenal,
-    rituals,
-    bag,
-    history,
-    description,
-    powers,
-    flaws,
-    xpCurrent: character.xp?.current,
-    xpNext: character.xp?.toNext,
-  }
-}
-
-function Attributes({ stats }: { stats: Record<string, number> }) {
   return (
-    <section>
-      <Band>ATRIBUTOS</Band>
-      <div className="g-panel">
-        {ATTRIBUTE_GROUPS.map((group) => (
-          <div key={group.category} className="g-attr-col">
-            <h3>{group.category}</h3>
-            <DotList
-              rows={group.items.map((item) => ({
-                label: item.label,
-                value: readSheetStat(stats, item.key),
-              }))}
-            />
+    <Frame>
+      <SheetHeader kind={kind} />
+      <div className="g-body">
+        <div className="g-top">
+          <div className="g-portrait">
+            {character.portraitUrl ? <img src={character.portraitUrl} alt="" /> : <span>Retrato</span>}
           </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function Abilities({ groups }: { groups: { title: string; rows: DotRow[] }[] }) {
-  return (
-    <section>
-      <Band>HABILIDADES</Band>
-      <div className="g-panel">
-        {groups.map((group) => (
-          <div key={group.title}>
-            <h3 className="g-col-title">{group.title}</h3>
-            <DotList rows={group.rows} />
+          <div className="g-id">
+            <div>
+              <IdLine label="Nome:" value={character.name} />
+              <IdLine label="Jogador:" value={playerName} />
+              <IdLine label="Crônica:" value={character.identity?.chronicleName || 'Beladona'} />
+              <IdLine label="Natureza:" value={character.identity?.nature} />
+              <IdLine label="Comportamento:" value={character.identity?.demeanor} />
+              <IdLine label="Conceito:" value={character.identity?.concept} />
+            </div>
+            <div>
+              <IdLine label="Linhagem:" value={character.clan} />
+              <IdLine label="Nível:" value={character.level} />
+              <IdLine label="Classe:" value={resolveCharacterClass(character)} />
+              <IdLine label="CA:" />
+              <IdLine label="HP:" />
+              <IdLine label="XP:" />
+              <IdLine label="Próximo nível:" />
+            </div>
           </div>
-        ))}
-      </div>
-    </section>
-  )
-}
+        </div>
 
-function Virtues({ rows }: { rows: DotRow[] }) {
-  return (
-    <div>
-      {rows.map((row) => (
-        <div key={row.label} className="g-virtue">
-          <span>{row.label}</span>
-          <Dots value={row.value} />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function IdentityFooter({
-  backgrounds,
-  flaws,
-  willMax,
-  xp,
-}: {
-  backgrounds: DotRow[]
-  flaws: string[]
-  willMax?: number
-  xp?: number
-}) {
-  const filled = backgrounds.filter((row) => row.value > 0).map((row) => `${row.label} ${row.value}`)
-  return (
-    <div className="g-foot">
-      {filled.length > 0 ? (
-        <span>
-          <b>Antecedentes:</b> {filled.join(' · ')}
-        </span>
-      ) : null}
-      {flaws.length > 0 ? (
-        <span>
-          <b>Defeitos:</b> {flaws.join(' · ')}
-        </span>
-      ) : null}
-      <span>
-        <b>Força de Vontade Inicial:</b> {willMax ?? ''}
-      </span>
-      <span>
-        <b>Experiência:</b> {xp ?? ''}
-      </span>
-    </div>
-  )
-}
-
-function PageFooter({
-  character,
-  xpCurrent,
-  xpNext,
-  stamp,
-}: {
-  character: ProfileCharacterSummary
-  xpCurrent?: number
-  xpNext?: number
-  stamp?: string | null
-}) {
-  return (
-    <>
-      <div className="g-page-foot">
-        <span>
-          Experiência total: <em>{xpCurrent ?? ''}</em>
-        </span>
-        <span>
-          Pontos de experiência: <em>{xpCurrent ?? ''}</em>
-        </span>
-        <span>
-          Próximo nível / marco: <em>{xpNext != null ? `Nível ${character.level + 1} · ${xpNext}` : ''}</em>
-        </span>
-      </div>
-      {stamp ? (
-        <p className="g-stamp">
-          Exportado em {stamp} · {character.name} · revisão {character.sheetRevision ?? 0}
-        </p>
-      ) : null}
-    </>
-  )
-}
-
-function SheetIdentity({
-  model,
-  character,
-}: {
-  model: ReturnType<typeof buildSheetModel>
-  character: ProfileCharacterSummary
-}) {
-  const idn = model.idn
-  const patrons = (idn?.patrons ?? []).map((name) => name.trim()).filter(Boolean)
-  const rows: { label: string; value?: string | number | null }[] = [
-    { label: 'Nome:', value: character.name },
-    { label: 'Jogador:', value: model.playerName },
-    { label: 'Crônica:', value: idn?.chronicleName || 'Beladona' },
-    { label: 'Raça:', value: character.species },
-    { label: 'Condição social:', value: idn?.socialRank },
-    { label: 'Profissão:', value: idn?.craftName },
-    { label: 'Facção:', value: idn?.house },
-    { label: 'Patrono:', value: patrons.join(' · ') },
-    { label: 'Senhor:', value: idn?.sire },
-    { label: 'Natureza:', value: idn?.nature },
-    { label: 'Comportamento:', value: idn?.demeanor },
-    { label: 'Conceito:', value: idn?.concept },
-    { label: 'Residência:', value: idn?.residence },
-    { label: 'Subclasse I:', value: character.subclass },
-    { label: 'Subclasse II:', value: character.secondarySubclass },
-    { label: 'Religião:', value: idn?.faith },
-    { label: 'Idioma adicional:', value: idn?.extraLanguage },
-    { label: 'Linhagem:', value: character.clan },
-    { label: 'Nível:', value: character.level },
-    { label: 'Classe:', value: resolveCharacterClass(character) },
-  ].filter((row) => txt(row.value))
-  const mid = Math.ceil(rows.length / 2)
-  return (
-    <IdentityShell character={character}>
-      <div>
-        {rows.slice(0, mid).map((row) => (
-          <Line key={row.label} label={row.label} value={row.value} />
-        ))}
-      </div>
-      <div>
-        {rows.slice(mid).map((row) => (
-          <Line key={row.label} label={row.label} value={row.value} />
-        ))}
-      </div>
-    </IdentityShell>
-  )
-}
-
-function VampirePage({ model, character }: { model: ReturnType<typeof buildSheetModel>; character: ProfileCharacterSummary }) {
-  return (
-    <Frame>
-      <SheetHeader kind="vampire" />
-      <SheetIdentity model={model} character={character} />
-      <Attributes stats={model.stats} />
-      <div className="g-vitals">
-        <div>
-          <strong>Vitalidade</strong>
-          <Squares current={character.hp.current} max={character.hp.max} />
-        </div>
-        <div>
-          <strong>Força de Vontade</strong>
-          <Squares
-            current={character.will?.current ?? 0}
-            max={character.will?.max ?? 10}
-            cap={10}
-            showCount={Boolean(character.will)}
-          />
-        </div>
-      </div>
-      <Abilities groups={model.abilityRows} />
-      <div className="g-bottom">
-        <article>
-          <h3>PONTOS DE SANGUE</h3>
-          <Drops current={character.blood?.current ?? 0} max={character.blood?.max ?? 10} />
-        </article>
-        <article>
-          <h3>HUMANIDADE</h3>
-          <Squares current={model.humanity} max={10} cap={10} />
-        </article>
-        <article>
-          <h3>VIRTUDES</h3>
-          <Virtues rows={model.virtues} />
-        </article>
-      </div>
-      <IdentityFooter
-        backgrounds={model.backgrounds}
-        flaws={model.flaws}
-        willMax={character.will?.max}
-        xp={model.xpCurrent}
-      />
-    </Frame>
-  )
-}
-
-function MortalPage({ model, character }: { model: ReturnType<typeof buildSheetModel>; character: ProfileCharacterSummary }) {
-  return (
-    <Frame>
-      <SheetHeader kind="mortal" />
-      <SheetIdentity model={model} character={character} />
-      <Attributes stats={model.stats} />
-      <div className="g-vitals">
-        <div>
-          <strong>Vitalidade</strong>
-          <Squares current={character.hp.current} max={character.hp.max} />
-        </div>
-        <div>
-          <strong>Força de Vontade</strong>
-          <Squares
-            current={character.will?.current ?? 0}
-            max={character.will?.max ?? 10}
-            cap={10}
-            showCount={Boolean(character.will)}
-          />
-        </div>
-      </div>
-      <Abilities groups={model.abilityRows} />
-      <Band>ANTECEDENTES</Band>
-      <div className="g-panel">
-        <div className="g-span">
-          <DotList rows={model.backgrounds} />
-        </div>
-      </div>
-      <div className="g-bottom">
-        <article>
-          <h3>VIRTUDES</h3>
-          <Virtues rows={model.virtues} />
-        </article>
-        <article>
-          <h3>HUMANIDADE</h3>
-          <Squares current={model.humanity} max={10} cap={10} />
-        </article>
-        <article>
-          <h3>EXPERIÊNCIA</h3>
-          <p>
-            {model.xpCurrent ?? 0}
-            {model.xpNext != null ? ` / ${model.xpNext}` : ''}
-          </p>
-        </article>
-      </div>
-      <IdentityFooter backgrounds={model.backgrounds} flaws={model.flaws} willMax={character.will?.max} xp={model.xpCurrent} />
-    </Frame>
-  )
-}
-
-function OtherPage({ model, character }: { model: ReturnType<typeof buildSheetModel>; character: ProfileCharacterSummary }) {
-  const effects = (character.effects ?? []).filter((effect) => effect.visibility !== 'private')
-  const energy = model.resources.showMana
-    ? character.mana
-    : model.resources.showBlood
-      ? character.blood
-      : character.dreamEssence
-  const energyLabel = model.resources.showDreamEssence
-    ? model.resources.manaLabel
-    : model.resources.showBlood
-      ? 'Sangue'
-      : model.resources.manaLabel
-  return (
-    <Frame>
-      <SheetHeader kind="other" />
-      <SheetIdentity model={model} character={character} />
-      <Attributes stats={model.stats} />
-      <div className="g-vitals">
-        <div>
-          <strong>Vitalidade</strong>
-          <Squares current={character.hp.current} max={character.hp.max} />
-        </div>
-        <div>
-          <strong>Força de Vontade</strong>
-          <Squares
-            current={character.will?.current ?? 0}
-            max={character.will?.max ?? 10}
-            cap={10}
-            showCount={Boolean(character.will)}
-          />
-        </div>
-      </div>
-      <Abilities groups={model.abilityRows} />
-      {effects.length > 0 || character.identity?.secretWeakness ? (
-        <>
-          <Band>CONDIÇÕES</Band>
-          <div className="g-box">
-            {effects.map((effect) => (
-              <p key={effect.id} className="g-rule-line">
-                {effect.name}
-                {effect.source ? ` — ${effect.source}` : ''}
-              </p>
+        <section>
+          <Band>ATRIBUTOS</Band>
+          <div className="g-panel">
+            {ATTRIBUTE_GROUPS.map((group) => (
+              <div key={group.category} className="g-attr-col">
+                <h3>{group.category}</h3>
+                {group.items.map((item) => (
+                  <div key={item.key} className="g-ab">
+                    <span className="g-ab-name">{item.label}</span>
+                    <EmptyDots />
+                  </div>
+                ))}
+              </div>
             ))}
-            {character.identity?.secretWeakness ? (
-              <p className="g-rule-line">{character.identity.secretWeakness}</p>
-            ) : null}
           </div>
-        </>
-      ) : null}
-      <div className="g-bottom">
-        <article>
-          <h3>ENERGIA</h3>
-          <p className="g-hint">{energyLabel}</p>
-          <Squares current={energy?.current ?? 0} max={energy?.max ?? 10} cap={10} />
-          {character.dreamEssence ? (
-            <p>
-              {model.resources.secondaryEssenceLabel ?? 'Essência'} {character.dreamEssence.current}/
-              {character.dreamEssence.max}
-            </p>
+        </section>
+
+        <div className="g-vitals">
+          <div>
+            <strong>Vitalidade</strong>
+            <EmptyMarks count={10} kind="sq" />
+          </div>
+          {resources.showWill ? (
+            <div>
+              <strong>Força de Vontade</strong>
+              <EmptyMarks count={10} kind="sq" />
+            </div>
           ) : null}
-        </article>
-        <article>
-          <h3>HUMANIDADE</h3>
-          <Squares current={model.humanity} max={10} cap={10} />
-        </article>
-        <article>
-          <h3>VIRTUDES</h3>
-          <Virtues rows={model.virtues} />
-        </article>
-        <article>
-          <h3>EXPERIÊNCIA</h3>
-          <p>
-            {model.xpCurrent ?? 0}
-            {model.xpNext != null ? ` / ${model.xpNext}` : ''}
-          </p>
-        </article>
+          {resources.showMana ? (
+            <div>
+              <strong>{resources.manaLabel}</strong>
+              <EmptyMarks count={10} kind="sq" />
+            </div>
+          ) : null}
+          {resources.showDreamEssence ? (
+            <div>
+              <strong>{resources.secondaryEssenceLabel ?? 'Essência'}</strong>
+              <EmptyMarks count={10} kind="sq" />
+            </div>
+          ) : null}
+        </div>
+
+        <section className="g-abilities">
+          <Band>HABILIDADES</Band>
+          <div className="g-panel">
+            <AbilityColumn title="Talentos" labels={talentos?.items.map((item) => item.label) ?? []} />
+            <AbilityColumn title="Perícias" labels={pericias?.items.map((item) => item.label) ?? []} />
+            <AbilityColumn title="Conhecimentos" labels={conhecimentos?.items.map((item) => item.label) ?? []} />
+          </div>
+        </section>
+
+        <div className="g-bottom">
+          {resources.showBlood ? (
+            <article>
+              <h3>PONTOS DE SANGUE</h3>
+              <EmptyMarks count={10} kind="drop" />
+            </article>
+          ) : null}
+          <article>
+            <h3>HUMANIDADE</h3>
+            <EmptyMarks count={10} kind="sq" />
+          </article>
+          <article>
+            <h3>VIRTUDES</h3>
+            {virtues.map((virtue) => (
+              <div key={virtue.key} className="g-virtue">
+                <span>{virtue.label}</span>
+                <EmptyDots />
+              </div>
+            ))}
+          </article>
+        </div>
       </div>
-      <IdentityFooter backgrounds={model.backgrounds} flaws={model.flaws} willMax={character.will?.max} xp={model.xpCurrent} />
     </Frame>
   )
 }
 
-function SupplementPage({
-  model,
-  character,
-  stamp,
-  variant,
-}: {
-  model: ReturnType<typeof buildSheetModel>
-  character: ProfileCharacterSummary
-  stamp?: string | null
-  variant: 'mortal' | 'occult'
-}) {
-  const carried = [...model.bag, ...model.rituals].map((item) => ({
-    item: item.name,
-    qty: String(item.quantity ?? 1),
-    desc: item.description || item.statsLabel || '',
-  }))
-  const arsenalRows = model.arsenal.map((item) => ({
-    name: item.name,
-    damage: item.statsLabel || '',
-    notes: itemNotes(item),
-  }))
-  const note = character.identity?.backgroundsNote?.trim() ?? ''
-  const patrons = (character.identity?.patrons ?? []).map((name) => name.trim()).filter(Boolean)
-  const spellLines = model.rituals.map((item) =>
-    [item.name, item.statsLabel || item.rarity, item.description].filter(Boolean).join(' — '),
-  )
+function PageTwo({ character }: { character: ProfileCharacterSummary }) {
+  const kind = resolveSheetKind(character.species)
+  const magic = sheetUsesMagic(character)
   return (
     <Frame>
-      <SheetHeader kind={variant === 'mortal' ? 'mortal' : model.kind} />
-      <div className="g-box">
-        <h3>Vantagens</h3>
-        <Ruled lines={[]} min={4} roomy />
+      <SheetHeader kind={kind} />
+      <div className="g-body g-sheet-2">
+        <div className="g-pair">
+          <div className="g-box">
+            <h3>Identidade</h3>
+            <BlankFields labels={['Raça', 'Condição social', 'Profissão', 'Facção', 'Senhor', 'Patrono']} />
+          </div>
+          <div className="g-box">
+            <h3>Registro</h3>
+            <BlankFields labels={['Religião', 'Residência', 'Idioma adicional', 'Subclasse I', 'Subclasse II']} />
+          </div>
+        </div>
+        <div className="g-pair">
+          <div className="g-box">
+            <h3>Vantagens</h3>
+            <WriteLines />
+          </div>
+          <div className="g-box">
+            <h3>Defeitos</h3>
+            <WriteLines />
+          </div>
+        </div>
+        <div className="g-pair">
+          <div className="g-box">
+            <h3>Antecedentes</h3>
+            <div className="g-lines">
+              {ANTECEDENTS.map((label) => (
+                <div key={label} className="g-ab">
+                  <span className="g-ab-name">{label}</span>
+                  <EmptyDots />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="g-box">
+            <h3>Patrimônio</h3>
+            <WriteLines />
+          </div>
+        </div>
+        <div className="g-pair">
+          <div className="g-box">
+            <h3>Habilidades</h3>
+            <WriteLines />
+          </div>
+          <div className="g-box">
+            <h3>Inventário</h3>
+            <table className="g-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Qtd.</th>
+                  <th>Descrição</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: 4 }, (_, index) => (
+                  <tr key={index}>
+                    <td />
+                    <td />
+                    <td />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="g-pair">
+          <div className="g-box">
+            <h3>Gastos</h3>
+            <p className="g-lab g-lab-block">Dinheiro</p>
+            <WriteLines />
+          </div>
+          <div className="g-box">
+            <h3>{magic ? 'Magias' : 'Condições'}</h3>
+            <WriteLines />
+          </div>
+        </div>
+        <div className="g-pair g-tall">
+          <div className="g-box">
+            <h3>História</h3>
+            <WriteLines />
+          </div>
+          <div className="g-box">
+            <h3>Descrição</h3>
+            <WriteLines />
+          </div>
+        </div>
       </div>
-      {model.skills.length > 0 ? (
-        <div className="g-box">
-          <h3>Habilidades</h3>
-          {model.skills.map((skill) => (
-            <p key={skill.id} className="g-rule-line">
-              {skill.name} — {skillCost(skill)}
-              {skill.howItWorks ? ` — ${skill.howItWorks}` : ''}
-            </p>
-          ))}
-        </div>
-      ) : null}
-      {sheetUsesMagic(character) ? (
-        <div className="g-box" style={{ marginTop: '2mm' }}>
-          <h3>Magias</h3>
-          <Ruled lines={spellLines} min={4} roomy />
-        </div>
-      ) : null}
-      <div className="g-box" style={{ marginTop: '2mm' }}>
-        <h3>Gastos</h3>
-        <p className="g-lab">Dinheiro</p>
-        <Ruled lines={[]} min={3} roomy />
-      </div>
-      {carried.length > 0 ? (
-        <div className="g-box">
-          <h3>Inventário</h3>
-          <SimpleTable
-            columns={[
-              { key: 'item', label: 'Item' },
-              { key: 'qty', label: 'Qtd.' },
-              { key: 'desc', label: 'Descrição' },
-            ]}
-            rows={carried}
-          />
-        </div>
-      ) : null}
-      {arsenalRows.length > 0 ? (
-        <div className="g-box" style={{ marginTop: '2mm' }}>
-          <h3>Arsenal</h3>
-          <SimpleTable
-            columns={[
-              { key: 'name', label: 'Arma / Armadura' },
-              { key: 'damage', label: 'Dano / Proteção' },
-              { key: 'notes', label: 'Nota' },
-            ]}
-            rows={arsenalRows}
-          />
-        </div>
-      ) : null}
-      {patrons.length > 0 || note ? (
-        <div className="g-box" style={{ marginTop: '2mm' }}>
-          <h3>Patrimônio</h3>
-          {patrons.length > 0 ? <Line label="Patrono:" value={patrons.join(' · ')} /> : null}
-          {note ? <p className="g-rule-line g-rule-write">{note}</p> : null}
-        </div>
-      ) : null}
-      {model.history.length > 0 ? (
-        <div className="g-box" style={{ marginTop: '2mm' }}>
-          <h3>História</h3>
-          <Ruled lines={model.history} min={model.history.length} />
-        </div>
-      ) : null}
-      <div className="g-box" style={{ marginTop: '2mm' }}>
-        <h3>Descrição</h3>
-        <Ruled lines={[]} min={4} roomy />
-      </div>
-      <PageFooter character={character} xpCurrent={model.xpCurrent} xpNext={model.xpNext} stamp={stamp} />
     </Frame>
   )
 }
 
-export function CharacterPrintSheet({ character, playerName, theme, stamp }: SheetProps) {
-  const model = buildSheetModel(character, playerName)
-  const page =
-    model.kind === 'mortal' ? (
-      <MortalPage model={model} character={character} />
-    ) : model.kind === 'vampire' ? (
-      <VampirePage model={model} character={character} />
-    ) : (
-      <OtherPage model={model} character={character} />
-    )
+export function CharacterPrintSheet({ character, playerName, theme }: SheetProps) {
   return (
     <div className="gothic-sheet" data-theme={theme}>
-      {page}
-      <SupplementPage
-        model={model}
-        character={character}
-        stamp={stamp}
-        variant={model.kind === 'mortal' ? 'mortal' : 'occult'}
-      />
+      <PageOne character={character} playerName={playerName} />
+      <PageTwo character={character} />
     </div>
   )
 }
@@ -866,8 +415,9 @@ export function CharacterPrintDialog({
           </h2>
           <p className="mt-1 text-sm text-on-surface-variant">
             Escolha a cor do papel. A impressão esconde a tela do sistema e monta duas folhas no modelo{' '}
-            {BANNER[kind].toLowerCase()}, com os dados desta ficha. No diálogo do navegador, desmarque cabeçalhos e
-            rodapés para a folha sair sem o endereço do site.
+            {BANNER[kind].toLowerCase()}. Só a identificação e o retrato saem preenchidos; o restante fica em branco
+            para a mesa. No diálogo do navegador, desmarque cabeçalhos e rodapés para a folha sair sem o endereço do
+            site.
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cor da ficha">
@@ -897,7 +447,7 @@ export function CharacterPrintDialog({
           })}
         </div>
         <div className="min-h-0 flex-1 overflow-auto rounded border border-outline-variant/40 bg-black/40 p-3">
-          <div style={{ height: 'calc(560mm * 0.38)', width: 'calc(210mm * 0.38)' }} className="mx-auto">
+          <div style={{ height: 'calc(594mm * 0.38)', width: 'calc(210mm * 0.38)' }} className="mx-auto">
             <div style={{ transform: 'scale(0.38)', transformOrigin: 'top left', width: '210mm' }}>
               <CharacterPrintSheet character={character} playerName={playerName} theme={theme} />
             </div>
