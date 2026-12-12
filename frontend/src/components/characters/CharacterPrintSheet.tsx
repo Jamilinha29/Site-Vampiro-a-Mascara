@@ -137,21 +137,8 @@ function Band({ children }: { children: string }) {
   )
 }
 
-const ALWAYS_VISIBLE = new Set([
-  'Nome',
-  'Jogador',
-  'Crônica',
-  'Clã',
-  'Raça',
-  'Nível',
-  'Natureza',
-  'Comportamento',
-  'Conceito',
-])
-
 function Line({ label, value }: { label: string; value?: string | number | null }) {
-  const key = label.replace(/:$/, '')
-  if (!txt(value) && !ALWAYS_VISIBLE.has(key)) return null
+  if (!txt(value)) return null
   return (
     <p className="g-line">
       <span className="g-lab">{label}</span>
@@ -317,8 +304,6 @@ function buildSheetModel(character: ProfileCharacterSummary, playerName?: string
   const rituals = inventory.filter((item) => item.category === 'ritual')
   const bag = inventory.filter((item) => item.category !== 'weapon' && item.category !== 'armor' && item.category !== 'ritual')
 
-  const languages = [idn?.extraLanguage, ...(specialties.linguistica ?? [])].filter(Boolean).join(', ')
-  const subclass = [character.subclass, character.secondarySubclass].filter(Boolean).join(' / ')
   const history = (character.history ?? []).map((event) => {
     const when = Number.isNaN(Date.parse(event.at)) ? '' : new Date(event.at).toLocaleDateString('pt-BR')
     return [when, event.title, event.detail].filter(Boolean).join(' — ')
@@ -358,8 +343,6 @@ function buildSheetModel(character: ProfileCharacterSummary, playerName?: string
     stats,
     idn,
     playerName: playerName || '',
-    languages,
-    subclass,
     abilityRows,
     backgrounds,
     virtues,
@@ -494,81 +477,49 @@ function PageFooter({
   )
 }
 
-function VampireIdentity(model: ReturnType<typeof buildSheetModel> & { character: ProfileCharacterSummary }) {
-  const { character, idn, playerName, languages } = model
+function SheetIdentity({
+  model,
+  character,
+}: {
+  model: ReturnType<typeof buildSheetModel>
+  character: ProfileCharacterSummary
+}) {
+  const idn = model.idn
+  const patrons = (idn?.patrons ?? []).map((name) => name.trim()).filter(Boolean)
+  const rows: { label: string; value?: string | number | null }[] = [
+    { label: 'Nome:', value: character.name },
+    { label: 'Jogador:', value: model.playerName },
+    { label: 'Crônica:', value: idn?.chronicleName || 'Beladona' },
+    { label: 'Raça:', value: character.species },
+    { label: 'Condição social:', value: idn?.socialRank },
+    { label: 'Profissão:', value: idn?.craftName },
+    { label: 'Facção:', value: idn?.house },
+    { label: 'Patrono:', value: patrons.join(' · ') },
+    { label: 'Senhor:', value: idn?.sire },
+    { label: 'Natureza:', value: idn?.nature },
+    { label: 'Comportamento:', value: idn?.demeanor },
+    { label: 'Conceito:', value: idn?.concept },
+    { label: 'Residência:', value: idn?.residence },
+    { label: 'Subclasse I:', value: character.subclass },
+    { label: 'Subclasse II:', value: character.secondarySubclass },
+    { label: 'Religião:', value: idn?.faith },
+    { label: 'Idioma adicional:', value: idn?.extraLanguage },
+    { label: 'Linhagem:', value: character.clan },
+    { label: 'Nível:', value: character.level },
+    { label: 'Classe:', value: resolveCharacterClass(character) },
+  ].filter((row) => txt(row.value))
+  const mid = Math.ceil(rows.length / 2)
   return (
     <IdentityShell character={character}>
       <div>
-        <Line label="Nome:" value={character.name} />
-        <Line label="Jogador:" value={playerName} />
-        <Line label="Crônica:" value={idn?.chronicleName || 'Beladona'} />
-        <Line label="Natureza:" value={idn?.nature} />
-        <Line label="Comportamento:" value={idn?.demeanor} />
-        <Line label="Conceito:" value={idn?.concept} />
-        <Line label="Residência:" value={idn?.residence} />
-        <Line label="Senhor:" value={idn?.sire} />
+        {rows.slice(0, mid).map((row) => (
+          <Line key={row.label} label={row.label} value={row.value} />
+        ))}
       </div>
       <div>
-        <Line label="Clã:" value={character.clan} />
-        <Line label="Nível:" value={character.level} />
-        <Line label="Classe:" value={character.characterClass} />
-        <Line label="Subclasse:" value={model.subclass} />
-        <Line label="Religião:" value={idn?.faith} />
-        <Line label="Facção:" value={idn?.house} />
-        <Line label="Ofício:" value={idn?.craftName} />
-        <Line label="Idiomas:" value={languages} />
-      </div>
-    </IdentityShell>
-  )
-}
-
-function MortalIdentity(model: ReturnType<typeof buildSheetModel> & { character: ProfileCharacterSummary }) {
-  const { character, idn, playerName, languages, subclass } = model
-  return (
-    <IdentityShell character={character}>
-      <div>
-        <Line label="Nome:" value={character.name} />
-        <Line label="Jogador:" value={playerName} />
-        <Line label="Crônica:" value={idn?.chronicleName || 'Beladona'} />
-        <Line label="Natureza:" value={idn?.nature} />
-        <Line label="Comportamento:" value={idn?.demeanor} />
-        <Line label="Conceito:" value={idn?.concept} />
-        <Line label="Residência:" value={idn?.residence} />
-      </div>
-      <div>
-        <Line label="Nível:" value={character.level} />
-        <Line label="Classe:" value={character.characterClass} />
-        <Line label="Subclasse:" value={subclass} />
-        <Line label="Religião:" value={idn?.faith} />
-        <Line label="Profissão:" value={idn?.craftName} />
-        <Line label="Facção:" value={idn?.house} />
-        <Line label="Idiomas:" value={languages} />
-      </div>
-    </IdentityShell>
-  )
-}
-
-function OtherIdentity(model: ReturnType<typeof buildSheetModel> & { character: ProfileCharacterSummary }) {
-  const { character, idn, playerName, languages, subclass } = model
-  return (
-    <IdentityShell character={character}>
-      <div>
-        <Line label="Nome:" value={character.name} />
-        <Line label="Jogador:" value={playerName} />
-        <Line label="Crônica:" value={idn?.chronicleName || 'Beladona'} />
-        <Line label="Raça:" value={character.species} />
-        <Line label="Conceito:" value={idn?.concept} />
-        <Line label="Residência:" value={idn?.residence} />
-      </div>
-      <div>
-        <Line label="Nível:" value={character.level} />
-        <Line label="Linhagem:" value={character.clan} />
-        <Line label="Classe:" value={character.characterClass} />
-        <Line label="Subclasse:" value={subclass} />
-        <Line label="Religião:" value={idn?.faith} />
-        <Line label="Facção:" value={idn?.house} />
-        <Line label="Ofício:" value={idn?.craftName} />
-        <Line label="Idiomas:" value={languages} />
+        {rows.slice(mid).map((row) => (
+          <Line key={row.label} label={row.label} value={row.value} />
+        ))}
       </div>
     </IdentityShell>
   )
@@ -578,7 +529,7 @@ function VampirePage({ model, character }: { model: ReturnType<typeof buildSheet
   return (
     <Frame>
       <SheetHeader kind="vampire" />
-      <VampireIdentity {...model} character={character} />
+      <SheetIdentity model={model} character={character} />
       <Attributes stats={model.stats} />
       <div className="g-vitals">
         <div>
@@ -624,7 +575,7 @@ function MortalPage({ model, character }: { model: ReturnType<typeof buildSheetM
   return (
     <Frame>
       <SheetHeader kind="mortal" />
-      <MortalIdentity {...model} character={character} />
+      <SheetIdentity model={model} character={character} />
       <Attributes stats={model.stats} />
       <div className="g-vitals">
         <div>
@@ -685,7 +636,7 @@ function OtherPage({ model, character }: { model: ReturnType<typeof buildSheetMo
   return (
     <Frame>
       <SheetHeader kind="other" />
-      <OtherIdentity {...model} character={character} />
+      <SheetIdentity model={model} character={character} />
       <Attributes stats={model.stats} />
       <div className="g-vitals">
         <div>

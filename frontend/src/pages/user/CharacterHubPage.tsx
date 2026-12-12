@@ -20,7 +20,6 @@ import {
  normalizeProgression,
 } from '../../lib/characterProgression'
 import { resolveCharacterClass } from '../../lib/characterOptions'
-import { resolveSheetKind } from '../../lib/characterSheetKind'
 import type { CharacterInventoryItem, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { useAuthStore } from '../../stores/authStore'
 import { useToast } from '../../components/ui/useToast'
@@ -107,8 +106,6 @@ export default function CharacterHubPage() {
  })
  const character = profile?.characters.find((c) => c.id === characterId)
  const portrait = useCharacterPortraitEditor(characterId)
-
- const isMortal = resolveSheetKind(character?.species) === 'mortal'
 
  const [draft, setDraft] = useState({
  name: '',
@@ -455,7 +452,7 @@ export default function CharacterHubPage() {
  />
  </label>
  <div className="rounded border border-outline-variant/40 bg-surface-container-lowest/40 px-3 py-2">
- <p className="text-xs uppercase text-on-surface-variant">Fé</p>
+ <p className="text-xs uppercase text-on-surface-variant">Religião</p>
  <p className="mt-1 text-sm text-on-surface">{character.identity?.faith || '—'}</p>
  <p className="mt-1 text-xs text-on-surface-variant">
  A fé só muda quando o narrador altera na sessão.
@@ -463,7 +460,7 @@ export default function CharacterHubPage() {
  </div>
  <div className="rounded border border-outline-variant/40 bg-surface-container-lowest/40 px-3 py-2">
  <p className="text-xs uppercase text-on-surface-variant">
- {isMortal ? 'Clã / ordem mortal' : 'Clã'}
+ Linhagem
  </p>
  <p className="mt-1 text-sm text-on-surface">{draft.clan || '—'}</p>
  </div>

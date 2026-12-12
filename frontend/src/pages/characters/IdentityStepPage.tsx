@@ -227,7 +227,7 @@ export default function IdentityStepPage() {
 
           {isNoble ? (
             <Field
-              label="Senhor Feudal / Sire de Sangue"
+              label="Senhor"
               required
               value={store.sire}
               maxLength={160}
@@ -265,7 +265,7 @@ export default function IdentityStepPage() {
 
       <Section
         number={showFaithSection ? '03' : '02'}
-        title="Ofício Principal"
+        title="Profissão"
       >
         <p className="mb-3 text-xs text-on-surface-variant">
           1 escolha. Ocupação ou profissão do personagem, independente da Classe e da Condição social.
@@ -307,7 +307,7 @@ export default function IdentityStepPage() {
             </span>
             <select
               className="input-feudal mt-1 pl-3 normal-case"
-              aria-label="Ofício principal"
+              aria-label="Profissão"
               value={store.craftKey ?? ''}
               onChange={(e) => {
                 const key = e.target.value

@@ -194,7 +194,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
  missing.push('escolha o subtipo de espécie na etapa 01')
  }
  if (!name.trim()) missing.push('informe o nome na etapa 02')
- if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor ou sire na etapa 02')
+ if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor na etapa 02')
  if (hpValue == null || hpValue < 1) missing.push('informe o HP rolado na etapa 04')
  if (resources.showMana && (manaValue == null || manaValue < 1)) {
  missing.push(`informe o valor rolado de ${resources.manaLabel} na etapa 04`)

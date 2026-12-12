@@ -165,19 +165,19 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  value={idn?.chronicleName || 'Beladona'}
  hint="Atualiza conforme as sessões do personagem"
  />
- <Field label="Espécie" value={character.species} hint="Definida na criação" />
+ <Field label="Raça" value={character.species} hint="Definida na criação" />
  <Field
  label="Condição social"
  value={idn?.socialRank || '—'}
  hint="Identidade social na crônica"
  />
  <Field
- label="Ofício principal"
+ label="Profissão"
  value={idn?.craftName || '—'}
  hint="Ocupação ou profissão"
  />
  <EditableIdentityField
- label="Casa & legado"
+ label="Facção"
  field="house"
  value={idn?.house ?? ''}
  editsUsed={idn?.editCounts.house ?? 0}
@@ -189,6 +189,7 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  value={patrons.length ? patrons.join(' · ') : '—'}
  hint={`Definido na sessão · máx. ${MAX_PATRONS}`}
  />
+ <Field label="Senhor" value={idn?.sire || '—'} hint="Definido na criação" />
  <Field label="Natureza" value={idn?.nature ?? ''} hint="Definida na criação" />
  <Field label="Comportamento" value={idn?.demeanor ?? ''} hint="Definida na criação" />
  <EditableIdentityField
@@ -225,9 +226,9 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  : `Disponível no nível ${sub2Level}`)
  }
  />
- <Field label="Fé" value={idn?.faith ?? '—'} />
+ <Field label="Religião" value={idn?.faith ?? '—'} />
  <Field label="Idioma adicional" value={idn?.extraLanguage ?? '—'} />
- <Field label="Clã" value={character.clan ?? '—'} />
+ <Field label="Linhagem" value={character.clan ?? '—'} />
  </div>
  )
 }
