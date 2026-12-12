@@ -27,9 +27,9 @@ function buildCodexSections(rules: CompendiumPayload['rules']) {
       title: '2. Fichas, espécies e evolução',
       items: [
         'Forje personagens em 6 etapas guiadas (Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração) escolhendo entre Vampiros (Sangue), Mortais/Caçadores (Mana) ou Outras espécies como Feéricos (Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza).',
-        'Na criação, distribua atributos com prioridade 7 / 5 / 3 (Físico, Social e Mental, de 1 a 5), habilidades medievais, Ofícios (como Ferreiro, Boticário, Herbalista, Escriba e Alquimista), Antecedentes (Recursos, Aliados e Contatos) e Especializações.',
+        'Na criação, distribua atributos com prioridade 7 / 5 / 3 (Físico, Social e Mental, de 1 a 5) e aptidões com o teto da iniciação: 2 Talentos, 4 Perícias, 2 Conhecimentos, 1 Especialidade, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.',
         'Os campos de identidade (Casa e legado, Conceito e Residência) permitem até 2 edições pelo jogador; Fé e Clã ficam protegidos e só podem ser alterados pelo narrador.',
-        'O inventário conta com 6 slots corporais (Cabeça, Tronco, Mãos, Pés, Anéis e Acessório), carga padrão de 28 kg, durabilidade, ações separadas (Equipar, Usar, Consumir e Descartar), habilidades próprias (com custo de mana ou sangue), histórico auditável e impressão da ficha.',
+        'O inventário conta com 6 slots corporais (Cabeça, Tronco, Mãos, Pés, Anéis e Acessório), carga padrão de 28 kg, durabilidade, ações separadas (Equipar, Usar, Consumir e Descartar), habilidades próprias (com custo de mana ou sangue) e histórico auditável. A impressão da ficha pede a cor do papel (branca, bege ou dark) e sai no modelo gótico da espécie, já preenchido.',
         `A evolução vai do nível 0 ao ${maxLevel}, liberando a Subclasse I no nível ${subclassLevel} e a Subclasse II no nível ${secondarySubclassLevel}. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.`,
       ],
     },

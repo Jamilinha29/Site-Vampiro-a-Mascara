@@ -53,7 +53,7 @@ const steps: {
  short: 'Etapa 05',
  title: 'Aptidões',
  stepId: 'powers',
- subtitle: 'Defina aptidões, escolha até 3 especialidades e crie habilidades para a ficha.',
+ subtitle: 'Defina aptidões, escolha 1 especialidade e crie habilidades para a ficha.',
  },
  {
  path: '/user/characters/new/review',
@@ -244,6 +244,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
  demeanor: state.demeanor,
  house: [state.title, state.socialRank, state.characterClass].filter(Boolean).join(' · ') || null,
  residence: state.origin.trim() || null,
+ extraLanguage: state.extraLanguage.trim() || null,
  sire: state.sire.trim() || null,
  ambition: state.ambition.trim() || null,
  secretWeakness: state.secretWeakness.trim() || null,

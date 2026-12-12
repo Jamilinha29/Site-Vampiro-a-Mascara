@@ -1813,7 +1813,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     }
   })
 
-  it('CharacterSheetPanel renders Aptidões with dedicated Especialidades sub-block below the 3 columns and renames Habilidades próprias to Habilidades', async () => {
+  it('CharacterSheetPanel keeps Talentos, Perícias, Conhecimentos and Ofícios apart from Antecedentes', async () => {
     const { CharacterSheetPanel } = await import('../../frontend/src/components/characters/CharacterSheetPanel')
     const patchIdentity = vi.fn().mockResolvedValue(undefined)
     const changeStats = vi.fn().mockResolvedValue(undefined)
@@ -1853,27 +1853,33 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     expect(container.querySelector('details')).toBeNull()
     expect(container.querySelector('summary')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Aptidões' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Talentos' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Perícias' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Conhecimentos' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Ofícios' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Especialidades' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Virtudes' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Antecedentes' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Patrimônio' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Habilidades' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Aptidões' })).toBeNull()
     expect(screen.queryByRole('heading', { name: /Habilidades próprias/i })).toBeNull()
     expect(screen.getByText('Humanidade')).toBeInTheDocument()
+    expect(screen.getByText('Consciência')).toBeInTheDocument()
     expect(screen.queryByText('Trilha / Humanidade')).toBeNull()
 
-    // Especialidade definida na criação da ficha é exibida limpa em modo leitura (1/3)
+    // Especialidade definida na criação da ficha é exibida em leitura (1/1)
     expect(screen.getByText('Corte Real')).toBeInTheDocument()
-    expect(screen.getByText(/Definidas na criação do personagem/i)).toBeInTheDocument()
-    expect(screen.getAllByText('1/3').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('1/1')).toBeInTheDocument()
 
-    // No Wizard de criação, toggleSpecialty limita a escolha a até 3 especialidades no total do personagem
+    // No Wizard de criação, toggleSpecialty limita a escolha a 1 especialidade
     const { useCharacterWizardStore } = await import('../../frontend/src/stores/characterWizardStore')
     useCharacterWizardStore.getState().reset()
     useCharacterWizardStore.getState().toggleSpecialty('prontidao', 'Emboscadas')
     useCharacterWizardStore.getState().toggleSpecialty('etiqueta', 'Corte Real')
     useCharacterWizardStore.getState().toggleSpecialty('medicina', 'Cirurgia de Campo')
-    useCharacterWizardStore.getState().toggleSpecialty('ocultismo', 'Ritos Antigos')
     const chosenAll = Object.values(useCharacterWizardStore.getState().specialties).flat()
-    expect(chosenAll).toEqual(['Emboscadas', 'Corte Real', 'Cirurgia de Campo'])
+    expect(chosenAll).toEqual(['Emboscadas'])
     useCharacterWizardStore.getState().reset()
   })
 

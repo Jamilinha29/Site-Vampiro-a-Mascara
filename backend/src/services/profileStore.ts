@@ -57,6 +57,7 @@ export type CharacterIdentity = {
   demeanor?: string | null
   concept?: string | null
   residence?: string | null
+  extraLanguage?: string | null
   sire?: string | null
   ambition?: string | null
   secretWeakness?: string | null
@@ -758,6 +759,7 @@ export async function patchCharacter(
           | 'demeanor'
           | 'concept'
           | 'residence'
+          | 'extraLanguage'
           | 'sire'
           | 'ambition'
           | 'secretWeakness'
@@ -802,7 +804,7 @@ export async function patchCharacter(
         identity[key] = next
         identity.editCounts[key] = (identity.editCounts[key] ?? 0) + 1
       }
-      for (const key of ['sire', 'ambition', 'secretWeakness', 'sireRelation', 'craftKey', 'craftName', 'socialRank', 'backgroundsNote'] as const) {
+      for (const key of ['sire', 'ambition', 'secretWeakness', 'sireRelation', 'craftKey', 'craftName', 'socialRank', 'backgroundsNote', 'extraLanguage'] as const) {
         const next = patch.identityPatch[key]
         if (next !== undefined) identity[key] = next
       }
@@ -1208,6 +1210,7 @@ export async function upsertCharacter(
         | 'demeanor'
         | 'concept'
         | 'residence'
+        | 'extraLanguage'
         | 'sire'
         | 'ambition'
         | 'secretWeakness'
@@ -1258,6 +1261,7 @@ export async function upsertCharacter(
         'demeanor',
         'concept',
         'residence',
+        'extraLanguage',
         'sire',
         'ambition',
         'secretWeakness',

@@ -131,7 +131,7 @@ export default function PowersStepPage() {
       <Section
         number="01"
         title="Aptidões"
-        hint={`Níveis 1–3: escolha ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimento — 1 ponto na criação; evolução até 4 pts. Escolha até ${MAX_CREATION_SPECIALTIES} especialidades no total entre as aptidões pontuadas.`}
+        hint={`Na iniciação: até ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimentos, com 1 ponto cada. Especialidade: ${MAX_CREATION_SPECIALTIES}. Depois da criação, cada aptidão evolui até 4 pts.`}
       >
         <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
           {resolvedGroups.map((group) => {
@@ -232,7 +232,7 @@ export default function PowersStepPage() {
             <div>
               <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">Especialidades</h3>
               <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                Escolha até {MAX_CREATION_SPECIALTIES} especialidades no total para o personagem entre as aptidões pontuadas acima.
+                Escolha {MAX_CREATION_SPECIALTIES} especialidade no total, entre as aptidões pontuadas acima.
               </p>
             </div>
             <span className="rounded border border-outline-variant/40 bg-surface-container px-2.5 py-0.5 text-[11px] font-semibold text-secondary">
@@ -242,7 +242,7 @@ export default function PowersStepPage() {
 
           {eligibleSpecialtyEntries.length === 0 ? (
             <p className="text-xs text-on-surface-variant">
-              Pontue uma aptidão acima para escolher até {MAX_CREATION_SPECIALTIES} especialidades.
+              Pontue uma aptidão acima para escolher {MAX_CREATION_SPECIALTIES} especialidade.
             </p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

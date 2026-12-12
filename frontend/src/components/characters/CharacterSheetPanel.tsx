@@ -5,6 +5,7 @@ import { useCompendium } from '../../hooks/useCompendium'
 import type { CharacterIdentity, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
 import { SECOND_SUBCLASS_CHOICE_LEVEL, SUBCLASS_CHOICE_LEVEL } from '../../lib/characterProgression'
+import { MAX_CREATION_SPECIALTIES } from '../../stores/characterWizardStore'
 import { IDENTITY_EDIT_LIMIT, MAX_PATRONS, type IdentityFieldKey } from '../../lib/characterOptions'
 import {
  abilitySlotLimits,
@@ -17,18 +18,35 @@ import {
  readSheetStat,
  SHEET_ABILITY_GROUPS,
  SHEET_ATTR_GROUPS,
- SHEET_BACKGROUNDS,
  SHEET_VIRTUES,
 } from '../../lib/characterSheetStats'
 import type { AbilityCategory } from '../../stores/characterWizardStore'
 
-const EXTRA_BACKGROUNDS = [
- { key: 'refugio', label: 'Refúgio / Moradia' },
- { key: 'dominio', label: 'Domínio / Território' },
- { key: 'influencia', label: 'Influência Institucional' },
- { key: 'reputacao', label: 'Reputação' },
- { key: 'mentor', label: 'Mentor de Ofício' },
- { key: 'criados', label: 'Servidores & Séquito' },
+const ANTECEDENT_GROUPS = [
+ {
+ title: 'Estrutura',
+ items: [
+ { key: 'recursos', label: 'Recursos', hint: 'Dinheiro, bens e condições financeiras.' },
+ { key: 'refugio', label: 'Refúgio', hint: 'Residência, esconderijo ou propriedade.' },
+ { key: 'dominio', label: 'Domínio', hint: 'Área sob proteção ou controle.' },
+ ],
+ },
+ {
+ title: 'Relações',
+ items: [
+ { key: 'aliados', label: 'Aliados', hint: 'Pessoas dispostas a ajudar.' },
+ { key: 'contatos', label: 'Contatos', hint: 'Fontes de informação e conexões.' },
+ { key: 'influencia', label: 'Influência', hint: 'Poder e prestígio em instituições.' },
+ { key: 'reputacao', label: 'Reputação', hint: 'Reconhecimento perante a sociedade.' },
+ ],
+ },
+ {
+ title: 'Serviços',
+ items: [
+ { key: 'mentor', label: 'Mentor', hint: 'Pessoa que ensina ou orienta.' },
+ { key: 'criados', label: 'Séquito', hint: 'Pessoas sob suas ordens ou serviço.' },
+ ],
+ },
 ] as const
 
 type ExtendedIdentityPatch = Partial<Record<IdentityFieldKey, string | null>> &
@@ -208,6 +226,7 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  }
  />
  <Field label="Fé" value={idn?.faith ?? '—'} />
+ <Field label="Idioma adicional" value={idn?.extraLanguage ?? '—'} />
  <Field label="Clã" value={character.clan ?? '—'} />
  </div>
  )
@@ -363,27 +382,24 @@ function AttributesAndAbilities(props: Props) {
  </div>
  </SectionCard>
 
- <SectionCard title="Aptidões">
- <p className="text-[11px] text-on-surface-variant">
- Nível {level}: até {limits.Talentos} talentos, {limits.Perícias} perícias, {limits.Conhecimentos}{' '}
- conhecimentos · cada aptidão pode evoluir até {limits.maxDotsEvolved} pts.
- </p>
- <div className="grid gap-3 md:grid-cols-3">
+ <div className="grid gap-4 lg:grid-cols-2">
  {resolvedAbilityGroups.map((g) => {
  const category = g.category as AbilityCategory
+ const skillItems = category === 'Perícias' ? g.items.filter((item) => item.key !== 'oficios') : g.items
  const used = countActiveAbilities(stats, g.items)
  const cap = limits[category]
  return (
- <div
- key={g.title}
- className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5"
- >
+ <SectionCard key={g.title} title={g.title}>
  <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-outline-variant/20 pb-1.5">
- <h4 className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
- {g.title}
- </h4>
+ <p className="text-[11px] text-on-surface-variant">
+ {category === 'Talentos'
+ ? 'Aptidões naturais e habilidades especiais.'
+ : category === 'Perícias'
+ ? 'Furtividade, investigação, persuasão, combate e especializações.'
+ : 'História, anatomia, ocultismo, política e outros saberes.'}
+ </p>
  <span
- className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+ className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
  used >= cap
  ? 'border-primary-container/50 bg-primary-container/15 text-primary'
  : used > 0
@@ -395,18 +411,16 @@ function AttributesAndAbilities(props: Props) {
  </span>
  </div>
  <ul className="space-y-2">
- {g.items.map((item) => {
+ {skillItems.map((item) => {
  const value = readSheetStat(stats, item.key, 0)
- const craftTag = item.key === 'oficios' ? props.character.identity?.craftName : null
  return (
  <li
  key={item.key}
  className="min-w-0 border-b border-outline-variant/15 pb-1.5 text-xs last:border-b-0 last:pb-0"
  >
  <div className="flex min-w-0 items-center justify-between gap-2">
- <span className="min-w-0 truncate leading-snug text-on-surface-variant" title={craftTag ? `${item.label} · ${craftTag}` : item.label}>
+ <span className="min-w-0 truncate leading-snug text-on-surface-variant" title={item.label}>
  {item.label}
- {craftTag ? <span className="ml-1 text-[10px] text-secondary">· {craftTag}</span> : null}
  </span>
  <DotRating
  label={item.label}
@@ -440,103 +454,172 @@ function AttributesAndAbilities(props: Props) {
  )
  })}
  </ul>
- </div>
- )
- })}
- </div>
-
- <div className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5">
- <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/20 pb-1.5">
- <div>
- <h4 className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
- Especialidades
- </h4>
- <p className="mt-0.5 text-[11px] text-on-surface-variant">
- Definidas na criação do personagem · até 3 especialidades.
- </p>
- </div>
- <span className="rounded border border-outline-variant/35 bg-surface-container/60 px-2 py-0.5 text-[10px] font-semibold text-secondary">
- {totalSelectedSpecs}/3
+ {category === 'Perícias' ? (
+ <div className="mt-3 border-t border-outline-variant/25 pt-3">
+ <div className="mb-2 flex items-center justify-between gap-2">
+ <h4 className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Especialidades</h4>
+ <span className="rounded border border-outline-variant/35 bg-surface-container/60 px-1.5 py-0.5 text-[10px] font-semibold text-on-surface-variant">
+ {totalSelectedSpecs}/{MAX_CREATION_SPECIALTIES}
  </span>
  </div>
-
+ <ul className="space-y-2">
  {chosenSpecialtyItems.length === 0 ? (
- <p className="text-xs text-on-surface-variant">
- Nenhuma especialidade definida na criação da ficha.
- </p>
+ <li className="text-xs text-on-surface-variant">Nenhuma especialidade definida na criação da ficha.</li>
  ) : (
- <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
- {chosenSpecialtyItems.map((entry) => (
- <div
- key={entry.key}
- className="min-w-0 rounded border border-outline-variant/25 bg-surface-container/35 p-2.5"
- >
- <div className="mb-1.5 flex items-center justify-between gap-2">
- <span className="truncate text-xs font-semibold text-on-surface" title={entry.label}>
+ chosenSpecialtyItems.map((entry) => (
+ <li key={entry.key} className="flex min-w-0 items-center justify-between gap-2 border-b border-outline-variant/15 pb-1.5 text-xs last:border-b-0 last:pb-0">
+ <span className="min-w-0 truncate text-on-surface-variant" title={entry.label}>
  {entry.label}
  </span>
- <span className="shrink-0 text-[10px] tracking-wider text-outline uppercase">
- {entry.groupTitle}
+ <span className="max-w-[55%] truncate text-right text-[11px] text-secondary" title={entry.specs.join(', ')}>
+ {entry.specs.join(' · ')}
  </span>
- </div>
- <div className="flex flex-wrap gap-1.5">
- {entry.specs.map((sp) => (
- <span
- key={sp}
- className="inline-flex items-center rounded border border-secondary/50 bg-secondary/12 px-2 py-0.5 text-[11px] font-medium text-secondary"
- >
- {sp}
- </span>
- ))}
- </div>
- </div>
- ))}
- </div>
+ </li>
+ ))
  )}
+ </ul>
  </div>
+ ) : null}
+ </SectionCard>
+ )
+ })}
+ <SectionCard title="Ofícios">
+ <p className="text-[11px] text-on-surface-variant">Ferreiro, alquimista, curandeiro, caçador e outros.</p>
+ <p className="text-sm text-on-surface">{props.character.identity?.craftName || 'Nenhum ofício escolhido.'}</p>
+ <ul className="space-y-2">
+ {(resolvedAbilityGroups.find((g) => g.category === 'Perícias')?.items ?? [])
+ .filter((item) => item.key === 'oficios')
+ .map((item) => {
+ const value = readSheetStat(stats, item.key, 0)
+ const pericias = resolvedAbilityGroups.find((g) => g.category === 'Perícias')
+ return (
+ <li key={item.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+ <span className="text-on-surface-variant">{item.label}</span>
+ <DotRating
+ label={item.label}
+ value={value}
+ min={0}
+ max={limits.maxDotsEvolved}
+ readOnly={!editable || saving}
+ onChange={
+ editable
+ ? (next) => {
+ if (
+ !canRaiseAbility({
+ level,
+ category: 'Perícias',
+ abilities: stats,
+ categoryKeys: pericias?.items ?? [],
+ abilityKey: item.key,
+ nextValue: next,
+ creationMode: false,
+ })
+ ) {
+ return
+ }
+ void setStat(item.key, next)
+ }
+ : undefined
+ }
+ />
+ </li>
+ )
+ })}
+ </ul>
  </SectionCard>
  </div>
+ </div>
+ )
+}
+
+const VIRTUE_HINTS: Record<string, string> = {
+ humanidade: 'O quanto o personagem ainda se reconhece como humano.',
+ consciencia: 'Julgamento moral e o peso da culpa.',
+ autocontrole: 'Contenção dos impulsos e da Fera.',
+ coragem: 'Firmeza diante do medo e do perigo.',
+ nobreza: 'A honra e o peso do juramento.',
+ esperteza: 'Astúcia para contornar o pacto.',
+}
+
+function ScoreRow({
+ label,
+ hint,
+ value,
+ max,
+ tone,
+ editable,
+ saving,
+ onChange,
+}: {
+ label: string
+ hint: string
+ value: number
+ max: number
+ tone?: 'blood' | 'gold'
+ editable?: boolean
+ saving?: boolean
+ onChange?: (value: number) => void
+}) {
+ return (
+ <li className="flex items-center justify-between gap-3 border-b border-outline-variant/15 pb-2.5 last:border-b-0 last:pb-0">
+ <div className="min-w-0">
+ <p className="text-sm text-on-surface">{label}</p>
+ <p className="text-[11px] leading-snug text-on-surface-variant">{hint}</p>
+ </div>
+ <div className="flex shrink-0 items-center gap-2">
+ <DotRating
+ label={label}
+ value={value}
+ min={0}
+ max={max}
+ tone={tone}
+ readOnly={!editable || saving}
+ onChange={editable ? onChange : undefined}
+ />
+ <span className="w-9 text-right text-xs tabular-nums text-on-surface">
+ {value}/{max}
+ </span>
+ </div>
+ </li>
  )
 }
 
 function PathAndVirtues(
  props: Props & {
- title?: string
- pathLabel?: string
  virtueLabels?: readonly { key: string; label: string }[]
  },
 ) {
  const { stats, editable, setStat, saving } = useSheetStats(props)
  const virtues = props.virtueLabels ?? SHEET_VIRTUES
  const path = readSheetStat(stats, PATH_KEY, 0)
- const resolvedPathLabel = props.pathLabel ?? 'Trilha / Humanidade'
 
  return (
- <SectionCard title={props.title ?? 'Trilha & virtudes'}>
- <p className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">{resolvedPathLabel}</p>
- <div className="mt-2 mb-4">
- <DotRating
- label={resolvedPathLabel}
+ <SectionCard title="Virtudes">
+ <ul>
+ <ScoreRow
+ label="Humanidade"
+ hint={VIRTUE_HINTS.humanidade}
  value={path}
- min={0}
  max={10}
- readOnly={!editable || saving}
- onChange={editable ? (v) => void setStat(PATH_KEY, v) : undefined}
+ tone="blood"
+ editable={editable}
+ saving={saving}
+ onChange={(v) => void setStat(PATH_KEY, v)}
  />
- </div>
- <ul className="space-y-2">
+ </ul>
+ <ul className="space-y-2.5 border-t border-outline-variant/25 pt-2.5">
  {virtues.map((v) => (
- <li key={v.key} className="flex items-center justify-between text-sm">
- <span className="text-on-surface-variant">{v.label}</span>
- <DotRating
+ <ScoreRow
+ key={v.key}
+ label={v.label}
+ hint={VIRTUE_HINTS[v.key] ?? ''}
  value={readSheetStat(stats, v.key, 0)}
- min={0}
  max={5}
  tone="gold"
- readOnly={!editable || saving}
- onChange={editable ? (n) => void setStat(v.key, n) : undefined}
+ editable={editable}
+ saving={saving}
+ onChange={(n) => void setStat(v.key, n)}
  />
- </li>
  ))}
  </ul>
  </SectionCard>
@@ -545,39 +628,50 @@ function PathAndVirtues(
 
 function BackgroundsAndResources(props: Props) {
  const { stats, editable, setStat, saving } = useSheetStats(props)
+
+ return (
+ <SectionCard title="Antecedentes">
+ <p className="text-[11px] text-on-surface-variant">Vínculos, recursos e influência na crônica.</p>
+ <div className="grid gap-3 md:grid-cols-3">
+ {ANTECEDENT_GROUPS.map((group) => (
+ <div key={group.title} className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5">
+ <h4 className="mb-2.5 border-b border-outline-variant/20 pb-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ {group.title}
+ </h4>
+ <ul className="space-y-2.5">
+ {group.items.map((item) => (
+ <ScoreRow
+ key={item.key}
+ label={item.label}
+ hint={item.hint}
+ value={readSheetStat(stats, item.key, 0)}
+ max={5}
+ editable={editable}
+ saving={saving}
+ onChange={(v) => void setStat(item.key, v)}
+ />
+ ))}
+ </ul>
+ </div>
+ ))}
+ </div>
+ </SectionCard>
+ )
+}
+
+function Patrimony(props: Props) {
+ const { saving } = useSheetStats(props)
  const [noteDraft, setNoteDraft] = useState(props.character.identity?.backgroundsNote ?? '')
  const [editingNote, setEditingNote] = useState(false)
 
  return (
- <SectionCard title="Antecedentes & recursos">
- <p className="mb-3 text-xs text-on-surface-variant">
- Posses, vínculos e vantagens da vida na crônica: Recursos, Aliados, Contatos, Refúgio, Domínio, Influência,
- Mentor e Séquito.
- </p>
- <ul className="space-y-2">
- {[...SHEET_BACKGROUNDS, ...EXTRA_BACKGROUNDS].map((b) => (
- <li key={b.key} className="flex items-center justify-between text-sm">
- <span className="text-on-surface-variant">{b.label}</span>
- <DotRating
- value={readSheetStat(stats, b.key, 0)}
- min={0}
- max={5}
- readOnly={!editable || saving}
- onChange={editable ? (v) => void setStat(b.key, v) : undefined}
- />
- </li>
- ))}
- </ul>
-
- <div className="mt-3 border-t border-outline-variant/30 pt-3">
+ <SectionCard title="Patrimônio">
  <div className="flex items-center justify-between gap-2">
- <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
- Posses, oficinas, favores e acordos
- </p>
+ <p className="text-[11px] text-on-surface-variant">Posses, propriedades, oficinas, acordos, favores e bens.</p>
  {props.onPatchIdentity && !editingNote ? (
  <button
  type="button"
- className="text-[11px] text-secondary underline"
+ className="shrink-0 text-[11px] text-secondary underline"
  onClick={() => {
  setNoteDraft(props.character.identity?.backgroundsNote ?? '')
  setEditingNote(true)
@@ -588,7 +682,7 @@ function BackgroundsAndResources(props: Props) {
  ) : null}
  </div>
  {editingNote ? (
- <div className="mt-2 space-y-2">
+ <div className="space-y-2">
  <textarea
  className="input-feudal min-h-20 w-full pl-3 text-xs normal-case"
  value={noteDraft}
@@ -613,11 +707,10 @@ function BackgroundsAndResources(props: Props) {
  </div>
  </div>
  ) : (
- <p className="mt-1 text-xs text-on-surface-variant">
+ <p className="text-sm text-on-surface">
  {props.character.identity?.backgroundsNote || 'Nenhuma posse ou vínculo detalhado ainda.'}
  </p>
  )}
- </div>
  </SectionCard>
  )
 }
@@ -665,9 +758,10 @@ function MortalSheet(props: Props) {
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <PathAndVirtues {...props} title="Virtudes & caminho" />
- <BackgroundsAndResources {...props} />
+ <PathAndVirtues {...props} />
+ <Patrimony {...props} />
  </div>
+ <BackgroundsAndResources {...props} />
  </div>
  )
 }
@@ -681,9 +775,10 @@ function VampireSheet(props: Props) {
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <PathAndVirtues {...props} pathLabel="Humanidade" />
- <BackgroundsAndResources {...props} />
+ <PathAndVirtues {...props} />
+ <Patrimony {...props} />
  </div>
+ <BackgroundsAndResources {...props} />
  </div>
  )
 }
@@ -691,7 +786,6 @@ function VampireSheet(props: Props) {
 function OtherSpeciesSheet(props: Props) {
  const { character } = props
  const isFae = resolveResourceProfile(character.species).showDreamEssence
- const pathTitle = isFae ? 'Trilha do Juramento Feérico' : 'Trilha & virtudes'
 
  return (
  <div className="space-y-4">
@@ -703,7 +797,6 @@ function OtherSpeciesSheet(props: Props) {
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
  <PathAndVirtues
  {...props}
- title={pathTitle}
  virtueLabels={
  isFae
  ? [
@@ -714,8 +807,9 @@ function OtherSpeciesSheet(props: Props) {
  : SHEET_VIRTUES
  }
  />
- <BackgroundsAndResources {...props} />
+ <Patrimony {...props} />
  </div>
+ <BackgroundsAndResources {...props} />
  </div>
  )
 }

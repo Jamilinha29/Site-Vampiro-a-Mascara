@@ -166,11 +166,11 @@ export default function IdentityStepPage() {
             placeholder="Ex.: Aldric von Carstein"
           />
           <Field
-            label="Título Nobiliárquico ou Epíteto Medieval"
+            label="Apelido ou alcunha · 1 opcional"
             value={store.title}
             maxLength={80}
             onChange={(v) => store.setIdentity({ title: v })}
-            placeholder="Ex.: Cavaleiro da Ordem de São Tiago"
+            placeholder="Uma identidade pela qual é conhecido"
           />
 
           <label className="block">
@@ -253,6 +253,13 @@ export default function IdentityStepPage() {
             onChange={(v) => store.setIdentity({ origin: v })}
             placeholder="Ex.: Abadia de Beladona, Valáquia"
           />
+          <Field
+            label="Idioma adicional · 1"
+            value={store.extraLanguage}
+            maxLength={80}
+            onChange={(v) => store.setIdentity({ extraLanguage: v })}
+            placeholder="Além do idioma comum da região de origem"
+          />
         </div>
       </Section>
 
@@ -261,7 +268,7 @@ export default function IdentityStepPage() {
         title="Ofício Principal"
       >
         <p className="mb-3 text-xs text-on-surface-variant">
-          Escolha a ocupação ou profissão do personagem por família e nome, independente da Classe e da Condição social.
+          1 escolha. Ocupação ou profissão do personagem, independente da Classe e da Condição social.
         </p>
         <div className="grid gap-3 md:grid-cols-3">
           <label className="block">

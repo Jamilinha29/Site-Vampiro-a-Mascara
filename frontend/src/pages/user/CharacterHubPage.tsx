@@ -3,6 +3,11 @@ import { Link, useLocation, NavLink, useParams, useSearchParams } from 'react-ro
 import { useEffect, useState } from 'react'
 import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { CharacterSheetPanel } from '../../components/characters/CharacterSheetPanel'
+import {
+  CharacterPrintDialog,
+  CharacterPrintSheet,
+  type SheetPrintTheme,
+} from '../../components/characters/CharacterPrintSheet'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
 import { mergeCharacterIntoProfileCache, useCharacterPortraitEditor } from '../../components/characters/useCharacterPortraitEditor'
@@ -32,6 +37,8 @@ type TabId = (typeof TABS)[number]['id']
 export default function CharacterHubPage() {
  const { characterId = '' } = useParams()
  const [printStamp, setPrintStamp] = useState<string | null>(null)
+ const [printOpen, setPrintOpen] = useState(false)
+ const [printTheme, setPrintTheme] = useState<SheetPrintTheme>('white')
  const location = useLocation()
  const [searchParams, setSearchParams] = useSearchParams()
  const rawView = searchParams.get('view')
@@ -50,13 +57,49 @@ export default function CharacterHubPage() {
  const [submitBusy, setSubmitBusy] = useState(false)
 
  useEffect(() => {
- if (!editOpen) return
+ if (!editOpen && !printOpen) return
  const onKey = (e: KeyboardEvent) => {
- if (e.key === 'Escape') setEditOpen(false)
+ if (e.key === 'Escape') {
+ setEditOpen(false)
+ setPrintOpen(false)
+ }
  }
  window.addEventListener('keydown', onKey)
  return () => window.removeEventListener('keydown', onKey)
- }, [editOpen])
+ }, [editOpen, printOpen])
+
+ useEffect(() => {
+ const clearPrintMode = () => {
+ document.body.classList.remove('sheet-print', 'sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
+ }
+ const onBeforePrint = () => {
+ document.body.classList.remove('sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
+ document.body.classList.add('sheet-print', `sheet-theme-${printTheme}`)
+ }
+ const onKey = (e: KeyboardEvent) => {
+ if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+ e.preventDefault()
+ setPrintOpen(true)
+ }
+ }
+ window.addEventListener('beforeprint', onBeforePrint)
+ window.addEventListener('afterprint', clearPrintMode)
+ window.addEventListener('keydown', onKey)
+ return () => {
+ window.removeEventListener('beforeprint', onBeforePrint)
+ window.removeEventListener('afterprint', clearPrintMode)
+ window.removeEventListener('keydown', onKey)
+ clearPrintMode()
+ }
+ }, [printTheme])
+
+ function startSheetPrint() {
+ setPrintStamp(new Date().toLocaleString('pt-BR'))
+ setPrintOpen(false)
+ document.body.classList.remove('sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
+ document.body.classList.add('sheet-print', `sheet-theme-${printTheme}`)
+ window.setTimeout(() => window.print(), 120)
+ }
 
  const { data: profile, isLoading } = useQuery({
  queryKey: playerQueryKeys.profile,
@@ -180,12 +223,16 @@ export default function CharacterHubPage() {
  ].join(' ')
 
  return (
- <div className="space-y-5 pb-8">
- {printStamp ? (
- <p className="print-only text-xs text-on-surface" aria-hidden>
- Exportado em {printStamp} · ficha {character.name} · revisão {character.sheetRevision ?? 0}
- </p>
- ) : null}
+ <>
+ <div className="character-print-sheet">
+ <CharacterPrintSheet
+ character={character}
+ playerName={displayName}
+ theme={printTheme}
+ stamp={printStamp}
+ />
+ </div>
+ <div className="character-screen space-y-5 pb-8">
  <input
  ref={portrait.inputRef}
  type="file"
@@ -305,14 +352,7 @@ export default function CharacterHubPage() {
  ? 'Aguardando mestre'
  : 'Enviar ao mestre'}
  </button>
- <button
- type="button"
- className="btn-secondary text-xs no-print"
- onClick={() => {
- setPrintStamp(new Date().toLocaleString('pt-BR'))
- window.setTimeout(() => window.print(), 40)
- }}
- >
+ <button type="button" className="btn-secondary text-xs no-print" onClick={() => setPrintOpen(true)}>
  Imprimir ficha
  </button>
  <Link to={`/user/characters/${characterId}?view=ficha`} className="btn-primary text-xs no-print">
@@ -490,7 +530,17 @@ export default function CharacterHubPage() {
  </div>
  </div>
  ) : null}
+ <CharacterPrintDialog
+ open={printOpen}
+ theme={printTheme}
+ character={character}
+ playerName={displayName}
+ onTheme={setPrintTheme}
+ onClose={() => setPrintOpen(false)}
+ onPrint={startSheetPrint}
+ />
  </div>
+ </>
  )
 }
 

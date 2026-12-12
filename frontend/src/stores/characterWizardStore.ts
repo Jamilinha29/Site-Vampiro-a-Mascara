@@ -41,6 +41,7 @@ type WizardState = {
   sire: string
   concept: string
   origin: string
+  extraLanguage: string
   archetype: string | null
   demeanor: string | null
   ambition: string
@@ -72,7 +73,10 @@ type WizardState = {
   toggleSpecialty: (baseAbilityKey: string, specialtyName: string) => void
   setIdentity: (
     patch: Partial<
-      Pick<WizardState, 'name' | 'title' | 'sire' | 'concept' | 'origin' | 'ambition' | 'secretWeakness' | 'sireRelation'>
+      Pick<
+        WizardState,
+        'name' | 'title' | 'sire' | 'concept' | 'origin' | 'extraLanguage' | 'ambition' | 'secretWeakness' | 'sireRelation'
+      >
     >,
   ) => void
   setArchetype: (archetype: string) => void
@@ -162,6 +166,7 @@ const initial = {
   sire: '',
   concept: '',
   origin: '',
+  extraLanguage: '',
   archetype: null as string | null,
   demeanor: null as string | null,
   ambition: '',
@@ -291,7 +296,7 @@ export const useCharacterWizardStore = create<WizardState>()(
   ),
 )
 
-export const MAX_CREATION_SPECIALTIES = 3
+export const MAX_CREATION_SPECIALTIES = 1
 
 export function wizardHasFaith(state: {
   faithOrientation: FaithOrientation | null

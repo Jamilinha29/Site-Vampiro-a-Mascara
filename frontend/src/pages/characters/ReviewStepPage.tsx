@@ -293,6 +293,8 @@ export default function ReviewStepPage() {
               <Row label="Condição social" value={store.socialRank} />
               <Row label="Classe" value={store.characterClass} />
               <Row label="Ofício principal" value={store.craftName} />
+              <Row label="Idioma adicional" value={store.extraLanguage} />
+              <Row label="Apelido ou alcunha" value={store.title} />
               <Row label="Origem" value={store.origin} />
             </dl>
           </Panel>

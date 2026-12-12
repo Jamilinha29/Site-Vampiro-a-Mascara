@@ -78,6 +78,7 @@ export type CharacterIdentity = {
   demeanor?: string | null
   concept?: string | null
   residence?: string | null
+  extraLanguage?: string | null
   sire?: string | null
   ambition?: string | null
   secretWeakness?: string | null

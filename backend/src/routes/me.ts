@@ -191,6 +191,7 @@ const identityPatchSchema = z.object({
   demeanor: z.string().max(120).nullable().optional(),
   concept: z.string().max(240).nullable().optional(),
   residence: z.string().max(160).nullable().optional(),
+  extraLanguage: z.string().max(80).nullable().optional(),
   sire: z.string().max(160).nullable().optional(),
   ambition: z.string().max(240).nullable().optional(),
   secretWeakness: z.string().max(240).nullable().optional(),

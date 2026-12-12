@@ -1,0 +1,559 @@
+.gothic-sheet {
+  --g-paper: #fbfbf8;
+  --g-ink: #161616;
+  --g-rule: rgba(22, 22, 22, 0.88);
+  --g-muted: #3d3d3d;
+  --g-banner-bg: #161616;
+  --g-banner-fg: #fbfbf8;
+  color: var(--g-ink);
+  font-family: "Noto Serif", "Times New Roman", serif;
+  line-height: 1.2;
+}
+
+.gothic-sheet[data-theme='beige'] {
+  --g-paper: #f0e2c4;
+  --g-ink: #1a140e;
+  --g-rule: rgba(26, 20, 14, 0.82);
+  --g-muted: #4a3c2a;
+  --g-banner-bg: #1a140e;
+  --g-banner-fg: #f0e2c4;
+}
+
+.gothic-sheet[data-theme='dark'] {
+  --g-paper: #141311;
+  --g-ink: #f4f0e6;
+  --g-rule: rgba(244, 240, 230, 0.88);
+  --g-muted: #d5cec0;
+  --g-banner-bg: #f4f0e6;
+  --g-banner-fg: #141311;
+}
+
+.character-print-sheet {
+  display: none;
+}
+
+.gothic-page {
+  width: 100%;
+}
+
+.g-frame {
+  position: relative;
+  border: 2.5px solid var(--g-ink);
+  background: var(--g-paper);
+  color: var(--g-ink);
+  padding: 7mm 6.5mm 6mm;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-frame::before {
+  content: '';
+  position: absolute;
+  inset: 1.6mm;
+  border: 1px solid var(--g-ink);
+  pointer-events: none;
+}
+
+.g-corner {
+  position: absolute;
+  width: 14mm;
+  height: 14mm;
+  color: var(--g-ink);
+  pointer-events: none;
+}
+
+.g-tl { top: 0.4mm; left: 0.4mm; }
+.g-tr { top: 0.4mm; right: 0.4mm; transform: scaleX(-1); }
+.g-bl { bottom: 0.4mm; left: 0.4mm; transform: scaleY(-1); }
+.g-br { bottom: 0.4mm; right: 0.4mm; transform: scale(-1); }
+
+.g-head {
+  text-align: center;
+  margin-bottom: 1.5mm;
+}
+
+.g-title {
+  margin: 0;
+  font-size: 22pt;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  line-height: 1;
+}
+
+.g-title span {
+  font-size: 11pt;
+  letter-spacing: 0;
+  padding: 0 2mm;
+}
+
+.g-sub {
+  margin: 0.6mm 0 1.2mm;
+  font-size: 7.5pt;
+  letter-spacing: 0.28em;
+  font-weight: 600;
+}
+
+.g-banner-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.g-banner {
+  display: inline-block;
+  background: var(--g-banner-bg);
+  color: var(--g-banner-fg);
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
+  padding: 0.7mm 7mm;
+  font-size: 7pt;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-band {
+  display: block;
+  margin: 1.8mm 0 0;
+  padding: 0.8mm 2mm;
+  background: var(--g-ink);
+  color: var(--g-paper);
+  text-align: center;
+  font-size: 7.5pt;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-band i { display: none; }
+
+.g-band span { color: var(--g-paper); }
+
+.g-top {
+  display: grid;
+  grid-template-columns: 34mm 1fr;
+  gap: 2mm;
+  margin-top: 1.6mm;
+  align-items: stretch;
+}
+
+.g-portrait {
+  border: 1px solid var(--g-ink);
+  min-height: 42mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--g-ink) 6%, var(--g-paper));
+}
+
+.g-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.g-portrait span {
+  font-size: 7pt;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--g-muted);
+}
+
+.g-id {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 3.5mm;
+  align-content: start;
+  border: 1px solid var(--g-ink);
+  padding: 1mm 2mm 1.4mm;
+}
+
+.g-panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 2.5mm;
+  border: 1px solid var(--g-ink);
+  border-top: 0;
+  padding: 1.2mm 1.8mm 1.4mm;
+}
+
+.g-span { grid-column: 1 / -1; }
+
+.g-line {
+  display: flex;
+  align-items: baseline;
+  gap: 1.2mm;
+  min-height: 4.3mm;
+  border-bottom: 0.6px solid var(--g-rule);
+  font-size: 7.5pt;
+}
+
+.g-lab {
+  flex: 0 0 27mm;
+  width: 27mm;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 6pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--g-muted);
+}
+
+.g-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 8pt;
+}
+
+.g-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 2mm;
+}
+
+.g-attr-col h3,
+.g-col-title {
+  margin: 0 0 0.8mm;
+  padding-bottom: 0.4mm;
+  border-bottom: 0.6px solid var(--g-ink);
+  text-align: center;
+  font-size: 7pt;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.g-box {
+  border: 1px solid var(--g-ink);
+  border-radius: 1.5mm;
+  padding: 0 1.4mm 1.3mm;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.g-box > h3 {
+  margin: 0 -1.4mm 1mm;
+  padding: 0.7mm 1mm;
+  background: var(--g-ink);
+  color: var(--g-paper);
+  font-weight: 700;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-ab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5mm;
+  min-height: 3.7mm;
+  font-size: 7.4pt;
+}
+
+.g-ab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.g-ab-name small {
+  margin-left: 1mm;
+  font-size: 6pt;
+  color: var(--g-muted);
+}
+
+.g-dots,
+.g-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7mm;
+  flex-shrink: 0;
+}
+
+.g-dot,
+.g-sq {
+  width: 2.4mm;
+  height: 2.4mm;
+  border: 0.7px solid var(--g-ink);
+  display: inline-block;
+}
+
+.g-dot { border-radius: 50%; }
+.g-drop {
+  width: 2.3mm;
+  height: 2.9mm;
+  border: 0.7px solid var(--g-ink);
+  border-radius: 50% 50% 50% 50% / 35% 35% 65% 65%;
+  display: inline-block;
+}
+
+.g-dot.on,
+.g-sq.on,
+.g-drop.on {
+  background: var(--g-ink);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-track em,
+.g-count {
+  font-style: normal;
+  font-size: 6.5pt;
+  margin-left: 0.8mm;
+}
+
+.g-vitals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2mm;
+  margin: 1.6mm 0 0;
+  font-size: 7.5pt;
+}
+
+.g-vitals > div {
+  border: 1px solid var(--g-ink);
+  padding: 1.2mm 1.8mm;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2mm;
+}
+
+.g-vitals strong {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-right: 1.5mm;
+}
+
+.g-bottom {
+  display: grid;
+  grid-template-columns: 1.15fr 1.15fr 1fr 0.7fr;
+  gap: 2mm;
+  margin-top: 1.4mm;
+}
+
+.g-bottom article {
+  border: 1px solid var(--g-ink);
+  border-radius: 1.5mm;
+  padding: 0 1.4mm 1.4mm;
+  text-align: center;
+  overflow: hidden;
+}
+
+.g-bottom h3 {
+  margin: 0 -1.4mm 1.2mm;
+  padding: 0.7mm 1mm;
+  background: var(--g-ink);
+  color: var(--g-paper);
+  font-size: 6.5pt;
+  letter-spacing: 0.12em;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-bottom p,
+.g-hint {
+  margin: 0.8mm 0 0;
+  font-size: 6pt;
+  color: var(--g-muted);
+}
+
+.g-virtue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1mm;
+  font-size: 6.6pt;
+  text-align: left;
+  min-height: 3.8mm;
+}
+
+.g-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5mm 2.5mm;
+  justify-content: flex-start;
+  font-size: 7pt;
+  margin: 0.6mm 0;
+}
+
+.g-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 1mm;
+}
+
+.g-check i {
+  width: 2.6mm;
+  height: 2.6mm;
+  border: 0.7px solid var(--g-ink);
+  display: inline-block;
+}
+
+.g-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 3mm;
+  margin-top: 1.6mm;
+  padding-top: 1mm;
+  border-top: 0.6px solid var(--g-rule);
+  font-size: 6.6pt;
+}
+
+.g-foot span {
+  display: inline-flex;
+  gap: 1mm;
+  align-items: baseline;
+}
+
+.g-foot b {
+  font-weight: 600;
+}
+
+.g-cross-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 1mm;
+}
+
+.g-cross {
+  width: 8mm;
+  height: 9mm;
+  color: var(--g-ink);
+}
+
+.g-stamp {
+  margin: 0;
+  font-size: 6pt;
+  letter-spacing: 0.04em;
+  color: var(--g-muted);
+}
+
+.g-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2mm;
+}
+
+.g-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2mm;
+  min-width: 0;
+}
+
+.g-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 7pt;
+}
+
+.g-table th,
+.g-table td {
+  border: 0.6px solid var(--g-ink);
+  padding: 0.4mm 1mm;
+  vertical-align: top;
+  text-align: left;
+  min-height: 4mm;
+}
+
+.g-table th {
+  font-size: 6pt;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 700;
+  text-align: center;
+}
+
+.g-rule-line {
+  min-height: 4.2mm;
+  margin: 0;
+  border-bottom: 0.55px solid var(--g-rule);
+  font-size: 7.4pt;
+  line-height: 1.3;
+}
+
+.g-page-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 3mm;
+  margin-top: 1.5mm;
+  font-size: 7pt;
+}
+
+.g-page-foot span {
+  display: inline-flex;
+  gap: 1.2mm;
+  align-items: baseline;
+  flex: 1;
+}
+
+.g-page-foot em {
+  font-style: normal;
+  flex: 1;
+  border-bottom: 0.6px solid var(--g-rule);
+  min-height: 3.5mm;
+}
+
+body.sheet-theme-white { --g-paper: #fbfbf8; }
+body.sheet-theme-beige { --g-paper: #f0e2c4; }
+body.sheet-theme-dark { --g-paper: #141311; }
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 6mm;
+  }
+
+  .character-screen {
+    display: none !important;
+  }
+
+  .character-print-sheet {
+    display: block !important;
+  }
+
+  body:has(.character-print-sheet),
+  body:has(.character-print-sheet) #root,
+  body:has(.character-print-sheet) #conteudo-principal,
+  body:has(.character-print-sheet) main {
+    background: var(--g-paper, #fbfbf8) !important;
+    color: var(--g-ink, #161616) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body:has(.gothic-sheet[data-theme='beige']),
+  body:has(.gothic-sheet[data-theme='beige']) main {
+    background: #f0e2c4 !important;
+  }
+
+  body:has(.gothic-sheet[data-theme='dark']),
+  body:has(.gothic-sheet[data-theme='dark']) main {
+    background: #141311 !important;
+    color: #f4f0e6 !important;
+  }
+
+  .gothic-page {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .gothic-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .g-frame {
+    min-height: 272mm;
+  }
+}

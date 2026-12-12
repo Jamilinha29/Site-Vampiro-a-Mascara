@@ -14,34 +14,34 @@ export type AbilitySlotLimits = {
  * Quantas perícias o personagem pode ter ativas (dots > 0) em cada categoria,
  * conforme a faixa de nível.
  *
- * - Nível 1–3: 3 Talentos, 2 Perícias, 1 Conhecimento
- * - Nível 4–5: 1 de cada (cota da faixa; somada à anterior na UI de evolução)
- * - Nível 6–10: 1 ou 2 de cada (usa o teto 2)
+ * - Nível 1–3 (iniciação): 2 Talentos, 4 Perícias, 2 Conhecimentos
+ * - Nível 4–5: +1 de cada
+ * - Nível 6–10: +2 de cada
  *
  * Totais cumulativos usados na ficha:
- * - 1–3 → 3 / 2 / 1
- * - 4–5 → 4 / 3 / 2
- * - 6–10 → 6 / 5 / 4
+ * - 1–3 → 2 / 4 / 2
+ * - 4–5 → 3 / 5 / 3
+ * - 6–10 → 5 / 7 / 5
  */
 export function abilitySlotLimits(level: number): AbilitySlotLimits {
   const lv = Math.max(1, Math.floor(level || 1))
   if (lv <= 3) {
-    return { Talentos: 3, Perícias: 2, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: 4 }
   }
   if (lv <= 5) {
-    return { Talentos: 4, Perícias: 3, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 3, Perícias: 5, Conhecimentos: 3, maxDotsAtPick: 1, maxDotsEvolved: 4 }
   }
   if (lv <= 10) {
-    return { Talentos: 6, Perícias: 5, Conhecimentos: 4, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+    return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: 4 }
   }
-  return { Talentos: 6, Perícias: 5, Conhecimentos: 4, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+  return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: 4 }
 }
 
 /** Cota apenas da faixa atual (para textos de ajuda). */
 export function abilityBandAllotment(level: number): AbilitySlotLimits {
   const lv = Math.max(1, Math.floor(level || 1))
   if (lv <= 3) {
-    return { Talentos: 3, Perícias: 2, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: 4 }
   }
   if (lv <= 5) {
     return { Talentos: 1, Perícias: 1, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: 4 }
