@@ -46,7 +46,7 @@
   background: var(--g-paper);
   background-clip: padding-box;
   color: var(--g-ink);
-  padding: 2.5mm 3mm 2mm;
+  padding: 2.5mm 3mm 18mm;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -78,9 +78,13 @@
 }
 
 .g-crest-row {
+  position: absolute;
+  right: 3mm;
+  bottom: 1.2mm;
+  left: 3mm;
   display: flex;
   justify-content: center;
-  margin-top: 1.5mm;
+  margin: 0;
 }
 
 .g-crest {
@@ -525,7 +529,17 @@ body.sheet-theme-dark { --g-paper: #141311; }
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 0;
+  }
+
+  html,
+  body,
+  .character-print-sheet,
+  .gothic-sheet {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
   }
 
   .character-screen {
@@ -561,6 +575,11 @@ body.sheet-theme-dark { --g-paper: #141311; }
   }
 
   .gothic-page {
+    box-sizing: border-box;
+    width: 210mm;
+    height: 297mm;
+    max-height: 297mm;
+    overflow: hidden;
     break-after: page;
     page-break-after: always;
   }
@@ -571,6 +590,12 @@ body.sheet-theme-dark { --g-paper: #141311; }
   }
 
   .g-frame {
-    min-height: 281mm;
+    box-sizing: border-box;
+    width: auto;
+    height: 285mm;
+    max-height: 285mm;
+    margin: 6mm;
+    min-height: 0;
+    overflow: hidden;
   }
 }
