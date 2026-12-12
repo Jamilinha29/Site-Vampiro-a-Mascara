@@ -50,12 +50,7 @@ function sheetUsesMagic(character: ProfileCharacterSummary) {
 function Frame({ children }: { children: ReactNode }) {
   return (
     <section className="gothic-page">
-      <div className="g-frame">
-        {children}
-        <div className="g-crest-row">
-          <img className="g-orn g-crest" src="/Impressão_A4/crest.png" alt="" />
-        </div>
-      </div>
+      <div className="g-frame">{children}</div>
     </section>
   )
 }
@@ -129,11 +124,30 @@ function AbilityColumn({ title, labels }: { title: string; labels: string[] }) {
   )
 }
 
-function WriteLines() {
+function WriteLines({ count = 5 }: { count?: number }) {
   return (
     <div className="g-lines">
-      {Array.from({ length: 4 }, (_, index) => (
+      {Array.from({ length: count }, (_, index) => (
         <p key={index} className="g-rule-line" />
+      ))}
+    </div>
+  )
+}
+
+function InventoryLines() {
+  return (
+    <div className="g-lines g-inv">
+      <div className="g-inv-head">
+        <span>Item</span>
+        <span>Qtd.</span>
+        <span>Descrição</span>
+      </div>
+      {Array.from({ length: 5 }, (_, index) => (
+        <div key={index} className="g-inv-row">
+          <span />
+          <span />
+          <span />
+        </div>
       ))}
     </div>
   )
@@ -246,6 +260,17 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
           </div>
         </section>
 
+        <div className="g-pair g-from-next">
+          <div className="g-box">
+            <h3>Identidade</h3>
+            <BlankFields labels={['Raça', 'Condição social', 'Profissão', 'Facção', 'Senhor', 'Patrono']} />
+          </div>
+          <div className="g-box">
+            <h3>Registro</h3>
+            <BlankFields labels={['Religião', 'Residência', 'Idioma adicional', 'Subclasse I', 'Subclasse II']} />
+          </div>
+        </div>
+
         <div className="g-bottom">
           {resources.showBlood ? (
             <article>
@@ -281,16 +306,6 @@ function PageTwo({ character }: { character: ProfileCharacterSummary }) {
       <div className="g-body g-sheet-2">
         <div className="g-pair">
           <div className="g-box">
-            <h3>Identidade</h3>
-            <BlankFields labels={['Raça', 'Condição social', 'Profissão', 'Facção', 'Senhor', 'Patrono']} />
-          </div>
-          <div className="g-box">
-            <h3>Registro</h3>
-            <BlankFields labels={['Religião', 'Residência', 'Idioma adicional', 'Subclasse I', 'Subclasse II']} />
-          </div>
-        </div>
-        <div className="g-pair">
-          <div className="g-box">
             <h3>Vantagens</h3>
             <WriteLines />
           </div>
@@ -323,24 +338,7 @@ function PageTwo({ character }: { character: ProfileCharacterSummary }) {
           </div>
           <div className="g-box">
             <h3>Inventário</h3>
-            <table className="g-table">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th>Qtd.</th>
-                  <th>Descrição</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Array.from({ length: 4 }, (_, index) => (
-                  <tr key={index}>
-                    <td />
-                    <td />
-                    <td />
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <InventoryLines />
           </div>
         </div>
         <div className="g-pair">
