@@ -758,20 +758,34 @@ async function commitSessions(): Promise<void> {
   })
 }
 
+function isSessionsCasConflict(err: unknown): boolean {
+  if (!(err instanceof ConflictError)) return false
+  if (!err.details || Array.isArray(err.details)) return false
+  return err.details.documentId === SESSIONS_DOC
+}
+
 async function runSessionMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   return runExclusive('store:sessions', async () => {
     await syncSessionsIfStale({ fresh: true })
-    const prevSessions = clone([...scheduledSessions.entries()])
-    const prevHandouts = clone([...handouts.entries()])
-    try {
-      return await fn()
-    } catch (err) {
-      scheduledSessions.clear()
-      for (const [k, v] of prevSessions) scheduledSessions.set(k, v)
-      handouts.clear()
-      for (const [k, v] of prevHandouts) handouts.set(k, v)
-      throw err
+    const maxAttempts = 3
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const prevSessions = clone([...scheduledSessions.entries()])
+      const prevHandouts = clone([...handouts.entries()])
+      try {
+        return await fn()
+      } catch (err) {
+        scheduledSessions.clear()
+        for (const [k, v] of prevSessions) scheduledSessions.set(k, v)
+        handouts.clear()
+        for (const [k, v] of prevHandouts) handouts.set(k, v)
+        if (isSessionsCasConflict(err) && attempt < maxAttempts) {
+          await hydrateSessions()
+          continue
+        }
+        throw err
+      }
     }
+    throw new ConflictError('Estado concorrente detectado ao salvar sessões.')
   })
 }
 

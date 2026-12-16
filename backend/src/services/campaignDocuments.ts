@@ -367,22 +367,12 @@ async function defaultRemoteLoadRevision(id: string): Promise<number | null> {
   })
 }
 
-async function defaultRemoteSave(
+export async function saveCampaignDocumentWithClient(
+  sb: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
   id: string,
   envelope: Envelope<unknown>,
   expectedRevision: number | null,
 ): Promise<Envelope<unknown>> {
-  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') {
-    return envelope
-  }
-  const sb = getSupabaseAdmin()
-  if (!sb) {
-    if (isSharedDeploymentEnvironment()) {
-      throw new PersistenceError('Banco durável não configurado neste ambiente publicado.')
-    }
-    return envelope
-  }
-
   try {
     if (Date.now() >= casRpcUnavailableUntil) {
       const rpc = await sb.rpc('beladona_upsert_campaign_document', {
@@ -405,39 +395,141 @@ async function defaultRemoteSave(
           revisionCache.delete(id)
           throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
         }
+        console.warn(
+          '[estado] RPC beladona_upsert_campaign_document falhou:',
+          id,
+          rpc.error.code ?? '',
+          rpc.error.message,
+        )
         const rpcMissing =
           /beladona_upsert_campaign_document|schema cache|PGRST202|could not find the function/i.test(
             rpc.error.message,
           ) || rpc.error.code === 'PGRST202'
-        if (!rpcMissing) {
+        // Erro 42702 ("column reference 'id' is ambiguous") ocorre em bancos que ainda não aplicaram
+        // a migração 20261216120000_fix_upsert_ambiguous_id.sql na primeira inserção de um documento.
+        const rpcAmbiguousColumn =
+          rpc.error.code === '42702' || /column reference .* is ambiguous/i.test(rpc.error.message)
+        const rpcMissingRevisionCol =
+          rpc.error.code === '42703' ||
+          rpc.error.code === 'PGRST204' ||
+          /column .*revision.* does not exist/i.test(rpc.error.message)
+
+        if (!rpcMissing && !rpcAmbiguousColumn && !rpcMissingRevisionCol) {
           throw new PersistenceError(`Falha ao gravar estado ${id} no banco.`, rpc.error)
         }
-        casRpcUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        if (rpcMissing) {
+          casRpcUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        }
+        if (rpcMissingRevisionCol) {
+          revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        }
       }
     }
 
-    // Fallback seguro quando a RPC da nova migração ainda não foi aplicada no remoto
+    // Fallback seguro com CAS via PostgREST quando a RPC não existe ou precisa da migração 42702
+    const useRevisionCol = Date.now() >= revisionColUnavailableUntil
+
     if (expectedRevision && expectedRevision > 0) {
-      const { data, error } = await sb
+      if (useRevisionCol) {
+        const nextRev = expectedRevision + 1
+        const { data, error } = await sb
+          .from(TABLE)
+          .update({ payload: envelope, updated_at: envelope.updatedAt, revision: nextRev })
+          .eq('id', id)
+          .eq('revision', expectedRevision)
+          .select('revision')
+        if (!error) {
+          if (data && data.length > 0) {
+            const savedRev = Number((data[0] as { revision?: unknown }).revision ?? nextRev)
+            return { ...envelope, revision: savedRev }
+          }
+          const existing = await sb.from(TABLE).select('revision').eq('id', id).maybeSingle()
+          if (!existing.error && existing.data) {
+            revisionCache.delete(id)
+            throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
+          }
+        } else if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
+          revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        } else {
+          const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
+          if (missing) {
+            if (!warnedMissing) {
+              console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
+              warnedMissing = true
+            }
+            if (isSharedDeploymentEnvironment()) {
+              throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+            }
+            return envelope
+          }
+          throw new PersistenceError('Não foi possível gravar o estado da campanha no banco.', error)
+        }
+      } else {
+        const { data, error } = await sb
+          .from(TABLE)
+          .update({ payload: envelope, updated_at: envelope.updatedAt })
+          .eq('id', id)
+          .select('id')
+        if (error) {
+          const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
+          if (missing) {
+            if (!warnedMissing) {
+              console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
+              warnedMissing = true
+            }
+            if (isSharedDeploymentEnvironment()) {
+              throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+            }
+            return envelope
+          }
+          throw new PersistenceError('Não foi possível gravar o estado da campanha no banco.', error)
+        }
+        if (data && data.length > 0) return envelope
+      }
+    }
+
+    if (Date.now() >= revisionColUnavailableUntil) {
+      const insertRes = await sb
         .from(TABLE)
-        .update({ payload: envelope, updated_at: envelope.updatedAt })
-        .eq('id', id)
-        .select('id')
-      if (error) {
-        const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
+        .insert({ id, payload: envelope, updated_at: envelope.updatedAt, revision: 1 })
+        .select('revision')
+      if (!insertRes.error) {
+        const rev =
+          Array.isArray(insertRes.data) && insertRes.data[0]
+            ? Number((insertRes.data[0] as { revision?: unknown }).revision ?? 1)
+            : 1
+        return { ...envelope, revision: rev }
+      }
+      if (insertRes.error.code === '23505' || /duplicate key/i.test(insertRes.error.message)) {
+        revisionCache.delete(id)
+        throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
+      }
+      if (
+        /revision/i.test(insertRes.error.message) ||
+        insertRes.error.code === '42703' ||
+        insertRes.error.code === 'PGRST204'
+      ) {
+        revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+      } else {
+        const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(
+          insertRes.error.message,
+        )
         if (missing) {
           if (!warnedMissing) {
             console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
             warnedMissing = true
           }
           if (isSharedDeploymentEnvironment()) {
-            throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+            throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', insertRes.error)
           }
           return envelope
         }
-        throw new PersistenceError('Não foi possível gravar o estado da campanha no banco.', error)
+        console.warn('[estado] Falha ao inserir', id, insertRes.error.code ?? '', insertRes.error.message)
+        throw new PersistenceError(
+          'Não foi possível gravar o estado da campanha no banco. A versão anterior continua valendo.',
+          insertRes.error,
+        )
       }
-      if (data && data.length > 0) return envelope
     }
 
     const { error } = await sb.from(TABLE).upsert(
@@ -467,6 +559,24 @@ async function defaultRemoteSave(
       err,
     )
   }
+}
+
+async function defaultRemoteSave(
+  id: string,
+  envelope: Envelope<unknown>,
+  expectedRevision: number | null,
+): Promise<Envelope<unknown>> {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') {
+    return envelope
+  }
+  const sb = getSupabaseAdmin()
+  if (!sb) {
+    if (isSharedDeploymentEnvironment()) {
+      throw new PersistenceError('Banco durável não configurado neste ambiente publicado.')
+    }
+    return envelope
+  }
+  return saveCampaignDocumentWithClient(sb, id, envelope, expectedRevision)
 }
 
 function remoteBackend(): RemoteDocumentBackend {

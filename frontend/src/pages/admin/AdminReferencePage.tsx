@@ -204,6 +204,9 @@ export default function AdminReferencePage() {
   } | null>(null)
   const [syncRemoveMissing, setSyncRemoveMissing] = useState(true)
   const [refreshingPreview, setRefreshingPreview] = useState(false)
+  const [readingFile, setReadingFile] = useState(false)
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
   const [showRemovedList, setShowRemovedList] = useState(false)
   const [savedQuery, setSavedQuery] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
@@ -307,6 +310,8 @@ export default function AdminReferencePage() {
       }),
     onSuccess: async (result) => {
       setWorkbookPreview(null)
+      setSelectedFileName(null)
+      setImportError(null)
       setShowRemovedList(false)
       setMessage(
         `Planilha sincronizada no banco: ${result.added} novos · ${result.updated} atualizados · ${result.skipped} mantidos · ${result.removed} removidos${
@@ -483,13 +488,37 @@ export default function AdminReferencePage() {
     setPreviewRejections([])
     setWorkbookPreview(null)
     setShowRemovedList(false)
+    setImportError(null)
+    setSelectedFileName(file.name)
+    setReadingFile(true)
     const lowerName = file.name.toLowerCase()
     try {
-      if (lowerName.endsWith('.xlsx')) {
-        const parsed = await parseXlsxWorkbook(await file.arrayBuffer())
+      const buffer = await file.arrayBuffer()
+      const bytes = new Uint8Array(buffer)
+      const isLegacyXls =
+        bytes.length >= 4 &&
+        bytes[0] === 0xd0 &&
+        bytes[1] === 0xcf &&
+        bytes[2] === 0x11 &&
+        bytes[3] === 0xe0
+      if (isLegacyXls || (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx'))) {
+        const msg =
+          'Arquivo no formato antigo (.xls) não é suportado. No Excel, salve como "Pasta de Trabalho do Excel (.xlsx)" ou CSV UTF-8.'
+        setImportError(msg)
+        setMessage(msg)
+        return
+      }
+      const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b
+      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xlsm') || isZip) {
+        const parsed = await parseXlsxWorkbook(buffer)
         const sheetCount = Object.values(parsed.sheets).reduce((acc, arr) => acc + arr.length, 0)
         if (!sheetCount) {
-          setMessage('Nenhuma aba compatível do catálogo encontrada na planilha Excel.')
+          const seenTabs = parsed.detectedSheetNames?.length
+            ? ` Abas encontradas: ${parsed.detectedSheetNames.join(', ')}.`
+            : ''
+          const msg = `Nenhuma aba compatível do catálogo foi reconhecida na planilha Excel.${seenTabs}`
+          setImportError(msg)
+          setMessage(msg)
           return
         }
         const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'merge'
@@ -505,7 +534,7 @@ export default function AdminReferencePage() {
         return
       }
 
-      const text = await file.text()
+      const text = new TextDecoder('utf-8').decode(bytes)
       const grid = parseMultilineCsv(text)
       const multi = extractCompendiumFromGrid(grid)
       if (Object.keys(multi.sheets).length > 1) {
@@ -526,13 +555,20 @@ export default function AdminReferencePage() {
       const parsed = parseSingleKindCsv(kind, meta.extra, text)
       setPreview(parsed.rows)
       setPreviewRejections(parsed.rejections)
+      if (!parsed.rows.length) {
+        setImportError('Nenhuma linha válida encontrada no CSV selecionado.')
+      }
       setMessage(
         parsed.rows.length
           ? `Revise a prévia (${parsed.rows.length} linha(s)${parsed.rejections.length ? `, ${parsed.rejections.length} rejeitada(s)` : ''}) antes de salvar.`
           : 'Nenhuma linha válida no CSV.',
       )
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Falha ao ler arquivo da planilha.')
+      const msg = err instanceof Error ? err.message : 'Falha ao ler arquivo da planilha.'
+      setImportError(msg)
+      setMessage(msg)
+    } finally {
+      setReadingFile(false)
     }
   }
 
@@ -784,9 +820,15 @@ export default function AdminReferencePage() {
               <h2 className="font-serif text-lg text-on-surface">Importar planilha</h2>
               <FileDropzone
                 icon="table_view"
-                label="Arraste a planilha Excel ou CSV aqui, ou clique para escolher"
+                label={
+                  readingFile
+                    ? 'Lendo planilha Excel/CSV…'
+                    : 'Arraste a planilha Excel ou CSV aqui, ou clique para escolher'
+                }
                 hint="Formatos aceitos: Excel (XLSX multi-aba v13) ou CSV · prévia revisável antes de gravar"
-                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                fileName={selectedFileName}
+                disabled={readingFile || saveWorkbook.isPending}
+                accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className={!workbookPreview && !preview ? 'flex-1 py-8' : ''}
                 onFilesSelected={async (files) => {
                   const file = files[0]
@@ -794,6 +836,24 @@ export default function AdminReferencePage() {
                   await handleSpreadsheetFile(file)
                 }}
               />
+
+              {readingFile ? (
+                <p
+                  role="status"
+                  className="rounded-md border border-accent-gold/40 bg-accent-gold/10 px-3 py-2 text-xs text-accent-gold"
+                >
+                  Lendo abas de <strong>{selectedFileName}</strong> e montando prévia…
+                </p>
+              ) : null}
+
+              {importError ? (
+                <p
+                  role="alert"
+                  className="rounded-md border border-danger/45 bg-danger/10 px-3 py-2 text-xs text-danger"
+                >
+                  {importError}
+                </p>
+              ) : null}
 
               {workbookPreview ? (
                 <div className="space-y-3">
@@ -918,6 +978,8 @@ export default function AdminReferencePage() {
                       className="btn-secondary text-xs"
                       onClick={() => {
                         setWorkbookPreview(null)
+                        setSelectedFileName(null)
+                        setImportError(null)
                         setShowRemovedList(false)
                       }}
                     >

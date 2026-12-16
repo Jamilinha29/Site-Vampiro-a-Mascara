@@ -86,10 +86,50 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('Navegador sem suporte a descompressão nativa de planilhas .xlsx. Salve como CSV e tente novamente.')
   }
-  const stream = new Blob([data.buffer as ArrayBuffer]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  const response = new Response(stream)
-  const buf = await response.arrayBuffer()
-  return new Uint8Array(buf)
+  const copy = new Uint8Array(data.byteLength)
+  copy.set(data)
+  const stream = new DecompressionStream('deflate-raw')
+  const writer = stream.writable.getWriter()
+  const reader = stream.readable.getReader()
+
+  const writeTask = (async () => {
+    try {
+      await writer.write(copy)
+      await writer.close()
+    } catch (err) {
+      await writer.abort(err).catch(() => undefined)
+      throw err
+    }
+  })()
+
+  const readTask = (async () => {
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        chunks.push(value)
+        total += value.byteLength
+      }
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
+  })()
+
+  const [, inflated] = await Promise.all([writeTask, readTask])
+  return inflated
+}
+
+function tagsByLocalName(root: Document | Element, localName: string): Element[] {
+  const byNs = typeof root.getElementsByTagNameNS === 'function' ? Array.from(root.getElementsByTagNameNS('*', localName)) : []
+  if (byNs.length > 0) return byNs
+  return Array.from(root.getElementsByTagName(localName))
 }
 
 async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Array>> {
@@ -119,11 +159,11 @@ async function extractZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8
     const extraLen = view.getUint16(cdOffset + 30, true)
     const commentLen = view.getUint16(cdOffset + 32, true)
     const localHeaderOffset = view.getUint32(cdOffset + 42, true)
-    const entryName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen))
+    const entryName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
     cdOffset += 46 + nameLen + extraLen + commentLen
 
     if (
-      entryName === 'xl/sharedStrings.xml' ||
+      entryName === 'xl/sharedstrings.xml' ||
       entryName === 'xl/worksheets/sheet1.xml' ||
       /^xl\/worksheets\/sheet\d+\.xml$/i.test(entryName)
     ) {
@@ -148,12 +188,12 @@ async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<Array<Record<string
   const parser = new DOMParser()
 
   const sharedStrings: string[] = []
-  const sharedBytes = entries.get('xl/sharedStrings.xml')
+  const sharedBytes = entries.get('xl/sharedstrings.xml')
   if (sharedBytes) {
     const doc = parser.parseFromString(decoder.decode(sharedBytes), 'application/xml')
-    const sis = Array.from(doc.getElementsByTagName('si'))
+    const sis = tagsByLocalName(doc, 'si')
     for (const si of sis) {
-      const ts = Array.from(si.getElementsByTagName('t')).map((el) => el.textContent ?? '')
+      const ts = tagsByLocalName(si, 't').map((el) => el.textContent ?? '')
       sharedStrings.push(ts.join(''))
     }
   }
@@ -164,11 +204,11 @@ async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<Array<Record<string
   if (!sheetEntry) return []
 
   const sheetDoc = parser.parseFromString(decoder.decode(sheetEntry), 'application/xml')
-  const rowEls = Array.from(sheetDoc.getElementsByTagName('row'))
+  const rowEls = tagsByLocalName(sheetDoc, 'row')
   const matrix: string[][] = []
 
   for (const rowEl of rowEls) {
-    const cells = Array.from(rowEl.getElementsByTagName('c'))
+    const cells = tagsByLocalName(rowEl, 'c')
     const rowArr: string[] = []
     for (const cell of cells) {
       const ref = cell.getAttribute('r') ?? ''
@@ -176,14 +216,14 @@ async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<Array<Record<string
       const type = cell.getAttribute('t') ?? ''
       let value = ''
       if (type === 's') {
-        const idx = Number(cell.getElementsByTagName('v')[0]?.textContent ?? '')
+        const idx = Number(tagsByLocalName(cell, 'v')[0]?.textContent ?? '')
         value = Number.isFinite(idx) ? (sharedStrings[idx] ?? '') : ''
       } else if (type === 'inlineStr') {
-        value = Array.from(cell.getElementsByTagName('t'))
+        value = tagsByLocalName(cell, 't')
           .map((t) => t.textContent ?? '')
           .join('')
       } else {
-        value = cell.getElementsByTagName('v')[0]?.textContent ?? ''
+        value = tagsByLocalName(cell, 'v')[0]?.textContent ?? ''
       }
       while (rowArr.length <= colIdx) rowArr.push('')
       rowArr[colIdx] = value.trim()

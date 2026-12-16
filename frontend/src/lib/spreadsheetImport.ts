@@ -43,6 +43,7 @@ export type ParsedReferenceDraft = {
 export type ParsedWorkbookResult = {
   sheets: Record<string, ParsedReferenceDraft[]>
   rejections: Array<{ sheet: string; line: number; message: string }>
+  detectedSheetNames?: string[]
 }
 
 const GROUP_SINGULAR: Record<string, string> = {
@@ -204,8 +205,14 @@ const SHEET_NAME_TO_KIND: Record<string, ReferenceKindId> = {
 }
 
 export function sheetNameToReferenceKind(sheetName: string): ReferenceKindId | null {
-  const norm = normalizeHeader(sheetName).replace(/^\d+[\s._-]+/, '').replace(/\s+/g, ' ').trim()
-  if (SHEET_NAME_TO_KIND[norm]) return SHEET_NAME_TO_KIND[norm]
+  const cleaned = normalizeHeader(sheetName)
+    .replace(/^[^\p{L}\p{N}]+/gu, '')
+    .replace(/^\d+[\s._-]+/, '')
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .replace(/\s*&\s*/g, ' e ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (SHEET_NAME_TO_KIND[cleaned]) return SHEET_NAME_TO_KIND[cleaned]
   const raw = sheetName.trim().toLowerCase()
   if (SHEET_NAME_TO_KIND[raw]) return SHEET_NAME_TO_KIND[raw]
   return null
@@ -1425,28 +1432,93 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('Este navegador não suporta leitura direta de .xlsx. Exporte como CSV UTF-8.')
   }
+  const copy = new Uint8Array(compressed.byteLength)
+  copy.set(compressed)
+
+  // Drena `readable` em paralelo ao `write` para evitar deadlock de backpressure
+  // em entradas XML maiores que o buffer interno (~64 KB) do DecompressionStream.
   const stream = new DecompressionStream('deflate-raw')
   const writer = stream.writable.getWriter()
-  await writer.write(compressed as unknown as BufferSource)
-  await writer.close()
   const reader = stream.readable.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value) {
-      chunks.push(value)
-      total += value.byteLength
+
+  const writeTask = (async () => {
+    try {
+      await writer.write(copy)
+      await writer.close()
+    } catch (err) {
+      await writer.abort(err).catch(() => undefined)
+      throw err
     }
+  })()
+
+  const readTask = (async () => {
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        chunks.push(value)
+        total += value.byteLength
+      }
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
+  })()
+
+  const [, inflated] = await Promise.all([writeTask, readTask])
+  return inflated
+}
+
+function normalizeZipPath(rawPath: string): string {
+  const parts = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').split('/')
+  const resolved: string[] = []
+  for (const part of parts) {
+    if (!part || part === '.') continue
+    if (part === '..') resolved.pop()
+    else resolved.push(part)
   }
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
+  return resolved.join('/').toLowerCase()
+}
+
+function readZip64Sizes(
+  view: DataView,
+  extraStart: number,
+  extraLen: number,
+  uncompressedSize32: number,
+  compressedSize32: number,
+  localHeaderOffset32: number,
+): { compressedSize: number; localHeaderOffset: number } {
+  let compressedSize = compressedSize32
+  let localHeaderOffset = localHeaderOffset32
+  let p = extraStart
+  const end = extraStart + extraLen
+  while (p + 4 <= end) {
+    const headerId = view.getUint16(p, true)
+    const dataSize = view.getUint16(p + 2, true)
+    p += 4
+    if (headerId === 0x0001 && p + dataSize <= end) {
+      let q = p
+      if (uncompressedSize32 === 0xffffffff && q + 8 <= p + dataSize) {
+        q += 8
+      }
+      if (compressedSize32 === 0xffffffff && q + 8 <= p + dataSize) {
+        compressedSize = Number(view.getBigUint64(q, true))
+        q += 8
+      }
+      if (localHeaderOffset32 === 0xffffffff && q + 8 <= p + dataSize) {
+        localHeaderOffset = Number(view.getBigUint64(q, true))
+      }
+      break
+    }
+    p += dataSize
   }
-  return out
+  return { compressedSize, localHeaderOffset }
 }
 
 async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string>> {
@@ -1469,20 +1541,33 @@ async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string
 
   let ptr = cdOffset
   for (let idx = 0; idx < totalEntries; idx += 1) {
-    if (view.getUint32(ptr, true) !== 0x02014b50) break
+    if (ptr + 46 > bytes.length || view.getUint32(ptr, true) !== 0x02014b50) break
     const method = view.getUint16(ptr + 10, true)
-    const compressedSize = view.getUint32(ptr + 20, true)
+    const compressedSize32 = view.getUint32(ptr + 20, true)
+    const uncompressedSize32 = view.getUint32(ptr + 24, true)
     const fileNameLen = view.getUint16(ptr + 28, true)
     const extraLen = view.getUint16(ptr + 30, true)
     const commentLen = view.getUint16(ptr + 32, true)
-    const localHeaderOffset = view.getUint32(ptr + 42, true)
-    const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + fileNameLen))
+    const localHeaderOffset32 = view.getUint32(ptr + 42, true)
+    const rawName = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + fileNameLen))
+    const extraStart = ptr + 46 + fileNameLen
+    const { compressedSize, localHeaderOffset } = readZip64Sizes(
+      view,
+      extraStart,
+      extraLen,
+      uncompressedSize32,
+      compressedSize32,
+      localHeaderOffset32,
+    )
     ptr += 46 + fileNameLen + extraLen + commentLen
 
+    const name = normalizeZipPath(rawName)
     if (!name.endsWith('.xml') && !name.endsWith('.rels')) continue
+    if (localHeaderOffset + 30 > bytes.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) continue
     const localNameLen = view.getUint16(localHeaderOffset + 26, true)
     const localExtraLen = view.getUint16(localHeaderOffset + 28, true)
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
+    if (dataStart + compressedSize > bytes.length) continue
     const rawSlice = bytes.subarray(dataStart, dataStart + compressedSize)
 
     if (method === 0) {
@@ -1493,6 +1578,12 @@ async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string
     }
   }
   return files
+}
+
+function tagsByLocalName(root: Document | Element, localName: string): Element[] {
+  const byNs = typeof root.getElementsByTagNameNS === 'function' ? Array.from(root.getElementsByTagNameNS('*', localName)) : []
+  if (byNs.length > 0) return byNs
+  return Array.from(root.getElementsByTagName(localName))
 }
 
 function colLettersToIndex(ref: string): number {
@@ -1508,10 +1599,10 @@ function colLettersToIndex(ref: string): number {
 
 function parseSheetXmlToGrid(xmlText: string, sharedStrings: string[]): string[][] {
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml')
-  const rowNodes = Array.from(doc.getElementsByTagName('row'))
+  const rowNodes = tagsByLocalName(doc, 'row')
   const grid: string[][] = []
   for (const rowNode of rowNodes) {
-    const cellNodes = Array.from(rowNode.getElementsByTagName('c'))
+    const cellNodes = tagsByLocalName(rowNode, 'c')
     const row: string[] = []
     for (const c of cellNodes) {
       const ref = c.getAttribute('r') ?? ''
@@ -1519,11 +1610,11 @@ function parseSheetXmlToGrid(xmlText: string, sharedStrings: string[]): string[]
       const type = c.getAttribute('t') ?? ''
       let val = ''
       if (type === 'inlineStr') {
-        val = Array.from(c.getElementsByTagName('t'))
+        val = tagsByLocalName(c, 't')
           .map((t) => t.textContent ?? '')
           .join('')
       } else {
-        const vText = c.getElementsByTagName('v')[0]?.textContent ?? ''
+        const vText = tagsByLocalName(c, 'v')[0]?.textContent ?? ''
         if (type === 's') {
           const sIdx = Number(vText)
           val = Number.isFinite(sIdx) ? (sharedStrings[sIdx] ?? '') : ''
@@ -1543,14 +1634,14 @@ function parseSheetXmlToGrid(xmlText: string, sharedStrings: string[]): string[]
 
 export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWorkbookResult> {
   const entries = await unzipXlsxEntries(buffer)
-  const sharedXml = entries.get('xl/sharedStrings.xml')
+  const sharedXml = entries.get('xl/sharedstrings.xml')
   const sharedStrings: string[] = []
   if (sharedXml) {
     const doc = new DOMParser().parseFromString(sharedXml, 'application/xml')
-    const siNodes = Array.from(doc.getElementsByTagName('si'))
+    const siNodes = tagsByLocalName(doc, 'si')
     for (const si of siNodes) {
-      const text = Array.from(si.getElementsByTagName('t'))
-        .filter((t) => t.parentElement?.tagName !== 'rPh')
+      const text = tagsByLocalName(si, 't')
+        .filter((t) => t.parentElement?.localName !== 'rPh' && t.parentElement?.tagName !== 'rPh')
         .map((t) => t.textContent ?? '')
         .join('')
       sharedStrings.push(text)
@@ -1561,25 +1652,31 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
   const relMap = new Map<string, string>()
   if (relsXml) {
     const relDoc = new DOMParser().parseFromString(relsXml, 'application/xml')
-    for (const rel of Array.from(relDoc.getElementsByTagName('Relationship'))) {
+    for (const rel of tagsByLocalName(relDoc, 'Relationship')) {
       const id = rel.getAttribute('Id') ?? ''
-      const target = (rel.getAttribute('Target') ?? '').replace(/^\/+/, '')
-      if (id && target) {
-        relMap.set(id, target.startsWith('xl/') ? target : `xl/${target}`)
+      const rawTarget = (rel.getAttribute('Target') ?? '').trim()
+      if (id && rawTarget) {
+        const clean = rawTarget.replace(/\\/g, '/')
+        const fullTarget = clean.startsWith('/')
+          ? normalizeZipPath(clean)
+          : normalizeZipPath(clean.toLowerCase().startsWith('xl/') ? clean : `xl/${clean}`)
+        relMap.set(id, fullTarget)
       }
     }
   }
 
   const workbookXml = entries.get('xl/workbook.xml') ?? ''
   const wbDoc = new DOMParser().parseFromString(workbookXml, 'application/xml')
-  const sheetNodes = Array.from(wbDoc.getElementsByTagName('sheet'))
+  const sheetNodes = tagsByLocalName(wbDoc, 'sheet')
 
   const combinedSheets: Record<string, ParsedReferenceDraft[]> = {}
   const combinedRejections: Array<{ sheet: string; line: number; message: string }> = []
+  const detectedSheetNames: string[] = []
 
   for (let i = 0; i < sheetNodes.length; i += 1) {
     const node = sheetNodes[i]
     const sheetName = node.getAttribute('name') ?? `sheet${i + 1}`
+    detectedSheetNames.push(sheetName)
     const rId =
       node.getAttribute('r:id') ??
       node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ??
@@ -1598,7 +1695,7 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
     combinedRejections.push(...extracted.rejections)
   }
 
-  return { sheets: combinedSheets, rejections: combinedRejections }
+  return { sheets: combinedSheets, rejections: combinedRejections, detectedSheetNames }
 }
 
 export function draftToReferencePayload(

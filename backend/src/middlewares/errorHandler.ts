@@ -56,6 +56,14 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
 
   if (err instanceof AppError) {
     if (err.status >= 500) {
+      let detailSummary: string | undefined
+      if (err.details !== undefined) {
+        try {
+          detailSummary = scrubLogText(JSON.stringify(err.details).slice(0, 600))
+        } catch {
+          detailSummary = scrubLogText(String(err.details).slice(0, 600))
+        }
+      }
       console.error(
         JSON.stringify({
           timestamp: new Date().toISOString(),
@@ -64,6 +72,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
           code: err.code,
           status: err.status,
           message: scrubLogText(err.message),
+          ...(detailSummary ? { details: detailSummary } : {}),
           stack: scrubLogText(err.stack),
         }),
       )

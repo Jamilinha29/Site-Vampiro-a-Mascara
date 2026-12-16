@@ -8,6 +8,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
+import { ConflictError } from './errors.js'
 import { recordOperation } from './operationLog.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { grantEntityToCharacter } from './itemGrant.js'
@@ -147,7 +148,7 @@ export async function syncCourtIfStale(opts?: { fresh?: boolean }) {
 export async function hydrateCourt() {
   const doc = await loadDocument<CourtFile>(DOC_ID)
   if (!doc || documentWeight(doc.body) === 0) return
-  state = { ...emptyFile(), ...doc.body }
+  state = { ...emptyFile(), ...clone(doc.body) }
 }
 
 export function resetCourtForTests() {
@@ -162,16 +163,30 @@ export function restoreCourtSnapshot(snapshot: CourtFile) {
   state = clone(snapshot)
 }
 
+function isCourtCasConflict(err: unknown): boolean {
+  if (!(err instanceof ConflictError)) return false
+  if (!err.details || Array.isArray(err.details)) return false
+  return err.details.documentId === DOC_ID
+}
+
 async function runCourtMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   return runExclusive('store:court', async () => {
     await syncCourtIfStale({ fresh: true })
-    const backup = snapshotCourtState()
-    try {
-      return await fn()
-    } catch (err) {
-      restoreCourtSnapshot(backup)
-      throw err
+    const maxAttempts = 3
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const backup = snapshotCourtState()
+      try {
+        return await fn()
+      } catch (err) {
+        restoreCourtSnapshot(backup)
+        if (isCourtCasConflict(err) && attempt < maxAttempts) {
+          await hydrateCourt()
+          continue
+        }
+        throw err
+      }
     }
+    throw new ConflictError('Estado concorrente detectado ao salvar corte.')
   })
 }
 
