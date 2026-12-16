@@ -4,7 +4,7 @@ import type { RequestUser } from '../middlewares/optionalUser.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
 import { appOrigin } from './passwordRecovery.js'
 import { ensureProfile, getProfile, syncProfilesIfStale } from './profileStore.js'
-import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
+import { getSupabaseAdmin, isSharedDeploymentEnvironment, resilientSupabaseFetch } from './supabaseClient.js'
 
 const AUTH_CACHE_TTL_MS = 60_000
 const MAX_AUTH_CACHE_ENTRIES = 500
@@ -71,6 +71,7 @@ export function getSupabaseAnonClient(): SupabaseClient | null {
   if (anonClient && anonClientKey === key) return anonClient
   anonClient = createClient(url, anon, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: resilientSupabaseFetch },
   })
   anonClientKey = key
   return anonClient
@@ -87,6 +88,7 @@ export function createSupabaseAuthClient(): SupabaseClient | null {
   const anon = process.env.SUPABASE_ANON_KEY!.trim()
   return createClient(url, anon, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: resilientSupabaseFetch },
   })
 }
 

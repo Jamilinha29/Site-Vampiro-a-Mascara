@@ -6,9 +6,8 @@ export default function AdminCatalogPage() {
     <div className="space-y-4">
       <header>
         <h1 className="font-headline-lg text-2xl text-on-surface">Glossário</h1>
-        <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
-          Crie, edite ou importe grimórios, amuletos, relíquias e o bestiário. O que for publicado aparece no Glossário dos
-          jogadores.
+        <p className="mt-1 text-sm text-on-surface-variant">
+          Gerencie grimórios, amuletos, relíquias e criaturas publicados no Glossário dos jogadores.
         </p>
       </header>
       <AdminGlossaryEditor importSlot={<AdminEntityImportPanel />} />

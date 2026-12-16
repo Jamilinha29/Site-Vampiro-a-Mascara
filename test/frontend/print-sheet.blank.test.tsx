@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { CharacterPrintSheet } from '../../frontend/src/components/characters/CharacterPrintSheet'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  CharacterPrintDialog,
+  CharacterPrintSheet,
+} from '../../frontend/src/components/characters/CharacterPrintSheet'
+import { downloadCharacterSheetFile } from '../../frontend/src/components/characters/downloadCharacterSheet'
 import type { ProfileCharacterSummary } from '../../frontend/src/types/profile'
 
 const vampire: ProfileCharacterSummary = {
@@ -62,5 +66,67 @@ describe('ficha impressa em branco', () => {
     expect(screen.getAllByText('MORTAL').length).toBeGreaterThan(0)
     expect(screen.queryByText('PONTOS DE SANGUE')).toBeNull()
     expect(screen.getByText('Mana')).toBeTruthy()
+  })
+
+  it('CharacterPrintDialog exibe ação principal Baixar ficha e opção secundária Salvar em PDF', () => {
+    const onDownload = vi.fn()
+    const onPrint = vi.fn()
+    const onClose = vi.fn()
+    const onTheme = vi.fn()
+    render(
+      <CharacterPrintDialog
+        open
+        theme="white"
+        character={vampire}
+        playerName="jamill"
+        onTheme={onTheme}
+        onDownload={onDownload}
+        onPrint={onPrint}
+        onClose={onClose}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Baixar ficha' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Baixar ficha/i }))
+    expect(onDownload).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar em PDF/i }))
+    expect(onPrint).toHaveBeenCalledTimes(1)
+  })
+
+  it('downloadCharacterSheetFile gera arquivo HTML autônomo com as duas folhas A4 góticas', async () => {
+    const { container } = render(<CharacterPrintSheet character={vampire} playerName="jamill" theme="white" />)
+    let capturedBlob: Blob | null = null
+    let capturedDownload = ''
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob
+      return 'blob:sheet-test'
+    })
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline test'))
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      capturedDownload = this.download
+    })
+
+    try {
+      const filename = await downloadCharacterSheetFile(container, { characterName: 'Sharam', theme: 'white' })
+      expect(filename).toBe('ficha-sharam-white.html')
+      expect(capturedDownload).toBe('ficha-sharam-white.html')
+      expect(capturedBlob).toBeTruthy()
+      const html = await capturedBlob!.text()
+      expect(html).toContain('<!doctype html>')
+      expect(html).toContain('gothic-page')
+      expect(html).toContain('Sharam')
+      expect(html).toContain('VAMPÍRICO')
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+      vi.restoreAllMocks()
+    }
   })
 })

@@ -10,13 +10,17 @@ import { ensureProfile, getProfile, resetProfilesForTests } from '../../backend/
 import { resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
 import { writeRules } from '../../backend/src/services/rulesState.js'
 import { resolveResourceProfile } from '../../frontend/src/lib/characterSheetKind.js'
-import { parseMultilineCsv, parseSingleKindCsv } from '../../frontend/src/lib/spreadsheetImport.js'
+import {
+  extractSheetRows,
+  parseMultilineCsv,
+  parseSingleKindCsv,
+} from '../../frontend/src/lib/spreadsheetImport.js'
 
 function devToken(email: string) {
   return `dev-${Buffer.from(email).toString('base64url')}`
 }
 
-describe('Beladona Compendium 411-item seed, spreadsheet parser, relic linking & live table state', () => {
+describe('Beladona Compendium medieval seed, spreadsheet parser, relic linking & live table state', () => {
   let tmpDir: string | null = null
 
   beforeEach(async () => {
@@ -48,9 +52,28 @@ describe('Beladona Compendium 411-item seed, spreadsheet parser, relic linking &
     tmpDir = null
   })
 
-  it('exposes all 411 spreadsheet entries and 28 screens via compendium seed and parses multi-line CSV', async () => {
-    expect(COMPENDIUM_SEED_ENTRIES).toHaveLength(411)
+  it('exposes clean medieval compendium seed without modern/naval terms and parses multi-line CSV', async () => {
+    expect(COMPENDIUM_SEED_ENTRIES).toHaveLength(397)
     expect(COMPENDIUM_SCREENS).toHaveLength(28)
+
+    const forbiddenKeys = new Set([
+      'computadores',
+      'armasFogo',
+      'conducao',
+      'impressor',
+      'carpinteiro_naval',
+      'piloto_naval',
+      'veleiro',
+      'marinheiro',
+      'estivador',
+      'barqueiro',
+      'navegacao',
+      'navegacao_maritima',
+      'pilotagem_fluvial',
+      'embarcacao',
+      'fera_baixo_escalao',
+    ])
+    expect(COMPENDIUM_SEED_ENTRIES.some((e) => e.itemKey && forbiddenKeys.has(e.itemKey))).toBe(false)
 
     const counts = {
       attribute: COMPENDIUM_SEED_ENTRIES.filter((e) => e.kind === 'attribute').length,
@@ -61,22 +84,22 @@ describe('Beladona Compendium 411-item seed, spreadsheet parser, relic linking &
     }
     expect(counts).toEqual({
       attribute: 9,
-      ability: 83,
-      craft: 137,
-      resource: 69,
-      condition: 113,
+      ability: 78,
+      craft: 130,
+      resource: 68,
+      condition: 112,
     })
 
-    // With era='medieval' and allowEpochDependent=false, modern abilities (7) and fantasy-only crafts (15) are filtered out
+    // With era='medieval', fantasy-only abilities (5) and fantasy-only crafts (14) are filtered out
     const medievalRes = await request(app).get('/api/v1/catalog/compendium?includeProposed=1').expect(200)
     expect(medievalRes.body.attributes).toHaveLength(9)
-    expect(medievalRes.body.abilities).toHaveLength(76)
-    expect(medievalRes.body.crafts).toHaveLength(122)
-    expect(medievalRes.body.resources).toHaveLength(69)
-    expect(medievalRes.body.conditions).toHaveLength(113)
+    expect(medievalRes.body.abilities).toHaveLength(73)
+    expect(medievalRes.body.crafts).toHaveLength(116)
+    expect(medievalRes.body.resources).toHaveLength(68)
+    expect(medievalRes.body.conditions).toHaveLength(112)
     expect(medievalRes.body.screens).toHaveLength(28)
 
-    // Enabling era='todas' and allowEpochDependent=true exposes all 83 abilities and 137 crafts
+    // Enabling era='todas' exposes all 78 abilities and 130 crafts
     writeRules({
       maxLevel: 10,
       subclassLevel: 5,
@@ -85,11 +108,11 @@ describe('Beladona Compendium 411-item seed, spreadsheet parser, relic linking &
       shopBudgetCopper: 0,
       version: 2,
       era: 'todas',
-      allowEpochDependent: true,
+      allowEpochDependent: false,
     })
     const fullRes = await request(app).get('/api/v1/catalog/compendium?includeProposed=1').expect(200)
-    expect(fullRes.body.abilities).toHaveLength(83)
-    expect(fullRes.body.crafts).toHaveLength(137)
+    expect(fullRes.body.abilities).toHaveLength(78)
+    expect(fullRes.body.crafts).toHaveLength(130)
 
     // RFC-4180 multi-line quoted CSV parsing
     const csv = [
@@ -126,6 +149,98 @@ describe('Beladona Compendium 411-item seed, spreadsheet parser, relic linking &
       .expect(200)
     expect(previewRes.body.preview).toBe(true)
     expect(previewRes.body.added).toBe(1)
+
+    // Parser v13: pula linhas de título/subtítulo/vazia (cabeçalho na linha 4), preserva famílias de Ofícios,
+    // mapeia Religiões (Branca→luz / Negra→trevas), Habilidades vinculadas à Aptidão e NPCs + Arquétipos
+    const faithGrid = [
+      ['CATÁLOGO UNIFICADO VALDOMBRA 1242'],
+      ['Religiões e Cultos — Versão 13'],
+      [''],
+      ['Alinhamento', 'Religião', 'Divindade', 'Poder', 'Região', 'Perfil', 'Descrição'],
+      ['Branca', 'Ordem do Sol', 'Sol Invictus', 'Chama Sagrada', 'Valdombra', 'Devotos', 'Culto luminoso.'],
+      ['Negra', 'Culto da Cinza', 'Noctis', 'Sombras', 'Criptas', 'Ocultistas', 'Ritos noturnos.'],
+    ]
+    const parsedFaith = extractSheetRows(faithGrid, 'faith', 'Religiões')
+    expect(parsedFaith.sheets.faith).toHaveLength(2)
+    expect(parsedFaith.sheets.faith[0]).toMatchObject({ name: 'Ordem do Sol', faithPath: 'luz' })
+    expect(parsedFaith.sheets.faith[1]).toMatchObject({ name: 'Culto da Cinza', faithPath: 'trevas' })
+
+    const npcGrid = [
+      ['CATÁLOGO UNIFICADO — NPCS'],
+      ['Personagens de campanha e arquétipos'],
+      [''],
+      ['NPC', 'Facção', 'Função', 'Região', 'Descrição'],
+      ['Conde Vencel', 'Corte', 'Regente', 'Buda', 'Nobre antigo da cidadela.'],
+      [''],
+      ['CLASSIFICAÇÃO E ARQUÉTIPOS DE NPCS'],
+      ['Arquétipo', 'Classificação', 'Função', 'Comportamento', 'Descrição'],
+      ['Guarda da Muralha', 'Militar', 'Sentinela', 'Vigilante', 'Patrulha os portões noturnos.'],
+    ]
+    const parsedNpcs = extractSheetRows(npcGrid, 'npc', 'NPCs')
+    expect(parsedNpcs.sheets.npc).toHaveLength(2)
+    expect(parsedNpcs.sheets.npc[0].metadata?.npcSection).toBe('campanha')
+    expect(parsedNpcs.sheets.npc[1]).toMatchObject({
+      name: 'Guarda da Muralha',
+      groupName: 'Militar',
+      metadata: expect.objectContaining({ npcSection: 'arquetipo' }),
+    })
+
+    const craftGrid = [
+      ['CATÁLOGO UNIFICADO — OFÍCIOS'],
+      ['16 famílias consolidadas'],
+      [''],
+      ['Ofício', 'Família', 'Competência', 'Descrição'],
+      ['Caçador de Feras', 'Campo, Caça e Extração', 'sobrevivencia', 'Rastreia bestas na floresta.'],
+    ]
+    const parsedCrafts = extractSheetRows(craftGrid, 'craft', 'Ofícios')
+    expect(parsedCrafts.sheets.craft[0].groupName).toBe('Campo, Caça e Extração')
+
+    const abilityGrid = [
+      ['CATÁLOGO UNIFICADO — HABILIDADES'],
+      ['Vinculadas às Aptidões'],
+      [''],
+      ['Aptidão', 'Habilidade', 'Tipo', 'Dado', 'Requisito', 'Efeito', 'Atributo'],
+      ['Armas Brancas', 'Estocada Precisa', 'Especialidade', 'd10', 'Armas Brancas 1', 'Perfura frestas da armadura.', 'Destreza'],
+    ]
+    const parsedAbilities = extractSheetRows(abilityGrid, 'ability', 'Habilidades e Especialidades')
+    expect(parsedAbilities.sheets.ability[0]).toMatchObject({
+      name: 'Estocada Precisa',
+      parentKey: 'armas_brancas',
+      status: 'specialty',
+      metadata: expect.objectContaining({ aptitudeName: 'Armas Brancas', die: 'd10', suggestedAttribute: 'Destreza' }),
+    })
+
+    // Sync via API HTTP grava Equipamentos (com categorias Relíquia e Magia) e mantém fallback de leitura em /reference/magic e /reference/relic
+    const syncRes = await request(app)
+      .post('/api/v1/admin/reference/import-workbook')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        preview: false,
+        syncMode: 'sync',
+        sheets: {
+          Equipamentos: [
+            { name: 'Orbe das Chamas', groupName: 'Magia', description: 'Foco arcano.', metadata: { category: 'Magia' } },
+            { name: 'Coroa de Ferro', groupName: 'Relíquia', description: 'Relíquia ancestral.', metadata: { category: 'Relíquia' } },
+          ],
+          'Clãs Vampíricos': [
+            { name: 'Lasombra', groupName: 'Alto Clã', description: 'Mestres das sombras.', metadata: { epithet: 'Guardiões', disciplines: 'Dominação, Tenebrosidade' } },
+          ],
+        },
+      })
+      .expect(200)
+    expect(syncRes.body.added).toBe(3)
+    expect(syncRes.body.syncMode).toBe('sync')
+
+    const legacyMagic = await request(app).get('/api/v1/catalog/reference/magic').expect(200)
+    expect(legacyMagic.body.some((r: { name: string }) => r.name === 'Orbe das Chamas')).toBe(true)
+
+    const legacyRelic = await request(app).get('/api/v1/catalog/reference/relic').expect(200)
+    expect(legacyRelic.body.some((r: { name: string }) => r.name === 'Coroa de Ferro')).toBe(true)
+
+    const clansRes = await request(app).get('/api/v1/catalog/clans').expect(200)
+    expect(clansRes.body).toEqual([
+      expect.objectContaining({ name: 'Lasombra', groupName: 'Alto Clã' }),
+    ])
   })
 
   it('supports Feérico Glamour + Essência dos Sonhos, Noble sire validation, and campaign startingXp', async () => {

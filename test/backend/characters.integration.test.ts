@@ -1,13 +1,25 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
-import { app } from '../../backend/src/index.js'
+import { app, resolveCorsOrigins } from '../../backend/src/index.js'
+import {
+  resetDocumentRevisionsForTests,
+  setRemoteDocumentBackendForTests,
+} from '../../backend/src/services/campaignDocuments.js'
+import { ConflictError } from '../../backend/src/services/errors.js'
 import { resetProfilesForTests } from '../../backend/src/services/profileStore.js'
 
 const playerToken = `dev-${Buffer.from('criar-ficha@ci.local').toString('base64url')}`
 
 describe('POST /api/v1/me/characters', () => {
   beforeEach(() => {
+    setRemoteDocumentBackendForTests(null)
+    resetDocumentRevisionsForTests()
     resetProfilesForTests()
+  })
+
+  afterEach(() => {
+    setRemoteDocumentBackendForTests(null)
+    resetDocumentRevisionsForTests()
   })
   it('creates a primary character for authenticated player', async () => {
     const res = await request(app)
@@ -112,6 +124,105 @@ describe('POST /api/v1/me/characters', () => {
       .expect(409)
   })
 
+  it('enforces rigid 6-point initial attribute pool, automatic class virtues, and independent vampire lineage fields', async () => {
+    // Rejects total attributes > 6
+    const tooManyPoints = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Excesso',
+        species: 'Vampiros',
+        clan: 'Ventrue',
+        hp: { current: 8, max: 8 },
+        characterClass: 'Cavaleiro',
+        balanceStats: { forca: 4, destreza: 3 },
+      })
+    expect(tooManyPoints.status).toBe(400)
+
+    // Rejects single attribute > 6
+    const aboveMax = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Fora do Teto',
+        species: 'Vampiros',
+        clan: 'Brujah',
+        hp: { current: 8, max: 8 },
+        characterClass: 'Berserker',
+        balanceStats: { forca: 7 },
+      })
+    expect(aboveMax.status).toBe(400)
+
+    // Allows 6 points concentrated in a single attribute and enforces Cavaleiro virtues (3/1/2), overriding client tampering
+    const knight = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Sir Aldric',
+        species: 'Vampiros',
+        clan: 'Ventrue',
+        hp: { current: 10, max: 10 },
+        characterClass: 'Cavaleiro',
+        balanceStats: {
+          forca: 6,
+          consciencia: 5,
+          autocontrole: 5,
+          coragem: 5,
+        },
+        identityPatch: {
+          vampireStage: 'Recém-transformado',
+          lineageCondition: 'Traído',
+          bloodline: 'Danava',
+        },
+      })
+      .expect(201)
+
+    expect(knight.body.clan).toBe('Ventrue')
+    expect(knight.body.identity?.vampireStage).toBe('Recém-transformado')
+    expect(knight.body.identity?.lineageCondition).toBe('Traído')
+    expect(knight.body.identity?.bloodline).toBe('Danava')
+    expect(knight.body.balanceStats?.forca).toBe(6)
+    expect(knight.body.balanceStats?.consciencia).toBe(3)
+    expect(knight.body.balanceStats?.autocontrole).toBe(1)
+    expect(knight.body.balanceStats?.coragem).toBe(2)
+    expect(knight.body.balanceStats?.humanidade).toBe(4)
+
+    // Enforces Assassino / Caçador / Ladino virtues (0/0/2) and zero virtues for other classes
+    for (const cls of ['Assassino', 'Caçador', 'Ladino']) {
+      const res = await request(app)
+        .post('/api/v1/me/characters')
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          name: `Teste ${cls}`,
+          species: 'Caçadores',
+          clan: 'Inquisidores',
+          hp: { current: 8, max: 8 },
+          characterClass: cls,
+          balanceStats: { destreza: 4, percepcao: 2, coragem: 5, consciencia: 4 },
+        })
+        .expect(201)
+      expect(res.body.balanceStats?.consciencia).toBe(0)
+      expect(res.body.balanceStats?.autocontrole).toBe(0)
+      expect(res.body.balanceStats?.coragem).toBe(2)
+    }
+
+    const bard = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Trovador',
+        species: 'Caçadores',
+        clan: 'Sem ordem',
+        hp: { current: 8, max: 8 },
+        characterClass: 'Bardo',
+        balanceStats: { carisma: 3, aparencia: 3, coragem: 4, consciencia: 3 },
+      })
+      .expect(201)
+    expect(bard.body.balanceStats?.consciencia).toBe(0)
+    expect(bard.body.balanceStats?.autocontrole).toBe(0)
+    expect(bard.body.balanceStats?.coragem).toBe(0)
+  })
+
   it('requires authentication', async () => {
     const res = await request(app).post('/api/v1/me/characters').send({
       name: 'Sem auth',
@@ -119,5 +230,84 @@ describe('POST /api/v1/me/characters', () => {
       hp: { current: 1, max: 1 },
     })
     expect(res.status).toBe(401)
+  })
+
+  it('coerces empty characterClass to null, accepts long faith, and returns field-level Zod errors', async () => {
+    const longFaith = `Caminho Iluminado · ${'Catedral da Aurora '.repeat(9).trim()}`
+    const ok = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Elena',
+        species: 'Outras espécies · Elfo · Alto-Elfo',
+        faith: longFaith,
+        hp: { current: 8, max: 8 },
+        characterClass: '',
+      })
+      .expect(201)
+    expect(ok.body.characterClass).toBeNull()
+    expect(ok.body.identity?.faith).toBe(longFaith)
+
+    const bad = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: '',
+        species: 'Vampiros',
+        hp: { current: 8, max: 8 },
+      })
+      .expect(400)
+    expect(bad.body.error?.code).toBe('VALIDATION_ERROR')
+    expect(bad.body.error?.message).toMatch(/name/i)
+  })
+
+  it('automatically retries character creation when profiles document hits a transient CAS conflict', async () => {
+    let remoteRev = 1
+    let remoteProfiles: unknown = []
+    let failFirstSave = true
+    setRemoteDocumentBackendForTests({
+      load: async (id) => {
+        if (id !== 'profiles') return null
+        return { body: remoteProfiles, updatedAt: new Date().toISOString(), revision: remoteRev }
+      },
+      loadRevision: async (id) => (id === 'profiles' ? remoteRev : 0),
+      save: async (id, envelope) => {
+        if (id === 'profiles' && failFirstSave) {
+          failFirstSave = false
+          remoteRev += 1
+          throw new ConflictError('Estado concorrente detectado ao salvar profiles.')
+        }
+        if (id === 'profiles') {
+          remoteRev += 1
+          remoteProfiles = envelope.body
+          return { ...envelope, revision: remoteRev }
+        }
+        return envelope
+      },
+    })
+
+    const res = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Lorde Concorrente',
+        species: 'Vampiros',
+        clan: 'Lasombra',
+        hp: { current: 9, max: 9 },
+        characterClass: 'Cavaleiro',
+      })
+      .expect(201)
+    expect(res.body.name).toBe('Lorde Concorrente')
+    expect(failFirstSave).toBe(false)
+  })
+
+  it('resolveCorsOrigins normalizes schemeless hosts to https and includes localhost in local dev', () => {
+    const devOrigins = resolveCorsOrigins('site-vampiro-a-mascara.vercel.app', undefined, false)
+    expect(devOrigins).toContain('https://site-vampiro-a-mascara.vercel.app')
+    expect(devOrigins).toContain('http://localhost:5173')
+    expect(devOrigins).toContain('http://127.0.0.1:5173')
+
+    const prodOrigins = resolveCorsOrigins('site-vampiro-a-mascara.vercel.app/', 'https://beladona.app/', true)
+    expect(prodOrigins).toEqual(['https://site-vampiro-a-mascara.vercel.app', 'https://beladona.app'])
   })
 })

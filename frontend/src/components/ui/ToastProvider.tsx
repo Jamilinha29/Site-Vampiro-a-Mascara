@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ToastContext, type ToastKind } from './useToast'
 
 type Toast = {
@@ -9,17 +9,41 @@ type Toast = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
+  const mountedRef = useRef(true)
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  useEffect(() => {
+    mountedRef.current = true
+    const timers = timersRef.current
+    return () => {
+      mountedRef.current = false
+      for (const timer of timers.values()) {
+        globalThis.clearTimeout(timer)
+      }
+      timers.clear()
+    }
+  }, [])
 
   const dismiss = useCallback((id: string) => {
+    const existing = timersRef.current.get(id)
+    if (existing !== undefined) {
+      globalThis.clearTimeout(existing)
+      timersRef.current.delete(id)
+    }
+    if (!mountedRef.current) return
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
   const push = useCallback((message: string, kind: ToastKind = 'info') => {
+    if (!mountedRef.current) return
     const id = crypto.randomUUID()
     setToasts((prev) => [...prev, { id, message, kind }])
-    window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
+      timersRef.current.delete(id)
+      if (!mountedRef.current) return
       setToasts((prev) => prev.filter((t) => t.id !== id))
     }, 4500)
+    timersRef.current.set(id, timer)
   }, [])
 
   const value = useMemo(() => ({ push }), [push])

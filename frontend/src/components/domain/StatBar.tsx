@@ -4,6 +4,8 @@ type StatBarProps = {
   max: number
   /** Bônus de equipamento exibido ao lado (ex.: +10). */
   bonus?: number
+  /** Detalhe/tooltip exibido ao passar o mouse (ex.: dado da classe e breakdown). */
+  tooltip?: string
   variant?: 'health' | 'blood' | 'will' | 'xp' | 'faith' | 'mana' | 'defense'
 }
 
@@ -22,12 +24,12 @@ function formatBonus(n: number) {
   return n > 0 ? ` +${n}` : ` ${n}`
 }
 
-export function StatBar({ label, current, max, bonus = 0, variant = 'health' }: StatBarProps) {
+export function StatBar({ label, current, max, bonus = 0, tooltip, variant = 'health' }: StatBarProps) {
   const pct = max > 0 ? Math.min(100, Math.round((current / max) * 100)) : 0
   return (
-    <div className="min-w-0">
+    <div className="min-w-0" title={tooltip}>
       <div className="mb-1 flex min-w-0 items-center justify-between gap-1.5 text-xs">
-        <span className="min-w-0 truncate font-label-sm uppercase tracking-wider text-on-surface-variant" title={label}>
+        <span className="min-w-0 truncate font-label-sm uppercase tracking-wider text-on-surface-variant" title={tooltip ?? label}>
           {label}
         </span>
         <span className="shrink-0 font-numeric-stat text-on-surface">

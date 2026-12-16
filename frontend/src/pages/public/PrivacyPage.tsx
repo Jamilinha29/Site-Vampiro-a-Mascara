@@ -193,8 +193,7 @@ export default function PrivacyPage() {
             <p>Você pode exercer diretamente na plataforma ou por solicitação:</p>
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                <strong>Confirmação, acesso e portabilidade:</strong> baixe todos os seus dados em formato estruturado
-                (JSON) em{' '}
+                <strong>Confirmação, acesso e portabilidade:</strong> baixe todos os seus dados em relatório legível em{' '}
                 <Link to="/user/settings" className="text-secondary underline">
                   Configurações → Exportar meus dados
                 </Link>

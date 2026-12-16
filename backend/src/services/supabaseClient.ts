@@ -78,6 +78,81 @@ export function validateStartupEnvironment(): { ok: boolean; warnings: string[];
   return { ok: errors.length === 0, warnings, errors }
 }
 
+const SUPABASE_FETCH_TIMEOUT_MS = 12_000
+const TRANSIENT_HTTP_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524])
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms)
+    if (typeof t.unref === 'function') t.unref()
+  })
+}
+
+function isPreResponseSocketError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  if (err.name === 'AbortError') return false
+  const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause
+  const code = typeof cause?.code === 'string' ? cause.code : ''
+  const msg = `${err.message} ${typeof cause?.message === 'string' ? cause.message : ''}`
+  return (
+    /UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(code) ||
+    /fetch failed|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|network/i.test(msg)
+  )
+}
+
+export async function resilientSupabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+  const isIdempotent = IDEMPOTENT_METHODS.has(method)
+  const disableRetry = process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true'
+  const maxRetries = disableRetry ? 0 : isIdempotent ? 2 : 1
+  const backoffs = [250, 600]
+
+  let lastError: unknown
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController()
+    const callerSignal = init?.signal
+    const onCallerAbort = () => controller.abort(callerSignal?.reason)
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        controller.abort(callerSignal.reason)
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+      }
+    }
+    const timeout = setTimeout(() => {
+      controller.abort(new Error(`Supabase request timeout after ${SUPABASE_FETCH_TIMEOUT_MS}ms`))
+    }, SUPABASE_FETCH_TIMEOUT_MS)
+    if (typeof timeout.unref === 'function') timeout.unref()
+
+    try {
+      const response = await fetch(input, { ...init, signal: controller.signal })
+      if (isIdempotent && TRANSIENT_HTTP_STATUS.has(response.status) && attempt < maxRetries) {
+        try {
+          await response.body?.cancel()
+        } catch {
+          // ignore stream cancel errors
+        }
+        await sleep(backoffs[attempt] ?? 600)
+        continue
+      }
+      return response
+    } catch (err) {
+      lastError = err
+      if (callerSignal?.aborted) throw err
+      const canRetry =
+        attempt < maxRetries &&
+        (isIdempotent ? isPreResponseSocketError(err) || (err instanceof Error && err.name === 'AbortError') : isPreResponseSocketError(err))
+      if (!canRetry) throw err
+      await sleep(backoffs[attempt] ?? 600)
+    } finally {
+      clearTimeout(timeout)
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Falha na conexão com o Supabase.')
+}
+
 export function getSupabaseAdmin(): SupabaseClient | null {
   if (client !== undefined) return client
   const url = process.env.SUPABASE_URL?.trim()
@@ -95,7 +170,10 @@ export function getSupabaseAdmin(): SupabaseClient | null {
       '[supabase] SUPABASE_SERVICE_ROLE_KEY está com a chave pública. Use a secret/service_role key.',
     )
   }
-  client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+  client = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: resilientSupabaseFetch },
+  })
   return client
 }
 

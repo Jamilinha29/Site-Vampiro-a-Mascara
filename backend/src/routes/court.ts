@@ -13,6 +13,7 @@ import {
   isScheduledTimeReached,
   listEntities,
   listScheduledSessionsForManager,
+  pushSessionUndoEntry,
   refreshEntitiesFromDatabase,
   requireSessionManager,
   requireSessionParticipant,
@@ -30,6 +31,7 @@ import {
   createAchievement,
   creditCoins,
   deleteAchievement,
+  entityPriceParts,
   friendEmails,
   getAuction,
   grantAchievement,
@@ -63,6 +65,10 @@ import {
   publicPlayerId,
   syncProfilesIfStale,
 } from '../services/profileStore.js'
+import {
+  applyCraftDiscountToPriceParts,
+  matchCharacterCraftForShopItem,
+} from '../services/valdombraRules.js'
 
 export const courtRouter = Router()
 courtRouter.use(requireUser)
@@ -295,28 +301,50 @@ courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
     await refreshEntitiesFromDatabase()
     const session = requireSessionParticipant(req.params.sessionId, req.user!)
     const characterId = typeof req.query.characterId === 'string' ? req.query.characterId : undefined
-    const level = playerLevel(req.user!.email, characterId)
+    const seat = (session.seats ?? []).find(
+      (s) => !s.leftAt && s.email.toLowerCase() === req.user!.email.toLowerCase(),
+    )
+    const effectiveCharId = seat?.characterId ?? characterId
+    const chars = listCharacters(req.user!.email)
+    const activeChar =
+      (effectiveCharId ? chars.find((c) => c.id === effectiveCharId) : null) ??
+      chars.find((c) => c.isPrimary) ??
+      chars[0] ??
+      null
+    const level = playerLevel(req.user!.email, effectiveCharId)
     const contexts =
       session.status === 'open' ? resolveCatalogScopeForViewer(req.user!.email, req.params.sessionId) : []
     const goods = listEntities({ visibility: 'published' }).filter(
       (e) =>
         (e.kind === 'equipment' || e.kind === 'consumable') &&
-        (e.shopCategory === 'gear' || e.shopCategory === 'consumables') &&
+        (e.shopCategory === 'gear' || e.shopCategory === 'consumables' || e.shopCategory === 'services') &&
         entityMatchesCatalogScope(e, contexts),
     )
     res.json({
       level,
-      commerce: goods.map((item) => ({
-        id: item.id,
-        name: item.name,
-        description: item.description,
-        shopCategory: item.shopCategory,
-        rarity: item.rarity ?? 'comum',
-        priceGold: item.priceGold ?? 0,
-        priceSilver: item.priceSilver ?? 0,
-        priceCopper: item.priceCopper ?? 0,
-        requiredLevel: shopLevelOf(item),
-      })),
+      commerce: goods.map((item) => {
+        const discountMatch = matchCharacterCraftForShopItem(activeChar, item)
+        const rawParts = entityPriceParts(item)
+        const discountedParts = discountMatch
+          ? applyCraftDiscountToPriceParts(rawParts, discountMatch.discountPercent)
+          : rawParts
+        return {
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          shopCategory: item.shopCategory,
+          rarity: item.rarity ?? 'comum',
+          priceGold: item.priceGold ?? 0,
+          priceSilver: item.priceSilver ?? 0,
+          priceCopper: item.priceCopper ?? 0,
+          discountPercent: discountMatch?.discountPercent ?? 0,
+          discountCraftName: discountMatch?.matchedCraftName ?? null,
+          discountedPriceGold: discountedParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+          discountedPriceSilver: discountedParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+          discountedPriceCopper: discountedParts.find((p) => p.coin === 'copper')?.amount ?? 0,
+          requiredLevel: shopLevelOf(item),
+        }
+      }),
       auctions: await listAuctions(req.params.sessionId),
     })
   } catch (e) {
@@ -556,6 +584,16 @@ admin.post('/grant-coins', async (req, res, next) => {
           `Mesa · ${session.chronicleName ?? session.title}`,
           { actorEmail: req.user!.email, sessionId: body.sessionId },
         )
+        await pushSessionUndoEntry(body.sessionId, {
+          actorEmail: req.user!.email,
+          label: `+${body.amount} ${COIN_LABEL[body.coin as Coin]} para ${seat.characterName}`,
+          kind: 'coin_grant',
+          payload: {
+            email: seat.email,
+            coin: body.coin,
+            amount: body.amount,
+          },
+        })
         const handout = await ensureHandoutForScheduledSession(body.sessionId)
         if (handout) {
           const label = `+${body.amount} ${COIN_LABEL[body.coin as Coin]}`

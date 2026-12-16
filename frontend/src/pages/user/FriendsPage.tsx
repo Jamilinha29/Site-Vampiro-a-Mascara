@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 
 type TabKey = 'friends' | 'incoming' | 'outgoing' | 'search'
@@ -206,7 +207,7 @@ export default function FriendsPage() {
  <div>
  <h1 className="font-headline-lg text-2xl text-on-surface">Amigos e jogadores</h1>
  <p className="mt-0.5 text-sm text-on-surface-variant">
- Gerencie suas amizades, encontre novos jogadores e acompanhe seus convites.
+ Gerencie amizades, convites e encontre aliados ou narradores da corte.
  </p>
  </div>
  </header>
@@ -304,7 +305,7 @@ export default function FriendsPage() {
  </span>
  <input
  ref={searchInputRef}
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  value={query}
  onChange={(e) => {
  setQuery(e.target.value)
@@ -324,10 +325,10 @@ export default function FriendsPage() {
  <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">filter_alt</span>
  Filtros:
  </span>
- <label className="flex items-center gap-1.5 text-on-surface-variant">
+ <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-on-surface-variant">
  <span>Papel</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs"
+ className="input-feudal w-auto py-1.5 pr-8 text-xs"
  value={roleFilter}
  onChange={(e) => {
  setRoleFilter(e.target.value as typeof roleFilter)
@@ -339,10 +340,10 @@ export default function FriendsPage() {
  <option value="narrator">Narradores</option>
  </select>
  </label>
- <label className="flex items-center gap-1.5 text-on-surface-variant">
+ <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-on-surface-variant">
  <span>Ordenar</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs"
+ className="input-feudal w-auto py-1.5 pr-8 text-xs"
  value={sortBy}
  onChange={(e) => {
  setSortBy(e.target.value as typeof sortBy)
@@ -391,17 +392,32 @@ export default function FriendsPage() {
  {tab === 'search' && isFetching ? (
  <p className="py-4 text-sm text-on-surface-variant">Buscando na corte…</p>
  ) : pageRows.length === 0 ? (
- <p className="py-4 text-sm text-on-surface-variant">
- {tab === 'friends'
- ? 'Você ainda não tem amigos vinculados na corte.'
+ <EmptyState
+ compact
+ icon={tab === 'friends' ? 'group' : tab === 'incoming' ? 'mail' : tab === 'outgoing' ? 'send' : 'person_search'}
+ title={
+ tab === 'friends'
+ ? 'Nenhum amigo vinculado'
+ : tab === 'incoming'
+ ? 'Sem solicitações recebidas'
+ : tab === 'outgoing'
+ ? 'Sem solicitações enviadas'
+ : search.trim().length >= 2
+ ? 'Nenhuma conta encontrada'
+ : 'Pesquise por jogadores'
+ }
+ description={
+ tab === 'friends'
+ ? 'Você ainda não tem amigos vinculados na corte. Use a busca acima para adicionar aliados.'
  : tab === 'incoming'
  ? 'Nenhuma solicitação recebida no momento.'
  : tab === 'outgoing'
  ? 'Nenhuma solicitação enviada pendente.'
  : search.trim().length >= 2
  ? 'Nenhuma conta encontrada para esta busca.'
- : 'Digite ao menos 2 caracteres na busca acima e clique em Buscar.'}
- </p>
+ : 'Digite ao menos 2 caracteres na busca acima e clique em Buscar.'
+ }
+ />
  ) : viewMode === 'list' ? (
  <ul className="divide-y divide-outline-variant/25">
  {pageRows.map((row) => (
@@ -507,10 +523,10 @@ export default function FriendsPage() {
 
  {activeRows.length > 0 ? (
  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/25 pt-3 text-xs">
- <label className="flex items-center gap-2 text-on-surface-variant">
+ <label className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-on-surface-variant">
  <span>Exibir</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs"
+ className="input-feudal w-auto py-1.5 pr-8 text-xs"
  value={pageSize}
  onChange={(e) => {
  setPageSize(Number(e.target.value))

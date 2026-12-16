@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, type CompendiumPayload, type ReferenceEntry } from '../services/api'
+import { OFFICIAL_CLASS_PROFILES } from '../lib/valdombraRules'
 
 const FALLBACK_ATTRIBUTES: ReferenceEntry[] = [
   {
@@ -131,37 +132,40 @@ const FALLBACK_ATTRIBUTES: ReferenceEntry[] = [
 ]
 
 const FALLBACK_CRAFTS: ReferenceEntry[] = [
-  { id: 'craft-ferreiro', kind: 'craft', itemKey: 'ferreiro', name: 'Ferreiro', groupName: 'Metalurgia', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Forja peças utilitárias e conserta ferramentas agrícolas.', className: '', faithPath: '', sortOrder: 0 },
-  { id: 'craft-armeiro', kind: 'craft', itemKey: 'armeiro', name: 'Armeiro', groupName: 'Armamento', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Inspeciona e recupera armaduras e suas peças.', className: '', faithPath: '', sortOrder: 1 },
-  { id: 'craft-carpinteiro', kind: 'craft', itemKey: 'carpinteiro', name: 'Carpinteiro', groupName: 'Madeira', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Repara vigas, portas e estruturas de madeira.', className: '', faithPath: '', sortOrder: 2 },
-  { id: 'craft-boticario', kind: 'craft', itemKey: 'boticario', name: 'Boticário', groupName: 'Saúde', parentKey: 'medicina', status: 'approved', era: 'medieval', description: 'Gere a botica e identifica preparados de cura do cenário.', className: '', faithPath: '', sortOrder: 3 },
-  { id: 'craft-herbalista', kind: 'craft', itemKey: 'herbalista', name: 'Herbalista', groupName: 'Saúde', parentKey: 'botanica', status: 'approved', era: 'medieval', description: 'Localiza e classifica ervas, comprando ou coletando ingredientes.', className: '', faithPath: '', sortOrder: 4 },
-  { id: 'craft-mercador', kind: 'craft', itemKey: 'mercador', name: 'Mercador', groupName: 'Comércio', parentKey: 'financas', status: 'approved', era: 'medieval', description: 'Compra e revende em rotas ou feiras recorrentes.', className: '', faithPath: '', sortOrder: 5 },
-  { id: 'craft-escriba', kind: 'craft', itemKey: 'escriba', name: 'Escriba', groupName: 'Escrita', parentKey: 'linguistica', status: 'approved', era: 'medieval', description: 'Registra cartas, acordos, contas e inventários.', className: '', faithPath: '', sortOrder: 6 },
-  { id: 'craft-alquimista', kind: 'craft', itemKey: 'alquimista', name: 'Alquimista', groupName: 'Sobrenatural', parentKey: 'alquimia', status: 'approved', era: 'fantasia', description: 'Investiga reagentes e prepara elixires fictícios por encomenda.', className: '', faithPath: '', sortOrder: 7 },
-  { id: 'craft-mercenario', kind: 'craft', itemKey: 'mercenario', name: 'Mercenário', groupName: 'Segurança', parentKey: 'armasBrancas', status: 'approved', era: 'medieval', description: 'Cumpre contratos de proteção ou combate na ficção.', className: '', faithPath: '', sortOrder: 8 },
-  { id: 'craft-trovador', kind: 'craft', itemKey: 'trovador', name: 'Trovador', groupName: 'Artes', parentKey: 'performance', status: 'approved', era: 'medieval', description: 'Compõe e apresenta versos, levando notícias entre cortes.', className: '', faithPath: '', sortOrder: 9 },
+  { id: 'craft-ferreiro', kind: 'craft', itemKey: 'ferreiro', name: 'Ferreiro', groupName: 'Metalurgia e Armamento', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Forja peças utilitárias e conserta ferramentas agrícolas.', className: '', faithPath: '', sortOrder: 0 },
+  { id: 'craft-armeiro', kind: 'craft', itemKey: 'armeiro', name: 'Armeiro', groupName: 'Metalurgia e Armamento', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Inspeciona e recupera armaduras e suas peças.', className: '', faithPath: '', sortOrder: 1 },
+  { id: 'craft-carpinteiro', kind: 'craft', itemKey: 'carpinteiro', name: 'Carpinteiro', groupName: 'Construção e Artesanato', parentKey: 'oficios', status: 'approved', era: 'medieval', description: 'Repara vigas, portas e estruturas de madeira.', className: '', faithPath: '', sortOrder: 2 },
+  { id: 'craft-boticario', kind: 'craft', itemKey: 'boticario', name: 'Boticário', groupName: 'Saúde e Herbalismo', parentKey: 'medicina', status: 'approved', era: 'medieval', description: 'Gere a botica e identifica preparados de cura do cenário.', className: '', faithPath: '', sortOrder: 3 },
+  { id: 'craft-herbalista', kind: 'craft', itemKey: 'herbalista', name: 'Herbalista', groupName: 'Saúde e Herbalismo', parentKey: 'botanica', status: 'approved', era: 'medieval', description: 'Localiza e classifica ervas, comprando ou coletando ingredientes.', className: '', faithPath: '', sortOrder: 4 },
+  { id: 'craft-mercador', kind: 'craft', itemKey: 'mercador', name: 'Mercador', groupName: 'Comércio e Hospedagem', parentKey: 'financas', status: 'approved', era: 'medieval', description: 'Compra e revende em rotas ou feiras recorrentes.', className: '', faithPath: '', sortOrder: 5 },
+  { id: 'craft-escriba', kind: 'craft', itemKey: 'escriba', name: 'Escriba', groupName: 'Erudição e Escrita', parentKey: 'linguistica', status: 'approved', era: 'medieval', description: 'Registra cartas, acordos, contas e inventários.', className: '', faithPath: '', sortOrder: 6 },
+  { id: 'craft-alquimista', kind: 'craft', itemKey: 'alquimista', name: 'Alquimista', groupName: 'Sobrenatural e Oculto', parentKey: 'alquimia', status: 'approved', era: 'fantasia', description: 'Investiga reagentes e prepara elixires fictícios por encomenda.', className: '', faithPath: '', sortOrder: 7 },
+  { id: 'craft-mercenario', kind: 'craft', itemKey: 'mercenario', name: 'Mercenário', groupName: 'Militar e Segurança', parentKey: 'armasBrancas', status: 'approved', era: 'medieval', description: 'Cumpre contratos de proteção ou combate na ficção.', className: '', faithPath: '', sortOrder: 8 },
+  { id: 'craft-trovador', kind: 'craft', itemKey: 'trovador', name: 'Trovador', groupName: 'Artes e Performance', parentKey: 'performance', status: 'approved', era: 'medieval', description: 'Compõe e apresenta versos, levando notícias entre cortes.', className: '', faithPath: '', sortOrder: 9 },
 ]
 
 export const FALLBACK_COMPENDIUM: CompendiumPayload = {
   rules: {
     version: 1,
-    maxLevel: 10,
+    maxLevel: 20,
     subclassLevel: 5,
-    secondarySubclassLevel: 7,
+    secondarySubclassLevel: 10,
     startingXp: 0,
     shopBudgetCopper: 0,
     era: 'fantasia_medieval',
     allowEpochDependent: false,
     allowLevelZero: false,
+    initiativeRule: 'by_class',
     enabledOptionalGroups: ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
     updatedAt: '',
   },
   attributes: FALLBACK_ATTRIBUTES,
+  aptitudes: [],
   abilities: [],
   crafts: FALLBACK_CRAFTS,
   resources: [],
   conditions: [],
+  classProfiles: [...OFFICIAL_CLASS_PROFILES],
   screens: [],
 }
 
@@ -180,6 +184,7 @@ export function useCompendium(opts?: { includeProposed?: boolean }) {
       ...data,
       attributes: data.attributes.length ? data.attributes : FALLBACK_ATTRIBUTES,
       crafts: data.crafts.length ? data.crafts : FALLBACK_CRAFTS,
+      classProfiles: data.classProfiles?.length ? data.classProfiles : [...OFFICIAL_CLASS_PROFILES],
     },
   }
 }

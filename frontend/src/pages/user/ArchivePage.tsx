@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { PlayerBestiaryExplorer } from '../../components/content/PlayerBestiaryExplorer'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import { ATTR_KEYS } from '../../lib/glossaryCatalog'
@@ -317,8 +318,8 @@ export default function ArchivePage() {
  <div className="space-y-5">
  <header>
  <h1 className="font-headline-lg text-2xl text-on-surface">Glossário</h1>
- <p className="mt-2 max-w-3xl text-sm text-on-surface-variant">
- Relíquias, grimórios, amuletos e bestiário publicados pelo narrador — consulta em estilo de tomo feudal.
+ <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
+ Tomos, relíquias, bestiário e compêndio publicados pelo narrador.
  </p>
  </header>
 
@@ -329,7 +330,7 @@ export default function ArchivePage() {
  </span>
  <input
  aria-label="Buscar no glossário"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  placeholder="Buscar tomo, relíquia, ritual…"
  value={query}
  onChange={(e) => {
@@ -342,7 +343,7 @@ export default function ArchivePage() {
  </div>
  <select
  aria-label="Filtrar por raridade"
- className="input-feudal w-full pl-3.5"
+ className="input-feudal w-full"
  value={rarity}
  onChange={(e) => {
  userEditedFilters.current = true
@@ -360,7 +361,7 @@ export default function ArchivePage() {
  </select>
  <select
  aria-label="Ordenar registros do glossário"
- className="input-feudal w-full pl-3.5"
+ className="input-feudal w-full"
  value={sort}
  onChange={(e) => {
  setSort(e.target.value as typeof sort)
@@ -374,15 +375,13 @@ export default function ArchivePage() {
  </select>
  </div>
 
- <div className="flex flex-wrap gap-2">
+ <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
  {TABS.map((t) => (
  <button
  key={t.id}
  type="button"
- className={`min-h-9 rounded-md border px-4 py-2 text-[11px] font-semibold tracking-wider uppercase ${
- tab === t.id
- ? 'border-secondary bg-secondary text-surface-container-lowest'
- : 'border-secondary/70 bg-transparent text-secondary hover:bg-secondary/10'
+ className={`tab-feudal min-h-9 shrink-0 whitespace-nowrap px-3.5 py-1.5 text-[11px] tracking-wider uppercase ${
+ tab === t.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => selectTab(t.id)}
  >
@@ -395,7 +394,7 @@ export default function ArchivePage() {
  <PlayerBestiaryExplorer query={query} />
  ) : tab === 'compendium' ? (
  <section className="space-y-4">
- <div className="flex flex-wrap gap-2">
+ <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle pb-3">
  {(
  [
  { id: 'attributes', label: `Atributos (${compendium.attributes.length})` },
@@ -409,10 +408,8 @@ export default function ArchivePage() {
  key={cat.id}
  type="button"
  onClick={() => setCompendiumKind(cat.id)}
- className={`rounded border px-3 py-1.5 text-xs font-semibold uppercase ${
- compendiumKind === cat.id
- ? 'border-secondary bg-secondary/15 text-secondary'
- : 'border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal tracking-wider uppercase ${
+ compendiumKind === cat.id ? 'tab-feudal--active' : ''
  }`}
  >
  {cat.label}
@@ -457,8 +454,10 @@ export default function ArchivePage() {
  return (
  <article
  key={item.id}
- className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface-container transition ${
- active ? 'border-secondary/70' : 'border-outline-variant/40 hover:border-outline-variant/75'
+ className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface transition ${
+ active
+ ? 'border-accent-primary shadow-[0_0_0_1px_rgba(158,42,43,0.45)]'
+ : 'border-border-subtle hover:border-border-strong'
  }`}
  >
  <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
@@ -499,14 +498,18 @@ export default function ArchivePage() {
  )
  })}
  {pageItems.length === 0 ? (
- <p className="text-sm text-on-surface-variant sm:col-span-2">
- Nenhum registro publicado nesta categoria.
- </p>
+ <div className={selected ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3'}>
+ <EmptyState
+ icon="auto_stories"
+ title="Nenhum registro nesta categoria"
+ description="Ajuste a busca, troque a aba ou aguarde novas publicações do narrador."
+ />
+ </div>
  ) : null}
  </div>
 
  {selected ? (
- <aside className="self-start overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container-low text-on-surface lg:col-span-5">
+ <aside className="self-start overflow-hidden rounded-2xl border border-border-subtle bg-surface text-on-surface lg:sticky lg:top-16 lg:col-span-5">
  <div className="flex items-center justify-between gap-3 border-b border-outline-variant/35 px-4 py-2">
  <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
  {tomeCode(selected, selectedIndex >= 0 ? selectedIndex : 0)}
@@ -537,7 +540,7 @@ export default function ArchivePage() {
  <div className="space-y-4 px-4 py-4">
  <div>
  <h2 className="font-serif text-2xl">{selected.name}</h2>
- <p className="mt-1 text-sm text-white/60 italic">
+ <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
  {selected.description || 'Lore ainda não catalogado pelo narrador.'}
  </p>
  </div>
@@ -591,7 +594,7 @@ export default function ArchivePage() {
  <label className="block text-[10px] uppercase text-white/60">
  Vincular em qual personagem
  <select
- className="input-feudal mt-1 w-full pl-3 text-xs normal-case"
+ className="input-feudal mt-1 w-full text-xs normal-case"
  value={primary?.id ?? ''}
  onChange={(e) => setTargetCharId(e.target.value)}
  >
@@ -664,10 +667,10 @@ function GlossaryPager({
  <button
  key={n}
  type="button"
- className={`min-w-8 rounded border px-2 py-1 text-xs font-semibold ${
+ className={`min-w-8 rounded-md border px-2 py-1 text-xs font-semibold transition ${
  n === page
- ? 'border-secondary bg-secondary/25 text-secondary'
- : 'border-secondary/40 text-secondary/80 hover:border-secondary'
+ ? 'border-accent-primary-hover bg-accent-primary text-white'
+ : 'border-border-subtle bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'
  }`}
  onClick={() => onPage(n)}
  >

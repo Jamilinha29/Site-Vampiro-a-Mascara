@@ -7,6 +7,7 @@ import { CharacterResourceBars } from '../../components/characters/CharacterReso
 import { mergeCharacterIntoProfileCache } from '../../components/characters/useCharacterPortraitEditor'
 import { resolveSheetKind } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 
 type FilterId = 'all' | 'vampire' | 'mortal' | 'other'
@@ -32,12 +33,12 @@ function CharacterCard({
 
  return (
  <article
- className={`mesa-panel flex h-full flex-col justify-between p-4 transition ${
- item.isPrimary ? 'border-secondary/55 ring-1 ring-secondary/25' : ''
+ className={`mesa-panel flex h-full flex-col p-4 transition ${
+ item.isPrimary ? 'border-accent-primary/65 ring-1 ring-accent-primary/30' : ''
  }`}
  >
  <div className="flex gap-3">
- <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-outline-variant/50 bg-surface-container-high">
+ <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg-inset">
  {item.portraitUrl ? (
  <img src={item.portraitUrl} alt="" className="h-full w-full object-cover" />
  ) : (
@@ -47,13 +48,18 @@ function CharacterCard({
  )}
  </div>
  <div className="min-w-0 flex-1">
- <p className="font-serif text-lg uppercase tracking-wide text-on-surface">{item.name}</p>
+ <p className="truncate font-serif text-lg uppercase tracking-wide text-on-surface" title={item.name}>
+ {item.name}
+ </p>
  <p className="text-xs text-on-surface-variant">
  {item.species}
  {item.clan ? ` · ${item.clan}` : ''}
  </p>
- <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">{blurb || '—'}</p>
- <p className="mt-1 text-[10px] font-semibold tracking-wider text-secondary uppercase">Nv {item.level}</p>
+ {blurb ? <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">{blurb}</p> : null}
+ <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+ <span className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Nv {item.level}</span>
+ {item.isPrimary ? <span className="badge-crimson">Ativo na mesa</span> : null}
+ </div>
  </div>
  </div>
 
@@ -61,10 +67,12 @@ function CharacterCard({
  <CharacterResourceBars character={item} compact />
  </div>
 
- <div className="mt-4 flex flex-wrap gap-2">
- <button type="button" className="btn-secondary" disabled={busy || item.isPrimary} onClick={onSetPrimary}>
- {item.isPrimary ? 'Ativo' : 'Usar na mesa'}
+ <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
+ {!item.isPrimary ? (
+ <button type="button" className="btn-secondary" disabled={busy} onClick={onSetPrimary}>
+ Usar na mesa
  </button>
+ ) : null}
  {needPickHome ? (
  <button
  type="button"
@@ -89,7 +97,7 @@ export default function PlayerCharactersPage() {
  const [filter, setFilter] = useState<FilterId>('all')
  const qc = useQueryClient()
  const { push } = useToast()
- const { data: profile, isLoading } = useQuery({
+ const { data: profile, isLoading, isError, error, refetch } = useQuery({
  queryKey: playerQueryKeys.profile,
  queryFn: () => api.getMeProfile(),
  })
@@ -124,8 +132,8 @@ export default function PlayerCharactersPage() {
  const filters: { id: FilterId; label: string; count: number }[] = [
  { id: 'all', label: 'Todos', count: counts.all },
  { id: 'vampire', label: 'Vampiros', count: counts.vampire },
- { id: 'mortal', label: 'Mortais', count: counts.mortal },
- { id: 'other', label: 'Outros', count: counts.other },
+ { id: 'mortal', label: 'Caçadores', count: counts.mortal },
+ { id: 'other', label: 'Outras espécies', count: counts.other },
  ]
 
  return (
@@ -135,11 +143,11 @@ export default function PlayerCharactersPage() {
  <h1 className="font-headline-lg text-2xl tracking-wide text-on-surface uppercase">
  Meus personagens · {counts.all}
  </h1>
- <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
+ <p className="mt-1 text-sm text-on-surface-variant">
  Escolha o personagem ativo da mesa.
  {needPickHome
  ? ` Com mais de 10 fichas, selecione até 3 para aparecerem no Início — ${homeCount}/3.`
- : ' Com 10 ou menos, todos aparecem automaticamente no Início.'}
+ : ''}
  </p>
  </div>
  <Link to="/user/characters/new/lineage" className="btn-primary text-xs">
@@ -152,10 +160,8 @@ export default function PlayerCharactersPage() {
  <button
  key={f.id}
  type="button"
- className={`rounded px-3 py-1.5 text-xs font-semibold tracking-wider uppercase ${
- filter === f.id
- ? 'border border-secondary bg-secondary/15 text-secondary'
- : 'border border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal tracking-wider uppercase ${
+ filter === f.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => setFilter(f.id)}
  >
@@ -165,6 +171,17 @@ export default function PlayerCharactersPage() {
  </div>
 
  {isLoading ? <p className="text-sm text-on-surface-variant">Carregando linhagens…</p> : null}
+
+ {isError ? (
+ <div className="mesa-panel flex flex-wrap items-center justify-between gap-3 border-danger/45 bg-danger/10 p-4 text-sm text-danger" role="alert">
+ <span>
+ {error instanceof Error ? error.message : 'Não foi possível carregar seus personagens no momento.'}
+ </span>
+ <button type="button" className="btn-secondary text-xs" onClick={() => void refetch()}>
+ Tentar novamente
+ </button>
+ </div>
+ ) : null}
 
  <div className="grid auto-rows-fr gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
  {filtered.map((item) => (
@@ -180,8 +197,23 @@ export default function PlayerCharactersPage() {
  }
  />
  ))}
- {filtered.length === 0 && !isLoading ? (
- <p className="text-sm text-on-surface-variant sm:col-span-2">Nenhum personagem neste filtro.</p>
+ {filtered.length === 0 && !isLoading && !isError ? (
+ <div className="sm:col-span-2 lg:col-span-3">
+ <EmptyState
+ icon="person_add"
+ title="Nenhum personagem encontrado"
+ description={
+ characters.length === 0
+ ? 'Forje seu primeiro personagem para entrar nas mesas da crônica.'
+ : 'Nenhum personagem corresponde ao filtro de espécie selecionado.'
+ }
+ action={
+ <Link to="/user/characters/new/lineage" className="btn-primary text-xs">
+ Criar personagem
+ </Link>
+ }
+ />
+ </div>
  ) : null}
  </div>
  </div>

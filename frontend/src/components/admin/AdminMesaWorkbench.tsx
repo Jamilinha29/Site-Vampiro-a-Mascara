@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import type { ChronicleAmbience, ScheduledSession } from '../../types/chronicle'
 import { useMesaHandout } from '../../hooks/useMesaHandout'
 import { useCompendium } from '../../hooks/useCompendium'
+import { useSessionRealtime } from '../../hooks/useSessionRealtime'
 import { useAuthStore } from '../../stores/authStore'
 import { StatBar } from '../domain/StatBar'
 import { formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/mesaSession'
@@ -11,6 +12,21 @@ import { MesaAuctionDesk } from './MesaAuctionDesk'
 import { MesaCoinGrant } from './MesaCoinGrant'
 import { MesaSceneThreatsPanel } from './MesaSceneThreatsPanel'
 import { MesaSceneNpcsPanel } from './MesaSceneNpcsPanel'
+import { CloseEncounterModal } from './CloseEncounterModal'
+import { TriggerRestModal } from './TriggerRestModal'
+import { MentorTrainingModal } from './MentorTrainingModal'
+import { PhasedCombatNarratorPanel } from './PhasedCombatNarratorPanel'
+import { NpcCareModal } from './NpcCareModal'
+import { MesaFogOfWarPanel } from './MesaFogOfWarPanel'
+import { GroupJournalPanel } from '../session/GroupJournalPanel'
+import { PartyTreasuryPanel } from '../session/PartyTreasuryPanel'
+import {
+  DEFAULT_TURN_ECONOMY,
+  inferConditionMechanics,
+  isConditionHidden,
+  normalizeActorEconomyKey,
+  type ConditionTickTrigger,
+} from '../../lib/valdombraRules'
 import {
  AMBIENCE_FIELD_LABELS,
  CHRONICLE_AMBIENCE_OPTIONS,
@@ -50,15 +66,24 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  !session.narratorEmail ||
  session.narratorEmail.toLowerCase() === currentUserEmail
  const mesa = useMesaHandout(session.id)
+ useSessionRealtime(session.id, session.status === 'open')
  const { compendium } = useCompendium({ includeProposed: true })
  const round = mesa.handout?.round ?? 1
  const activeTurnIdx = mesa.handout?.activeTurnIndex ?? 0
  const [condTarget, setCondTarget] = useState('')
  const [condGroup, setCondGroup] = useState('todas')
+ const [condSearch, setCondSearch] = useState('')
  const [condKey, setCondKey] = useState('')
  const [condTurns, setCondTurns] = useState('3')
  const [condMinutes, setCondMinutes] = useState('')
- const [condVisibility, setCondVisibility] = useState<'public' | 'private'>('public')
+ const [condVisibility, setCondVisibility] = useState<'public' | 'hidden_gm'>('public')
+ const [condTrigger, setCondTrigger] = useState<ConditionTickTrigger>('none')
+ const [condRollMod, setCondRollMod] = useState('')
+ const [condRecurringDmg, setCondRecurringDmg] = useState('')
+ const [closeEncounterOpen, setCloseEncounterOpen] = useState(false)
+ const [restModalOpen, setRestModalOpen] = useState(false)
+ const [mentorModalOpen, setMentorModalOpen] = useState(false)
+ const [npcCareOpen, setNpcCareOpen] = useState(false)
  const [audit, setAudit] = useState<string[]>(() => [
  `${new Date().toLocaleTimeString('pt-BR')} — Mesa aberta · ${chronicle}`,
  ])
@@ -72,6 +97,11 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  const [tableMetaDraft, setTableMetaDraft] = useState<SessionTableMeta>(() => resolveSessionTableMeta(session))
  const [missionTitle, setMissionTitle] = useState('')
  const [missionPriority, setMissionPriority] = useState<'baixa' | 'media' | 'alta'>('media')
+ const [rolledInitiativeDetails, setRolledInitiativeDetails] = useState<
+ Array<{ label: string; total: number; formula: string; raciocinio: number; destreza: number }>
+ >([])
+ const craftIncomeOpRef = useRef<string | null>(null)
+ const initiativeMode = compendium.rules.initiativeRule ?? 'by_class'
 
  const saveMissions = useMutation({
  mutationFn: (missions: Array<{ title: string; priority: 'baixa' | 'media' | 'alta' }>) => {
@@ -286,11 +316,18 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  })
 
  const passTurnMutation = useMutation({
- mutationFn: (payload: { nextIdx: number; wrapped: boolean; actorLabel: string }) =>
+ mutationFn: (payload: {
+ nextIdx: number
+ wrapped: boolean
+ actorLabel: string
+ enteringActorLabel?: string
+ }) =>
  api.adminAdvanceTurn(session.id, {
  activeTurnIndex: payload.nextIdx,
  advanceRound: payload.wrapped,
  actorLabel: payload.actorLabel,
+ leavingActorLabel: payload.actorLabel,
+ enteringActorLabel: payload.enteringActorLabel,
  }),
  onSuccess: (res, vars) => {
  if (res.handout) {
@@ -299,14 +336,89 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  void qc.invalidateQueries({ queryKey: ['admin-session-actions', session.id] })
  void qc.invalidateQueries({ queryKey: ['admin-seated-conditions', session.id] })
  void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ const dmgNotes = (res.tickEvents ?? [])
+ .filter((ev) => ev.action === 'damage' && ev.damageApplied)
+ .map((ev) => `${ev.targetName} -${ev.damageApplied} HP (${ev.damageType || ev.conditionName})`)
+ const expNotes = (res.tickEvents ?? [])
+ .filter((ev) => ev.action === 'expired')
+ .map((ev) => `${ev.conditionName} expirou em ${ev.targetName}`)
+ if (dmgNotes.length > 0 || expNotes.length > 0) {
+ push([...dmgNotes, ...expNotes].join(' · '), 'info')
+ }
  logAudit(
  vars.wrapped
- ? `Rodada ${res.round} iniciada após turno de ${vars.actorLabel}`
+ ? `Rodada ${res.round} iniciada após turno de ${vars.actorLabel} (economia de turno resetada)`
  : `Turno passado por ${vars.actorLabel}`,
  )
  },
  onError: (err: Error) => {
  logAudit(`Passar turno falhou · ${err.message}`)
+ },
+ })
+
+ const turnEconomyMutation = useMutation({
+ mutationFn: (payload: { actorLabel: string; acao?: boolean; reacao?: boolean; movimento?: boolean }) =>
+ api.adminSetTurnEconomy(session.id, payload),
+ onSuccess: (res) => {
+ qc.setQueryData(adminQueryKeys.mesaHandout(session.id), res.handout)
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ },
+ onError: (err: Error) => push(err.message || 'Falha ao atualizar economia de turno.', 'error'),
+ })
+
+ const rollInitiativeMutation = useMutation({
+ mutationFn: () => api.adminRollMesaInitiative(session.id, { mode: initiativeMode }),
+ onSuccess: (res) => {
+ if (res.handout) {
+ qc.setQueryData(adminQueryKeys.mesaHandout(session.id), res.handout)
+ }
+ setRolledInitiativeDetails(
+ res.entries.map((e) => ({
+ label: e.label,
+ total: e.total,
+ formula: e.formula,
+ raciocinio: e.raciocinio,
+ destreza: e.destreza,
+ })),
+ )
+ void qc.invalidateQueries({ queryKey: ['admin-session-actions', session.id] })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ const summary = res.entries.map((e, idx) => `${idx + 1}º ${e.label} (${e.total})`).join(' · ')
+ logAudit(`Iniciativa da cena rolada (${res.mode === 'uniform' ? 'Regra Única' : 'Por Classe'}): ${summary || 'sem participantes'}`)
+ push(
+ res.entries.length > 0
+ ? `Iniciativa ordenada: ${summary}`
+ : 'Nenhum participante sentado ou ameaça em cena para rolar.',
+ res.entries.length > 0 ? 'success' : 'info',
+ )
+ },
+ onError: (err: Error) => push(err.message || 'Falha ao rolar iniciativa da cena.', 'error'),
+ })
+
+ const grantCraftIncomeMutation = useMutation({
+ mutationFn: () => {
+ craftIncomeOpRef.current ??= crypto.randomUUID()
+ return api.adminGrantCraftIncome(session.id, { operationId: craftIncomeOpRef.current })
+ },
+ onSuccess: (res) => {
+ craftIncomeOpRef.current = null
+ void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaHandout(session.id) })
+ void qc.invalidateQueries({ queryKey: ['admin-session-actions', session.id] })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
+ void qc.invalidateQueries({ queryKey: ['me-profile'] })
+ if (res.credited.length > 0) {
+ const msg = res.credited.map((c) => `${c.characterName}: +${c.amount} ${c.coin === 'silver' ? 'prata' : 'bronze'}`).join(' · ')
+ logAudit(`Renda de Ofício creditada · ${msg}`)
+ push(`Renda de Ofício creditada: ${msg}`, 'success')
+ } else {
+ push('Nenhum personagem sentado possui ofício principal elegível para renda.', 'info')
+ }
+ },
+ onError: (err: Error) => {
+ craftIncomeOpRef.current = null
+ push(err.message || 'Falha ao creditar renda de ofício.', 'error')
  },
  })
 
@@ -317,6 +429,35 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  refetchIntervalInBackground: false,
  })
 
+ const undoStackQuery = useQuery({
+ queryKey: ['admin-undo-stack', session.id],
+ queryFn: () => api.adminListUndoStack(session.id),
+ refetchInterval: session.status === 'open' ? 10_000 : false,
+ refetchIntervalInBackground: false,
+ })
+
+ const undoMutation = useMutation({
+ mutationFn: () => api.adminUndoLastMesaAction(session.id),
+ onSuccess: (res) => {
+ if (res.handout) {
+ qc.setQueryData(adminQueryKeys.mesaHandout(session.id), res.handout)
+ }
+ void qc.invalidateQueries({ queryKey: ['admin-undo-stack', session.id] })
+ void qc.invalidateQueries({ queryKey: ['admin-seated-conditions', session.id] })
+ void qc.invalidateQueries({ queryKey: ['admin-session-actions', session.id] })
+ void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+ void qc.invalidateQueries({ queryKey: ['me-profile'] })
+ void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
+ if (res.undone) {
+ logAudit(`Desfeito: ${res.undone.label}`)
+ push(`Ação desfeita: ${res.undone.label}`, 'success')
+ } else {
+ push('Não há ações recentes para desfazer.', 'info')
+ }
+ },
+ onError: (err: Error) => push(err.message || 'Falha ao desfazer ação.', 'error'),
+ })
+
  const applyConditionMutation = useMutation({
  mutationFn: () => {
  const [targetType, targetId] = condTarget.split(':') as ['character' | 'threat' | 'npc', string]
@@ -325,15 +466,29 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  }
  const parsedTurns = condTurns.trim() ? Number(condTurns) : null
  const parsedMinutes = condMinutes.trim() ? Number(condMinutes) : null
+ const parsedRollMod = condRollMod.trim() ? Number(condRollMod) : null
+ const parsedRecurringDmg = condRecurringDmg.trim() ? Number(condRecurringDmg) : null
+ const durationVal =
+ parsedTurns && Number.isFinite(parsedTurns) && parsedTurns > 0 ? Math.floor(parsedTurns) : null
  return api.adminApplySceneCondition(session.id, {
  targetType,
  targetId,
  conditionKey: condKey,
  visibility: condVisibility,
- remainingTurns: parsedTurns && Number.isFinite(parsedTurns) && parsedTurns > 0 ? Math.round(parsedTurns) : null,
+ tickTrigger: condTrigger,
+ rollModifier:
+ parsedRollMod != null && Number.isFinite(parsedRollMod) && parsedRollMod !== 0
+ ? Math.trunc(parsedRollMod)
+ : null,
+ recurringDamage:
+ parsedRecurringDmg != null && Number.isFinite(parsedRecurringDmg) && parsedRecurringDmg > 0
+ ? Math.floor(parsedRecurringDmg)
+ : null,
+ remainingTurns: durationVal,
+ durationRounds: durationVal,
  durationMinutes:
  targetType === 'character' && parsedMinutes && Number.isFinite(parsedMinutes) && parsedMinutes > 0
- ? Math.round(parsedMinutes)
+ ? Math.floor(parsedMinutes)
  : null,
  })
  },
@@ -456,6 +611,49 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </button>
  <button
  type="button"
+ className="btn-secondary border-secondary/50 text-xs text-secondary"
+ disabled={!live}
+ onClick={() => setRestModalOpen(true)}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">hotel</span>
+ Acionar Descanso
+ </button>
+ <button
+ type="button"
+ className="btn-secondary border-secondary/50 text-xs text-secondary"
+ disabled={!live}
+ onClick={() => setMentorModalOpen(true)}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">school</span>
+ Registrar Treino com Mentor
+ </button>
+ <button
+ type="button"
+ className="btn-secondary border-secondary/50 text-xs text-secondary"
+ disabled={!live}
+ onClick={() => setNpcCareOpen(true)}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">healing</span>
+ Atendimento / Purificação por NPC
+ </button>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ disabled={!live || undoMutation.isPending || (undoStackQuery.data?.length ?? 0) === 0}
+ title={
+ undoStackQuery.data?.[0]
+ ? `Desfazer: ${undoStackQuery.data[0].label}`
+ : 'Nenhuma ação crítica recente para desfazer'
+ }
+ onClick={() => undoMutation.mutate()}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">undo</span>
+ {undoMutation.isPending
+ ? 'Desfazendo…'
+ : `Desfazer${(undoStackQuery.data?.length ?? 0) > 0 ? ` (${undoStackQuery.data!.length})` : ''}`}
+ </button>
+ <button
+ type="button"
  className={`btn-secondary text-xs ${
  (session.listing ?? 'private') === 'public' ? 'border-secondary text-secondary' : ''
  }`}
@@ -501,8 +699,17 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </div>
  ) : null}
  {restMode ? (
- <div className="border-t border-secondary/30 bg-secondary/10 px-4 py-2 text-xs text-secondary sm:px-6">
- Descanso ativo — mesa pausada para intervalo; jogadores veem aviso na sala.
+ <div className="flex flex-wrap items-center justify-between gap-2 border-t border-secondary/30 bg-secondary/10 px-4 py-2 text-xs text-secondary sm:px-6">
+ <span>Descanso ativo — mesa pausada para intervalo entre atos; jogadores veem aviso na sala.</span>
+ <button
+ type="button"
+ className="btn-primary px-3 py-1 text-xs"
+ disabled={!live || grantCraftIncomeMutation.isPending}
+ onClick={() => grantCraftIncomeMutation.mutate()}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">payments</span>
+ {grantCraftIncomeMutation.isPending ? 'Creditando renda…' : 'Creditar Renda de Ofício'}
+ </button>
  </div>
  ) : null}
  </header>
@@ -560,6 +767,13 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <MetricCard label="NPCs em cena" value={String(sceneNpcs.length)} hint="Missões / diálogo" />
  </div>
 
+ <PhasedCombatNarratorPanel
+ sessionId={session.id}
+ phasedCombat={handout.phasedCombat}
+ threats={threats}
+ seats={session.seats}
+ />
+
  <section className="mesa-panel p-3.5 sm:p-4">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Governança da crônica</h2>
  <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -567,7 +781,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label key={field} className="text-[0.65rem] uppercase text-on-surface-variant">
  {AMBIENCE_FIELD_LABELS[field]}
  <select
- className="input-feudal mt-1 w-full pl-3 normal-case"
+ className="input-feudal mt-1 w-full normal-case"
  value={ambience[field]}
  disabled={!live || ambienceMutation.isPending}
  onChange={(e) => patchAmbienceField(field, e.target.value)}
@@ -585,7 +799,20 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
 
  <div className="grid gap-3 md:grid-cols-2 md:items-stretch">
  <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Ameaças em cena</h2>
+ {live ? (
+ <button
+ type="button"
+ className="btn-secondary border-secondary/50 px-2.5 py-1 text-xs text-secondary"
+ disabled={threats.length === 0}
+ onClick={() => setCloseEncounterOpen(true)}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">emoji_events</span>
+ Encerrar Encontro
+ </button>
+ ) : null}
+ </div>
  <div className="mt-3">
  <MesaSceneThreatsPanel sessionId={session.id} live={live} threats={threats} />
  </div>
@@ -613,7 +840,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label className="text-[0.65rem] uppercase text-on-surface-variant lg:col-span-2">
  Alvo em cena
  <select
- className="input-feudal mt-1 w-full pl-3 text-xs normal-case"
+ className="input-feudal mt-1 w-full text-xs normal-case"
  value={condTarget}
  onChange={(e) => setCondTarget(e.target.value)}
  >
@@ -639,7 +866,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label className="text-[0.65rem] uppercase text-on-surface-variant">
  Grupo
  <select
- className="input-feudal mt-1 w-full pl-3 text-xs normal-case"
+ className="input-feudal mt-1 w-full text-xs normal-case"
  value={condGroup}
  onChange={(e) => {
  setCondGroup(e.target.value)
@@ -659,14 +886,45 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
 
  <label className="text-[0.65rem] uppercase text-on-surface-variant lg:col-span-2">
  Condição
+ <input
+ aria-label="Buscar condição"
+ className="input-feudal mt-1 mb-1.5 w-full py-1 pl-2 text-xs normal-case"
+ placeholder="Filtrar entre 116 condições (ex: Sangrando, Envenenado…)"
+ value={condSearch}
+ onChange={(e) => setCondSearch(e.target.value)}
+ />
  <select
- className="input-feudal mt-1 w-full pl-3 text-xs normal-case"
+ className="input-feudal w-full text-xs normal-case"
  value={condKey}
- onChange={(e) => setCondKey(e.target.value)}
+ onChange={(e) => {
+ const nextKey = e.target.value
+ setCondKey(nextKey)
+ const found = compendium.conditions.find((c) => (c.itemKey || c.id) === nextKey)
+ if (found) {
+ const inferred = inferConditionMechanics({
+ itemKey: found.itemKey || found.id,
+ name: found.name,
+ description: found.description,
+ metadata: found.metadata,
+ })
+ setCondTrigger(inferred.tickTrigger)
+ setCondRollMod(inferred.rollModifier != null ? String(inferred.rollModifier) : '')
+ setCondRecurringDmg(inferred.recurringDamage != null ? String(inferred.recurringDamage) : '')
+ }
+ }}
  >
  <option value="">Selecionar condição…</option>
  {compendium.conditions
  .filter((c) => condGroup === 'todas' || (c.groupName || 'geral') === condGroup)
+ .filter((c) => {
+ const q = condSearch.trim().toLowerCase()
+ if (!q) return true
+ return (
+ c.name.toLowerCase().includes(q) ||
+ (c.description ?? '').toLowerCase().includes(q) ||
+ (c.groupName ?? '').toLowerCase().includes(q)
+ )
+ })
  .map((c) => (
  <option key={c.itemKey || c.id} value={c.itemKey || c.id}>
  {c.name} ({c.groupName || 'geral'})
@@ -677,12 +935,12 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
 
  <div className="grid grid-cols-2 gap-2">
  <label className="text-[0.65rem] uppercase text-on-surface-variant">
- Turnos
+ Rodadas (vazio = indefinida)
  <input
  type="number"
  min={1}
  max={99}
- placeholder="Cena"
+ placeholder="Indef."
  className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
  value={condTurns}
  onChange={(e) => setCondTurns(e.target.value)}
@@ -693,13 +951,56 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <select
  className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
  value={condVisibility}
- onChange={(e) => setCondVisibility(e.target.value as 'public' | 'private')}
+ onChange={(e) => setCondVisibility(e.target.value as 'public' | 'hidden_gm')}
  >
  <option value="public">Pública</option>
- <option value="private">Secreta</option>
+ <option value="hidden_gm">Secreta (Narrador)</option>
  </select>
  </label>
  </div>
+ </div>
+ ) : null}
+
+ {live ? (
+ <div className="grid gap-2.5 sm:grid-cols-3">
+ <label className="text-[0.65rem] uppercase text-on-surface-variant">
+ Disparo automático (tick)
+ <select
+ className="input-feudal mt-1 w-full text-xs normal-case"
+ value={condTrigger}
+ onChange={(e) => setCondTrigger(e.target.value as ConditionTickTrigger)}
+ >
+ <option value="none">Fim da rodada (padrão)</option>
+ <option value="start_of_turn">Início do turno do alvo</option>
+ <option value="end_of_turn">Fim do turno do alvo</option>
+ </select>
+ </label>
+ <label className="text-[0.65rem] uppercase text-on-surface-variant">
+ Modificador de rolagem (inteiro)
+ <input
+ type="number"
+ step={1}
+ min={-20}
+ max={20}
+ placeholder="Ex: -2 ou +1"
+ className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
+ value={condRollMod}
+ onChange={(e) => setCondRollMod(e.target.value)}
+ />
+ </label>
+ <label className="text-[0.65rem] uppercase text-on-surface-variant">
+ Dano recorrente / turno (inteiro)
+ <input
+ type="number"
+ step={1}
+ min={0}
+ max={200}
+ placeholder="Ex: 2 (Sangrando)"
+ className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
+ value={condRecurringDmg}
+ onChange={(e) => setCondRecurringDmg(e.target.value)}
+ />
+ </label>
  </div>
  ) : null}
 
@@ -755,7 +1056,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <span>
  {eff.name}
  {eff.remainingTurns != null ? ` (${eff.remainingTurns}t)` : ''}
- {eff.visibility === 'private' ? ' · secreta' : ''}
+ {eff.rollModifier ? ` · ${eff.rollModifier > 0 ? `+${eff.rollModifier}` : eff.rollModifier}` : ''}
+ {eff.recurringDamage ? ` · ${eff.recurringDamage} dano/t` : ''}
+ {isConditionHidden(eff.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
  <button
@@ -796,7 +1099,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <span>
  {cond.name}
  {cond.remainingTurns != null ? ` (${cond.remainingTurns}t)` : ''}
- {cond.visibility === 'private' ? ' · secreta' : ''}
+ {cond.rollModifier ? ` · ${cond.rollModifier > 0 ? `+${cond.rollModifier}` : cond.rollModifier}` : ''}
+ {cond.recurringDamage ? ` · ${cond.recurringDamage} dano/t` : ''}
+ {isConditionHidden(cond.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
  <button
@@ -837,7 +1142,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <span>
  {cond.name}
  {cond.remainingTurns != null ? ` (${cond.remainingTurns}t)` : ''}
- {cond.visibility === 'private' ? ' · secreta' : ''}
+ {cond.rollModifier ? ` · ${cond.rollModifier > 0 ? `+${cond.rollModifier}` : cond.rollModifier}` : ''}
+ {cond.recurringDamage ? ` · ${cond.recurringDamage} dano/t` : ''}
+ {isConditionHidden(cond.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
  <button
@@ -880,7 +1187,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </div>
  <textarea
  aria-label="Sussurro do narrador"
- className="input-feudal mt-2 min-h-[6rem] flex-1 w-full pl-3 text-sm normal-case lg:min-h-[7rem]"
+ className="input-feudal mt-2 min-h-[6rem] flex-1 w-full text-sm normal-case lg:min-h-[7rem]"
  placeholder="Notas secretas, corrupção interna, gatilhos…"
  value={whisper}
  onChange={(e) => setWhisper(e.target.value)}
@@ -889,55 +1196,130 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </section>
 
  <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <div className="flex flex-wrap items-center justify-between gap-2">
+ <div>
  <h2 className="font-label-sm text-xs text-secondary uppercase">Ordem de turnos</h2>
- <p className="mt-1 text-xs text-on-surface-variant">Rodada {round} · persistida na sessão</p>
+ <p className="mt-0.5 text-xs text-on-surface-variant">
+ Rodada {round} · {initiativeMode === 'uniform' ? 'Iniciativa: Regra Única' : 'Iniciativa: Por Classe'}
+ </p>
+ </div>
+ <button
+ type="button"
+ className="btn-secondary px-2.5 py-1 text-xs"
+ disabled={!live || rollInitiativeMutation.isPending}
+ title="Rola 1d20 para participantes e ameaças e ordena do maior para o menor (desempate: Raciocínio, depois Destreza)"
+ onClick={() => rollInitiativeMutation.mutate()}
+ >
+ <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">casino</span>
+ {rollInitiativeMutation.isPending ? 'Rolando…' : 'Rolar iniciativa da cena'}
+ </button>
+ </div>
  <div className="mt-3 flex min-h-[6rem] flex-1 gap-2.5 overflow-x-auto pb-1.5 lg:min-h-[7rem]">
- {handout.participants.map((p, i) => (
- <InitiativeCard
- key={p.characterName}
- order={i + 1}
- name={p.characterName}
- subtitle={p.displayName}
- active={activeTurnIdx === i}
- disabled={!live || passTurnMutation.isPending}
- onAdvance={() => {
- const total = Math.max(1, handout.participants.length + threats.length)
- const nextIdx = (i + 1) % total
- passTurnMutation.mutate({
- nextIdx,
- wrapped: nextIdx === 0 && total > 0,
- actorLabel: p.characterName,
+ {(() => {
+ const participantByName = new Map(
+ handout.participants.map((p) => [p.characterName.trim().toLowerCase(), p]),
+ )
+ const threatByName = new Map(
+ threats.map((t) => [t.name.trim().toLowerCase(), t]),
+ )
+ const detailByName = new Map(
+ rolledInitiativeDetails.map((d) => [d.label.trim().toLowerCase(), d]),
+ )
+ const orderedActors: Array<{
+ key: string
+ name: string
+ subtitle: string
+ hp?: number
+ hpMax?: number
+ detail?: string
+ }> = []
+ const seen = new Set<string>()
+ const serverOrder = handout.initiativeOrder ?? []
+ for (const rawLabel of serverOrder) {
+ const k = rawLabel.trim().toLowerCase()
+ if (!k || seen.has(k)) continue
+ seen.add(k)
+ const p = participantByName.get(k)
+ const t = threatByName.get(k)
+ const d = detailByName.get(k)
+ orderedActors.push({
+ key: t ? t.id : (p?.characterName ?? rawLabel),
+ name: t ? t.name : (p?.characterName ?? rawLabel),
+ subtitle: t ? 'Monstro' : (p?.displayName ?? 'Participante'),
+ hp: t?.hpCurrent,
+ hpMax: t?.hpMax,
+ detail: d ? `Init ${d.total} · ${d.formula}` : undefined,
  })
- }}
- />
- ))}
- {threats.map((t, i) => {
- const idx = handout.participants.length + i
+ }
+ for (const p of handout.participants) {
+ const k = p.characterName.trim().toLowerCase()
+ if (seen.has(k)) continue
+ seen.add(k)
+ const d = detailByName.get(k)
+ orderedActors.push({
+ key: p.characterName,
+ name: p.characterName,
+ subtitle: p.displayName,
+ detail: d ? `Init ${d.total} · ${d.formula}` : undefined,
+ })
+ }
+ for (const t of threats) {
+ const k = t.name.trim().toLowerCase()
+ if (seen.has(k)) continue
+ seen.add(k)
+ const d = detailByName.get(k)
+ orderedActors.push({
+ key: t.id,
+ name: t.name,
+ subtitle: 'Monstro',
+ hp: t.hpCurrent,
+ hpMax: t.hpMax,
+ detail: d ? `Init ${d.total} · ${d.formula}` : undefined,
+ })
+ }
+ if (orderedActors.length === 0) {
+ return (
+ <p className="text-sm text-on-surface-variant">
+ Adicione jogadores ao registro e ameaças na mesa.
+ </p>
+ )
+ }
+ return orderedActors.map((actor, idx) => {
+ const ecoKey = normalizeActorEconomyKey(actor.name)
+ const eco = handout.turnEconomy?.[ecoKey] ?? DEFAULT_TURN_ECONOMY
  return (
  <InitiativeCard
- key={t.id}
+ key={actor.key}
  order={idx + 1}
- name={t.name}
- subtitle="Monstro"
- hp={t.hpCurrent}
- hpMax={t.hpMax}
+ name={actor.name}
+ subtitle={actor.detail ? `${actor.subtitle} · ${actor.detail}` : actor.subtitle}
+ hp={actor.hp}
+ hpMax={actor.hpMax}
  active={activeTurnIdx === idx}
  disabled={!live || passTurnMutation.isPending}
+ economy={eco}
+ economyBusy={!live || turnEconomyMutation.isPending}
+ onToggleEconomy={(field) =>
+ turnEconomyMutation.mutate({
+ actorLabel: actor.name,
+ [field]: !eco[field],
+ })
+ }
  onAdvance={() => {
- const total = Math.max(1, handout.participants.length + threats.length)
+ const total = Math.max(1, orderedActors.length)
  const nextIdx = (idx + 1) % total
+ const entering = orderedActors[nextIdx]?.name
  passTurnMutation.mutate({
  nextIdx,
  wrapped: nextIdx === 0 && total > 0,
- actorLabel: t.name,
+ actorLabel: actor.name,
+ enteringActorLabel: entering,
  })
  }}
  />
  )
- })}
- {handout.participants.length === 0 && threats.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Adicione jogadores ao registro e ameaças na mesa.</p>
- ) : null}
+ })
+ })()}
  </div>
  </section>
  </div>
@@ -948,7 +1330,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label className="mt-3 block text-xs uppercase text-on-surface-variant">
  Jogador na mesa
  <select
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={grantParticipant}
  onChange={(e) => setGrantParticipant(e.target.value)}
  >
@@ -1009,6 +1391,19 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  ))}
  </div>
  <MesaCoinGrant sessionId={session.id} participant={grantParticipant} live={live} />
+ <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/25 pt-3">
+ <span className="text-[11px] text-on-surface-variant">
+ Pausa / entre atos: creditar renda do Ofício Principal aos sentados.
+ </span>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ disabled={!live || grantCraftIncomeMutation.isPending}
+ onClick={() => grantCraftIncomeMutation.mutate()}
+ >
+ {grantCraftIncomeMutation.isPending ? 'Creditando…' : 'Creditar Renda de Ofício'}
+ </button>
+ </div>
  </section>
 
  <section className="mesa-panel flex h-full flex-col p-4">
@@ -1049,7 +1444,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label className="min-w-[10rem] flex-1 text-[0.65rem] uppercase text-on-surface-variant">
  Objetivo
  <input
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={missionTitle}
  onChange={(e) => setMissionTitle(e.target.value)}
  placeholder="Ex: Descobrir o traidor"
@@ -1058,7 +1453,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <label className="w-32 text-[0.65rem] uppercase text-on-surface-variant">
  Prioridade
  <select
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={missionPriority}
  onChange={(e) => setMissionPriority(e.target.value as 'baixa' | 'media' | 'alta')}
  >
@@ -1082,11 +1477,28 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <MesaAuctionDesk sessionId={session.id} live={live} />
  </div>
 
+ <MesaFogOfWarPanel sessionId={session.id} live={live} handout={handout} />
+
+ <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+ <section className="mesa-panel flex h-full flex-col p-4">
+ <GroupJournalPanel entries={handout.groupJournal ?? []} />
+ </section>
+ <section className="mesa-panel flex h-full flex-col p-4">
+ <PartyTreasuryPanel
+ sessionId={session.id}
+ treasury={handout.partyTreasury}
+ seats={session.seats ?? []}
+ mode="admin"
+ live={live}
+ />
+ </section>
+ </div>
+
  <section className="mesa-panel p-4 sm:p-5">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Teatro da mente</h2>
  <textarea
  aria-label="Texto do Teatro da mente"
- className="input-feudal mt-3 min-h-28 w-full pl-4 font-serif text-sm"
+ className="input-feudal mt-3 min-h-28 w-full font-serif text-sm"
  placeholder="A catedral respira incenso e pó; sombras colossais deslizam entre as colunas…"
  value={mesa.narrativeSummary}
  disabled={!live}
@@ -1204,6 +1616,31 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  ))}
  </ul>
  </section>
+ <CloseEncounterModal
+ open={closeEncounterOpen}
+ session={session}
+ threats={threats}
+ onClose={() => setCloseEncounterOpen(false)}
+ onClosed={(summary) => logAudit(summary)}
+ />
+ <TriggerRestModal
+ open={restModalOpen}
+ session={session}
+ onClose={() => setRestModalOpen(false)}
+ onCompleted={(summary) => logAudit(summary)}
+ />
+ <MentorTrainingModal
+ open={mentorModalOpen}
+ session={session}
+ onClose={() => setMentorModalOpen(false)}
+ onTrained={(summary) => logAudit(summary)}
+ />
+ <NpcCareModal
+ open={npcCareOpen}
+ sessionId={session.id}
+ seatedRows={seatedConditions.data ?? []}
+ onClose={() => setNpcCareOpen(false)}
+ />
  </div>
  )
 }
@@ -1226,6 +1663,9 @@ function InitiativeCard({
  disabled,
  hp,
  hpMax,
+ economy,
+ economyBusy,
+ onToggleEconomy,
  onAdvance,
 }: {
  order: number
@@ -1235,11 +1675,15 @@ function InitiativeCard({
  disabled?: boolean
  hp?: number
  hpMax?: number
+ economy?: { acao: boolean; reacao: boolean; movimento: boolean }
+ economyBusy?: boolean
+ onToggleEconomy?: (field: 'acao' | 'reacao' | 'movimento') => void
  onAdvance?: () => void
 }) {
+ const eco = economy ?? DEFAULT_TURN_ECONOMY
  return (
  <div
- className={`min-w-[10rem] shrink-0 rounded border p-3 ${
+ className={`min-w-[11.5rem] shrink-0 rounded border p-3 ${
  active ? 'border-primary/50 bg-primary/10' : 'border-outline-variant/40 bg-surface-container-low/50'
  }`}
  >
@@ -1251,6 +1695,31 @@ function InitiativeCard({
  <StatBar label="HP" current={hp} max={hpMax} />
  </div>
  ) : null}
+ <div className="mt-2 flex flex-wrap gap-1" aria-label={`Economia de turno de ${name}`}>
+ {(
+ [
+ ['acao', 'Ação'],
+ ['reacao', 'Reação'],
+ ['movimento', 'Mov.'],
+ ] as const
+ ).map(([key, label]) => (
+ <button
+ key={key}
+ type="button"
+ disabled={economyBusy}
+ aria-pressed={eco[key]}
+ title={`${label}: ${eco[key] ? 'gasta nesta rodada (clique para restaurar)' : 'disponível (clique para marcar)'}`}
+ className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+ eco[key]
+ ? 'border-primary/50 bg-primary/20 text-primary line-through'
+ : 'border-secondary/40 bg-surface text-secondary hover:bg-secondary/10'
+ }`}
+ onClick={() => onToggleEconomy?.(key)}
+ >
+ {label}
+ </button>
+ ))}
+ </div>
  <button type="button" className="btn-secondary mt-2 w-full" disabled={disabled} onClick={onAdvance}>
  Passar vez
  </button>

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../../middlewares/optionalUser.js'
@@ -8,35 +8,46 @@ import {
   addSecret,
   campaignSnapshot,
   collectStorageManifest,
+  createVisualRestorePoint,
+  deleteVisualRestorePoint,
   drillBackup,
   forgetSecretsForSession,
   listBackupMetadata,
   listBoard,
   listSecrets,
+  listVisualRestorePoints,
   proposeRules,
   removeBoardCard,
   removeSecret,
   restoreBackup,
+  restoreVisualRestorePoint,
   syncBackupMetaIfStale,
   syncBoardIfStale,
   syncRulesIfStale,
   syncSecretsIfStale,
+  syncVisualRestorePointsIfStale,
   validateStorageManifest,
 } from '../../services/campaignExtras.js'
 import {
+  activateSceneThreatPhase2,
+  addGroupJournalEntry,
   addSceneNpc,
   addSceneThreat,
   adminMesaActivityStats,
   advanceMesaTurnOrRound,
   applyMesaSceneCondition,
   applySceneThreatDelta,
+  adjustThreatReactionsInCombat,
+  closeMesaEncounter,
   closeScheduledSession,
   createEntity,
   createHandout,
   createScheduledSession,
   deleteEntity,
   deleteScheduledSession,
+  endThreatPhaseInCombat,
   ensureHandoutForScheduledSession,
+  executeThreatAttackInCombat,
   getEntity,
   getHandout,
   hydrateEntitiesFromDatabase,
@@ -47,29 +58,39 @@ import {
   listLiveMesasForNarrator,
   listScheduledSessionsForManager,
   listSessionActions,
+  listSessionUndoStack,
   openScheduledSession,
   openSeats,
   patchMesaAmbience,
   patchMesaHandoutNarrative,
   patchMesaHandoutWhisper,
   publishEntity,
+  pushSessionUndoEntry,
+  recordSessionAction,
   refreshEntitiesFromDatabase,
   removeMesaSceneCondition,
   removeSceneNpc,
   removeSceneThreat,
   requireSessionManager,
   rescheduleSameTable,
+  resolveEnemyReactionInCombat,
+  revealEntityFieldInSession,
   rotateSessionAccessCode,
   sessionActivityLineSeries,
   setMesaRestMode,
+  setMesaTurnEconomy,
   sharesAnyManagedSession,
+  startPhasedCombat,
+  stopPhasedCombat,
   syncSessionsIfStale,
   toNarratorSessionDTO,
+  undoLastMesaAction,
   updateEntity,
   updateHandout,
   updateScheduledSession,
 } from '../../services/chronicleStore.js'
-import { areFriends, syncCourtIfStale } from '../../services/courtStore.js'
+import { COIN_LABEL, areFriends, creditCoins, debitCoins, syncCourtIfStale } from '../../services/courtStore.js'
+import { adjustPartyTreasury, transferTreasuryOrPlayer } from '../../services/partyTreasury.js'
 import { errorPayload, ValidationError } from '../../services/errors.js'
 import { runIdempotent } from '../../services/idempotencyStore.js'
 import {
@@ -89,17 +110,36 @@ import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateL
 import {
   MAX_CHARACTER_LEVEL,
   adminPlayerCharactersByUser,
+  appendCharacterHistoryEvent,
+  applyCharacterRest,
   applyCharacterXp,
+  ensureProfileCharactersMigrated,
   getProfile,
   listCharacterRevisions,
   listProfiles,
   listRegisteredPlayers,
+  migrateAllLegacyCharacters,
   publicPlayerId,
+  removePersistentConditionValidated,
   restoreCharacterRevision,
   reviewCharacter,
   syncProfilesIfStale,
+  trainCharacterSpecialtyWithMentor,
 } from '../../services/profileStore.js'
+import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
+import { readRules } from '../../services/rulesState.js'
 import { forgetRollsForSession } from '../../services/sessionRolls.js'
+import { publishGlobalShopEvent, publishSessionEvent } from '../../services/sessionRealtime.js'
+import {
+  compareInitiativeEntries,
+  computeInitiativeSpec,
+  craftIncomeTierForFamily,
+  foldLookup,
+  resolvePrimaryCraftFamily,
+  scaleCraftIncomeBySpecialtyLevel,
+  type InitiativeRuleMode,
+  type SubclassDiceOverride,
+} from '../../services/valdombraRules.js'
 
 export const adminChronicleRouter = Router()
 adminChronicleRouter.use(requireUser, requireNarrator)
@@ -223,6 +263,21 @@ const entitySchema = z.object({
   secondaryAttackDesc: z.string().max(2000).optional(),
   sceneTrigger: z.string().max(2000).optional(),
   narratorNotes: z.string().max(5000).optional(),
+  phasesCount: z.number().int().min(1).max(2).optional(),
+  phase2Name: z.string().max(160).optional(),
+  phase2TriggerText: z.string().max(500).optional(),
+  phase2Abilities: z.array(z.string().max(300)).max(20).optional(),
+  phase2Resistances: z.string().max(500).optional(),
+  phase2HpBonus: z.number().int().min(0).max(5000).optional(),
+  lootTable: z.array(z.string().max(200)).max(30).optional(),
+  baseXp: z.number().int().min(0).max(10_000).optional(),
+  signs: z.string().max(2000).optional(),
+  weaknesses: z.string().max(2000).optional(),
+  resistances: z.string().max(2000).optional(),
+  isCraftMentor: z.boolean().optional(),
+  mentorSpecialties: z.array(z.string().max(120)).max(12).optional(),
+  secretNote: z.string().max(4000).optional(),
+  hiddenAffiliation: z.string().max(300).optional(),
   creatureStats: z
     .object({
       for: z.number().int().min(1).max(10),
@@ -308,7 +363,7 @@ adminChronicleRouter.post('/entities', async (req, res, next) => {
   }
 })
 
-/** Importação em lote (planilha/JSON) — sempre rascunho até publicar no site. */
+/** Importação em lote (planilha) — sempre rascunho até publicar no site. */
 adminChronicleRouter.post('/entities/import', async (req, res, next) => {
   try {
     await refreshEntitiesFromDatabase()
@@ -518,6 +573,9 @@ adminChronicleRouter.post('/entities/:id/publish', async (req, res, next) => {
     if (!updated) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Registro não encontrado', { requestId: req.requestId }))
       return
+    }
+    if (updated.kind === 'equipment' || updated.kind === 'consumable') {
+      publishGlobalShopEvent({ entityId: updated.id })
     }
     res.json((await withReadableImages([updated]))[0])
   } catch (e) {
@@ -1221,6 +1279,15 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
         amount: body.amount,
       },
       execute: async () => {
+        const beforeChar = getProfile(seat.email)?.characters.find((c) => c.id === seat.characterId)
+        const xpSnapshot = beforeChar
+          ? {
+              level: beforeChar.level,
+              xp: { ...beforeChar.xp },
+              hp: { ...beforeChar.hp },
+              ...(beforeChar.mana ? { mana: { ...beforeChar.mana } } : {}),
+            }
+          : null
         const updated = await applyCharacterXp(seat.email, seat.characterId, body.amount, {
           actorEmail: req.user!.email,
           sessionId: body.sessionId,
@@ -1233,6 +1300,19 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
             }),
           }
         }
+        if (xpSnapshot) {
+          await pushSessionUndoEntry(body.sessionId, {
+            actorEmail: req.user!.email,
+            label: `+${body.amount} XP para ${seat.characterName}`,
+            kind: 'xp_grant',
+            payload: {
+              email: seat.email,
+              characterId: seat.characterId,
+              snapshot: xpSnapshot,
+            },
+          })
+        }
+        publishSessionEvent(body.sessionId, 'vitals_update', { characterId: seat.characterId })
 
         const handout = await ensureHandoutForScheduledSession(body.sessionId)
         if (handout) {
@@ -1444,6 +1524,53 @@ adminChronicleRouter.post('/backup/restore', requireAdmin, async (req, res, next
   }
 })
 
+/** Etapa 4.4: Pontos de Restauração Visuais da Campanha (100% servidor, zero JSON no cliente). */
+adminChronicleRouter.get('/restore-points', requireAdmin, async (_req, res, next) => {
+  try {
+    await syncVisualRestorePointsIfStale()
+    res.json(listVisualRestorePoints())
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/restore-points', requireAdmin, async (req, res, next) => {
+  try {
+    await Promise.all([
+      syncProfilesIfStale(),
+      syncSessionsIfStale(),
+      syncCourtIfStale(),
+      syncRulesIfStale(),
+      syncBoardIfStale(),
+    ])
+    const body = z.object({ name: z.string().trim().min(2).max(140) }).parse(req.body)
+    res.status(201).json(await createVisualRestorePoint(body.name, req.user!.email))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/restore-points/:id/restore', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await restoreVisualRestorePoint(String(req.params.id), req.user!.email))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.delete('/restore-points/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const ok = await deleteVisualRestorePoint(String(req.params.id))
+    if (!ok) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Ponto de restauração não encontrado.', { requestId: req.requestId }))
+      return
+    }
+    res.json({ ok: true })
+  } catch (e) {
+    next(e)
+  }
+})
+
 adminChronicleRouter.get('/board', requireAdmin, async (_req, res, next) => {
   try {
     await syncBoardIfStale()
@@ -1513,6 +1640,7 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
         era: z.enum(['medieval', 'fantasia_medieval', 'moderna', 'todas']).optional(),
         allowEpochDependent: z.boolean().optional(),
         allowLevelZero: z.boolean().optional(),
+        initiativeRule: z.enum(['uniform', 'by_class']).optional(),
         enabledOptionalGroups: z.array(z.string().max(60)).max(40).optional(),
         decision: z.enum(['keep-existing', 'mark-review']),
       })
@@ -1528,6 +1656,7 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
           era: body.era,
           allowEpochDependent: body.allowEpochDependent,
           allowLevelZero: body.allowLevelZero,
+          initiativeRule: body.initiativeRule,
           enabledOptionalGroups: body.enabledOptionalGroups,
         },
         body.decision,
@@ -1608,6 +1737,9 @@ adminChronicleRouter.post('/sessions/:sessionId/advance-turn', async (req, res, 
         initiativeOrder: z.array(z.string().min(1).max(160)).max(40).optional(),
         tickEffects: z.boolean().optional(),
         actorLabel: z.string().max(120).optional(),
+        leavingActorLabel: z.string().max(120).optional(),
+        enteringActorLabel: z.string().max(120).optional(),
+        autoApplyTickDamage: z.boolean().optional(),
       })
       .optional()
       .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
@@ -1617,10 +1749,720 @@ adminChronicleRouter.post('/sessions/:sessionId/advance-turn', async (req, res, 
   }
 })
 
-adminChronicleRouter.get('/sessions/:sessionId/seated-conditions', (req, res, next) => {
+adminChronicleRouter.patch('/sessions/:sessionId/turn-economy', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        actorLabel: z.string().trim().min(1).max(160),
+        acao: z.boolean().optional(),
+        reacao: z.boolean().optional(),
+        movimento: z.boolean().optional(),
+      })
+      .parse(req.body)
+    res.json(await setMesaTurnEconomy(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/threats/:threatId/phase-2', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        restoreHp: z.number().int().min(0).max(5000).optional(),
+        phase2Name: z.string().max(160).optional(),
+        phase2Abilities: z.array(z.string().max(300)).max(20).optional(),
+        phase2Resistances: z.string().max(500).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+    const result = await activateSceneThreatPhase2(req.params.sessionId, req.params.threatId, req.user!, body)
+    if (!result.ok) {
+      res
+        .status(result.reason === 'forbidden' ? 403 : 404)
+        .json(
+          errorPayload(
+            result.reason === 'forbidden' ? 'FORBIDDEN' : 'NOT_FOUND',
+            result.reason === 'forbidden' ? 'Sem permissão nesta mesa.' : 'Ameaça não encontrada em cena.',
+            { requestId: req.requestId },
+          ),
+        )
+      return
+    }
+    res.json({ threat: result.threat, handout: result.handout })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/close-encounter', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        threatIds: z.array(z.string().min(1).max(160)).max(40).optional(),
+        multiplierKey: z
+          .enum([
+            'padrao',
+            'grupo_pequeno',
+            'grupo_organizado',
+            'horda',
+            'comandante',
+            'mini_boss',
+            'boss',
+            'calamidade',
+          ])
+          .optional(),
+        playerCharacterIds: z.array(z.string().min(1).max(160)).max(40).optional(),
+        lootAssignments: z
+          .array(
+            z.object({
+              label: z.string().trim().min(1).max(200),
+              target: z.string().trim().min(1).max(160),
+            }),
+          )
+          .max(60)
+          .optional(),
+        clearDefeatedThreats: z.boolean().optional(),
+        operationId: z.string().trim().min(4).max(160).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+
+    const op = await runIdempotent({
+      actorEmail: req.user!.email,
+      operationId: body?.operationId,
+      kind: 'close-encounter',
+      requestPayload: { sessionId: req.params.sessionId, ...body },
+      execute: async () => {
+        const result = await closeMesaEncounter(req.params.sessionId, req.user!, body ?? {})
+        return { status: 200, body: result }
+      },
+    })
+    res.status(op.status).json(op.body)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/**
+ * T12: Rola iniciativa para todos os participantes sentados e ameaças em cena,
+ * respeitando o modo da campanha (`uniform` ou `by_class`), ordenando do maior para o menor
+ * com desempate por Raciocínio e depois Destreza.
+ */
+adminChronicleRouter.post('/sessions/:sessionId/roll-initiative', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    await syncRulesIfStale().catch(() => undefined)
+    const body = z
+      .object({
+        mode: z.enum(['uniform', 'by_class']).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+
+    const rules = readRules()
+    const mode: InitiativeRuleMode = body?.mode ?? rules.initiativeRule ?? 'by_class'
+    const handout = await ensureHandoutForScheduledSession(req.params.sessionId)
+    if (!handout) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Handout da mesa não encontrado.', { requestId: req.requestId }))
+      return
+    }
+
+    const subclasses = listReference('subclass')
+    const findSubclassOverride = (className?: string | null, subclassName?: string | null): SubclassDiceOverride | null => {
+      if (!subclassName?.trim()) return null
+      const subFold = foldLookup(subclassName)
+      const clsFold = foldLookup(className)
+      const entry = subclasses.find((row) => {
+        if (foldLookup(row.name) !== subFold) return false
+        if (!clsFold) return true
+        const parent = foldLookup(row.className || row.parentKey)
+        return !parent || parent === clsFold
+      })
+      if (!entry?.metadata) return null
+      return {
+        hpDie: typeof entry.metadata.hpDie === 'string' ? entry.metadata.hpDie : null,
+        manaDie: typeof entry.metadata.manaDie === 'string' ? entry.metadata.manaDie : null,
+        caDie: typeof entry.metadata.caDie === 'string' ? entry.metadata.caDie : null,
+        initiativeBase: typeof entry.metadata.initiativeBase === 'string' ? entry.metadata.initiativeBase : null,
+        initiativeClass: typeof entry.metadata.initiativeClass === 'string' ? entry.metadata.initiativeClass : null,
+      }
+    }
+
+    type SceneInitRow = {
+      id: string
+      kind: 'pc' | 'threat'
+      label: string
+      subtitle: string
+      roll: number
+      modifier: number
+      total: number
+      formula: string
+      raciocinio: number
+      destreza: number
+    }
+
+    const entries: SceneInitRow[] = []
+    const seats = openSeats(req.params.sessionId)
+    for (const seat of seats) {
+      const profile = getProfile(seat.email)
+      const character = profile?.characters.find((c) => c.id === seat.characterId)
+      const subOverride = findSubclassOverride(character?.characterClass, character?.subclass)
+      const spec = computeInitiativeSpec({
+        mode,
+        characterClass: character?.characterClass ?? null,
+        subclassOverride: subOverride,
+        attributes: character?.balanceStats ?? null,
+      })
+      const roll = randomInt(1, 21)
+      entries.push({
+        id: seat.characterId,
+        kind: 'pc',
+        label: seat.characterName,
+        subtitle: seat.displayName,
+        roll,
+        modifier: spec.modifier,
+        total: roll + spec.modifier,
+        formula: spec.formula,
+        raciocinio: spec.raciocinio,
+        destreza: spec.destreza,
+      })
+    }
+
+    for (const threat of handout.sceneThreats ?? []) {
+      const entity = getEntity(threat.entityId)
+      const rac = Math.max(0, Math.floor(entity?.creatureStats?.sab ?? 0))
+      const des = Math.max(0, Math.floor(entity?.creatureStats?.des ?? 0))
+      const spec = computeInitiativeSpec({
+        mode,
+        characterClass: null,
+        attributes: { raciocinio: rac, destreza: des },
+      })
+      const roll = randomInt(1, 21)
+      entries.push({
+        id: threat.id,
+        kind: 'threat',
+        label: threat.name,
+        subtitle: 'Monstro',
+        roll,
+        modifier: spec.modifier,
+        total: roll + spec.modifier,
+        formula: spec.formula,
+        raciocinio: spec.raciocinio,
+        destreza: spec.destreza,
+      })
+    }
+
+    entries.sort(compareInitiativeEntries)
+    const initiativeOrder = entries.map((e) => e.label)
+
+    const turnRes = await advanceMesaTurnOrRound(req.params.sessionId, req.user!, {
+      initiativeOrder,
+      activeTurnIndex: 0,
+      tickEffects: false,
+      actorLabel: req.user!.displayName,
+    })
+
+    if (entries.length > 0) {
+      const summaryLine = entries.map((e, idx) => `${idx + 1}º ${e.label} (${e.total})`).join(' · ')
+      await recordSessionAction({
+        sessionId: req.params.sessionId,
+        actorEmail: req.user!.email,
+        characterName: req.user!.displayName || 'Narrador',
+        kind: 'system',
+        summary: `Iniciativa da cena (${mode === 'uniform' ? 'Regra Única' : 'Por Classe'}): ${summaryLine}`,
+      }).catch(() => undefined)
+    }
+
+    res.json({
+      mode,
+      entries,
+      initiativeOrder,
+      handout: turnRes.handout,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/**
+ * T12: Credita a Renda de Ofício entre sessões na carteira dos personagens sentados
+ * conforme a faixa oficial do Ofício Principal (10–20 Bronze, 15–30 Bronze ou 2–4 Prata).
+ */
+adminChronicleRouter.post('/sessions/:sessionId/grant-craft-income', async (req, res, next) => {
+  try {
+    const session = requireSessionManager(req.params.sessionId, req.user!)
+    if (session.status === 'closed') {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Não é possível creditar renda de ofício em mesa encerrada.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
+    const body = z
+      .object({
+        characterId: z.string().trim().min(1).max(160).optional(),
+        operationId: z.string().trim().min(4).max(160).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+
+    const op = await runIdempotent({
+      actorEmail: req.user!.email,
+      operationId: body?.operationId,
+      kind: 'grant-craft-income',
+      requestPayload: {
+        sessionId: req.params.sessionId,
+        characterId: body?.characterId ?? null,
+      },
+      execute: async () => {
+        const craftCatalog = listEffectiveReference('craft')
+        const familyByKey: Record<string, string | null | undefined> = {}
+        for (const entry of craftCatalog) {
+          if (entry.itemKey) familyByKey[entry.itemKey] = entry.groupName
+          if (entry.id) familyByKey[entry.id] = entry.groupName
+        }
+
+        const seats = openSeats(req.params.sessionId).filter(
+          (s) => !body?.characterId || s.characterId === body.characterId,
+        )
+        const credited: Array<{
+          characterId: string
+          characterName: string
+          displayName: string
+          family: string
+          amount: number
+          coin: 'copper' | 'silver'
+          label: string
+        }> = []
+        const skipped: Array<{ characterId: string; characterName: string; reason: string }> = []
+
+        const handout = await ensureHandoutForScheduledSession(req.params.sessionId)
+        const handoutParticipants = handout ? [...handout.participants] : []
+
+        for (const seat of seats) {
+          const profile = getProfile(seat.email)
+          const character = profile?.characters.find((c) => c.id === seat.characterId)
+          if (!character) {
+            skipped.push({
+              characterId: seat.characterId,
+              characterName: seat.characterName,
+              reason: 'Personagem não encontrado.',
+            })
+            continue
+          }
+          const primaryFamily = resolvePrimaryCraftFamily(character.identity, familyByKey)
+          const tier = craftIncomeTierForFamily(primaryFamily)
+          if (!tier) {
+            skipped.push({
+              characterId: character.id,
+              characterName: character.name,
+              reason: 'Sem ofício principal cadastrado.',
+            })
+            continue
+          }
+          const primarySpec = character.identity?.craftSpecializations?.[0]
+          const rawRoll = randomInt(tier.min, tier.max + 1)
+          const amount = scaleCraftIncomeBySpecialtyLevel(rawRoll, primarySpec?.specialtyLevel)
+          const coinName = COIN_LABEL[tier.coin]
+          const label = `Renda de Ofício (${tier.family}): +${amount} ${coinName}`
+          await creditCoins(seat.email, tier.coin, amount, label, {
+            actorEmail: req.user!.email,
+            sessionId: req.params.sessionId,
+          })
+          await appendCharacterHistoryEvent(seat.email, character.id, {
+            kind: 'reward',
+            title: label,
+            detail: `Faixa oficial: ${tier.label}`,
+            sessionId: req.params.sessionId,
+          })
+          credited.push({
+            characterId: character.id,
+            characterName: character.name,
+            displayName: seat.displayName,
+            family: tier.family,
+            amount,
+            coin: tier.coin,
+            label,
+          })
+
+          const pIdx = handoutParticipants.findIndex(
+            (p) => p.characterName.trim().toLowerCase() === character.name.trim().toLowerCase(),
+          )
+          const rewardRow = {
+            type: 'currency' as const,
+            label: `+${amount} ${coinName} (Renda · ${tier.family})`,
+            ...(tier.coin === 'silver' ? { silver: amount } : {}),
+          }
+          if (pIdx >= 0) {
+            handoutParticipants[pIdx] = {
+              ...handoutParticipants[pIdx]!,
+              rewards: [...handoutParticipants[pIdx]!.rewards, rewardRow],
+            }
+          }
+        }
+
+        if (handout && credited.length > 0) {
+          await updateHandout(handout.id, { participants: handoutParticipants })
+          await recordSessionAction({
+            sessionId: req.params.sessionId,
+            actorEmail: req.user!.email,
+            characterName: req.user!.displayName || 'Narrador',
+            kind: 'system',
+            summary: `Renda de Ofício creditada: ${credited.map((c) => `${c.characterName} (+${c.amount} ${COIN_LABEL[c.coin]})`).join(' · ')}`,
+          }).catch(() => undefined)
+        }
+
+        return { status: 200, body: { credited, skipped } }
+      },
+    })
+
+    res.status(op.status).json(op.body)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/**
+ * Etapa 2.3: Acionar Descanso (Curto, Longo com consumo/alerta de suprimentos, ou Entre Atos
+ * com opção integrada de creditar Renda de Ofício escalada pelo nível da especialidade).
+ */
+adminChronicleRouter.post('/sessions/:sessionId/rest', async (req, res, next) => {
+  try {
+    const session = requireSessionManager(req.params.sessionId, req.user!)
+    if (session.status === 'closed') {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Não é possível acionar descanso em mesa encerrada.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
+    const body = z
+      .object({
+        mode: z.enum(['short', 'long', 'between_acts']),
+        shortRestPercent: z.number().int().min(5).max(100).optional(),
+        consumeSupplies: z.boolean().optional(),
+        creditCraftIncome: z.boolean().optional(),
+        characterIds: z.array(z.string().min(1).max(160)).max(40).optional(),
+        operationId: z.string().trim().min(4).max(160).optional(),
+      })
+      .parse(req.body)
+
+    const op = await runIdempotent({
+      actorEmail: req.user!.email,
+      operationId: body.operationId,
+      kind: `rest:${body.mode}`,
+      requestPayload: { sessionId: req.params.sessionId, ...body },
+      execute: async () => {
+        const chosen = new Set(body.characterIds ?? [])
+        const seats = openSeats(req.params.sessionId).filter(
+          (s) => chosen.size === 0 || chosen.has(s.characterId),
+        )
+        const craftCatalog = listEffectiveReference('craft')
+        const familyByKey: Record<string, string | null | undefined> = {}
+        for (const entry of craftCatalog) {
+          if (entry.itemKey) familyByKey[entry.itemKey] = entry.groupName
+          if (entry.id) familyByKey[entry.id] = entry.groupName
+        }
+
+        const results: Array<{
+          characterId: string
+          characterName: string
+          displayName: string
+          hpGain: number
+          manaGain: number
+          willGain: number
+          clearedConditions: number
+          consumedSupplies: string[]
+          missingSupplies: string[]
+          persistedConditions: string[]
+          persistedRestLogs: string[]
+          craftIncome?: { family: string; amount: number; coin: 'copper' | 'silver'; label: string } | null
+        }> = []
+
+        for (const seat of seats) {
+          const restRes = await applyCharacterRest({
+            email: seat.email,
+            characterId: seat.characterId,
+            mode: body.mode,
+            shortRestPercent: body.shortRestPercent,
+            consumeSupplies: body.consumeSupplies,
+            sessionId: req.params.sessionId,
+          })
+
+          let craftIncome: { family: string; amount: number; coin: 'copper' | 'silver'; label: string } | null = null
+          if (body.mode === 'between_acts' && body.creditCraftIncome) {
+            const primaryFamily = resolvePrimaryCraftFamily(restRes.character.identity, familyByKey)
+            const tier = craftIncomeTierForFamily(primaryFamily)
+            if (tier) {
+              const primarySpec = restRes.character.identity?.craftSpecializations?.[0]
+              const rawRoll = randomInt(tier.min, tier.max + 1)
+              const amount = scaleCraftIncomeBySpecialtyLevel(rawRoll, primarySpec?.specialtyLevel)
+              const coinName = COIN_LABEL[tier.coin]
+              const label = `Renda de Ofício (${tier.family}): +${amount} ${coinName}`
+              await creditCoins(seat.email, tier.coin, amount, label, {
+                actorEmail: req.user!.email,
+                sessionId: req.params.sessionId,
+              })
+              await appendCharacterHistoryEvent(seat.email, restRes.character.id, {
+                kind: 'reward',
+                title: label,
+                detail: `Entre Atos · Nível da especialidade ${primarySpec?.specialtyLevel ?? 0}`,
+                sessionId: req.params.sessionId,
+              })
+              craftIncome = { family: tier.family, amount, coin: tier.coin, label }
+            }
+          }
+
+          results.push({
+            characterId: restRes.characterId,
+            characterName: restRes.characterName,
+            displayName: seat.displayName,
+            hpGain: restRes.hpGain,
+            manaGain: restRes.manaGain,
+            willGain: restRes.willGain,
+            clearedConditions: restRes.clearedConditions,
+            consumedSupplies: restRes.consumedSupplies,
+            missingSupplies: restRes.missingSupplies,
+            persistedConditions: restRes.persistedConditions,
+            persistedRestLogs: restRes.persistedRestLogs,
+            craftIncome,
+          })
+        }
+
+        const modeTitle =
+          body.mode === 'short'
+            ? 'Descanso Curto'
+            : body.mode === 'long'
+              ? 'Descanso Longo'
+              : 'Descanso Entre Atos'
+        const alerts = results
+          .filter((r) => r.missingSupplies.length > 0)
+          .map((r) => `${r.characterName} sem: ${r.missingSupplies.join(', ')}`)
+        const persistedLogs = results.flatMap((r) => r.persistedRestLogs ?? [])
+        await recordSessionAction({
+          sessionId: req.params.sessionId,
+          actorEmail: req.user!.email,
+          characterName: req.user!.displayName || 'Narrador',
+          kind: 'system',
+          summary: `${modeTitle} acionado para ${results.length} personagem(ns)`,
+          detail: [
+            alerts.length > 0 ? `Alertas de suprimentos: ${alerts.join(' · ')}` : '',
+            ...persistedLogs,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }).catch(() => undefined)
+
+        return { status: 200, body: { mode: body.mode, results, supplyAlerts: alerts, persistedLogs } }
+      },
+    })
+    res.status(op.status).json(op.body)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.1 (antecipada para integração imediata com Maestria 0–5): Treino com NPC Mentor. */
+adminChronicleRouter.post('/sessions/:sessionId/mentor-training', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z
+      .object({
+        characterId: z.string().trim().min(1).max(160),
+        craftKey: z.string().max(120).optional(),
+        mentorNpcId: z.string().max(160).nullable().optional(),
+        mentorName: z.string().trim().min(1).max(120),
+        action: z.enum(['knowledge', 'level_up', 'unlock_recipe']),
+        knowledgeDelta: z.number().int().min(1).max(20).optional(),
+        recipeKey: z.string().max(160).optional(),
+        recipeName: z.string().max(160).optional(),
+        costCoin: z.enum(['gold', 'silver', 'copper']).optional(),
+        costAmount: z.number().int().min(0).max(10_000).optional(),
+      })
+      .parse(req.body)
+
+    const seat = openSeats(req.params.sessionId).find((s) => s.characterId === body.characterId)
+    let ownerEmail = seat?.email
+    if (!ownerEmail) {
+      const owner = listProfiles().find((p) => p.characters.some((c) => c.id === body.characterId))
+      ownerEmail = owner?.email
+    }
+    if (!ownerEmail) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado.', { requestId: req.requestId }))
+      return
+    }
+
+    if (body.costCoin && body.costAmount && body.costAmount > 0) {
+      const debit = await debitCoins(
+        ownerEmail,
+        body.costCoin,
+        Math.floor(body.costAmount),
+        `Instrução com ${body.mentorName}: -${Math.floor(body.costAmount)} ${COIN_LABEL[body.costCoin]}`,
+        { actorEmail: req.user!.email, sessionId: req.params.sessionId },
+      )
+      if (!debit.ok) {
+        res.status(400).json(errorPayload('VALIDATION_ERROR', debit.error || 'Saldo insuficiente para o treino.', { requestId: req.requestId }))
+        return
+      }
+    }
+
+    const result = await trainCharacterSpecialtyWithMentor({
+      email: ownerEmail,
+      characterId: body.characterId,
+      craftKey: body.craftKey,
+      mentorNpcId: body.mentorNpcId ?? null,
+      mentorName: body.mentorName,
+      action: body.action,
+      knowledgeDelta: body.knowledgeDelta,
+      recipeKey: body.recipeKey,
+      recipeName: body.recipeName,
+      actorEmail: req.user!.email,
+      sessionId: req.params.sessionId,
+    })
+
+    await recordSessionAction({
+      sessionId: req.params.sessionId,
+      actorEmail: req.user!.email,
+      characterId: result.character.id,
+      characterName: result.character.name,
+      kind: 'system',
+      summary: `Treino com Mentor (${body.mentorName}): ${result.summary}`,
+    }).catch(() => undefined)
+
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.2: Névoa de Informação — destrancar/trancar campo sensível de NPC ou Monstro e salvar no Diário do Grupo. */
+adminChronicleRouter.post('/sessions/:sessionId/reveal-field', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        entityId: z.string().trim().min(1).max(160),
+        fieldKey: z.enum([
+          'secretNote',
+          'hiddenAffiliation',
+          'narratorNotes',
+          'signs',
+          'weaknesses',
+          'resistances',
+          'phase2',
+        ]),
+        reveal: z.boolean(),
+        customContent: z.string().max(2000).optional(),
+      })
+      .parse(req.body)
+    res.json(await revealEntityFieldInSession(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.2: Adicionar entrada direta ao Diário Descoberto do Grupo (Pessoas, Criaturas, Locais ou Pistas). */
+adminChronicleRouter.post('/sessions/:sessionId/journal', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        category: z.enum(['pessoas', 'criaturas', 'locais', 'pistas']),
+        title: z.string().trim().min(1).max(160),
+        content: z.string().trim().min(1).max(2000),
+        entityId: z.string().max(160).optional(),
+      })
+      .parse(req.body)
+    res.status(201).json(await addGroupJournalEntry(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.3: Ajustar Tesouro do Grupo (moedas inteiras, pistas ou espólios). */
+adminChronicleRouter.post('/sessions/:sessionId/treasury/adjust', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        currencyDeltas: z
+          .object({
+            gold: z.number().int().optional(),
+            silver: z.number().int().optional(),
+            copper: z.number().int().optional(),
+            bloodCoins: z.number().int().optional(),
+            sealedContracts: z.number().int().optional(),
+          })
+          .optional(),
+        addItem: z
+          .object({
+            label: z.string().trim().min(1).max(200),
+            quantity: z.number().int().min(1).max(999).optional(),
+            category: z.enum(['weapon', 'armor', 'elixir', 'ritual', 'material', 'trinket', 'other']).optional(),
+            rarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']).optional(),
+            source: z.string().max(160).optional(),
+          })
+          .optional(),
+        removeItemId: z.string().max(160).optional(),
+        note: z.string().max(240).optional(),
+      })
+      .parse(req.body)
+    res.json(await adjustPartyTreasury(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.3: Transferência entre Tesouro do Grupo e personagens (ou diretamente entre dois jogadores). */
+adminChronicleRouter.post('/sessions/:sessionId/treasury/transfer', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        direction: z.enum(['treasury_to_player', 'player_to_treasury', 'player_to_player']),
+        fromCharacterId: z.string().max(160).optional(),
+        toCharacterId: z.string().max(160).optional(),
+        coin: z.enum(['gold', 'silver', 'copper', 'bloodCoins', 'sealedContracts']).optional(),
+        amount: z.number().int().min(1).max(1_000_000).optional(),
+        itemId: z.string().max(160).optional(),
+        note: z.string().max(240).optional(),
+      })
+      .parse(req.body)
+    res.json(await transferTreasuryOrPlayer(req.params.sessionId, req.user!, body))
+    publishSessionEvent(req.params.sessionId, 'treasury_update')
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 4.2: Pilha de Undo e Desfazer Última Ação na Mesa do Narrador. */
+adminChronicleRouter.get('/sessions/:sessionId/undo-stack', (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    res.json(listSessionUndoStack(req.params.sessionId))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/undo', async (req, res, next) => {
+  try {
+    const result = await undoLastMesaAction(req.params.sessionId, req.user!, async (payload) => {
+      await debitCoins(payload.email, payload.coin, payload.amount, payload.label, {
+        actorEmail: req.user!.email,
+        sessionId: req.params.sessionId,
+      })
+    })
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.get('/sessions/:sessionId/seated-conditions', async (req, res, next) => {
   try {
     requireSessionManager(req.params.sessionId, req.user!)
     const seats = openSeats(req.params.sessionId)
+    await Promise.all(seats.map((seat) => ensureProfileCharactersMigrated(seat.email).catch(() => undefined)))
     const rows = seats.map((seat) => {
       const profile = getProfile(seat.email)
       const character = profile?.characters.find((c) => c.id === seat.characterId)
@@ -1649,8 +2491,13 @@ adminChronicleRouter.post('/sessions/:sessionId/conditions', async (req, res, ne
         name: z.string().max(120).optional(),
         effectText: z.string().max(1000).optional(),
         removalRule: z.string().max(500).optional(),
-        visibility: z.enum(['public', 'private']).optional(),
+        visibility: z.enum(['public', 'private', 'hidden_gm']).optional(),
+        tickTrigger: z.enum(['start_of_turn', 'end_of_turn', 'none']).optional(),
+        rollModifier: z.number().int().min(-20).max(20).nullable().optional(),
+        recurringDamage: z.number().int().min(0).max(500).nullable().optional(),
+        damageType: z.string().max(80).nullable().optional(),
         remainingTurns: z.number().int().min(1).max(100).nullable().optional(),
+        durationRounds: z.number().int().min(1).max(100).nullable().optional(),
         durationMinutes: z.number().int().min(1).max(1440).nullable().optional(),
       })
       .parse(req.body)
@@ -1739,6 +2586,182 @@ adminChronicleRouter.get('/masters', (req, res) => {
     a.displayName.localeCompare(b.displayName, 'pt-BR', { sensitivity: 'base' }),
   )
   res.json(rows)
+})
+
+/** Etapa 4: Combate por Rounds em Fases — Iniciar, Encerrar, Ataque da Ameaça, Janela de Reações. */
+adminChronicleRouter.post('/sessions/:sessionId/combat/start', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        initialPhase: z.enum(['threat_phase', 'players_phase']).optional(),
+        customReactionOverrides: z.record(z.string(), z.number().int().min(0).max(20)).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await startPhasedCombat(req.params.sessionId, req.user!, body)
+    res.status(201).json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/combat/stop', async (req, res, next) => {
+  try {
+    res.json(await stopPhasedCombat(req.params.sessionId, req.user!))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.patch('/sessions/:sessionId/combat/reactions', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        threatId: z.string().min(1).max(160),
+        max: z.number().int().min(0).max(20).optional(),
+        current: z.number().int().min(0).max(20).optional(),
+      })
+      .parse(req.body ?? {})
+    const phasedCombat = await adjustThreatReactionsInCombat(
+      req.params.sessionId,
+      req.user!,
+      body.threatId,
+      { max: body.max, current: body.current },
+    )
+    res.json({ phasedCombat })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/combat/threat-attack', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        threatId: z.string().min(1).max(160),
+        mode: z.enum(['single', 'area']),
+        targetCharacterIds: z.array(z.string().min(1).max(160)).max(20).optional(),
+        attackLabel: z.string().max(120).optional(),
+        attackRoll: z.number().int().min(1).max(100).optional(),
+        attackBonus: z.number().int().min(-20).max(50).optional(),
+        damageBase: z.number().int().min(0).max(1000),
+        applyDamageNow: z.boolean().optional(),
+      })
+      .parse(req.body ?? {})
+    res.json(await executeThreatAttackInCombat(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/combat/end-threat-phase', async (req, res, next) => {
+  try {
+    const phasedCombat = await endThreatPhaseInCombat(req.params.sessionId, req.user!)
+    res.json({ phasedCombat })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/combat/resolve-reaction', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        decision: z.enum(['accept', 'dodge', 'defend', 'counter']),
+        reactionRoll: z.number().int().min(1).max(100).optional(),
+        reactionBonus: z.number().int().min(-20).max(50).optional(),
+        autoSuccess: z.boolean().optional(),
+        counterDamage: z.number().int().min(1).max(500).optional(),
+        counterMitigation: z.enum(['negate', 'half']).optional(),
+      })
+      .parse(req.body ?? {})
+    res.json(await resolveEnemyReactionInCombat(req.params.sessionId, req.user!, body))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 5.2: Atendimento / Purificação por NPC Especialista para remover condições persistentes. */
+adminChronicleRouter.post('/sessions/:sessionId/npc-care', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z
+      .object({
+        characterId: z.string().min(1).max(160),
+        conditionIds: z.array(z.string().min(1).max(160)).min(1).max(20),
+        npcName: z.string().trim().min(1).max(120),
+        npcSpecialty: z.string().trim().max(120).optional(),
+        costCoin: z.enum(['gold', 'silver', 'copper']).optional(),
+        costAmount: z.number().int().min(0).max(100_000).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const seats = openSeats(req.params.sessionId)
+    const seat = seats.find((s) => s.characterId === body.characterId)
+    if (!seat) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado entre os sentados na mesa.'))
+      return
+    }
+
+    let feeLabel: string | undefined
+    if (body.costCoin && body.costAmount && body.costAmount > 0) {
+      const amt = Math.floor(body.costAmount)
+      feeLabel = `${amt} ${COIN_LABEL[body.costCoin]}`
+      const debit = await debitCoins(
+        seat.email,
+        body.costCoin,
+        amt,
+        `Atendimento com ${body.npcName}: -${feeLabel}`,
+        { actorEmail: req.user!.email, sessionId: req.params.sessionId },
+      )
+      if (!debit.ok) {
+        res.status(409).json(errorPayload('INSUFFICIENT_FUNDS', 'Saldo insuficiente para a oferenda/taxa do atendimento.'))
+        return
+      }
+    }
+
+    const result = await removePersistentConditionValidated({
+      targetEmail: seat.email,
+      targetCharacterId: seat.characterId,
+      conditionIds: body.conditionIds,
+      method: 'npc_care',
+      actorEmail: req.user!.email,
+      npcName: body.npcName,
+      npcSpecialty: body.npcSpecialty,
+      feeLabel,
+      sessionId: req.params.sessionId,
+    })
+
+    await recordSessionAction({
+      sessionId: req.params.sessionId,
+      actorEmail: req.user!.email,
+      characterName: body.npcName,
+      kind: 'system',
+      summary: `Atendimento por ${body.npcName}: removeu ${result.removed.map((r) => r.name).join(', ')} de ${seat.characterName}${
+        feeLabel ? ` (${feeLabel})` : ''
+      }`,
+    }).catch(() => undefined)
+    publishSessionEvent(req.params.sessionId, 'condition_update', { targetCharacterId: seat.characterId })
+    publishSessionEvent(req.params.sessionId, 'vitals_update', { characterId: seat.characterId })
+
+    res.json({
+      characterId: seat.characterId,
+      removed: result.removed,
+      removedBy: result.removedBy,
+      feeLabel: feeLabel ?? null,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 1.2 (Migrador Automático): Migração em lote de fichas antigas (incluindo rascunhos e fichas em revisão). */
+adminChronicleRouter.post('/migrate-legacy-characters', async (req, res, next) => {
+  try {
+    const summary = await migrateAllLegacyCharacters(req.user!.email)
+    res.json(summary)
+  } catch (e) {
+    next(e)
+  }
 })
 
 adminChronicleRouter.get('/registered-players', (req, res) => {

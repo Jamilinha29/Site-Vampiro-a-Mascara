@@ -87,7 +87,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <label className="text-xs uppercase text-on-surface-variant">
  Item publicado
  <select
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={entityId}
  onChange={(e) => setEntityId(e.target.value)}
  >
@@ -105,7 +105,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  type="number"
  min={1}
  max={10}
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={requiredLevel}
  onChange={(e) => setRequiredLevel(Number(e.target.value) || 1)}
  />
@@ -116,7 +116,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  type="number"
  min={1}
  max={180}
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={minutes}
  onChange={(e) => setMinutes(Number(e.target.value) || 1)}
  />
@@ -124,7 +124,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <label className="text-xs uppercase text-on-surface-variant">
  NPC opcional
  <input
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={npcName}
  onChange={(e) => setNpcName(e.target.value)}
  placeholder="Nome do lance NPC"
@@ -137,7 +137,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <input
  type="number"
  min={1}
- className="input-feudal mt-1 py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 py-2 text-sm normal-case"
  value={npcAmount}
  onChange={(e) => setNpcAmount(Number(e.target.value) || 1)}
  />
@@ -145,7 +145,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  <label className="text-xs uppercase text-on-surface-variant">
  Moeda
  <select
- className="input-feudal mt-1 py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 py-2 text-sm normal-case"
  value={npcCoin}
  onChange={(e) => setNpcCoin(e.target.value as CoinCode)}
  aria-label="Moeda do NPC"

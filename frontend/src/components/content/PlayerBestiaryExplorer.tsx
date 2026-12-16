@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ChronicleEntity } from '../../types/chronicle'
 import { StatBar } from '../domain/StatBar'
+import { EmptyState } from '../ui/EmptyState'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 
@@ -36,14 +37,13 @@ export function PlayerBestiaryExplorer({ query = '' }: { query?: string }) {
 
  return (
  <div className="space-y-5">
- <div className="flex flex-wrap gap-2">
+ <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle pb-3">
  {TIERS.map((t) => (
  <button
  key={t.id}
  type="button"
- className={`rounded px-3 py-1.5 text-xs font-semibold tracking-wider uppercase ${tier === t.id
- ? 'bg-primary-container text-white'
- : 'border border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal tracking-wider uppercase ${
+ tier === t.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => {
  setTier(t.id)
@@ -76,9 +76,13 @@ export function PlayerBestiaryExplorer({ query = '' }: { query?: string }) {
  />
  ))}
  {!isLoading && filtered.length === 0 ? (
- <p className="text-sm text-on-surface-variant sm:col-span-2 lg:col-span-3">
- Nenhuma ameaça nesta camada.
- </p>
+ <div className="sm:col-span-2 lg:col-span-3">
+ <EmptyState
+ icon="pest_control"
+ title="Nenhuma ameaça nesta camada"
+ description="Explore outra camada do bestiário ou aguarde novas revelações do narrador."
+ />
+ </div>
  ) : null}
  </div>
  </div>

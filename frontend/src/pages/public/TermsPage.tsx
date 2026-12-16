@@ -143,7 +143,7 @@ export default function TermsPage() {
                 em que se encontra, podendo passar por janelas de manutenção.
               </li>
               <li>
-                Você pode exportar seus dados em formato JSON ou excluir definitivamente sua conta a qualquer momento em{' '}
+                Você pode exportar seus dados em relatório legível ou excluir definitivamente sua conta a qualquer momento em{' '}
                 <Link to="/user/settings" className="text-secondary underline">
                   Configurações → Privacidade e dados (LGPD)
                 </Link>

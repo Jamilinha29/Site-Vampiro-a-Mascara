@@ -7,6 +7,7 @@ import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { ChronicleEntity, CreateEntityPayload, EntityKind } from '../../types/chronicle'
 import { api } from '../../services/api'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { FileDropzone } from '../ui/FileDropzone'
 
 function parseAbilitiesList(raw: string): string[] {
   return raw
@@ -110,6 +111,9 @@ function AdminEntityPanelForm({
   const [desc, setDesc] = useState(initialEditItem?.description ?? '')
   const [craftKey, setCraftKey] = useState(initialEditItem?.craftKey ?? '')
   const [craftName, setCraftName] = useState(initialEditItem?.craftName ?? '')
+  const [isCraftMentor, setIsCraftMentor] = useState(Boolean(initialEditItem?.isCraftMentor))
+  const [secretNote, setSecretNote] = useState(initialEditItem?.secretNote ?? '')
+  const [hiddenAffiliation, setHiddenAffiliation] = useState(initialEditItem?.hiddenAffiliation ?? '')
   const [hpMax, setHpMax] = useState<number | ''>(initialEditItem?.hpMax ?? '')
   const [manaMax, setManaMax] = useState<number | ''>(initialEditItem?.manaMax ?? '')
   const [defense, setDefense] = useState<number | ''>(initialEditItem?.defense ?? '')
@@ -158,6 +162,9 @@ function AdminEntityPanelForm({
     setLocation(item.location ?? '')
     setCraftKey(item.craftKey ?? '')
     setCraftName(item.craftName ?? '')
+    setIsCraftMentor(Boolean(item.isCraftMentor))
+    setSecretNote(item.secretNote ?? '')
+    setHiddenAffiliation(item.hiddenAffiliation ?? '')
     setStatsText(item.statsText ?? '')
     setCreatureType(item.creatureType ?? creatureTypeOptions[0] ?? '')
     if (item.archiveCategory) setArchiveCategory(item.archiveCategory)
@@ -187,6 +194,9 @@ function AdminEntityPanelForm({
     setLocation('')
     setCraftKey('')
     setCraftName('')
+    setIsCraftMentor(false)
+    setSecretNote('')
+    setHiddenAffiliation('')
     setStatsText('')
     setFileName('')
     setFileUrl(undefined)
@@ -210,6 +220,9 @@ function AdminEntityPanelForm({
       setLocation(saved.location ?? '')
       setCraftKey(saved.craftKey ?? '')
       setCraftName(saved.craftName ?? '')
+      setIsCraftMentor(Boolean(saved.isCraftMentor))
+      setSecretNote(saved.secretNote ?? '')
+      setHiddenAffiliation(saved.hiddenAffiliation ?? '')
       if (saved.creatureType) setCreatureType(saved.creatureType)
       if (saved.bestiaryTier) setBestiaryTier(saved.bestiaryTier)
       setImageUrl(saved.imageUrl)
@@ -249,6 +262,9 @@ function AdminEntityPanelForm({
       setLocation('')
       setCraftKey('')
       setCraftName('')
+      setIsCraftMentor(false)
+      setSecretNote('')
+      setHiddenAffiliation('')
       setStatsText('')
       setFileName('')
       setFileUrl(undefined)
@@ -321,6 +337,11 @@ function AdminEntityPanelForm({
       body.location = location.trim()
       if (craftKey) body.craftKey = craftKey
       if (craftName) body.craftName = craftName
+      if (kind === 'npc') {
+        body.isCraftMentor = isCraftMentor
+        body.secretNote = secretNote.trim() || undefined
+        body.hiddenAffiliation = hiddenAffiliation.trim() || undefined
+      }
       const hp = hpMax === '' ? 0 : hpMax
       const mana = manaMax === '' ? 0 : manaMax
       const def = defense === '' ? 0 : defense
@@ -353,13 +374,13 @@ function AdminEntityPanelForm({
       <div className="grid gap-3 md:grid-cols-2">
         <label className="block text-xs uppercase text-on-surface-variant">
           Nome
-          <input className="input-feudal mt-1 pl-4" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="input-feudal mt-1" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         {showCreatureType ? (
           <label className="block text-xs uppercase text-on-surface-variant">
             Tipo de criatura
             <select
-              className="input-feudal mt-1 pl-4 normal-case"
+              className="input-feudal mt-1 normal-case"
               value={creatureType}
               onChange={(e) => setCreatureType(e.target.value)}
             >
@@ -375,7 +396,7 @@ function AdminEntityPanelForm({
           <label className="block text-xs uppercase text-on-surface-variant">
             Acervo
             <select
-              className="input-feudal mt-1 pl-4"
+              className="input-feudal mt-1"
               value={archiveCategory}
               onChange={(e) => setArchiveCategory(e.target.value as 'chronicles' | 'relics' | 'rituals')}
             >
@@ -389,7 +410,7 @@ function AdminEntityPanelForm({
           <label className="block text-xs uppercase text-on-surface-variant">
             Vitrine
             <select
-              className="input-feudal mt-1 pl-4"
+              className="input-feudal mt-1"
               value={shopCategory}
               onChange={(e) => setShopCategory(e.target.value as 'gear' | 'consumables' | 'services')}
             >
@@ -403,7 +424,7 @@ function AdminEntityPanelForm({
           <label className="block text-xs uppercase text-on-surface-variant">
             Pasta
             <select
-              className="input-feudal mt-1 pl-4"
+              className="input-feudal mt-1"
               value={downloadCategory}
               onChange={(e) => setDownloadCategory(e.target.value as 'rules' | 'sheets' | 'handouts')}
             >
@@ -417,7 +438,7 @@ function AdminEntityPanelForm({
           <label className="block text-xs uppercase text-on-surface-variant">
             Camada do bestiário
             <select
-              className="input-feudal mt-1 pl-4"
+              className="input-feudal mt-1"
               value={bestiaryTier}
               onChange={(e) => setBestiaryTier(e.target.value as 'known' | 'classified' | 'rumors')}
             >
@@ -434,7 +455,7 @@ function AdminEntityPanelForm({
               <input
                 type="number"
                 min={0}
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={priceGold}
                 onChange={(e) => setPriceGold(Number(e.target.value))}
               />
@@ -444,7 +465,7 @@ function AdminEntityPanelForm({
               <input
                 type="number"
                 min={0}
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={priceSilver}
                 onChange={(e) => setPriceSilver(Number(e.target.value))}
               />
@@ -459,7 +480,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Classificação
               <select
-                className="input-feudal mt-1 pl-4 normal-case"
+                className="input-feudal mt-1 normal-case"
                 value={threatLevel}
                 onChange={(e) => setThreatLevel(e.target.value as NonNullable<ChronicleEntity['threatLevel']>)}
               >
@@ -473,7 +494,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Estado na crônica
               <select
-                className="input-feudal mt-1 pl-4 normal-case"
+                className="input-feudal mt-1 normal-case"
                 value={lifeStatus}
                 onChange={(e) => setLifeStatus(e.target.value as 'alive' | 'dead')}
               >
@@ -488,7 +509,7 @@ function AdminEntityPanelForm({
               <input
                 type="number"
                 min={0}
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={hpMax}
                 onChange={(e) => setHpMax(e.target.value === '' ? '' : Number(e.target.value))}
               />
@@ -498,7 +519,7 @@ function AdminEntityPanelForm({
               <input
                 type="number"
                 min={0}
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={manaMax}
                 onChange={(e) => setManaMax(e.target.value === '' ? '' : Number(e.target.value))}
               />
@@ -508,7 +529,7 @@ function AdminEntityPanelForm({
               <input
                 type="number"
                 min={0}
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={defense}
                 onChange={(e) => setDefense(e.target.value === '' ? '' : Number(e.target.value))}
               />
@@ -516,7 +537,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Local
               <input
-                className="input-feudal mt-1 pl-4"
+                className="input-feudal mt-1"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="Onde aparece"
@@ -527,7 +548,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Habilidades, uma por linha ou separadas por vírgula
               <textarea
-                className="input-feudal textarea-compact mt-1 pl-4 normal-case"
+                className="input-feudal textarea-compact mt-1 normal-case"
                 value={abilitiesText}
                 onChange={(e) => setAbilitiesText(e.target.value)}
                 placeholder="Ex.: Rapidez, Mordida vampírica, Intimidação"
@@ -536,7 +557,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Armas usadas, uma por linha ou separadas por vírgula
               <textarea
-                className="input-feudal textarea-compact mt-1 pl-4 normal-case"
+                className="input-feudal textarea-compact mt-1 normal-case"
                 value={weaponsText}
                 onChange={(e) => setWeaponsText(e.target.value)}
                 placeholder="Ex.: Adaga enferrujada 1d4, Espada curta"
@@ -547,7 +568,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Ofício do compêndio
               <select
-                className="input-feudal mt-1 pl-4 normal-case"
+                className="input-feudal mt-1 normal-case"
                 value={craftKey}
                 onChange={(e) => {
                   const key = e.target.value
@@ -567,7 +588,7 @@ function AdminEntityPanelForm({
             <label className="block text-xs uppercase text-on-surface-variant">
               Inserir traço do compêndio
               <select
-                className="input-feudal mt-1 pl-4 normal-case"
+                className="input-feudal mt-1 normal-case"
                 value=""
                 onChange={(e) => {
                   const val = e.target.value
@@ -595,24 +616,60 @@ function AdminEntityPanelForm({
  </select>
  </label>
  </div>
+ {kind === 'npc' ? (
+ <div className="space-y-3 rounded border border-secondary/30 bg-surface-container-lowest/30 p-3">
+ <p className="text-[11px] font-semibold uppercase text-secondary">
+ Mentor de Ofício &amp; Névoa de Informação (oculto dos jogadores)
+ </p>
+ <label className="flex items-center gap-2 text-xs text-on-surface">
+ <input
+ type="checkbox"
+ checked={isCraftMentor}
+ onChange={(e) => setIsCraftMentor(e.target.checked)}
+ />
+ <span>Este NPC atua como Mentor de Ofício (pode treinar especializações na mesa)</span>
+ </label>
+ <div className="grid gap-3 sm:grid-cols-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Afiliação oculta (Névoa)
+ <input
+ className="input-feudal mt-1 normal-case"
+ value={hiddenAffiliation}
+ onChange={(e) => setHiddenAffiliation(e.target.value)}
+ placeholder="Ex.: Conselho de Sangue / Inquisição Secreta"
+ />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Segredo do NPC (Névoa)
+ <input
+ className="input-feudal mt-1 normal-case"
+ value={secretNote}
+ onChange={(e) => setSecretNote(e.target.value)}
+ placeholder="Somente o narrador vê até revelar na mesa"
+ />
+ </label>
+ </div>
+ </div>
+ ) : null}
  </div>
  ) : null}
 
  <label className="block text-xs uppercase text-on-surface-variant">
  Descrição
- <textarea className="input-feudal textarea-compact mt-1 pl-4" value={desc} onChange={(e) => setDesc(e.target.value)} />
+ <textarea className="input-feudal textarea-compact mt-1" value={desc} onChange={(e) => setDesc(e.target.value)} />
  </label>
 
  {canUploadImage ? (
  <div className="space-y-2">
- <label className="block text-xs uppercase text-on-surface-variant">
- Foto / ilustração
- <input
- type="file"
+ <p className="text-xs uppercase text-on-surface-variant">Foto / ilustração</p>
+ <FileDropzone
+ variant="compact"
+ icon="add_photo_alternate"
+ label="Escolher imagem"
+ hint="PNG, JPG ou WebP"
  accept="image/*"
- className="mt-2 block w-full text-xs text-on-surface-variant file:mr-3 file:rounded file:border file:border-secondary/40 file:bg-secondary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary hover:file:bg-secondary/20"
- onChange={async (e) => {
- const file = e.target.files?.[0]
+ onFilesSelected={async (files) => {
+ const file = files[0]
  if (!file) return
  try {
  setImageUrl(await readProfileImageFile(file))
@@ -620,16 +677,14 @@ function AdminEntityPanelForm({
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha ao importar imagem')
  }
- e.target.value = ''
  }}
  />
- </label>
  {imageUrl ? (
  <div className="flex items-center gap-3">
  <img src={imageUrl} alt="" className="h-20 w-20 rounded border border-outline-variant/40 object-cover" />
  <button
  type="button"
- className="text-xs text-on-surface-variant underline hover:text-primary"
+ className="btn-ghost-danger"
  onClick={() => setImageUrl(undefined)}
  >
  Limpar imagem
@@ -640,15 +695,16 @@ function AdminEntityPanelForm({
  ) : null}
 
  {showFileUpload ? (
- <label className="block text-xs uppercase text-on-surface-variant">
- Arquivo em PDF ou imagem
- <input
- type="file"
- className="mt-2 block text-sm"
+ <div className="space-y-2">
+ <p className="text-xs uppercase text-on-surface-variant">Arquivo em PDF ou imagem</p>
+ <FileDropzone
+ variant="compact"
+ icon="upload_file"
+ label="Selecionar PDF ou imagem"
+ fileName={fileName || null}
  accept="application/pdf,image/*"
- onChange={async (e) => {
- const input = e.currentTarget
- const file = input.files?.[0]
+ onFilesSelected={async (files) => {
+ const file = files[0]
  if (!file) return
  try {
  const dataUrl = await readDownloadFile(file)
@@ -657,13 +713,10 @@ function AdminEntityPanelForm({
  setError(null)
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
- } finally {
- input.value = ''
  }
  }}
  />
- {fileName ? <span className="mt-1 block text-xs text-secondary">{fileName}</span> : null}
- </label>
+ </div>
  ) : null}
 
  <div className="mt-auto space-y-2.5 pt-2">
@@ -734,7 +787,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
+ <button type="button" className="btn-ghost-danger" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -777,7 +830,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="px-1 text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
+ <button type="button" className="btn-ghost-danger" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -813,7 +866,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
+ <button type="button" className="btn-ghost-danger" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>
@@ -850,7 +903,7 @@ function AdminEntityPanelForm({
  Publicar
  </button>
  ) : null}
- <button type="button" className="text-xs text-on-surface-variant underline disabled:opacity-40" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
+ <button type="button" className="btn-ghost-danger" disabled={remove.isPending} onClick={() => setConfirmDelete({ id: item.id, name: item.name })}>
  Excluir
  </button>
  </div>

@@ -55,10 +55,8 @@ export function AdminCharacterReviews() {
  key={tab.id}
  type="button"
  onClick={() => setFilter(tab.id)}
- className={`rounded border px-3 py-1.5 text-xs uppercase ${
- filter === tab.id
- ? 'border-secondary bg-secondary/15 text-secondary'
- : 'border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal uppercase ${
+ filter === tab.id ? 'tab-feudal--active' : ''
  }`}
  >
  {tab.label}
@@ -107,7 +105,7 @@ export function AdminCharacterReviews() {
  <label className="mt-3 block text-xs text-on-surface-variant">
  Nota para o jogador
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  value={notes[key] ?? ''}
  maxLength={500}
  onChange={(event) => setNotes((current) => ({ ...current, [key]: event.target.value }))}

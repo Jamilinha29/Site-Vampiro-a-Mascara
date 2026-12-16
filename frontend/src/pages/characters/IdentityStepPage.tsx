@@ -1,14 +1,27 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import {
   CHARACTER_CLASS_OPTIONS,
+  initialVirtuesForClass,
   SOCIAL_RANK_BY_SPECIES,
 } from '../../lib/characterOptions'
+import {
+  craftIncomeTierForFamily,
+  CRAFT_SHOP_DISCOUNT_PERCENT,
+  foldLookup,
+  getOfficialClassProfile,
+  initialToolForCraft,
+  MAX_CRAFT_FAMILIES,
+  MAX_SPECIALIZATIONS,
+  normalizeCraftCompetenceKey,
+  OFFICIAL_CRAFT_FAMILIES,
+  resolveCanonicalCraftFamily,
+} from '../../lib/valdombraRules'
 import { api } from '../../services/api'
 import {
   useCharacterWizardStore,
-  wizardHasFaith,
   type FaithPathChoice,
 } from '../../stores/characterWizardStore'
 import { CharacterWizardLayout } from './CharacterWizardLayout'
@@ -24,15 +37,30 @@ const FAITH_CARDS: Record<FaithPathChoice, { label: string; desc: string }> = {
   },
 }
 
+function formatClassVirtueBonus(characterClass: string | null): string | null {
+  const v = initialVirtuesForClass(characterClass)
+  const parts: string[] = []
+  if (v.conscience > 0) parts.push(`Consciência +${v.conscience}`)
+  if (v.selfControl > 0) parts.push(`Autocontrole +${v.selfControl}`)
+  if (v.courage > 0) parts.push(`Coragem +${v.courage}`)
+  return parts.length ? parts.join(' · ') : null
+}
+
 export default function IdentityStepPage() {
   const store = useCharacterWizardStore()
   const { compendium } = useCompendium()
+  const { push } = useToast()
   const showFaithSection = store.faithOrientation !== 'depois' && store.faithOrientation !== null
-  const hasFaith = wizardHasFaith(store)
   const isNoble = store.socialRank === 'Nobre'
 
-  const [craftFamily, setCraftFamily] = useState('')
   const [craftQuery, setCraftQuery] = useState('')
+  const [craftWarning, setCraftWarning] = useState<string | null>(null)
+
+  const initiativeMode = compendium.rules.initiativeRule ?? 'by_class'
+  const classProfile = useMemo(
+    () => getOfficialClassProfile(store.characterClass),
+    [store.characterClass],
+  )
 
   // Mescla condições sociais padrão da espécie com condições do grupo Social aprovadas no catálogo
   const ranks = useMemo(() => {
@@ -41,6 +69,7 @@ export default function IdentityStepPage() {
     for (const cond of compendium.conditions) {
       if ((cond.groupName ?? '').toLowerCase() !== 'social') continue
       if (cond.status && cond.status !== 'approved') continue
+      if (/fera de baixo escal/i.test(cond.name)) continue
       const target = String(cond.metadata?.targetScope ?? '').toLowerCase()
       const matchesSpecies =
         !target ||
@@ -56,31 +85,76 @@ export default function IdentityStepPage() {
     return base
   }, [store.species, compendium.conditions])
 
-  const craftFamilies = useMemo(() => {
-    const set = new Set<string>()
-    for (const c of compendium.crafts) {
-      if (c.groupName) set.add(c.groupName)
+  // Agrupa os ofícios do catálogo nas 16 famílias oficiais v13
+  const craftsByFamily = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{
+        id: string
+        key: string
+        name: string
+        family: string
+        competenceKey: string
+        description: string
+      }>
+    >()
+    for (const fam of OFFICIAL_CRAFT_FAMILIES) {
+      map.set(fam, [])
     }
-    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    for (const c of compendium.crafts) {
+      const canonicalFamily =
+        resolveCanonicalCraftFamily(c.groupName) ?? ((c.groupName ?? '').trim() || 'Construção e Artesanato')
+      const rawComp =
+        typeof c.metadata?.competenceKey === 'string' && c.metadata.competenceKey
+          ? c.metadata.competenceKey
+          : c.parentKey ?? ''
+      const compKey = normalizeCraftCompetenceKey(rawComp)
+      const list = map.get(canonicalFamily) ?? []
+      list.push({
+        id: c.id,
+        key: c.itemKey ?? c.name,
+        name: c.name,
+        family: canonicalFamily,
+        competenceKey: compKey,
+        description: c.description,
+      })
+      map.set(canonicalFamily, list)
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    }
+    return map
   }, [compendium.crafts])
 
-  const filteredCrafts = useMemo(() => {
-    const q = craftQuery.trim().toLowerCase()
-    return compendium.crafts.filter((c) => {
-      if (craftFamily && (c.groupName ?? '') !== craftFamily) return false
-      if (!q) return true
-      return (
-        c.name.toLowerCase().includes(q) ||
-        (c.groupName ?? '').toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q)
-      )
-    })
-  }, [compendium.crafts, craftFamily, craftQuery])
+  const competenceLabelMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const row of [...(compendium.aptitudes ?? []), ...compendium.abilities]) {
+      if (row.itemKey) map.set(row.itemKey, row.name)
+    }
+    return map
+  }, [compendium.aptitudes, compendium.abilities])
 
-  const selectedCraftObj = useMemo(
-    () => compendium.crafts.find((c) => (c.itemKey ?? c.name) === store.craftKey || c.name === store.craftName) ?? null,
-    [compendium.crafts, store.craftKey, store.craftName],
+  const selectedFamilies = store.craftFamilies
+  const selectedSpecs = store.craftSpecializations
+  const primarySpec = selectedSpecs[0] ?? null
+  const primaryFamily =
+    resolveCanonicalCraftFamily(primarySpec?.oficioOrigemId) ??
+    resolveCanonicalCraftFamily(selectedFamilies[0]) ??
+    null
+  const starterTool = useMemo(
+    () =>
+      primaryFamily
+        ? initialToolForCraft({
+            family: primaryFamily,
+            craftKey: primarySpec?.craftKey ?? store.craftKey,
+            craftName: primarySpec?.craftName ?? store.craftName,
+          })
+        : null,
+    [primaryFamily, primarySpec?.craftKey, primarySpec?.craftName, store.craftKey, store.craftName],
   )
+  const incomeTier = useMemo(() => craftIncomeTierForFamily(primaryFamily), [primaryFamily])
+
+  const classBonusLabel = formatClassVirtueBonus(store.characterClass)
 
   const faithPath = useCharacterWizardStore((s) => s.faithPath)
   const setFaithPath = useCharacterWizardStore((s) => s.setFaithPath)
@@ -103,12 +177,55 @@ export default function IdentityStepPage() {
     enabled: showFaithSection && !!lockedPath,
   })
 
+  function handleToggleFamily(family: string) {
+    const res = store.toggleCraftFamily(family)
+    if (res.action === 'removed' && res.removedSpec) {
+      const msg = `Especialização “${res.removedSpec.craftName}” removida automaticamente porque o ofício “${family}” foi desmarcado.`
+      setCraftWarning(msg)
+      push(msg, 'info')
+      return
+    }
+    if (res.action === 'cap_reached') {
+      const msg = `Você já escolheu ${MAX_CRAFT_FAMILIES} ofícios. Desmarque um deles para trocar.`
+      setCraftWarning(msg)
+      return
+    }
+    setCraftWarning(null)
+  }
+
+  function handleToggleSpec(entry: {
+    key: string
+    name: string
+    family: string
+    competenceKey: string
+  }) {
+    const res = store.toggleCraftSpecialization({
+      oficioOrigemId: entry.family,
+      craftKey: entry.key,
+      craftName: entry.name,
+      competenceKey: entry.competenceKey || null,
+    })
+    if (res === 'origin_locked') {
+      setCraftWarning(
+        `Limite de 1 especialização em “${entry.family}” atingido — escolha a 2ª especialização em outro ofício.`,
+      )
+      return
+    }
+    if (res === 'cap_reached') {
+      setCraftWarning(
+        `Limite máximo de ${MAX_SPECIALIZATIONS} especializações atingido — desmarque uma para selecionar outra.`,
+      )
+      return
+    }
+    setCraftWarning(null)
+  }
+
   return (
     <CharacterWizardLayout>
       {showFaithSection && lockedPath ? (
         <Section number="01" title="Dogma Espiritual">
           <div className="grid gap-3 md:grid-cols-2">
-            <div className="rounded-lg border border-secondary bg-secondary/10 px-4 py-4">
+            <div className="rounded-lg border border-accent-primary bg-accent-primary/12 px-4 py-4 shadow-[inset_0_0_0_1px_rgba(158,42,43,0.35)]">
               <span className="font-serif text-base text-on-surface">{FAITH_CARDS[lockedPath].label}</span>
               <span className="mt-1 block text-xs leading-relaxed text-on-surface-variant">
                 {FAITH_CARDS[lockedPath].desc}
@@ -116,7 +233,7 @@ export default function IdentityStepPage() {
             </div>
           </div>
 
-          <div className="mt-4 rounded border border-secondary/30 bg-secondary/5 p-4">
+          <div className="mt-4 rounded-lg border border-border-subtle bg-bg-inset/60 p-4">
             <p className="text-[10px] font-bold tracking-wider text-secondary uppercase">
               Catedrais
             </p>
@@ -124,7 +241,7 @@ export default function IdentityStepPage() {
               <p className="mt-2 text-sm text-on-surface-variant">Carregando catedrais…</p>
             ) : cathedrals.length === 0 ? (
               <p className="mt-2 text-sm text-on-surface-variant">
-                Nenhuma catedral neste caminho. O narrador cadastra em Referências → Fé, com o caminho Luz ou Trevas.
+                Nenhuma catedral neste caminho. O narrador cadastra em Referências → Religiões, com o alinhamento Luz ou Trevas.
               </p>
             ) : (
               <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -135,13 +252,13 @@ export default function IdentityStepPage() {
                       <button
                         type="button"
                         onClick={() => store.setCathedral(c.id, c.name)}
-                        className={`w-full rounded border px-3 py-2 text-left text-xs transition ${
+                        className={`h-full w-full rounded-lg border px-3 py-2.5 text-left text-xs transition ${
                           selected
-                            ? 'border-primary-container bg-primary-container/10'
-                            : 'border-outline-variant/30 bg-surface-container-lowest/40 hover:border-outline-variant'
+                            ? 'border-accent-primary bg-accent-primary/12 text-text-primary shadow-[inset_0_0_0_1px_rgba(158,42,43,0.35)]'
+                            : 'border-border-subtle bg-surface text-text-secondary hover:border-border-strong hover:bg-surface-elevated'
                         }`}
                       >
-                        <p className="text-sm text-on-surface">{c.name}</p>
+                        <p className="text-sm font-medium text-on-surface">{c.name}</p>
                         {c.precepts.length ? (
                           <p className="mt-1 text-[10px] text-on-surface-variant">{c.precepts.join(' · ')}</p>
                         ) : null}
@@ -178,7 +295,7 @@ export default function IdentityStepPage() {
               Condição social
             </span>
             <select
-              className="input-feudal mt-1 pl-4 normal-case"
+              className="input-feudal mt-1 normal-case"
               value={store.socialRank ?? ''}
               onChange={(e) => store.setSocialRank(e.target.value || null)}
             >
@@ -196,7 +313,7 @@ export default function IdentityStepPage() {
               Classe
             </span>
             <select
-              className="input-feudal mt-1 pl-4 normal-case"
+              className="input-feudal mt-1 normal-case"
               value={store.characterClass ?? ''}
               onChange={(e) => store.setCharacterClass(e.target.value || null)}
             >
@@ -207,7 +324,57 @@ export default function IdentityStepPage() {
                 </option>
               ))}
             </select>
+            {classBonusLabel ? (
+              <span className="mt-1 block text-[11px] text-secondary">
+                Virtudes automáticas da classe: {classBonusLabel}
+              </span>
+            ) : null}
           </label>
+
+          {classProfile ? (
+            <div className="rounded-lg border border-secondary/35 bg-bg-inset/70 p-3.5 text-xs md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
+                <p className="font-serif text-sm text-on-surface">
+                  Dados da Classe · <span className="text-secondary">{classProfile.className}</span>
+                </p>
+                <span className="badge-neutral">{classProfile.type}</span>
+              </div>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado HP</p>
+                  <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.hpDie}</p>
+                  <p className="text-[10px] text-on-surface-variant">+ Vigor</p>
+                </div>
+                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado Mana</p>
+                  <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.manaDie}</p>
+                  <p className="text-[10px] text-on-surface-variant">
+                    + {classProfile.manaAttribute === 'raciocinio' ? 'Raciocínio' : 'Inteligência'}
+                  </p>
+                </div>
+                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado CA Base</p>
+                  <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.caDie}</p>
+                  <p className="text-[10px] text-on-surface-variant">+ itens defensivos</p>
+                </div>
+                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">
+                    Iniciativa ({initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'})
+                  </p>
+                  <p className="mt-0.5 font-serif text-sm text-on-surface">
+                    {initiativeMode === 'uniform'
+                      ? classProfile.initiativeUniform.formula
+                      : classProfile.initiativeByClass.formula}
+                  </p>
+                  <p className="text-[10px] text-on-surface-variant">
+                    {initiativeMode === 'uniform'
+                      ? `Por classe: ${classProfile.initiativeByClass.formula}`
+                      : `Regra única: ${classProfile.initiativeUniform.formula}`}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {compendium.rules.allowLevelZero ? (
             <label className="block">
@@ -215,7 +382,7 @@ export default function IdentityStepPage() {
                 Nível inicial na crônica
               </span>
               <select
-                className="input-feudal mt-1 pl-4 normal-case"
+                className="input-feudal mt-1 normal-case"
                 value={store.startLevel}
                 onChange={(e) => store.setStartLevel(Number(e.target.value) === 0 ? 0 : 1)}
               >
@@ -233,16 +400,6 @@ export default function IdentityStepPage() {
               maxLength={160}
               onChange={(v) => store.setIdentity({ sire: v })}
               placeholder="Ex.: Conde Vencel Rikard de Buda"
-            />
-          ) : null}
-
-          {hasFaith ? (
-            <Field
-              label="Conceito Primordial Sintético"
-              value={store.concept}
-              maxLength={240}
-              onChange={(v) => store.setIdentity({ concept: v })}
-              placeholder="Ex.: Diplomata Cruzado Rejeitado"
             />
           ) : null}
 
@@ -265,85 +422,289 @@ export default function IdentityStepPage() {
 
       <Section
         number={showFaithSection ? '03' : '02'}
-        title="Profissão"
+        title="Ofícios & Especializações"
       >
-        <p className="mb-3 text-xs text-on-surface-variant">
-          1 escolha. Ocupação ou profissão do personagem, independente da Classe e da Condição social.
-        </p>
-        <div className="grid gap-3 md:grid-cols-3">
-          <label className="block">
-            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
-              Família do ofício
-            </span>
-            <select
-              className="input-feudal mt-1 pl-3 normal-case"
-              value={craftFamily}
-              onChange={(e) => setCraftFamily(e.target.value)}
-            >
-              <option value="">Todas as famílias ({compendium.crafts.length})</option>
-              {craftFamilies.map((fam) => (
-                <option key={fam} value={fam}>
-                  {fam}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
-              Buscar ofício
-            </span>
-            <input
-              className="input-feudal mt-1 pl-3 normal-case"
-              placeholder="Ex.: Ferreiro, Boticário, Escriba…"
-              value={craftQuery}
-              onChange={(e) => setCraftQuery(e.target.value)}
-            />
-          </label>
-
-          <label className="block">
-            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
-              Ofício selecionado
-            </span>
-            <select
-              className="input-feudal mt-1 pl-3 normal-case"
-              aria-label="Profissão"
-              value={store.craftKey ?? ''}
-              onChange={(e) => {
-                const key = e.target.value
-                if (!key) {
-                  store.setCraft(null, null)
-                  return
-                }
-                const found = compendium.crafts.find((c) => (c.itemKey ?? c.name) === key)
-                store.setCraft(key, found?.name ?? key)
-              }}
-            >
-              <option value="">Sem ofício declarado…</option>
-              {filteredCrafts.map((c) => {
-                const k = c.itemKey ?? c.name
-                return (
-                  <option key={c.id} value={k}>
-                    {c.name} ({c.groupName})
-                  </option>
-                )
-              })}
-            </select>
-          </label>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-on-surface-variant">
+            Escolha até <strong>{MAX_CRAFT_FAMILIES} ofícios/famílias distintas</strong> (Principal e Secundário), independentes de Classe e Condição social.
+          </p>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-semibold ${
+              selectedFamilies.length > 0
+                ? 'border-secondary/45 bg-secondary/12 text-secondary'
+                : 'border-border-subtle bg-bg-inset text-text-muted'
+            }`}
+          >
+            Ofícios escolhidos: {selectedFamilies.length} / {MAX_CRAFT_FAMILIES}
+          </span>
         </div>
 
-        {selectedCraftObj ? (
-          <div className="mt-3 rounded border border-secondary/35 bg-secondary/5 px-4 py-3 text-xs">
-            <p className="font-serif text-sm text-on-surface">
-              {selectedCraftObj.name}{' '}
-              <span className="text-secondary">· {selectedCraftObj.groupName}</span>
-            </p>
-            <p className="mt-1 text-on-surface-variant">{selectedCraftObj.description}</p>
-            {selectedCraftObj.parentKey ? (
-              <p className="mt-1 text-[11px] text-secondary">
-                Competência associada em Aptidões: <code>{selectedCraftObj.parentKey}</code>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {OFFICIAL_CRAFT_FAMILIES.map((family) => {
+            const idx = selectedFamilies.findIndex(
+              (f) => foldLookup(resolveCanonicalCraftFamily(f) ?? f) === foldLookup(family),
+            )
+            const chosen = idx >= 0
+            const reachedFamilyCap = !chosen && selectedFamilies.length >= MAX_CRAFT_FAMILIES
+            const count = craftsByFamily.get(family)?.length ?? 0
+            const tier = craftIncomeTierForFamily(family)
+            return (
+              <button
+                key={family}
+                type="button"
+                disabled={reachedFamilyCap}
+                aria-pressed={chosen}
+                onClick={() => handleToggleFamily(family)}
+                className={`flex flex-col justify-between rounded-lg border px-3 py-2.5 text-left text-xs transition ${
+                  chosen
+                    ? 'border-accent-primary bg-accent-primary/14 text-text-primary shadow-[inset_0_0_0_1px_rgba(158,42,43,0.35)]'
+                    : reachedFamilyCap
+                      ? 'cursor-not-allowed border-border-subtle bg-bg-inset/40 text-text-muted opacity-50'
+                      : 'cursor-pointer border-border-subtle bg-surface text-text-secondary hover:border-border-strong hover:bg-surface-elevated hover:text-text-primary'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="font-medium leading-snug">{family}</span>
+                  {chosen ? (
+                    <span className="shrink-0 rounded bg-accent-primary px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase">
+                      {idx === 0 ? 'Principal' : 'Secundário'}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="mt-1.5 text-[10px] text-on-surface-variant">
+                  {count} esp. · {tier?.label}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {craftWarning ? (
+          <div
+            role="alert"
+            className="mt-3 flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
+          >
+            <span className="material-symbols-outlined shrink-0 text-base" aria-hidden="true">
+              warning
+            </span>
+            <span>{craftWarning}</span>
+          </div>
+        ) : null}
+
+        {/* Bloco dinâmico logo abaixo dos ofícios escolhidos */}
+        <div className="mt-5 rounded-lg border border-border-subtle bg-bg-inset/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+            <div>
+              <h3 className="font-serif text-base text-on-surface">
+                Especializações dos Ofícios Escolhidos (máx. {MAX_SPECIALIZATIONS} — 1 por ofício)
+              </h3>
+              <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                Ao selecionar 1 especialização de um ofício, as demais desse mesmo ofício ficam bloqueadas — a 2ª escolha deve vir de outro ofício distinto.
               </p>
-            ) : null}
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                selectedSpecs.length >= MAX_SPECIALIZATIONS
+                  ? 'border-success/40 bg-success/12 text-success'
+                  : 'border-accent-primary/40 bg-accent-primary/12 text-text-primary'
+              }`}
+              role="status"
+            >
+              Especializações selecionadas: {selectedSpecs.length} / {MAX_SPECIALIZATIONS}
+            </span>
+          </div>
+
+          {selectedFamilies.length === 0 ? (
+            <p className="mt-3 text-xs text-on-surface-variant">
+              Selecione 1 ou 2 ofícios acima para visualizar e escolher suas especializações.
+            </p>
+          ) : (
+            <>
+              <div className="mt-3">
+                <input
+                  aria-label="Filtrar especializações dos ofícios escolhidos"
+                  className="input-feudal w-full max-w-md normal-case"
+                  placeholder="Filtrar especialização (ex.: Ferreiro, Herbalista, Escriba…)"
+                  value={craftQuery}
+                  onChange={(e) => setCraftQuery(e.target.value)}
+                />
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {selectedFamilies.map((family, famIdx) => {
+                  const famFold = foldLookup(resolveCanonicalCraftFamily(family) ?? family)
+                  const chosenInFamily = selectedSpecs.find(
+                    (s) => foldLookup(resolveCanonicalCraftFamily(s.oficioOrigemId) ?? s.oficioOrigemId) === famFold,
+                  )
+                  const q = foldLookup(craftQuery)
+                  const allOptions = craftsByFamily.get(family) ?? []
+                  const visibleOptions = q
+                    ? allOptions.filter(
+                        (opt) =>
+                          foldLookup(opt.name).includes(q) ||
+                          foldLookup(opt.description).includes(q) ||
+                          foldLookup(opt.competenceKey).includes(q),
+                      )
+                    : allOptions
+
+                  return (
+                    <div
+                      key={family}
+                      className="rounded-lg border border-border-subtle bg-surface p-3.5"
+                    >
+                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-serif text-sm font-semibold text-on-surface">
+                            {family}
+                          </span>
+                          <span className="badge-neutral">
+                            {famIdx === 0 ? 'Ofício Principal' : 'Ofício Secundário'}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-secondary">
+                          {chosenInFamily ? `1 / 1 · ${chosenInFamily.craftName}` : '0 / 1 selecionada'}
+                        </span>
+                      </div>
+
+                      {chosenInFamily ? (
+                        <p className="mb-2.5 flex items-center gap-1.5 rounded border border-secondary/35 bg-secondary/10 px-2.5 py-1.5 text-[11px] text-secondary">
+                          <span className="material-symbols-outlined text-sm" aria-hidden="true">lock</span>
+                          Limite de 1 especialização neste ofício atingido — escolha a 2ª especialização em outro ofício.
+                        </p>
+                      ) : null}
+
+                      {visibleOptions.length === 0 ? (
+                        <p className="text-xs text-on-surface-variant">
+                          Nenhuma especialização encontrada para este filtro em {family}.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {visibleOptions.map((opt) => {
+                            const isSelected = selectedSpecs.some(
+                              (s) => foldLookup(s.craftKey) === foldLookup(opt.key),
+                            )
+                            const lockedBySameOrigin = !isSelected && Boolean(chosenInFamily)
+                            const lockedByCap = !isSelected && selectedSpecs.length >= MAX_SPECIALIZATIONS
+                            const isDisabled = lockedBySameOrigin || lockedByCap
+                            const compDisplay =
+                              competenceLabelMap.get(opt.competenceKey) ?? opt.competenceKey
+
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={isDisabled}
+                                aria-pressed={isSelected}
+                                title={
+                                  lockedBySameOrigin
+                                    ? 'Limite de 1 especialização neste ofício atingido — desmarque a atual ou escolha em outro ofício.'
+                                    : lockedByCap
+                                      ? `Máximo de ${MAX_SPECIALIZATIONS} especializações atingido.`
+                                      : opt.description
+                                }
+                                onClick={() => handleToggleSpec(opt)}
+                                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition ${
+                                  isSelected
+                                    ? 'cursor-pointer border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_0_10px_-4px_rgba(158,42,43,0.65)]'
+                                    : isDisabled
+                                      ? 'cursor-not-allowed border-border-subtle bg-bg-inset/40 text-text-muted opacity-45'
+                                      : 'cursor-pointer border-border-subtle bg-bg-inset text-text-secondary hover:border-border-strong hover:bg-surface-elevated hover:text-text-primary'
+                                }`}
+                              >
+                                {isDisabled ? (
+                                  <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                                    lock
+                                  </span>
+                                ) : null}
+                                <span>{opt.name}</span>
+                                {compDisplay ? (
+                                  <span
+                                    className={`text-[10px] ${
+                                      isSelected ? 'text-white/85' : 'text-secondary'
+                                    }`}
+                                  >
+                                    · +1 {compDisplay}
+                                  </span>
+                                ) : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Card resumo dos benefícios concedidos */}
+        {selectedFamilies.length > 0 || selectedSpecs.length > 0 ? (
+          <div className="mt-4 rounded-lg border border-accent-primary/40 bg-accent-primary/8 p-4 text-xs">
+            <p className="font-serif text-sm font-semibold text-on-surface">
+              Benefícios Mecânicos dos Ofícios Escolhidos
+            </p>
+            <div className="mt-2.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+                <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+                  Bônus em Competências
+                </p>
+                {selectedSpecs.length > 0 ? (
+                  <ul className="mt-1 space-y-0.5 text-on-surface">
+                    {selectedSpecs.map((spec) => {
+                      const comp = spec.competenceKey
+                        ? (competenceLabelMap.get(spec.competenceKey) ?? spec.competenceKey)
+                        : 'Ofícios'
+                      return (
+                        <li key={spec.craftKey}>
+                          <strong>+1 {comp}</strong>{' '}
+                          <span className="text-on-surface-variant">({spec.craftName})</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-on-surface-variant">Escolha até 2 especializações acima.</p>
+                )}
+              </div>
+
+              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+                <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+                  Ferramenta Inicial (Comum)
+                </p>
+                <p className="mt-1 font-medium text-on-surface">
+                  {starterTool ? starterTool.name : '—'}
+                </p>
+                <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                  Entregue automaticamente no inventário ao concluir.
+                </p>
+              </div>
+
+              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+                <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+                  Renda entre Sessões
+                </p>
+                <p className="mt-1 font-medium text-on-surface">
+                  {incomeTier ? incomeTier.label : '—'}
+                </p>
+                <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                  Baseada no Ofício Principal ({primaryFamily ?? '—'}).
+                </p>
+              </div>
+
+              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+                <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+                  Mercado & Reparo
+                </p>
+                <p className="mt-1 font-medium text-on-surface">
+                  −{CRAFT_SHOP_DISCOUNT_PERCENT}% em insumos e serviços
+                </p>
+                <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                  Desconto automático e reparo/produção compatível.
+                </p>
+              </div>
+            </div>
           </div>
         ) : null}
       </Section>
@@ -373,7 +734,7 @@ function Field({
         {required ? <span className="text-primary"> *</span> : null}
       </span>
       <input
-        className="input-feudal mt-1 pl-4 normal-case"
+        className="input-feudal mt-1 normal-case"
         value={value}
         maxLength={maxLength}
         onChange={(e) => onChange(e.target.value)}

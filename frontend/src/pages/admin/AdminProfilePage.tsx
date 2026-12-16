@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AdminAchievementsPanel } from '../../components/admin/AdminAchievementsPanel'
 import { AdminCharacterReviews } from '../../components/admin/AdminCharacterReviews'
 import { AdminNoticesPanel } from '../../components/admin/AdminNoticesPanel'
@@ -21,17 +21,73 @@ export default function AdminProfilePage() {
  const session = useAuthStore((s) => s.session)
  const qc = useQueryClient()
  const { push } = useToast()
- const [backupFile, setBackupFile] = useState<Record<string, unknown> | null>(null)
- const [downloadingBackup, setDownloadingBackup] = useState(false)
  const [validatingStorage, setValidatingStorage] = useState(false)
- const [drilling, setDrilling] = useState(false)
- const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false)
- const [restoring, setRestoring] = useState(false)
- const [drill, setDrill] = useState<string | null>(null)
+ const [restorePointName, setRestorePointName] = useState('')
+ const [pendingRestoreTarget, setPendingRestoreTarget] = useState<{ id: string; name: string } | null>(null)
+ const [migrationSummary, setMigrationSummary] = useState<{
+  totalScanned: number
+  updated: number
+  draftsUpdated: number
+  alreadyUpToDate: number
+  errors: number
+ } | null>(null)
+ const migrateLegacyMutation = useMutation({
+  mutationFn: () => api.adminMigrateLegacyCharacters(),
+  onSuccess: (summary) => {
+   setMigrationSummary(summary)
+   void qc.invalidateQueries({ queryKey: ['admin-character-reviews'] })
+   void qc.invalidateQueries({ queryKey: ['me-profile'] })
+   const draftNote = summary.draftsUpdated > 0 ? ` (${summary.draftsUpdated} em rascunho/revisão)` : ''
+   push(
+    summary.updated > 0
+     ? `${summary.updated} ficha(s) atualizada(s) com sucesso${draftNote}, ${summary.errors} erro(s).`
+     : `Todas as ${summary.totalScanned} ficha(s) da campanha já estavam atualizadas (${summary.errors} erro(s)).`,
+    summary.errors > 0 ? 'error' : 'success',
+   )
+  },
+  onError: (err: Error) => push(err.message || 'Falha ao atualizar fichas antigas.', 'error'),
+ })
  const { data: profile, isLoading, isError, refetch } = useQuery({
  queryKey: ['me-profile'],
  queryFn: () => api.getMeProfile(),
  enabled: !!session,
+ })
+ const { data: restorePoints = [] } = useQuery({
+ queryKey: ['admin-restore-points'],
+ queryFn: () => api.adminListRestorePoints(),
+ enabled: profile?.role === 'admin',
+ })
+ const createRestorePointMutation = useMutation({
+ mutationFn: (name: string) => api.adminCreateRestorePoint(name),
+ onSuccess: (created) => {
+ setRestorePointName('')
+ void qc.invalidateQueries({ queryKey: ['admin-restore-points'] })
+ push(`Ponto de restauração "${created.name}" criado no servidor.`, 'success')
+ },
+ onError: (err: Error) => push(err.message || 'Falha ao criar ponto de restauração.', 'error'),
+ })
+ const applyRestorePointMutation = useMutation({
+ mutationFn: (id: string) => api.adminRestoreVisualPoint(id),
+ onSuccess: (report) => {
+ setPendingRestoreTarget(null)
+ push(
+ `Ponto "${report.name}" restaurado: ${report.characters} fichas, ${report.sessions} mesas e ${report.wallets} carteiras.`,
+ 'success',
+ )
+ void qc.invalidateQueries()
+ },
+ onError: (err: Error) => {
+ setPendingRestoreTarget(null)
+ push(err.message || 'Falha ao restaurar ponto.', 'error')
+ },
+ })
+ const deleteRestorePointMutation = useMutation({
+ mutationFn: (id: string) => api.adminDeleteRestorePoint(id),
+ onSuccess: () => {
+ void qc.invalidateQueries({ queryKey: ['admin-restore-points'] })
+ push('Ponto de restauração removido.', 'info')
+ },
+ onError: (err: Error) => push(err.message || 'Falha ao remover ponto.', 'error'),
  })
  const { data: activity } = useQuery({
  queryKey: adminQueryKeys.mesaActivity,
@@ -116,37 +172,43 @@ export default function AdminProfilePage() {
  </div>
  </section>
 
+ <section className="card-surface flex flex-wrap items-center justify-between gap-3 p-4">
+  <div className="min-w-0 flex-1 space-y-0.5">
+   <h2 className="font-label-sm text-xs text-secondary uppercase">
+    Migração Automática de Fichas Antigas (Valdombra 1242)
+   </h2>
+   <p className="text-xs text-on-surface-variant">
+    Atualiza em lote todas as fichas antigas da campanha — incluindo fichas aprovadas, em rascunho e fichas que voltaram para revisão — preservando todos os dados salvos.
+   </p>
+   {migrationSummary ? (
+    <p className="pt-1 text-xs font-medium text-on-surface">
+     Resultado: {migrationSummary.updated} fichas atualizadas com sucesso
+     {migrationSummary.draftsUpdated > 0 ? ` (${migrationSummary.draftsUpdated} em rascunho/revisão)` : ''},{' '}
+     {migrationSummary.alreadyUpToDate} já atualizadas, {migrationSummary.errors} erros.
+    </p>
+   ) : null}
+  </div>
+  <button
+   type="button"
+   className="btn-secondary shrink-0 text-xs"
+   disabled={migrateLegacyMutation.isPending}
+   onClick={() => migrateLegacyMutation.mutate()}
+  >
+   {migrateLegacyMutation.isPending ? 'Atualizando fichas…' : 'Atualizar Fichas Antigas da Campanha'}
+  </button>
+ </section>
+
  {profile.role === 'admin' ? (
- <section className="card-surface space-y-3 p-5">
- <h2 className="font-label-sm text-xs text-secondary uppercase">Cópia da campanha</h2>
- <div className="flex flex-wrap items-center gap-3">
- <button
- type="button"
- className="btn-secondary text-xs"
- disabled={downloadingBackup}
- onClick={() => {
- if (downloadingBackup) return
- setDownloadingBackup(true)
- void api
- .adminDownloadBackup()
- .then((data) => {
- const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
- const url = URL.createObjectURL(blob)
- const link = document.createElement('a')
- link.href = url
- link.download = 'beladona-backup.json'
- document.body.appendChild(link)
- link.click()
- document.body.removeChild(link)
- window.setTimeout(() => URL.revokeObjectURL(url), 1000)
- push('Cópia da campanha baixada.', 'success')
- })
- .catch((err: Error) => push(err.message || 'Falha ao baixar cópia da campanha.', 'error'))
- .finally(() => setDownloadingBackup(false))
- }}
- >
- {downloadingBackup ? 'Baixando…' : 'Baixar cópia da campanha'}
- </button>
+ <section className="card-surface space-y-4 p-5">
+ <div className="flex flex-wrap items-start justify-between gap-2">
+ <div>
+ <h2 className="font-label-sm text-xs text-secondary uppercase">
+ Pontos de Restauração da Campanha
+ </h2>
+ <p className="mt-0.5 text-xs text-on-surface-variant">
+ Salve e restaure marcos completos da campanha diretamente no servidor, com confirmação visual.
+ </p>
+ </div>
  <button
  type="button"
  className="btn-secondary text-xs"
@@ -168,56 +230,87 @@ export default function AdminProfilePage() {
  >
  {validatingStorage ? 'Validando…' : 'Validar referências de mídia'}
  </button>
- <label className="btn-secondary cursor-pointer text-xs">
- {drilling ? 'Validando cópia…' : 'Escolher cópia para ensaiar'}
- <input
- className="sr-only"
- type="file"
- accept="application/json"
- disabled={drilling}
- onChange={(event) => {
- const file = event.target.files?.[0]
- if (!file) return
- setDrilling(true)
- setBackupFile(null)
- setDrill(null)
- void file
- .text()
- .then(async (text) => {
- const parsed = JSON.parse(text) as Record<string, unknown>
- const report = await api.adminDrillBackup(parsed)
- return { parsed, report }
- })
- .then(({ parsed, report }) => {
- if (!report) return
- setBackupFile(parsed)
- setDrill(
- `${report.profiles} perfis, ${report.characters} fichas, ${report.inventoryItems} itens, ${report.sessions} mesas, ${report.gold} ouro, ${report.silver} prata, ${report.copper} bronze, ${report.imageReferences} imagens citadas. ${report.storageNote}`,
- )
- })
- .catch((err: unknown) => {
- setBackupFile(null)
- setDrill(null)
- push(err instanceof Error && err.message ? err.message : 'A cópia não pôde ser lida.', 'error')
- })
- .finally(() => setDrilling(false))
- event.target.value = ''
+ </div>
+
+ <form
+ className="flex flex-wrap items-end gap-2"
+ onSubmit={(e) => {
+ e.preventDefault()
+ const name = restorePointName.trim()
+ if (name.length < 2) return
+ createRestorePointMutation.mutate(name)
  }}
+ >
+ <label className="min-w-[14rem] flex-1 text-xs uppercase text-on-surface-variant">
+ Nome do ponto de restauração
+ <input
+ className="input-feudal mt-1 w-full text-sm normal-case"
+ placeholder="Ex.: Antes do Cerco de Morvain"
+ value={restorePointName}
+ onChange={(e) => setRestorePointName(e.target.value)}
  />
  </label>
  <button
- type="button"
- className="btn-secondary text-xs"
- disabled={!backupFile || restoring || drilling}
- onClick={() => {
- if (!backupFile || restoring) return
- setConfirmRestoreOpen(true)
- }}
+ type="submit"
+ className="btn-primary text-xs"
+ disabled={restorePointName.trim().length < 2 || createRestorePointMutation.isPending}
  >
- {restoring ? 'Restaurando…' : 'Restaurar esta cópia'}
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">history</span>
+ {createRestorePointMutation.isPending ? 'Salvando…' : 'Criar Ponto de Restauração'}
+ </button>
+ </form>
+
+ {restorePoints.length === 0 ? (
+ <p className="text-xs text-on-surface-variant">
+ Nenhum ponto de restauração criado ainda. Crie um antes de grandes eventos da crônica.
+ </p>
+ ) : (
+ <div className="overflow-x-auto rounded border border-outline-variant/35">
+ <table className="w-full text-left text-xs">
+ <thead className="border-b border-outline-variant/30 bg-surface-container-low/60 text-[10px] uppercase text-on-surface-variant">
+ <tr>
+ <th className="px-3 py-2">Nome</th>
+ <th className="px-3 py-2">Data</th>
+ <th className="px-3 py-2">Resumo</th>
+ <th className="px-3 py-2 text-right">Ações</th>
+ </tr>
+ </thead>
+ <tbody className="divide-y divide-outline-variant/25">
+ {restorePoints.map((rp) => (
+ <tr key={rp.id}>
+ <td className="px-3 py-2 font-serif text-sm text-on-surface">{rp.name}</td>
+ <td className="px-3 py-2 text-on-surface-variant">
+ {new Date(rp.createdAt).toLocaleString('pt-BR')}
+ </td>
+ <td className="px-3 py-2 text-on-surface-variant">
+ {rp.counts.characters} fichas · {rp.counts.sessions} mesas · {rp.counts.wallets} carteiras
+ </td>
+ <td className="px-3 py-2 text-right">
+ <div className="inline-flex items-center gap-1.5">
+ <button
+ type="button"
+ className="btn-primary px-2.5 py-1 text-[11px]"
+ disabled={applyRestorePointMutation.isPending}
+ onClick={() => setPendingRestoreTarget({ id: rp.id, name: rp.name })}
+ >
+ Restaurar
+ </button>
+ <button
+ type="button"
+ className="btn-secondary px-2 py-1 text-[11px]"
+ disabled={deleteRestorePointMutation.isPending}
+ onClick={() => deleteRestorePointMutation.mutate(rp.id)}
+ >
+ Remover
  </button>
  </div>
- {drill ? <p className="text-sm text-on-surface">{drill}</p> : null}
+ </td>
+ </tr>
+ ))}
+ </tbody>
+ </table>
+ </div>
+ )}
  </section>
  ) : null}
 
@@ -272,27 +365,19 @@ export default function AdminProfilePage() {
  <AdminAchievementsPanel />
  </div>
  <ConfirmDialog
- open={confirmRestoreOpen}
- title="Restaurar cópia da campanha"
- description="Restaurar esta cópia substituirá perfis, mesas, regras e carteiras atuais. Deseja continuar?"
- confirmLabel="Restaurar cópia"
- busy={restoring}
- onCancel={() => setConfirmRestoreOpen(false)}
+ open={pendingRestoreTarget !== null}
+ title="Restaurar ponto da campanha"
+ description={
+ pendingRestoreTarget
+ ? `Restaurar "${pendingRestoreTarget.name}" substituirá perfis, mesas, regras e carteiras atuais pelo estado salvo. Deseja continuar?`
+ : ''
+ }
+ confirmLabel="Confirmar restauração"
+ busy={applyRestorePointMutation.isPending}
+ onCancel={() => setPendingRestoreTarget(null)}
  onConfirm={() => {
- if (!backupFile || restoring) return
- setRestoring(true)
- void api
- .adminRestoreBackup(backupFile)
- .then((report) => {
- setConfirmRestoreOpen(false)
- push(`Cópia restaurada: ${report.characters} fichas e ${report.wallets} carteiras.`, 'success')
- void qc.invalidateQueries()
- })
- .catch((error: Error) => {
- setConfirmRestoreOpen(false)
- push(error.message || 'Falha ao restaurar cópia.', 'error')
- })
- .finally(() => setRestoring(false))
+ if (!pendingRestoreTarget || applyRestorePointMutation.isPending) return
+ applyRestorePointMutation.mutate(pendingRestoreTarget.id)
  }}
  />
  </div>

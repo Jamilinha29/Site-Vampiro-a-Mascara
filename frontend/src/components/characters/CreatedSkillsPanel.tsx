@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useCompendium } from '../../hooks/useCompendium'
+import { evaluatePlayerSkillLimit } from '../../lib/valdombraRules'
 import type { CreatedSkill } from '../../types/profile'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
@@ -20,6 +21,8 @@ type Props = {
  skills: CreatedSkill[]
  onChange: (skills: CreatedSkill[]) => Promise<void> | void
  busy?: boolean
+ /** Nível do personagem para aplicar o limitador oficial `2 + floor(nivel/2)`. */
+ characterLevel?: number
  /** Na sessão: botão Usar. */
  onUse?: (skill: CreatedSkill) => void
  compact?: boolean
@@ -38,12 +41,16 @@ function emptyDraft(): Omit<CreatedSkill, 'id'> {
  }
 }
 
-export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: Props) {
+export function CreatedSkillsPanel({ skills, onChange, busy, characterLevel, onUse, compact }: Props) {
  const { compendium } = useCompendium()
  const [editingId, setEditingId] = useState<string | null>(null)
  const [creating, setCreating] = useState(false)
  const [draft, setDraft] = useState(emptyDraft())
  const [confirmDeleteSkill, setConfirmDeleteSkill] = useState<CreatedSkill | null>(null)
+ const skillLimit = useMemo(
+ () => (characterLevel != null ? evaluatePlayerSkillLimit(characterLevel, skills) : null),
+ [characterLevel, skills],
+ )
 
  const prerequisiteOptions = useMemo(() => {
  const items: Array<{ key: string; label: string }> = []
@@ -94,6 +101,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  attributeMod: draft.attributeMod,
  howItWorks: draft.howItWorks.trim(),
  manaCost,
+ origin: 'player',
  ...(bloodCost > 0 ? { bloodCost } : {}),
  ...(prerequisiteKey ? { prerequisiteKey } : {}),
  }
@@ -142,11 +150,28 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  return (
  <div className="space-y-3">
  <div className="flex flex-wrap items-center justify-between gap-2">
+ <div className="space-y-0.5">
  <p className="text-xs text-on-surface-variant">
  Técnicas e disciplinas do personagem — podem exigir pré-requisito do catálogo e gastar Mana/Glamour ou Sangue.
  </p>
- <button type="button" className="btn-secondary" disabled={busy || formOpen} onClick={startCreate}>
- + Habilidade
+ {skillLimit ? (
+ <p className="text-[11px] font-semibold text-secondary">
+ Habilidades: {skillLimit.label}
+ {skillLimit.isLegacyOverCap
+ ? ' · Ficha legada preservada (evolua de nível para liberar novos espaços)'
+ : !skillLimit.canAddPlayerSkill
+ ? ' · Limite do nível atingido'
+ : ''}
+ </p>
+ ) : null}
+ </div>
+ <button
+ type="button"
+ className="btn-secondary"
+ disabled={busy || formOpen || (skillLimit != null && !skillLimit.canAddPlayerSkill)}
+ onClick={startCreate}
+ >
+ Criar Habilidade
  </button>
  </div>
 
@@ -155,7 +180,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <label className="block text-[10px] uppercase text-on-surface-variant">
  Nome
  <input
- className="input-feudal mt-1 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 text-sm normal-case"
  value={draft.name}
  onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
  />
@@ -164,7 +189,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <label className="block text-[10px] uppercase text-on-surface-variant">
  Dado
  <select
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={draft.die}
  onChange={(e) => setDraft((d) => ({ ...d, die: e.target.value }))}
  >
@@ -178,7 +203,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <label className="block text-[10px] uppercase text-on-surface-variant">
  Atributo
  <select
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={draft.attribute}
  onChange={(e) => setDraft((d) => ({ ...d, attribute: e.target.value }))}
  >
@@ -193,7 +218,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  Mod. atributo
  <input
  type="number"
- className="input-feudal mt-1 pl-3"
+ className="input-feudal mt-1"
  value={draft.attributeMod}
  onChange={(e) => setDraft((d) => ({ ...d, attributeMod: Number(e.target.value) || 0 }))}
  />
@@ -205,7 +230,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <input
  type="number"
  min={0}
- className="input-feudal mt-1 pl-3"
+ className="input-feudal mt-1"
  value={draft.manaCost ?? 0}
  onChange={(e) => setDraft((d) => ({ ...d, manaCost: Math.max(0, Number(e.target.value) || 0) }))}
  />
@@ -216,7 +241,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  type="number"
  min={0}
  max={10}
- className="input-feudal mt-1 pl-3"
+ className="input-feudal mt-1"
  value={draft.bloodCost ?? 0}
  onChange={(e) => setDraft((d) => ({ ...d, bloodCost: Math.max(0, Math.min(10, Number(e.target.value) || 0)) }))}
  />
@@ -224,7 +249,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <label className="block text-[10px] uppercase text-on-surface-variant">
  Pré-requisito no catálogo
  <select
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={draft.prerequisiteKey ?? ''}
  onChange={(e) => setDraft((d) => ({ ...d, prerequisiteKey: e.target.value }))}
  >
@@ -240,7 +265,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  <label className="block text-[10px] uppercase text-on-surface-variant">
  Como funciona
  <textarea
- className="input-feudal mt-1 min-h-16 pl-3 normal-case"
+ className="input-feudal mt-1 min-h-16 normal-case"
  value={draft.howItWorks}
  onChange={(e) => setDraft((d) => ({ ...d, howItWorks: e.target.value }))}
  placeholder="Descreva o efeito e o uso na mesa…"
@@ -281,7 +306,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  {skill.prerequisiteKey ? ` · req. ${skill.prerequisiteKey}` : ''}
  </p>
  </div>
- <div className="flex flex-wrap gap-1.5">
+ <div className="flex flex-wrap items-center gap-1.5">
  {onUse ? (
  <button type="button" className="btn-primary" disabled={busy} onClick={() => onUse(skill)}>
  Usar
@@ -294,7 +319,7 @@ export function CreatedSkillsPanel({ skills, onChange, busy, onUse, compact }: P
  </button>
  <button
  type="button"
- className="text-xs text-on-surface-variant underline"
+ className="btn-ghost-danger"
  disabled={busy}
  onClick={() => setConfirmDeleteSkill(skill)}
  >

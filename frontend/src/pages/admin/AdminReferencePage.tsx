@@ -1,1162 +1,1551 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import {
- draftToReferencePayload,
- parseMultilineCsv,
- parseSingleKindCsv,
- parseXlsxWorkbook,
- extractCompendiumFromGrid,
- type ParsedReferenceDraft,
+  draftToReferencePayload,
+  extractCompendiumFromGrid,
+  parseMultilineCsv,
+  parseSingleKindCsv,
+  parseXlsxWorkbook,
+  type ParsedReferenceDraft,
+  type ReferenceExtraMode,
 } from '../../lib/spreadsheetImport'
-import { api, type ReferenceEntry } from '../../services/api'
+import {
+  api,
+  type ReferenceEntry,
+  type ReferenceRemovedItem,
+  type ReferenceSyncMode,
+} from '../../services/api'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { FileDropzone } from '../../components/ui/FileDropzone'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 
-const KINDS = [
- { id: 'faith', label: 'Fé', extra: 'faith' as const },
- { id: 'mortal_order', label: 'Ordens mortais', extra: 'none' as const },
- { id: 'monster_type', label: 'Tipos de monstro', extra: 'none' as const },
- { id: 'equipment_type', label: 'Tipos de equipamento', extra: 'none' as const },
- { id: 'magic', label: 'Magia', extra: 'none' as const },
- { id: 'relic', label: 'Relíquias', extra: 'none' as const },
- { id: 'subclass', label: 'Subclasses', extra: 'class' as const },
- { id: 'attribute', label: 'Atributos', extra: 'compendium' as const },
- { id: 'ability', label: 'Habilidades', extra: 'compendium' as const },
- { id: 'craft', label: 'Ofícios', extra: 'compendium' as const },
- { id: 'resource', label: 'Recursos', extra: 'compendium' as const },
- { id: 'condition', label: 'Condições', extra: 'compendium' as const },
-]
+type KindDef = {
+  id: string
+  label: string
+  icon: string
+  extra: ReferenceExtraMode
+  groupLabel?: string
+}
+
+const KINDS: readonly KindDef[] = [
+  { id: 'faith', label: 'Religiões', icon: 'church', extra: 'faith', groupLabel: 'Alinhamento' },
+  { id: 'mortal_order', label: 'Caçadores', icon: 'shield', extra: 'rich', groupLabel: 'Classe sugerida' },
+  { id: 'monster_type', label: 'Monstros', icon: 'pets', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'equipment_type', label: 'Equipamentos', icon: 'swords', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'subclass', label: 'Subclasses', icon: 'account_tree', extra: 'class', groupLabel: 'Tipo' },
+  { id: 'attribute', label: 'Atributos', icon: 'vital_signs', extra: 'compendium', groupLabel: 'Grupo' },
+  { id: 'aptitude', label: 'Aptidões', icon: 'category', extra: 'compendium', groupLabel: 'Categoria' },
+  { id: 'ability', label: 'Habilidades e Especialidades', icon: 'psychology', extra: 'compendium', groupLabel: 'Grupo' },
+  { id: 'craft', label: 'Ofícios', icon: 'handyman', extra: 'compendium', groupLabel: 'Família do ofício' },
+  { id: 'resource', label: 'Recursos', icon: 'inventory_2', extra: 'compendium', groupLabel: 'Grupo' },
+  { id: 'condition', label: 'Condições', icon: 'warning', extra: 'compendium', groupLabel: 'Grupo' },
+  { id: 'material', label: 'Materiais', icon: 'construction', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'npc', label: 'NPCs', icon: 'groups', extra: 'rich', groupLabel: 'Classificação' },
+  { id: 'race', label: 'Raças', icon: 'diversity_3', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'vampire_clan', label: 'Clãs Vampíricos', icon: 'bloodtype', extra: 'rich', groupLabel: 'Hierarquia' },
+  { id: 'bloodline', label: 'Bloodlines', icon: 'hub', extra: 'rich', groupLabel: 'Clã de origem' },
+  { id: 'myth', label: 'Contos e Mitos', icon: 'auto_stories', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'xp_rule', label: 'Regras de XP', icon: 'military_tech', extra: 'rich', groupLabel: 'Categoria' },
+] as const
+
+const KIND_BY_ID = new Map<string, KindDef>(KINDS.map((item) => [item.id, item]))
 
 const STATUS_LABELS: Record<string, string> = {
- approved: 'Aprovado / Existe',
- specialty: 'Especialidade',
- candidate: 'Candidata',
- partial: 'Parcial',
- proposed: 'Proposto',
+  approved: 'Aprovado / Existe',
+  specialty: 'Especialidade',
+  candidate: 'Candidata',
+  partial: 'Parcial',
+  proposed: 'Proposto',
 }
 
 const ERA_LABELS: Record<string, string> = {
- medieval: 'Medieval',
- fantasia: 'Fantasia medieval',
- moderna: 'Campanha moderna',
- depende_epoca: 'Depende da época',
+  medieval: 'Medieval',
+  fantasia: 'Fantasia medieval',
+  moderna: 'Campanha moderna',
+  depende_epoca: 'Depende da época',
 }
 
 type Draft = ParsedReferenceDraft
 
+type WorkbookServerSummary = {
+  syncMode: ReferenceSyncMode
+  added: number
+  updated: number
+  skipped: number
+  removed: number
+  removedItems: ReferenceRemovedItem[]
+  rejected: number
+  sheets: Record<
+    string,
+    {
+      kind: string
+      added: number
+      updated: number
+      skipped: number
+      removed: number
+      removedItems: ReferenceRemovedItem[]
+      rejected: number
+    }
+  >
+}
+
 const emptyDraft = (): Draft => ({
- name: '',
- description: '',
- className: '',
- faithPath: '',
- itemKey: '',
- groupName: '',
- status: 'approved',
- parentKey: '',
- era: 'medieval',
+  name: '',
+  description: '',
+  className: '',
+  faithPath: '',
+  itemKey: '',
+  groupName: '',
+  status: 'approved',
+  parentKey: '',
+  era: 'medieval',
 })
 
+function formatWorkbookPayload(sheets: Record<string, Draft[]>): Record<string, Array<Partial<ReferenceEntry>>> {
+  const formatted: Record<string, Array<Partial<ReferenceEntry>>> = {}
+  for (const [sheetKey, rows] of Object.entries(sheets)) {
+    const def = KIND_BY_ID.get(sheetKey)
+    const extra: ReferenceExtraMode = def?.extra ?? 'rich'
+    formatted[sheetKey] = rows.map((r) => draftToReferencePayload(extra, r, undefined, sheetKey))
+  }
+  return formatted
+}
+
+function summarizeRowMetadata(kind: string, row: ReferenceEntry): string[] {
+  const m = row.metadata
+  if (!m) return []
+  const str = (key: string) => (typeof m[key] === 'string' && m[key].trim() ? m[key].trim() : '')
+  if (kind === 'faith') {
+    return [
+      str('deity') ? `Divindade: ${str('deity')}` : '',
+      str('power') ? `Poder: ${str('power')}` : '',
+      str('region') ? `Região: ${str('region')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'mortal_order') {
+    return [
+      str('suggestedClass') ? `Classe: ${str('suggestedClass')}` : '',
+      str('prey') ? `Presas: ${str('prey')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'monster_type') {
+    return [
+      str('danger') ? `Perigo: ${str('danger')}` : '',
+      str('hp') ? `HP: ${str('hp')}` : '',
+      str('mana') ? `Mana: ${str('mana')}` : '',
+      str('baseXp') ? `XP: ${str('baseXp')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'equipment_type') {
+    return [
+      str('rarity') ? `Raridade: ${str('rarity')}` : '',
+      str('price') ? `Preço: ${str('price')}` : '',
+      str('weight') ? `Peso: ${str('weight')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'subclass') {
+    return [
+      str('religion') ? `Religião: ${str('religion')}` : '',
+      str('focusAttributes') ? `Atributos: ${str('focusAttributes')}` : '',
+      str('hpDie') ? `HP: ${str('hpDie')}` : '',
+      str('manaDie') ? `Mana: ${str('manaDie')}` : '',
+      str('caDie') ? `CA: ${str('caDie')}` : '',
+      str('initiativeClass') ? `Iniciativa: ${str('initiativeClass')}` : '',
+      str('unlockLevel') ? `Desbloqueio: ${str('unlockLevel')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'craft') {
+    const comp = str('competenceKey') || row.parentKey || ''
+    return [
+      comp ? `Competência: ${comp}` : '',
+      str('rawCompetence') && str('rawCompetence') !== comp ? `Origem: ${str('rawCompetence')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'ability') {
+    return [
+      str('aptitudeName') ? `Aptidão: ${str('aptitudeName')}` : '',
+      str('die') ? `Dado: ${str('die')}` : '',
+      str('suggestedAttribute') ? `Atributo: ${str('suggestedAttribute')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'vampire_clan' || kind === 'bloodline') {
+    return [
+      str('epithet') ? `Epíteto: ${str('epithet')}` : '',
+      str('disciplines') ? `Disciplinas: ${str('disciplines')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'npc') {
+    return [
+      str('npcSection') === 'arquetipo' ? 'Arquétipo' : str('npcSection') === 'campanha' ? 'Campanha' : '',
+      str('role') ? `Função: ${str('role')}` : '',
+      str('region') ? `Região: ${str('region')}` : '',
+    ].filter(Boolean)
+  }
+  if (kind === 'xp_rule') {
+    return [
+      str('xp') ? `XP: ${str('xp')}` : '',
+      str('reward') ? `Recompensa: ${str('reward')}` : '',
+    ].filter(Boolean)
+  }
+  return []
+}
+
 export default function AdminReferencePage() {
- const qc = useQueryClient()
- const [kind, setKind] = useState(KINDS[0].id)
- const [draft, setDraft] = useState<Draft>(emptyDraft())
- const [preview, setPreview] = useState<Draft[] | null>(null)
- const [previewRejections, setPreviewRejections] = useState<Array<{ line: number; message: string }>>([])
- const [workbookPreview, setWorkbookPreview] = useState<{
- sheets: Record<string, Draft[]>
- rejections: Array<{ sheet: string; line: number; message: string }>
- serverSummary?: { added: number; updated: number; skipped: number; rejected: number }
- } | null>(null)
- const [savedQuery, setSavedQuery] = useState('')
- const [groupFilter, setGroupFilter] = useState('')
- const [statusFilter, setStatusFilter] = useState('')
- const [editingSavedId, setEditingSavedId] = useState<string | null>(null)
- const [confirmDeleteRow, setConfirmDeleteRow] = useState<ReferenceEntry | null>(null)
- const [savedDraft, setSavedDraft] = useState<Draft>(emptyDraft())
- const [message, setMessage] = useState<string | null>(null)
- const meta = KINDS.find((item) => item.id === kind) ?? KINDS[0]
+  const qc = useQueryClient()
+  const [kind, setKind] = useState<string>(KINDS[0].id)
+  const [draft, setDraft] = useState<Draft>(emptyDraft())
+  const [preview, setPreview] = useState<Draft[] | null>(null)
+  const [previewRejections, setPreviewRejections] = useState<Array<{ line: number; message: string }>>([])
+  const [workbookPreview, setWorkbookPreview] = useState<{
+    sheets: Record<string, Draft[]>
+    rejections: Array<{ sheet: string; line: number; message: string }>
+    serverSummary?: WorkbookServerSummary
+  } | null>(null)
+  const [syncRemoveMissing, setSyncRemoveMissing] = useState(true)
+  const [refreshingPreview, setRefreshingPreview] = useState(false)
+  const [showRemovedList, setShowRemovedList] = useState(false)
+  const [savedQuery, setSavedQuery] = useState('')
+  const [groupFilter, setGroupFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [editingSavedId, setEditingSavedId] = useState<string | null>(null)
+  const [confirmDeleteRow, setConfirmDeleteRow] = useState<ReferenceEntry | null>(null)
+  const [savedDraft, setSavedDraft] = useState<Draft>(emptyDraft())
+  const [message, setMessage] = useState<string | null>(null)
+  const meta = KIND_BY_ID.get(kind) ?? KINDS[0]
 
- const list = useQuery({
- queryKey: ['admin-reference', kind],
- queryFn: () => api.adminListReference(kind),
- })
+  const list = useQuery({
+    queryKey: ['admin-reference', kind],
+    queryFn: () => api.adminListReference(kind),
+  })
 
- async function invalidateReferenceQueries(allKinds = false) {
- if (allKinds) {
- await qc.invalidateQueries({ queryKey: ['admin-reference'] })
- await qc.invalidateQueries({ queryKey: ['reference-catalog'] })
- } else {
- await qc.invalidateQueries({ queryKey: ['admin-reference', kind] })
- await qc.invalidateQueries({ queryKey: ['reference-catalog', kind] })
- }
- await qc.invalidateQueries({ queryKey: ['compendium'] })
- if (kind === 'faith' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-cathedrals'] })
- if (kind === 'subclass' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-subclasses'] })
- }
+  async function invalidateReferenceQueries(allKinds = false) {
+    if (allKinds) {
+      await qc.invalidateQueries({ queryKey: ['admin-reference'] })
+      await qc.invalidateQueries({ queryKey: ['reference-catalog'] })
+    } else {
+      await qc.invalidateQueries({ queryKey: ['admin-reference', kind] })
+      await qc.invalidateQueries({ queryKey: ['reference-catalog', kind] })
+    }
+    await qc.invalidateQueries({ queryKey: ['compendium'] })
+    if (kind === 'faith' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-cathedrals'] })
+    if (kind === 'subclass' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-subclasses'] })
+    if (kind === 'vampire_clan' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-clans'] })
+  }
 
- function startEditRow(row: ReferenceEntry) {
- setEditingSavedId(row.id)
- setSavedDraft({
- name: row.name,
- description: row.description,
- className: row.className,
- faithPath: row.faithPath,
- itemKey: row.itemKey ?? '',
- groupName: row.groupName ?? '',
- status: row.status ?? 'approved',
- parentKey: row.parentKey ?? '',
- era: row.era ?? 'medieval',
- metadata: row.metadata,
- })
- }
+  function startEditRow(row: ReferenceEntry) {
+    setEditingSavedId(row.id)
+    setSavedDraft({
+      name: row.name,
+      description: row.description,
+      className: row.className,
+      faithPath: row.faithPath,
+      itemKey: row.itemKey ?? '',
+      groupName: row.groupName ?? '',
+      status: row.status ?? 'approved',
+      parentKey: row.parentKey ?? '',
+      era: row.era ?? 'medieval',
+      metadata: row.metadata,
+    })
+  }
 
- const saveOne = useMutation({
- mutationFn: () => api.adminAddReference(kind, draftToReferencePayload(meta.extra, draft)),
- onSuccess: async () => {
- setDraft(emptyDraft())
- setMessage('Item salvo no sistema.')
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const saveOne = useMutation({
+    mutationFn: () => api.adminAddReference(kind, draftToReferencePayload(meta.extra, draft, undefined, kind)),
+    onSuccess: async () => {
+      setDraft(emptyDraft())
+      setMessage('Item salvo no sistema.')
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const moveFaith = useMutation({
- mutationFn: (row: ReferenceEntry & { faithPath: 'luz' | 'trevas' }) =>
- api.adminAddReference(kind, {
- id: row.id,
- name: row.name,
- description: row.description,
- faithPath: row.faithPath,
- }),
- onSuccess: async () => {
- setMessage('Catedral movida para o caminho escolhido.')
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const moveFaith = useMutation({
+    mutationFn: (row: ReferenceEntry & { faithPath: 'luz' | 'trevas' }) =>
+      api.adminAddReference(kind, {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        faithPath: row.faithPath,
+        ...(row.groupName ? { groupName: row.groupName } : {}),
+        ...(row.metadata ? { metadata: row.metadata } : {}),
+      }),
+    onSuccess: async () => {
+      setMessage('Religião movida para o caminho escolhido.')
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const savePreview = useMutation({
- mutationFn: (rows: Draft[]) =>
- api.adminSaveReference(
- kind,
- rows.map((r) => draftToReferencePayload(meta.extra, r)),
- ),
- onSuccess: async (result) => {
- setPreview(null)
- setPreviewRejections([])
- setMessage(
- `${result.added} ${result.added === 1 ? 'novo' : 'novos'}, ${result.updated} ${
- result.updated === 1 ? 'atualizado' : 'atualizados'
- }, ${result.skipped} ${result.skipped === 1 ? 'duplicata ignorada' : 'duplicatas ignoradas'}${
- result.rejected ? `, ${result.rejected} rejeitado(s)` : ''
- }. O que já estava salvo continua.`,
- )
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const savePreview = useMutation({
+    mutationFn: (rows: Draft[]) =>
+      api.adminSaveReference(
+        kind,
+        rows.map((r) => draftToReferencePayload(meta.extra, r, undefined, kind)),
+        'merge',
+      ),
+    onSuccess: async (result) => {
+      setPreview(null)
+      setPreviewRejections([])
+      setMessage(
+        `${result.added} ${result.added === 1 ? 'novo' : 'novos'}, ${result.updated} ${
+          result.updated === 1 ? 'atualizado' : 'atualizados'
+        }, ${result.skipped} ${result.skipped === 1 ? 'mantido' : 'mantidos'}${
+          result.removed ? `, ${result.removed} removido(s)` : ''
+        }${result.rejected ? `, ${result.rejected} rejeitado(s)` : ''}.`,
+      )
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const saveWorkbook = useMutation({
- mutationFn: (sheets: Record<string, Draft[]>) => {
- const formatted: Record<string, Array<Partial<ReferenceEntry>>> = {}
- for (const [k, rows] of Object.entries(sheets)) {
- formatted[k] = rows.map((r) => draftToReferencePayload('compendium', r))
- }
- return api.adminImportWorkbook({ preview: false, sheets: formatted })
- },
- onSuccess: async (result) => {
- setWorkbookPreview(null)
- setMessage(
- `Planilha importada no banco: ${result.added} novos, ${result.updated} atualizados, ${result.skipped} duplicatas ignoradas e ${result.rejected} rejeições.`,
- )
- await invalidateReferenceQueries(true)
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const saveWorkbook = useMutation({
+    mutationFn: ({ sheets, syncMode }: { sheets: Record<string, Draft[]>; syncMode: ReferenceSyncMode }) =>
+      api.adminImportWorkbook({
+        preview: false,
+        syncMode,
+        sheets: formatWorkbookPayload(sheets),
+      }),
+    onSuccess: async (result) => {
+      setWorkbookPreview(null)
+      setShowRemovedList(false)
+      setMessage(
+        `Planilha sincronizada no banco: ${result.added} novos · ${result.updated} atualizados · ${result.skipped} mantidos · ${result.removed} removidos${
+          result.rejected ? ` · ${result.rejected} rejeições` : ''
+        }.`,
+      )
+      await invalidateReferenceQueries(true)
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const seedCompendium = useMutation({
- mutationFn: () => api.adminSeedCompendium(),
- onSuccess: async (result) => {
- setMessage(
- `Catálogo oficial sincronizado (${result.total} registros): ${result.added} inseridos, ${result.updated} atualizados, ${result.skipped} já sincronizados.`,
- )
- await invalidateReferenceQueries(true)
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const seedCompendium = useMutation({
+    mutationFn: () => api.adminSeedCompendium(),
+    onSuccess: async (result) => {
+      setMessage(
+        `Catálogo padrão sincronizado (${result.total} registros): ${result.added} inseridos, ${result.updated} atualizados, ${result.skipped} já sincronizados.`,
+      )
+      await invalidateReferenceQueries(true)
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const saved = list.data ?? []
- const saveSaved = useMutation({
- mutationFn: (row: ReferenceEntry) => {
- if (meta.extra === 'compendium') {
- return api.adminAddReference(
- kind,
- draftToReferencePayload('compendium', { ...savedDraft, name: savedDraft.name.trim() || row.name }, row.id),
- )
- }
- return api.adminAddReference(kind, {
- id: row.id,
- name: savedDraft.name.trim() || row.name,
- description: savedDraft.description,
- className: savedDraft.className,
- faithPath: savedDraft.faithPath || row.faithPath,
- })
- },
- onSuccess: async () => {
- setEditingSavedId(null)
- setMessage('Item atualizado.')
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const saved = list.data ?? []
+  const saveSaved = useMutation({
+    mutationFn: (row: ReferenceEntry) => {
+      if (meta.extra === 'compendium') {
+        return api.adminAddReference(
+          kind,
+          draftToReferencePayload('compendium', { ...savedDraft, name: savedDraft.name.trim() || row.name }, row.id, kind),
+        )
+      }
+      return api.adminAddReference(kind, {
+        id: row.id,
+        name: savedDraft.name.trim() || row.name,
+        description: savedDraft.description,
+        className: savedDraft.className,
+        faithPath: savedDraft.faithPath || row.faithPath,
+        ...(savedDraft.groupName?.trim() ? { groupName: savedDraft.groupName.trim() } : {}),
+        ...(row.metadata ? { metadata: row.metadata } : {}),
+      })
+    },
+    onSuccess: async () => {
+      setEditingSavedId(null)
+      setMessage('Item atualizado.')
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const quickToggleStatus = useMutation({
- mutationFn: (row: ReferenceEntry) => {
- const nextStatus = row.status === 'approved' ? 'proposed' : 'approved'
- return api.adminAddReference(kind, {
- id: row.id,
- name: row.name,
- description: row.description,
- className: row.className,
- faithPath: row.faithPath,
- itemKey: row.itemKey,
- groupName: row.groupName,
- status: nextStatus,
- parentKey: row.parentKey,
- era: row.era,
- metadata: row.metadata,
- })
- },
- onSuccess: async (updated) => {
- setMessage(
- updated.status === 'approved'
- ? `“${updated.name}” aprovado para as telas da crônica.`
- : `“${updated.name}” marcado como proposto.`,
- )
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const quickToggleStatus = useMutation({
+    mutationFn: (row: ReferenceEntry) => {
+      const nextStatus = row.status === 'approved' ? 'proposed' : 'approved'
+      return api.adminAddReference(kind, {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        className: row.className,
+        faithPath: row.faithPath,
+        itemKey: row.itemKey,
+        groupName: row.groupName,
+        status: nextStatus,
+        parentKey: row.parentKey,
+        era: row.era,
+        metadata: row.metadata,
+      })
+    },
+    onSuccess: async (updated) => {
+      setMessage(
+        updated.status === 'approved'
+          ? `“${updated.name}” aprovado para as telas da crônica.`
+          : `“${updated.name}” marcado como proposto.`,
+      )
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const deleteSaved = useMutation({
- mutationFn: (row: ReferenceEntry) => api.adminDeleteReference(kind, row.id),
- onSuccess: async (_data, deletedRow) => {
- if (editingSavedId === deletedRow.id) {
- setEditingSavedId(null)
- }
- setMessage('Item excluído.')
- await invalidateReferenceQueries()
- },
- onError: (error: Error) => setMessage(error.message),
- })
+  const deleteSaved = useMutation({
+    mutationFn: (row: ReferenceEntry) => api.adminDeleteReference(kind, row.id),
+    onSuccess: async (_data, deletedRow) => {
+      if (editingSavedId === deletedRow.id) {
+        setEditingSavedId(null)
+      }
+      setMessage('Item excluído.')
+      await invalidateReferenceQueries()
+    },
+    onError: (error: Error) => setMessage(error.message),
+  })
 
- const faithGroups = {
- luz: saved.filter((row) => row.faithPath === 'luz'),
- trevas: saved.filter((row) => row.faithPath === 'trevas'),
- none: saved.filter((row) => row.faithPath !== 'luz' && row.faithPath !== 'trevas'),
- }
+  const faithGroups = {
+    luz: saved.filter((row) => row.faithPath === 'luz'),
+    trevas: saved.filter((row) => row.faithPath === 'trevas'),
+    none: saved.filter((row) => row.faithPath !== 'luz' && row.faithPath !== 'trevas'),
+  }
 
- const availableGroups = useMemo(() => {
- if (meta.extra !== 'compendium') return []
- const set = new Set<string>()
- for (const r of list.data ?? []) {
- if (r.groupName) set.add(r.groupName)
- }
- return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'))
- }, [meta.extra, list.data])
+  const availableGroups = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of list.data ?? []) {
+      const val = meta.extra === 'class' ? r.className : r.groupName
+      if (val?.trim()) set.add(val.trim())
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [meta.extra, list.data])
 
- const savedQueryText = savedQuery.trim().toLowerCase()
- const visibleSaved = saved.filter((row) => {
- if (meta.extra === 'compendium') {
- if (groupFilter && (row.groupName ?? '') !== groupFilter) return false
- if (statusFilter && (row.status ?? 'approved') !== statusFilter) return false
- }
- if (!savedQueryText) return true
- return (
- row.name.toLowerCase().includes(savedQueryText) ||
- row.description.toLowerCase().includes(savedQueryText) ||
- row.className.toLowerCase().includes(savedQueryText) ||
- (row.itemKey ?? '').toLowerCase().includes(savedQueryText) ||
- (row.groupName ?? '').toLowerCase().includes(savedQueryText)
- )
- })
- const faithNeedsPath = meta.extra === 'faith' && !draft.faithPath
- const previewNeedsPath = meta.extra === 'faith' && (preview?.some((row) => !row.faithPath) ?? false)
- const columns = useMemo(() => {
- if (meta.extra === 'compendium') return ['Chave', 'Nome', 'Grupo (1 palavra)', 'Situação', 'Época', 'Descrição']
- const base = ['Tipo', 'Descrição']
- if (meta.extra === 'faith') base.push('Caminho')
- if (meta.extra === 'class') base.unshift('Classe')
- return base
- }, [meta.extra])
+  const savedQueryText = savedQuery.trim().toLowerCase()
+  const visibleSaved = saved.filter((row) => {
+    if (groupFilter) {
+      const target = meta.extra === 'class' ? row.className : (row.groupName ?? '')
+      if (target !== groupFilter) return false
+    }
+    if (meta.extra === 'compendium' && statusFilter && (row.status ?? 'approved') !== statusFilter) {
+      return false
+    }
+    if (!savedQueryText) return true
+    return (
+      row.name.toLowerCase().includes(savedQueryText) ||
+      row.description.toLowerCase().includes(savedQueryText) ||
+      row.className.toLowerCase().includes(savedQueryText) ||
+      (row.itemKey ?? '').toLowerCase().includes(savedQueryText) ||
+      (row.groupName ?? '').toLowerCase().includes(savedQueryText) ||
+      (row.parentKey ?? '').toLowerCase().includes(savedQueryText)
+    )
+  })
+  const faithNeedsPath = meta.extra === 'faith' && !draft.faithPath
+  const previewNeedsPath = meta.extra === 'faith' && (preview?.some((row) => !row.faithPath) ?? false)
+  const columns = useMemo(() => {
+    if (meta.extra === 'compendium') {
+      return ['Chave', 'Nome', meta.groupLabel ?? 'Grupo', 'Situação', 'Época', 'Descrição']
+    }
+    if (meta.extra === 'faith') return ['Religião', 'Alinhamento', 'Descrição']
+    if (meta.extra === 'class') return ['Classe', 'Subclasse', 'Tipo / Religião', 'Descrição']
+    return ['Nome', meta.groupLabel ?? 'Categoria', 'Descrição']
+  }, [meta.extra, meta.groupLabel])
 
- async function handleSpreadsheetFile(file: File) {
- setPreview(null)
- setPreviewRejections([])
- setWorkbookPreview(null)
- const lowerName = file.name.toLowerCase()
- try {
- if (lowerName.endsWith('.xlsx')) {
- const parsed = await parseXlsxWorkbook(await file.arrayBuffer())
- const sheetCount = Object.values(parsed.sheets).reduce((acc, arr) => acc + arr.length, 0)
- if (!sheetCount) {
- setMessage('Nenhuma aba de Atributos, Habilidades, Ofícios, Recursos ou Condições encontrada no .xlsx.')
- return
- }
- const formatted: Record<string, Array<Partial<ReferenceEntry>>> = {}
- for (const [k, rows] of Object.entries(parsed.sheets)) {
- formatted[k] = rows.map((r) => draftToReferencePayload('compendium', r))
- }
- const serverPreview = await api.adminImportWorkbook({ preview: true, sheets: formatted }).catch(() => null)
- setWorkbookPreview({
- sheets: parsed.sheets,
- rejections: parsed.rejections,
- serverSummary: serverPreview
- ? {
- added: serverPreview.added,
- updated: serverPreview.updated,
- skipped: serverPreview.skipped,
- rejected: serverPreview.rejected,
- }
- : undefined,
- })
- setMessage(`Prévia da planilha .xlsx carregada (${sheetCount} registros nas abas detectadas). Revise antes de gravar.`)
- return
- }
+  async function requestWorkbookServerPreview(
+    sheets: Record<string, Draft[]>,
+    syncMode: ReferenceSyncMode,
+  ): Promise<WorkbookServerSummary | undefined> {
+    const formatted = formatWorkbookPayload(sheets)
+    const serverPreview = await api
+      .adminImportWorkbook({ preview: true, syncMode, sheets: formatted })
+      .catch(() => null)
+    if (!serverPreview) return undefined
+    return {
+      syncMode: serverPreview.syncMode,
+      added: serverPreview.added,
+      updated: serverPreview.updated,
+      skipped: serverPreview.skipped,
+      removed: serverPreview.removed,
+      removedItems: serverPreview.removedItems,
+      rejected: serverPreview.rejected,
+      sheets: serverPreview.sheets,
+    }
+  }
 
- const text = await file.text()
- // Se o CSV contiver múltiplas abas empilhadas do Excel completo, oferece importação multi-aba
- const grid = parseMultilineCsv(text)
- const multi = extractCompendiumFromGrid(grid)
- if (Object.keys(multi.sheets).length > 1) {
- const total = Object.values(multi.sheets).reduce((acc, arr) => acc + arr.length, 0)
- setWorkbookPreview({
- sheets: multi.sheets,
- rejections: multi.rejections,
- })
- setMessage(`Prévia de planilha multi-aba carregada (${total} registros em ${Object.keys(multi.sheets).length} categorias).`)
- return
- }
+  async function toggleSyncRemoveMissing(nextChecked: boolean) {
+    setSyncRemoveMissing(nextChecked)
+    setShowRemovedList(false)
+    if (!workbookPreview) return
+    setRefreshingPreview(true)
+    try {
+      const summary = await requestWorkbookServerPreview(
+        workbookPreview.sheets,
+        nextChecked ? 'sync' : 'merge',
+      )
+      setWorkbookPreview((prev) => (prev ? { ...prev, serverSummary: summary } : null))
+    } finally {
+      setRefreshingPreview(false)
+    }
+  }
 
- const parsed = parseSingleKindCsv(kind, meta.extra, text)
- setPreview(parsed.rows)
- setPreviewRejections(parsed.rejections)
- setMessage(
- parsed.rows.length
- ? `Revise a prévia (${parsed.rows.length} linha(s)${parsed.rejections.length ? `, ${parsed.rejections.length} rejeitada(s)` : ''}) antes de salvar.`
- : 'Nenhuma linha válida no CSV.',
- )
- } catch (err) {
- setMessage(err instanceof Error ? err.message : 'Falha ao ler arquivo da planilha.')
- }
- }
+  async function handleSpreadsheetFile(file: File) {
+    setPreview(null)
+    setPreviewRejections([])
+    setWorkbookPreview(null)
+    setShowRemovedList(false)
+    const lowerName = file.name.toLowerCase()
+    try {
+      if (lowerName.endsWith('.xlsx')) {
+        const parsed = await parseXlsxWorkbook(await file.arrayBuffer())
+        const sheetCount = Object.values(parsed.sheets).reduce((acc, arr) => acc + arr.length, 0)
+        if (!sheetCount) {
+          setMessage('Nenhuma aba compatível do catálogo encontrada na planilha Excel.')
+          return
+        }
+        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'merge'
+        const serverSummary = await requestWorkbookServerPreview(parsed.sheets, initialMode)
+        setWorkbookPreview({
+          sheets: parsed.sheets,
+          rejections: parsed.rejections,
+          serverSummary,
+        })
+        setMessage(
+          `Prévia carregada (${sheetCount} registros em ${Object.keys(parsed.sheets).length} aba(s)). Revise antes de confirmar.`,
+        )
+        return
+      }
 
- return (
- <div className="space-y-6">
- <header className="flex flex-wrap items-start justify-between gap-4">
- <div>
- <h1 className="font-headline-lg text-2xl text-on-surface">Catálogos</h1>
- <p className="mt-2 max-w-3xl text-sm text-on-surface-variant">
- Crie um item ou importe a planilha (`.xlsx` ou `.csv`), revise a prévia e só então salve no banco. Chaves
- estáveis e grupos de uma palavra alimentam Criação, Ficha, NPCs/Monstros e Mesa ao Vivo.
- {meta.extra === 'faith' ? ' Caminho luz ou trevas obrigatório.' : ''}
- {meta.extra === 'class' ? ' Informe class_name.' : ''}
- </p>
- </div>
- <button
- type="button"
- className="btn-secondary text-xs"
- disabled={seedCompendium.isPending}
- onClick={() => seedCompendium.mutate()}
- >
- {seedCompendium.isPending ? 'Sincronizando…' : 'Sincronizar planilha padrão (411 itens)'}
- </button>
- </header>
+      const text = await file.text()
+      const grid = parseMultilineCsv(text)
+      const multi = extractCompendiumFromGrid(grid)
+      if (Object.keys(multi.sheets).length > 1) {
+        const total = Object.values(multi.sheets).reduce((acc, arr) => acc + arr.length, 0)
+        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'merge'
+        const serverSummary = await requestWorkbookServerPreview(multi.sheets, initialMode)
+        setWorkbookPreview({
+          sheets: multi.sheets,
+          rejections: multi.rejections,
+          serverSummary,
+        })
+        setMessage(
+          `Prévia multi-aba carregada (${total} registros em ${Object.keys(multi.sheets).length} categorias).`,
+        )
+        return
+      }
 
- <div className="flex flex-wrap gap-2">
- {KINDS.map((item) => (
- <button
- key={item.id}
- type="button"
- className={item.id === kind ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
- onClick={() => {
- setKind(item.id)
- setPreview(null)
- setPreviewRejections([])
- setWorkbookPreview(null)
- setDraft(emptyDraft())
- setMessage(null)
- setSavedQuery('')
- setGroupFilter('')
- setStatusFilter('')
- setEditingSavedId(null)
- }}
- >
- {item.label}
- </button>
- ))}
- </div>
+      const parsed = parseSingleKindCsv(kind, meta.extra, text)
+      setPreview(parsed.rows)
+      setPreviewRejections(parsed.rejections)
+      setMessage(
+        parsed.rows.length
+          ? `Revise a prévia (${parsed.rows.length} linha(s)${parsed.rejections.length ? `, ${parsed.rejections.length} rejeitada(s)` : ''}) antes de salvar.`
+          : 'Nenhuma linha válida no CSV.',
+      )
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Falha ao ler arquivo da planilha.')
+    }
+  }
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
- <h2 className="font-serif text-lg text-on-surface">Novo item</h2>
- <div className="grid flex-1 gap-3 md:grid-cols-2">
- {meta.extra === 'class' ? (
- <label className="text-xs uppercase text-on-surface-variant">
- Classe
- <input
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.className}
- onChange={(event) => setDraft((row) => ({ ...row, className: event.target.value }))}
- />
- </label>
- ) : null}
- {meta.extra === 'compendium' ? (
- <>
- <label className="text-xs uppercase text-on-surface-variant">
- Chave estável
- <input
- className="input-feudal mt-1 pl-4 normal-case"
- placeholder="Ex.: ferreiro, arqueiria"
- value={draft.itemKey ?? ''}
- onChange={(event) => setDraft((row) => ({ ...row, itemKey: event.target.value }))}
- />
- </label>
- <label className="text-xs uppercase text-on-surface-variant">
- Grupo / Família (1 palavra)
- <input
- className="input-feudal mt-1 pl-4 normal-case"
- placeholder="Ex.: Metalurgia, Perícia, Social"
- value={draft.groupName ?? ''}
- onChange={(event) => setDraft((row) => ({ ...row, groupName: event.target.value }))}
- />
- </label>
- </>
- ) : null}
- <label
- className={`text-xs uppercase text-on-surface-variant ${
- meta.extra === 'class' ? '' : 'md:col-span-2'
- }`}
- >
- Tipo / Nome
- <input
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.name}
- onChange={(event) => setDraft((row) => ({ ...row, name: event.target.value }))}
- />
- </label>
- {meta.extra === 'compendium' ? (
- <>
- <label className="text-xs uppercase text-on-surface-variant">
- Situação
- <select
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.status ?? 'approved'}
- onChange={(event) =>
- setDraft((row) => ({ ...row, status: event.target.value as Draft['status'] }))
- }
- >
- <option value="approved">Aprovado / Existe</option>
- <option value="specialty">Especialidade sugerida</option>
- <option value="candidate">Habilidade candidata</option>
- <option value="partial">Parcial</option>
- <option value="proposed">Proposto</option>
- </select>
- </label>
- <label className="text-xs uppercase text-on-surface-variant">
- Época / Ambientação
- <select
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.era ?? 'medieval'}
- onChange={(event) =>
- setDraft((row) => ({ ...row, era: event.target.value as Draft['era'] }))
- }
- >
- <option value="medieval">Base medieval</option>
- <option value="fantasia">Fantasia medieval</option>
- <option value="depende_epoca">Depende da época</option>
- <option value="moderna">Campanha moderna</option>
- </select>
- </label>
- {(kind === 'ability' || kind === 'craft') ? (
- <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
- {kind === 'ability' ? 'Habilidade-base (para especialidade)' : 'Competência vinculada (chave de habilidade)'}
- <input
- className="input-feudal mt-1 pl-4 normal-case"
- placeholder={kind === 'ability' ? 'Ex.: labia, esportes, ocultismo' : 'Ex.: oficios, medicina'}
- value={draft.parentKey ?? ''}
- onChange={(event) => setDraft((row) => ({ ...row, parentKey: event.target.value }))}
- />
- </label>
- ) : null}
- </>
- ) : null}
- <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
- Descrição
- <textarea
- className="input-feudal mt-1 min-h-20 pl-4 normal-case"
- value={draft.description}
- onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))}
- />
- </label>
- {meta.extra === 'faith' ? (
- <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
- Caminho
- <select
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.faithPath}
- onChange={(event) =>
- setDraft((row) => ({ ...row, faithPath: event.target.value as Draft['faithPath'] }))
- }
- >
- <option value="">Escolher caminho</option>
- <option value="luz">Luz</option>
- <option value="trevas">Trevas</option>
- </select>
- </label>
- ) : null}
- </div>
- <div className="mt-auto pt-1">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={
- !draft.name.trim() ||
- (meta.extra === 'class' && !draft.className.trim()) ||
- faithNeedsPath ||
- saveOne.isPending
- }
- onClick={() => saveOne.mutate()}
- >
- Salvar item
- </button>
- </div>
- </section>
+  return (
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+            <span>Compêndio</span>
+            <span aria-hidden="true">›</span>
+            <span className="font-medium text-accent-gold">{meta.label}</span>
+          </div>
+          <h1 className="mt-1 font-headline-lg text-2xl text-text-primary">Catálogos</h1>
+          <p className="mt-1 text-sm text-text-secondary">
+            Gerencie as 18 tabelas oficiais da crônica ou sincronize planilhas Excel e CSV com prévia antes de gravar.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn-secondary shrink-0 text-xs"
+          disabled={seedCompendium.isPending}
+          onClick={() => seedCompendium.mutate()}
+        >
+          <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">sync</span>
+          {seedCompendium.isPending ? 'Sincronizando…' : 'Sincronizar planilha padrão'}
+        </button>
+      </header>
 
- <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
- <div className="flex flex-wrap items-center justify-between gap-3">
- <h2 className="font-serif text-lg text-on-surface">Importar planilha</h2>
- <label className="btn-secondary cursor-pointer text-xs">
- Escolher CSV / XLSX
- <input
- type="file"
- accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
- className="sr-only"
- onChange={async (event) => {
- const file = event.target.files?.[0]
- event.target.value = ''
- if (!file) return
- await handleSpreadsheetFile(file)
- }}
- />
- </label>
- </div>
+      <div className="grid gap-5 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start">
+        <aside className="mesa-panel p-2 lg:sticky lg:top-16" aria-label="Categorias do compêndio">
+          <p className="px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
+            Catálogos ({KINDS.length})
+          </p>
+          <nav className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
+            {KINDS.map((item) => {
+              const active = item.id === kind
+              const cachedRows = qc.getQueryData<ReferenceEntry[]>(['admin-reference', item.id])
+              const itemCount = active ? saved.length : cachedRows?.length
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition ${
+                    active
+                      ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.48)]'
+                      : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary'
+                  }`}
+                  onClick={() => {
+                    setKind(item.id)
+                    setPreview(null)
+                    setPreviewRejections([])
+                    setWorkbookPreview(null)
+                    setShowRemovedList(false)
+                    setDraft(emptyDraft())
+                    setMessage(null)
+                    setSavedQuery('')
+                    setGroupFilter('')
+                    setStatusFilter('')
+                    setEditingSavedId(null)
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`material-symbols-outlined text-base shrink-0 ${active ? 'text-white' : 'text-text-muted'}`}
+                      aria-hidden="true"
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {itemCount != null ? (
+                    <span
+                      aria-hidden="true"
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-numeric-stat text-[10px] font-semibold ${
+                        active ? 'bg-white/20 text-white' : 'bg-bg-inset text-text-muted'
+                      }`}
+                    >
+                      {itemCount}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </nav>
+        </aside>
 
- {workbookPreview ? (
- <div className="space-y-3">
- <div className="rounded border border-secondary/35 bg-secondary/10 p-3 text-xs text-on-surface">
- <p className="font-semibold text-secondary">Prévia multi-aba detectada</p>
- <ul className="mt-1.5 space-y-1">
- {Object.entries(workbookPreview.sheets).map(([k, rows]) => (
- <li key={k} className="flex justify-between">
- <span className="uppercase">{KINDS.find((item) => item.id === k)?.label ?? k}</span>
- <span>{rows.length} linha(s)</span>
- </li>
- ))}
- </ul>
- {workbookPreview.serverSummary ? (
- <p className="mt-2 text-[11px] text-on-surface-variant">
- Servidor: {workbookPreview.serverSummary.added} novos · {workbookPreview.serverSummary.updated}{' '}
- atualizados · {workbookPreview.serverSummary.skipped} duplicatas ·{' '}
- {workbookPreview.serverSummary.rejected} rejeições.
- </p>
- ) : null}
- </div>
- {workbookPreview.rejections.length > 0 ? (
- <ul className="max-h-24 overflow-y-auto rounded border border-primary/40 bg-primary/10 p-2 text-xs text-primary">
- {workbookPreview.rejections.slice(0, 12).map((r, i) => (
- <li key={`${r.sheet}-${r.line}-${i}`}>
- [{r.sheet} · linha {r.line}] {r.message}
- </li>
- ))}
- </ul>
- ) : null}
- <div className="flex gap-2">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={saveWorkbook.isPending}
- onClick={() => saveWorkbook.mutate(workbookPreview.sheets)}
- >
- {saveWorkbook.isPending ? 'Salvando abas…' : 'Salvar todas as abas no banco'}
- </button>
- <button type="button" className="btn-secondary text-xs" onClick={() => setWorkbookPreview(null)}>
- Descartar
- </button>
- </div>
- </div>
- ) : preview ? (
- <>
- <PreviewTable extra={meta.extra} rows={preview} onChange={setPreview} />
- {previewRejections.length > 0 ? (
- <ul className="max-h-24 overflow-y-auto rounded border border-primary/40 bg-primary/10 p-2 text-xs text-primary">
- {previewRejections.slice(0, 10).map((rej) => (
- <li key={`${rej.line}-${rej.message}`}>
- Linha {rej.line}: {rej.message}
- </li>
- ))}
- </ul>
- ) : null}
- <div className="flex gap-2">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={savePreview.isPending || preview.length === 0 || previewNeedsPath}
- onClick={() => savePreview.mutate(preview)}
- >
- Salvar importação
- </button>
- <button
- type="button"
- className="btn-secondary text-xs"
- onClick={() => {
- setPreview(null)
- setPreviewRejections([])
- }}
- >
- Descartar
- </button>
- </div>
- {previewNeedsPath ? (
- <p className="mt-auto text-xs text-primary">
- Escolha Luz ou Trevas em cada catedral antes de salvar.
- </p>
- ) : null}
- </>
- ) : (
- <p className="mt-auto text-xs text-on-surface-variant">
- Nenhum arquivo selecionado no momento. Envie o Excel (`.xlsx`) completo ou um `.csv` com descrições em uma
- ou várias linhas para pré-visualizar antes de gravar.
- </p>
- )}
- </section>
- </div>
+        <div className="min-w-0 space-y-5">
+          <div className="grid auto-rows-fr gap-4 xl:grid-cols-2 xl:items-stretch">
+            <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
+              <h2 className="font-serif text-lg text-on-surface">Novo item</h2>
+              <div className="grid flex-1 gap-3 md:grid-cols-2">
+                {meta.extra === 'class' ? (
+                  <label className="text-xs uppercase text-on-surface-variant">
+                    Classe
+                    <input
+                      className="input-feudal mt-1 normal-case"
+                      value={draft.className}
+                      onChange={(event) => setDraft((row) => ({ ...row, className: event.target.value }))}
+                    />
+                  </label>
+                ) : null}
+                {meta.extra === 'compendium' ? (
+                  <>
+                    <label className="text-xs uppercase text-on-surface-variant">
+                      Chave estável
+                      <input
+                        className="input-feudal mt-1 normal-case"
+                        placeholder="Ex.: ferreiro, arqueiria"
+                        value={draft.itemKey ?? ''}
+                        onChange={(event) => setDraft((row) => ({ ...row, itemKey: event.target.value }))}
+                      />
+                    </label>
+                    <label className="text-xs uppercase text-on-surface-variant">
+                      {meta.groupLabel ?? 'Grupo'}
+                      <input
+                        className="input-feudal mt-1 normal-case"
+                        placeholder={
+                          kind === 'craft'
+                            ? 'Ex.: Metalurgia e Armamento'
+                            : kind === 'aptitude'
+                              ? 'Ex.: Talentos, Perícias, Conhecimentos'
+                              : 'Ex.: Físico, Perícia, Social'
+                        }
+                        value={draft.groupName ?? ''}
+                        onChange={(event) => setDraft((row) => ({ ...row, groupName: event.target.value }))}
+                      />
+                    </label>
+                  </>
+                ) : null}
+                {meta.extra === 'rich' ? (
+                  <label className="text-xs uppercase text-on-surface-variant">
+                    {meta.groupLabel ?? 'Categoria'}
+                    <input
+                      className="input-feudal mt-1 normal-case"
+                      placeholder={
+                        kind === 'equipment_type'
+                          ? 'Ex.: Arma, Armadura, Relíquia, Magia, Poção, Veneno'
+                          : kind === 'vampire_clan'
+                            ? 'Ex.: Alto Clã, Baixo Clã'
+                            : 'Categoria ou classificação'
+                      }
+                      value={draft.groupName ?? ''}
+                      onChange={(event) => setDraft((row) => ({ ...row, groupName: event.target.value }))}
+                    />
+                  </label>
+                ) : null}
+                <label
+                  className={`text-xs uppercase text-on-surface-variant ${
+                    meta.extra === 'class' || meta.extra === 'rich' ? '' : 'md:col-span-2'
+                  }`}
+                >
+                  Tipo / Nome
+                  <input
+                    className="input-feudal mt-1 normal-case"
+                    value={draft.name}
+                    onChange={(event) => setDraft((row) => ({ ...row, name: event.target.value }))}
+                  />
+                </label>
+                {meta.extra === 'compendium' ? (
+                  <>
+                    <label className="text-xs uppercase text-on-surface-variant">
+                      Situação
+                      <select
+                        className="input-feudal mt-1 normal-case"
+                        value={draft.status ?? 'approved'}
+                        onChange={(event) =>
+                          setDraft((row) => ({ ...row, status: event.target.value as Draft['status'] }))
+                        }
+                      >
+                        <option value="approved">Aprovado / Existe</option>
+                        <option value="specialty">Especialidade sugerida</option>
+                        <option value="candidate">Habilidade candidata</option>
+                        <option value="partial">Parcial</option>
+                        <option value="proposed">Proposto</option>
+                      </select>
+                    </label>
+                    <label className="text-xs uppercase text-on-surface-variant">
+                      Época / Ambientação
+                      <select
+                        className="input-feudal mt-1 normal-case"
+                        value={draft.era ?? 'medieval'}
+                        onChange={(event) =>
+                          setDraft((row) => ({ ...row, era: event.target.value as Draft['era'] }))
+                        }
+                      >
+                        <option value="medieval">Base medieval</option>
+                        <option value="fantasia">Fantasia medieval</option>
+                        <option value="depende_epoca">Depende da época</option>
+                      </select>
+                    </label>
+                    {kind === 'ability' || kind === 'craft' ? (
+                      <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
+                        {kind === 'ability' ? 'Aptidão vinculada (chave)' : 'Competência vinculada (chave de aptidão)'}
+                        <input
+                          className="input-feudal mt-1 normal-case"
+                          placeholder={kind === 'ability' ? 'Ex.: labia, esportes, ocultismo' : 'Ex.: oficios, medicina'}
+                          value={draft.parentKey ?? ''}
+                          onChange={(event) => setDraft((row) => ({ ...row, parentKey: event.target.value }))}
+                        />
+                      </label>
+                    ) : null}
+                  </>
+                ) : null}
+                <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
+                  Descrição
+                  <textarea
+                    className="input-feudal mt-1 min-h-20 normal-case"
+                    value={draft.description}
+                    onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))}
+                  />
+                </label>
+                {meta.extra === 'faith' ? (
+                  <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
+                    Caminho / Alinhamento
+                    <select
+                      className="input-feudal mt-1 normal-case"
+                      value={draft.faithPath}
+                      onChange={(event) =>
+                        setDraft((row) => ({ ...row, faithPath: event.target.value as Draft['faithPath'] }))
+                      }
+                    >
+                      <option value="">Escolher caminho</option>
+                      <option value="luz">Luz (Branca)</option>
+                      <option value="trevas">Trevas (Negra)</option>
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+              <div className="mt-auto pt-1">
+                <button
+                  type="button"
+                  className="btn-primary text-xs"
+                  disabled={
+                    !draft.name.trim() ||
+                    (meta.extra === 'class' && !draft.className.trim()) ||
+                    faithNeedsPath ||
+                    saveOne.isPending
+                  }
+                  onClick={() => saveOne.mutate()}
+                >
+                  Salvar item
+                </button>
+              </div>
+            </section>
 
- {message ? <p className="text-sm text-secondary">{message}</p> : null}
+            <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
+              <h2 className="font-serif text-lg text-on-surface">Importar planilha</h2>
+              <FileDropzone
+                icon="table_view"
+                label="Arraste a planilha Excel ou CSV aqui, ou clique para escolher"
+                hint="Formatos aceitos: Excel (XLSX multi-aba v13) ou CSV · prévia revisável antes de gravar"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className={!workbookPreview && !preview ? 'flex-1 py-8' : ''}
+                onFilesSelected={async (files) => {
+                  const file = files[0]
+                  if (!file) return
+                  await handleSpreadsheetFile(file)
+                }}
+              />
 
- <section className="mesa-panel p-4">
- <div className="flex flex-wrap items-center justify-between gap-2">
- <div>
- <h2 className="font-serif text-lg text-on-surface">Salvos ({visibleSaved.length})</h2>
- <p className="mt-1 text-xs text-on-surface-variant">{columns.join(' · ')}</p>
- </div>
- </div>
- {list.isLoading ? <p className="mt-3 text-sm text-on-surface-variant">Carregando…</p> : null}
- {meta.extra === 'faith' ? (
- <div className="mt-4 space-y-4">
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <FaithColumn
- title="Luz"
- hint="Estas catedrais só aparecem no Caminho Iluminado."
- rows={faithGroups.luz}
- busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
- editingId={editingSavedId}
- draft={savedDraft}
- onStartEdit={startEditRow}
- onChangeDraft={setSavedDraft}
- onCancelEdit={() => setEditingSavedId(null)}
- onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => setConfirmDeleteRow(row)}
- onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
- />
- <FaithColumn
- title="Trevas"
- hint="Estas catedrais só aparecem no Caminho Negro."
- rows={faithGroups.trevas}
- busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
- editingId={editingSavedId}
- draft={savedDraft}
- onStartEdit={startEditRow}
- onChangeDraft={setSavedDraft}
- onCancelEdit={() => setEditingSavedId(null)}
- onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => setConfirmDeleteRow(row)}
- onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
- />
- </div>
- {faithGroups.none.length ? (
- <FaithColumn
- title="Sem caminho"
- hint="Escolha Luz ou Trevas. Enquanto estiverem aqui, não entram na ficha."
- rows={faithGroups.none}
- busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
- editingId={editingSavedId}
- draft={savedDraft}
- onStartEdit={startEditRow}
- onChangeDraft={setSavedDraft}
- onCancelEdit={() => setEditingSavedId(null)}
- onSaveEdit={(row) => saveSaved.mutate(row)}
- onDelete={(row) => setConfirmDeleteRow(row)}
- onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
- />
- ) : null}
- {!list.isLoading && saved.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Nenhuma catedral salva.</p>
- ) : null}
- </div>
- ) : (
- <div className="mt-3 space-y-3">
- <div className="flex flex-wrap gap-3">
- <div className="relative min-w-[220px] flex-1 max-w-md">
- <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
- search
- </span>
- <input
- aria-label="Buscar itens salvos no catálogo"
- className="input-feudal w-full pl-10"
- placeholder="Buscar por nome, chave ou descrição…"
- value={savedQuery}
- onChange={(event) => setSavedQuery(event.target.value)}
- />
- </div>
- {meta.extra === 'compendium' ? (
- <>
- <select
- className="input-feudal w-auto pl-3 text-xs"
- aria-label="Filtrar por grupo"
- value={groupFilter}
- onChange={(e) => setGroupFilter(e.target.value)}
- >
- <option value="">Todos os grupos</option>
- {availableGroups.map((g) => (
- <option key={g} value={g}>
- {g}
- </option>
- ))}
- </select>
- <select
- className="input-feudal w-auto pl-3 text-xs"
- aria-label="Filtrar por situação"
- value={statusFilter}
- onChange={(e) => setStatusFilter(e.target.value)}
- >
- <option value="">Todas as situações</option>
- <option value="approved">Aprovado / Existe</option>
- <option value="specialty">Especialidade</option>
- <option value="candidate">Candidata</option>
- <option value="partial">Parcial</option>
- <option value="proposed">Proposto</option>
- </select>
- </>
- ) : null}
- </div>
+              {workbookPreview ? (
+                <div className="space-y-3">
+                  <div className="space-y-3 rounded-lg border border-border-subtle bg-bg-inset/70 p-3.5 text-xs text-on-surface">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-accent-gold">
+                        Prévia da planilha ({Object.keys(workbookPreview.sheets).length} aba(s))
+                      </p>
+                      {refreshingPreview ? (
+                        <span className="text-[11px] text-text-muted">Recalculando prévia…</span>
+                      ) : null}
+                    </div>
 
- <ul className="space-y-2">
- {visibleSaved.map((row) => (
- <li key={row.id} className="rounded border border-outline-variant/40 px-3 py-2">
- {editingSavedId === row.id ? (
- <div className="space-y-2">
- {meta.extra === 'class' ? (
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Classe
- <input
- className="input-feudal mt-1 pl-3 normal-case"
- value={savedDraft.className}
- onChange={(event) =>
- setSavedDraft((current) => ({ ...current, className: event.target.value }))
- }
- />
- </label>
- ) : null}
- {meta.extra === 'compendium' ? (
- <div className="grid gap-2 sm:grid-cols-3">
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Chave
- <input
- className="input-feudal mt-1 pl-3 normal-case"
- value={savedDraft.itemKey ?? ''}
- onChange={(event) =>
- setSavedDraft((current) => ({ ...current, itemKey: event.target.value }))
- }
- />
- </label>
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Grupo (1 palavra)
- <input
- className="input-feudal mt-1 pl-3 normal-case"
- value={savedDraft.groupName ?? ''}
- onChange={(event) =>
- setSavedDraft((current) => ({ ...current, groupName: event.target.value }))
- }
- />
- </label>
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Situação
- <select
- className="input-feudal mt-1 pl-3 normal-case"
- value={savedDraft.status ?? 'approved'}
- onChange={(event) =>
- setSavedDraft((current) => ({
- ...current,
- status: event.target.value as Draft['status'],
- }))
- }
- >
- <option value="approved">Aprovado</option>
- <option value="specialty">Especialidade</option>
- <option value="candidate">Candidata</option>
- <option value="partial">Parcial</option>
- <option value="proposed">Proposto</option>
- </select>
- </label>
- </div>
- ) : null}
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Nome
- <input
- className="input-feudal mt-1 pl-3 normal-case"
- value={savedDraft.name}
- onChange={(event) => setSavedDraft((current) => ({ ...current, name: event.target.value }))}
- />
- </label>
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Descrição
- <textarea
- className="input-feudal mt-1 min-h-20 pl-3 normal-case"
- value={savedDraft.description}
- onChange={(event) =>
- setSavedDraft((current) => ({ ...current, description: event.target.value }))
- }
- />
- </label>
- <div className="flex gap-2">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={
- saveSaved.isPending ||
- !savedDraft.name.trim() ||
- (meta.extra === 'class' && !savedDraft.className.trim())
- }
- onClick={() => saveSaved.mutate(row)}
- >
- Salvar
- </button>
- <button type="button" className="btn-secondary text-xs" onClick={() => setEditingSavedId(null)}>
- Cancelar
- </button>
- </div>
- </div>
- ) : (
- <div className="flex flex-wrap items-start justify-between gap-2">
- <div className="min-w-0 flex-1">
- <div className="flex flex-wrap items-center gap-2">
- <p className="text-sm text-on-surface">
- {row.className ? `${row.className} · ` : ''}
- {row.name}
- </p>
- {meta.extra === 'compendium' ? (
- <>
- {row.itemKey ? (
- <span className="rounded border border-outline-variant/40 px-1.5 py-0.5 font-mono text-[10px] text-on-surface-variant">
- {row.itemKey}
- </span>
- ) : null}
- {row.groupName ? (
- <span className="rounded bg-secondary/15 px-1.5 py-0.5 text-[10px] font-semibold text-secondary uppercase">
- {row.groupName}
- </span>
- ) : null}
- {row.status ? (
- <span
- className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
- row.status === 'approved'
- ? 'bg-emerald-950/60 text-emerald-300'
- : row.status === 'specialty'
- ? 'bg-sky-950/60 text-sky-300'
- : 'bg-amber-950/60 text-amber-300'
- }`}
- >
- {STATUS_LABELS[row.status] ?? row.status}
- </span>
- ) : null}
- {row.era && row.era !== 'medieval' ? (
- <span className="rounded border border-outline-variant/40 px-1.5 py-0.5 text-[10px] text-on-surface-variant">
- {ERA_LABELS[row.era] ?? row.era}
- </span>
- ) : null}
- {row.parentKey ? (
- <span className="text-[10px] text-on-surface-variant">
- Base: <code>{row.parentKey}</code>
- </span>
- ) : null}
- </>
- ) : null}
- </div>
- <p className="mt-0.5 text-xs text-on-surface-variant">
- {row.description || 'Sem descrição.'}
- </p>
- </div>
- <div className="flex shrink-0 flex-wrap items-center gap-2">
- {meta.extra === 'compendium' && (row.status === 'candidate' || row.status === 'proposed') ? (
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={quickToggleStatus.isPending}
- onClick={() => quickToggleStatus.mutate(row)}
- >
- Aprovar
- </button>
- ) : null}
- <button type="button" className="btn-secondary text-xs" onClick={() => startEditRow(row)}>
- Editar
- </button>
- <button
- type="button"
- className="text-xs text-on-surface-variant underline transition hover:text-primary disabled:opacity-50"
- disabled={deleteSaved.isPending}
- onClick={() => setConfirmDeleteRow(row)}
- >
- Excluir
- </button>
- </div>
- </div>
- )}
- </li>
- ))}
- {!list.isLoading && visibleSaved.length === 0 ? (
- <li className="text-sm text-on-surface-variant">
- {saved.length === 0
- ? 'Nenhum item salvo. As telas usam a lista do código até a primeira importação.'
- : 'Nenhum item encontrado.'}
- </li>
- ) : null}
- </ul>
- </div>
- )}
- </section>
- <ConfirmDialog
- open={Boolean(confirmDeleteRow)}
- title="Excluir item do catálogo?"
- description={
- confirmDeleteRow
- ? `O registro “${confirmDeleteRow.name}” será removido permanentemente desta categoria.`
- : ''
- }
- confirmLabel="Excluir"
- busy={deleteSaved.isPending}
- onCancel={() => setConfirmDeleteRow(null)}
- onConfirm={() => {
- if (!confirmDeleteRow) return
- const row = confirmDeleteRow
- setConfirmDeleteRow(null)
- deleteSaved.mutate(row)
- }}
- />
- </div>
- )
+                    <ToggleSwitch
+                      checked={syncRemoveMissing}
+                      disabled={refreshingPreview || saveWorkbook.isPending}
+                      onChange={(checked) => void toggleSyncRemoveMissing(checked)}
+                      label="Remover itens antigos ausentes nesta planilha"
+                      description="Ativado: sincroniza cada aba enviada removendo obsoletos sem tocar em abas ausentes ou vazias."
+                    />
+
+                    {workbookPreview.serverSummary ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="badge-success">{workbookPreview.serverSummary.added} novos</span>
+                        <span className="badge-gold">{workbookPreview.serverSummary.updated} atualizados</span>
+                        <span className="badge-neutral">{workbookPreview.serverSummary.skipped} mantidos</span>
+                        <span className={workbookPreview.serverSummary.removed > 0 ? 'badge-danger' : 'badge-neutral'}>
+                          {workbookPreview.serverSummary.removed} removidos
+                        </span>
+                        {workbookPreview.serverSummary.rejected > 0 ? (
+                          <span className="badge-warning">{workbookPreview.serverSummary.rejected} rejeições</span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <ul className="max-h-40 space-y-1 overflow-y-auto border-t border-border-subtle pt-2">
+                      {Object.entries(workbookPreview.sheets).map(([k, rows]) => {
+                        const report = workbookPreview.serverSummary?.sheets[k]
+                        return (
+                          <li key={k} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-medium text-text-primary">
+                              {KIND_BY_ID.get(k)?.label ?? k}
+                            </span>
+                            <span className="text-text-muted">
+                              {rows.length} linha(s)
+                              {report
+                                ? ` · +${report.added} · ~${report.updated} · =${report.skipped}${
+                                    report.removed > 0 ? ` · -${report.removed}` : ''
+                                  }`
+                                : ''}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+
+                    {workbookPreview.serverSummary && workbookPreview.serverSummary.removed > 0 ? (
+                      <div className="border-t border-border-subtle pt-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-danger hover:underline"
+                          aria-expanded={showRemovedList}
+                          onClick={() => setShowRemovedList((v) => !v)}
+                        >
+                          <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                            {showRemovedList ? 'expand_less' : 'expand_more'}
+                          </span>
+                          {showRemovedList
+                            ? 'Ocultar itens que serão removidos'
+                            : `Ver ${workbookPreview.serverSummary.removed} item(ns) antigo(s) que serão removidos`}
+                        </button>
+                        {showRemovedList ? (
+                          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded border border-danger/30 bg-danger/10 p-2 text-[11px] text-text-primary">
+                            {workbookPreview.serverSummary.removedItems.map((rem) => (
+                              <li key={`${rem.kind}-${rem.id}`} className="flex flex-wrap items-center justify-between gap-1">
+                                <span>
+                                  <strong className="text-danger">[{KIND_BY_ID.get(rem.kind)?.label ?? rem.kind}]</strong>{' '}
+                                  {rem.className ? `${rem.className} · ` : ''}
+                                  {rem.name}
+                                </span>
+                                {rem.groupName ? (
+                                  <span className="text-[10px] text-text-muted">{rem.groupName}</span>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {workbookPreview.rejections.length > 0 ? (
+                    <ul className="max-h-24 overflow-y-auto rounded border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
+                      {workbookPreview.rejections.slice(0, 12).map((r, i) => (
+                        <li key={`${r.sheet}-${r.line}-${i}`}>
+                          [{r.sheet} · linha {r.line}] {r.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn-primary text-xs"
+                      disabled={saveWorkbook.isPending || refreshingPreview}
+                      onClick={() =>
+                        saveWorkbook.mutate({
+                          sheets: workbookPreview.sheets,
+                          syncMode: syncRemoveMissing ? 'sync' : 'merge',
+                        })
+                      }
+                    >
+                      {saveWorkbook.isPending
+                        ? 'Sincronizando abas…'
+                        : syncRemoveMissing
+                          ? 'Confirmar sincronização no banco'
+                          : 'Salvar abas (somente mesclar)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary text-xs"
+                      onClick={() => {
+                        setWorkbookPreview(null)
+                        setShowRemovedList(false)
+                      }}
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                </div>
+              ) : preview ? (
+                <>
+                  <PreviewTable extra={meta.extra} rows={preview} onChange={setPreview} />
+                  {previewRejections.length > 0 ? (
+                    <ul className="max-h-24 overflow-y-auto rounded border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
+                      {previewRejections.slice(0, 10).map((rej) => (
+                        <li key={`${rej.line}-${rej.message}`}>
+                          Linha {rej.line}: {rej.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="btn-primary text-xs"
+                      disabled={savePreview.isPending || preview.length === 0 || previewNeedsPath}
+                      onClick={() => savePreview.mutate(preview)}
+                    >
+                      Salvar importação
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary text-xs"
+                      onClick={() => {
+                        setPreview(null)
+                        setPreviewRejections([])
+                      }}
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                  {previewNeedsPath ? (
+                    <p className="mt-auto text-xs text-danger">
+                      Escolha Luz ou Trevas em cada religião antes de salvar.
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <p className="text-center text-xs text-text-muted">
+                  Envie a planilha Excel (XLSX) completa com as 18 abas ou um CSV individual para revisar a prévia antes de gravar.
+                </p>
+              )}
+            </section>
+          </div>
+
+          {message ? <p className="text-sm text-secondary">{message}</p> : null}
+
+          <section className="mesa-panel p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-lg text-on-surface">Salvos ({visibleSaved.length})</h2>
+                <p className="mt-1 text-xs text-on-surface-variant">{columns.join(' · ')}</p>
+              </div>
+            </div>
+            {list.isLoading ? <p className="mt-3 text-sm text-on-surface-variant">Carregando…</p> : null}
+            {meta.extra === 'faith' ? (
+              <div className="mt-4 space-y-4">
+                <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+                  <FaithColumn
+                    title="Luz"
+                    hint="Estas religiões e catedrais aparecem no Caminho Iluminado (Branca)."
+                    rows={faithGroups.luz}
+                    busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
+                    editingId={editingSavedId}
+                    draft={savedDraft}
+                    onStartEdit={startEditRow}
+                    onChangeDraft={setSavedDraft}
+                    onCancelEdit={() => setEditingSavedId(null)}
+                    onSaveEdit={(row) => saveSaved.mutate(row)}
+                    onDelete={(row) => setConfirmDeleteRow(row)}
+                    onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
+                  />
+                  <FaithColumn
+                    title="Trevas"
+                    hint="Estas religiões e catedrais aparecem no Caminho Negro (Negra)."
+                    rows={faithGroups.trevas}
+                    busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
+                    editingId={editingSavedId}
+                    draft={savedDraft}
+                    onStartEdit={startEditRow}
+                    onChangeDraft={setSavedDraft}
+                    onCancelEdit={() => setEditingSavedId(null)}
+                    onSaveEdit={(row) => saveSaved.mutate(row)}
+                    onDelete={(row) => setConfirmDeleteRow(row)}
+                    onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
+                  />
+                </div>
+                {faithGroups.none.length ? (
+                  <FaithColumn
+                    title="Sem caminho"
+                    hint="Escolha Luz ou Trevas. Enquanto estiverem aqui, não entram na ficha."
+                    rows={faithGroups.none}
+                    busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
+                    editingId={editingSavedId}
+                    draft={savedDraft}
+                    onStartEdit={startEditRow}
+                    onChangeDraft={setSavedDraft}
+                    onCancelEdit={() => setEditingSavedId(null)}
+                    onSaveEdit={(row) => saveSaved.mutate(row)}
+                    onDelete={(row) => setConfirmDeleteRow(row)}
+                    onMove={(row, faithPath) => moveFaith.mutate({ ...row, faithPath })}
+                  />
+                ) : null}
+                {!list.isLoading && saved.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon="church"
+                    title="Nenhuma religião salva"
+                    description="Cadastre manualmente ou importe a aba Religiões da planilha v13."
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative min-w-[220px] flex-1">
+                    <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
+                      search
+                    </span>
+                    <input
+                      aria-label="Buscar itens salvos no catálogo"
+                      className="input-feudal input-feudal--icon w-full"
+                      placeholder="Buscar por nome, chave, categoria ou descrição…"
+                      value={savedQuery}
+                      onChange={(event) => setSavedQuery(event.target.value)}
+                    />
+                  </div>
+                  {availableGroups.length > 0 ? (
+                    <select
+                      className="input-feudal w-auto pr-8 text-xs"
+                      aria-label={
+                        meta.extra === 'class'
+                          ? 'Filtrar por classe'
+                          : kind === 'equipment_type'
+                            ? 'Filtrar por categoria'
+                            : kind === 'craft'
+                              ? 'Filtrar por família'
+                              : 'Filtrar por grupo'
+                      }
+                      value={groupFilter}
+                      onChange={(e) => setGroupFilter(e.target.value)}
+                    >
+                      <option value="">
+                        {meta.extra === 'class'
+                          ? 'Todas as classes'
+                          : kind === 'equipment_type'
+                            ? 'Todas as categorias'
+                            : kind === 'craft'
+                              ? 'Todas as famílias'
+                              : 'Todos os grupos'}
+                      </option>
+                      {availableGroups.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  {meta.extra === 'compendium' ? (
+                    <select
+                      className="input-feudal w-auto pr-8 text-xs"
+                      aria-label="Filtrar por situação"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                    >
+                      <option value="">Todas as situações</option>
+                      <option value="approved">Aprovado / Existe</option>
+                      <option value="specialty">Especialidade</option>
+                      <option value="candidate">Candidata</option>
+                      <option value="partial">Parcial</option>
+                      <option value="proposed">Proposto</option>
+                    </select>
+                  ) : null}
+                </div>
+
+                <ul className="space-y-2">
+                  {visibleSaved.map((row) => {
+                    const metaChips = summarizeRowMetadata(kind, row)
+                    return (
+                      <li key={row.id} className="rounded border border-outline-variant/40 px-3 py-2">
+                        {editingSavedId === row.id ? (
+                          <div className="space-y-2">
+                            {meta.extra === 'class' ? (
+                              <label className="block text-[10px] uppercase text-on-surface-variant">
+                                Classe
+                                <input
+                                  className="input-feudal mt-1 normal-case"
+                                  value={savedDraft.className}
+                                  onChange={(event) =>
+                                    setSavedDraft((current) => ({ ...current, className: event.target.value }))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                            {meta.extra === 'compendium' ? (
+                              <div className="grid gap-2 sm:grid-cols-3">
+                                <label className="block text-[10px] uppercase text-on-surface-variant">
+                                  Chave
+                                  <input
+                                    className="input-feudal mt-1 normal-case"
+                                    value={savedDraft.itemKey ?? ''}
+                                    onChange={(event) =>
+                                      setSavedDraft((current) => ({ ...current, itemKey: event.target.value }))
+                                    }
+                                  />
+                                </label>
+                                <label className="block text-[10px] uppercase text-on-surface-variant">
+                                  {meta.groupLabel ?? 'Grupo'}
+                                  <input
+                                    className="input-feudal mt-1 normal-case"
+                                    value={savedDraft.groupName ?? ''}
+                                    onChange={(event) =>
+                                      setSavedDraft((current) => ({ ...current, groupName: event.target.value }))
+                                    }
+                                  />
+                                </label>
+                                <label className="block text-[10px] uppercase text-on-surface-variant">
+                                  Situação
+                                  <select
+                                    className="input-feudal mt-1 normal-case"
+                                    value={savedDraft.status ?? 'approved'}
+                                    onChange={(event) =>
+                                      setSavedDraft((current) => ({
+                                        ...current,
+                                        status: event.target.value as Draft['status'],
+                                      }))
+                                    }
+                                  >
+                                    <option value="approved">Aprovado</option>
+                                    <option value="specialty">Especialidade</option>
+                                    <option value="candidate">Candidata</option>
+                                    <option value="partial">Parcial</option>
+                                    <option value="proposed">Proposto</option>
+                                  </select>
+                                </label>
+                              </div>
+                            ) : meta.extra === 'rich' ? (
+                              <label className="block text-[10px] uppercase text-on-surface-variant">
+                                {meta.groupLabel ?? 'Categoria'}
+                                <input
+                                  className="input-feudal mt-1 normal-case"
+                                  value={savedDraft.groupName ?? ''}
+                                  onChange={(event) =>
+                                    setSavedDraft((current) => ({ ...current, groupName: event.target.value }))
+                                  }
+                                />
+                              </label>
+                            ) : null}
+                            <label className="block text-[10px] uppercase text-on-surface-variant">
+                              Nome
+                              <input
+                                className="input-feudal mt-1 normal-case"
+                                value={savedDraft.name}
+                                onChange={(event) => setSavedDraft((current) => ({ ...current, name: event.target.value }))}
+                              />
+                            </label>
+                            <label className="block text-[10px] uppercase text-on-surface-variant">
+                              Descrição
+                              <textarea
+                                className="input-feudal mt-1 min-h-20 normal-case"
+                                value={savedDraft.description}
+                                onChange={(event) =>
+                                  setSavedDraft((current) => ({ ...current, description: event.target.value }))
+                                }
+                              />
+                            </label>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                className="btn-primary text-xs"
+                                disabled={
+                                  saveSaved.isPending ||
+                                  !savedDraft.name.trim() ||
+                                  (meta.extra === 'class' && !savedDraft.className.trim())
+                                }
+                                onClick={() => saveSaved.mutate(row)}
+                              >
+                                Salvar
+                              </button>
+                              <button type="button" className="btn-secondary text-xs" onClick={() => setEditingSavedId(null)}>
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-medium text-on-surface">
+                                  {row.className ? `${row.className} · ` : ''}
+                                  {row.name}
+                                </p>
+                                {row.itemKey ? (
+                                  <span className="rounded border border-outline-variant/40 px-1.5 py-0.5 font-mono text-[10px] text-on-surface-variant">
+                                    {row.itemKey}
+                                  </span>
+                                ) : null}
+                                {row.groupName ? (
+                                  <span className="badge-gold">{row.groupName}</span>
+                                ) : null}
+                                {meta.extra === 'compendium' && row.status ? (
+                                  <span
+                                    className={
+                                      row.status === 'approved'
+                                        ? 'badge-success'
+                                        : row.status === 'specialty'
+                                          ? 'badge-crimson'
+                                          : 'badge-warning'
+                                    }
+                                  >
+                                    {STATUS_LABELS[row.status] ?? row.status}
+                                  </span>
+                                ) : null}
+                                {meta.extra === 'compendium' && row.era && row.era !== 'medieval' ? (
+                                  <span className="badge-neutral">{ERA_LABELS[row.era] ?? row.era}</span>
+                                ) : null}
+                                {row.parentKey ? (
+                                  <span className="text-[10px] text-on-surface-variant">
+                                    Base: <code>{row.parentKey}</code>
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-0.5 text-xs text-on-surface-variant">
+                                {row.description || 'Sem descrição.'}
+                              </p>
+                              {metaChips.length > 0 ? (
+                                <p className="mt-1 text-[11px] text-text-muted">{metaChips.join(' · ')}</p>
+                              ) : null}
+                            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              {meta.extra === 'compendium' && (row.status === 'candidate' || row.status === 'proposed') ? (
+                                <button
+                                  type="button"
+                                  className="btn-primary text-xs"
+                                  disabled={quickToggleStatus.isPending}
+                                  onClick={() => quickToggleStatus.mutate(row)}
+                                >
+                                  Aprovar
+                                </button>
+                              ) : null}
+                              <button type="button" className="btn-secondary text-xs" onClick={() => startEditRow(row)}>
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost-danger"
+                                disabled={deleteSaved.isPending}
+                                onClick={() => setConfirmDeleteRow(row)}
+                              >
+                                Excluir
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                  {!list.isLoading && visibleSaved.length === 0 ? (
+                    <li>
+                      <EmptyState
+                        compact
+                        icon="menu_book"
+                        title={saved.length === 0 ? 'Nenhum item salvo nesta categoria' : 'Nenhum item corresponde aos filtros'}
+                        description={
+                          saved.length === 0
+                            ? 'Cadastre manualmente ou importe a planilha v13 acima para popular este catálogo.'
+                            : 'Ajuste a busca ou limpe os filtros selecionados.'
+                        }
+                      />
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+      <ConfirmDialog
+        open={Boolean(confirmDeleteRow)}
+        title="Excluir item do catálogo?"
+        description={
+          confirmDeleteRow
+            ? `O registro “${confirmDeleteRow.name}” será removido permanentemente desta categoria.`
+            : ''
+        }
+        confirmLabel="Excluir"
+        busy={deleteSaved.isPending}
+        onCancel={() => setConfirmDeleteRow(null)}
+        onConfirm={() => {
+          if (!confirmDeleteRow) return
+          const row = confirmDeleteRow
+          setConfirmDeleteRow(null)
+          deleteSaved.mutate(row)
+        }}
+      />
+    </div>
+  )
 }
 
 function FaithColumn({
- title,
- hint,
- rows,
- busy,
- editingId,
- draft,
- onStartEdit,
- onChangeDraft,
- onCancelEdit,
- onSaveEdit,
- onDelete,
- onMove,
+  title,
+  hint,
+  rows,
+  busy,
+  editingId,
+  draft,
+  onStartEdit,
+  onChangeDraft,
+  onCancelEdit,
+  onSaveEdit,
+  onDelete,
+  onMove,
 }: {
- title: string
- hint: string
- rows: ReferenceEntry[]
- busy: boolean
- editingId: string | null
- draft: Draft
- onStartEdit: (row: ReferenceEntry) => void
- onChangeDraft: (updater: (current: Draft) => Draft) => void
- onCancelEdit: () => void
- onSaveEdit: (row: ReferenceEntry) => void
- onDelete: (row: ReferenceEntry) => void
- onMove: (row: ReferenceEntry, faithPath: 'luz' | 'trevas') => void
+  title: string
+  hint: string
+  rows: ReferenceEntry[]
+  busy: boolean
+  editingId: string | null
+  draft: Draft
+  onStartEdit: (row: ReferenceEntry) => void
+  onChangeDraft: (updater: (current: Draft) => Draft) => void
+  onCancelEdit: () => void
+  onSaveEdit: (row: ReferenceEntry) => void
+  onDelete: (row: ReferenceEntry) => void
+  onMove: (row: ReferenceEntry, faithPath: 'luz' | 'trevas') => void
 }) {
- return (
- <section className="flex h-full flex-col rounded border border-outline-variant/40 p-3">
- <h3 className="font-serif text-base text-on-surface">{title}</h3>
- <p className="mt-1 text-xs text-on-surface-variant">{hint}</p>
- {rows.length === 0 ? (
- <p className="mt-3 text-sm text-on-surface-variant">Nenhuma catedral neste caminho.</p>
- ) : (
- <ul className="mt-3 space-y-2">
- {rows.map((row) => (
- <li key={row.id} className="rounded border border-outline-variant/30 px-3 py-2">
- {editingId === row.id ? (
- <div className="space-y-2">
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Nome
- <input
- className="input-feudal mt-1 pl-3 normal-case"
- value={draft.name}
- onChange={(event) => onChangeDraft((current) => ({ ...current, name: event.target.value }))}
- />
- </label>
- <label className="block text-[10px] uppercase text-on-surface-variant">
- Descrição
- <textarea
- className="input-feudal mt-1 min-h-16 pl-3 normal-case"
- value={draft.description}
- onChange={(event) => onChangeDraft((current) => ({ ...current, description: event.target.value }))}
- />
- </label>
- <div className="flex gap-2">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={busy || !draft.name.trim()}
- onClick={() => onSaveEdit(row)}
- >
- Salvar
- </button>
- <button type="button" className="btn-secondary text-xs" onClick={onCancelEdit}>
- Cancelar
- </button>
- </div>
- </div>
- ) : (
- <>
- <div className="flex flex-wrap items-center justify-between gap-2">
- <p className="text-sm text-on-surface">{row.name}</p>
- <div className="flex flex-wrap items-center gap-2">
- <button type="button" className="btn-secondary text-xs" onClick={() => onStartEdit(row)}>
- Editar
- </button>
- <button
- type="button"
- className="text-xs text-on-surface-variant underline transition hover:text-primary disabled:opacity-50"
- disabled={busy}
- onClick={() => onDelete(row)}
- >
- Excluir
- </button>
- <select
- className="input-feudal w-auto pl-3 text-xs"
- value={row.faithPath}
- disabled={busy}
- aria-label={`Caminho de ${row.name}`}
- onChange={(event) => {
- const next = event.target.value
- if (next !== 'luz' && next !== 'trevas') return
- onMove(row, next)
- }}
- >
- {row.faithPath !== 'luz' && row.faithPath !== 'trevas' ? (
- <option value="">Escolher caminho</option>
- ) : null}
- <option value="luz">Luz</option>
- <option value="trevas">Trevas</option>
- </select>
- </div>
- </div>
- {row.description ? <p className="mt-1 text-xs text-on-surface-variant">{row.description}</p> : null}
- </>
- )}
- </li>
- ))}
- </ul>
- )}
- </section>
- )
+  return (
+    <section className="flex h-full flex-col rounded-lg border border-border-subtle bg-bg-inset/50 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-serif text-base text-on-surface">{title}</h3>
+        <span
+          className={
+            title.toLowerCase().includes('luz')
+              ? 'badge-gold'
+              : title.toLowerCase().includes('trevas')
+                ? 'badge-crimson'
+                : 'badge-neutral'
+          }
+        >
+          {title.toLowerCase().includes('luz') ? 'LUZ' : title.toLowerCase().includes('trevas') ? 'TREVAS' : 'SEM CAMINHO'} · {rows.length}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-on-surface-variant">{hint}</p>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-on-surface-variant">Nenhuma religião neste caminho.</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rows.map((row) => {
+            const metaChips = summarizeRowMetadata('faith', row)
+            return (
+              <li key={row.id} className="rounded border border-outline-variant/30 px-3 py-2">
+                {editingId === row.id ? (
+                  <div className="space-y-2">
+                    <label className="block text-[10px] uppercase text-on-surface-variant">
+                      Nome
+                      <input
+                        className="input-feudal mt-1 normal-case"
+                        value={draft.name}
+                        onChange={(event) => onChangeDraft((current) => ({ ...current, name: event.target.value }))}
+                      />
+                    </label>
+                    <label className="block text-[10px] uppercase text-on-surface-variant">
+                      Descrição
+                      <textarea
+                        className="input-feudal mt-1 min-h-16 normal-case"
+                        value={draft.description}
+                        onChange={(event) => onChangeDraft((current) => ({ ...current, description: event.target.value }))}
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-primary text-xs"
+                        disabled={busy || !draft.name.trim()}
+                        onClick={() => onSaveEdit(row)}
+                      >
+                        Salvar
+                      </button>
+                      <button type="button" className="btn-secondary text-xs" onClick={onCancelEdit}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-on-surface">{row.name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" className="btn-secondary text-xs" onClick={() => onStartEdit(row)}>
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost-danger"
+                          disabled={busy}
+                          onClick={() => onDelete(row)}
+                        >
+                          Excluir
+                        </button>
+                        <select
+                          className="input-feudal w-auto text-xs"
+                          value={row.faithPath}
+                          disabled={busy}
+                          aria-label={`Caminho de ${row.name}`}
+                          onChange={(event) => {
+                            const next = event.target.value
+                            if (next !== 'luz' && next !== 'trevas') return
+                            onMove(row, next)
+                          }}
+                        >
+                          {row.faithPath !== 'luz' && row.faithPath !== 'trevas' ? (
+                            <option value="">Escolher caminho</option>
+                          ) : null}
+                          <option value="luz">Luz</option>
+                          <option value="trevas">Trevas</option>
+                        </select>
+                      </div>
+                    </div>
+                    {row.description ? <p className="mt-1 text-xs text-on-surface-variant">{row.description}</p> : null}
+                    {metaChips.length > 0 ? (
+                      <p className="mt-1 text-[11px] text-text-muted">{metaChips.join(' · ')}</p>
+                    ) : null}
+                  </>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 function PreviewTable({
- extra,
- rows,
- onChange,
+  extra,
+  rows,
+  onChange,
 }: {
- extra: 'faith' | 'class' | 'compendium' | 'none'
- rows: Draft[]
- onChange: (rows: Draft[]) => void
+  extra: ReferenceExtraMode
+  rows: Draft[]
+  onChange: (rows: Draft[]) => void
 }) {
- function patch(index: number, partial: Partial<Draft>) {
- onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...partial } : row)))
- }
- return (
- <div className="max-h-64 overflow-auto">
- <table className="w-full min-w-[42rem] text-left text-sm">
- <thead className="text-xs uppercase text-on-surface-variant">
- <tr>
- {extra === 'class' ? <th className="py-2 pr-2">Classe</th> : null}
- {extra === 'compendium' ? <th className="py-2 pr-2">Chave</th> : null}
- <th className="py-2 pr-2">Nome</th>
- {extra === 'compendium' ? <th className="py-2 pr-2">Grupo</th> : null}
- <th className="py-2 pr-2">Descrição</th>
- {extra === 'faith' ? <th className="py-2">Caminho</th> : null}
- </tr>
- </thead>
- <tbody>
- {rows.map((row, index) => (
- <tr key={`${row.itemKey || row.name}-${index}`} className="border-t border-outline-variant/30">
- {extra === 'class' ? (
- <td className="py-2 pr-2">
- <input
- className="input-feudal pl-3"
- value={row.className}
- onChange={(event) => patch(index, { className: event.target.value })}
- />
- </td>
- ) : null}
- {extra === 'compendium' ? (
- <td className="py-2 pr-2">
- <input
- className="input-feudal pl-2 font-mono text-xs"
- value={row.itemKey ?? ''}
- onChange={(event) => patch(index, { itemKey: event.target.value })}
- />
- </td>
- ) : null}
- <td className="py-2 pr-2">
- <input
- className="input-feudal pl-3"
- value={row.name}
- onChange={(event) => patch(index, { name: event.target.value })}
- />
- </td>
- {extra === 'compendium' ? (
- <td className="py-2 pr-2">
- <input
- className="input-feudal pl-2 text-xs"
- value={row.groupName ?? ''}
- onChange={(event) => patch(index, { groupName: event.target.value })}
- />
- </td>
- ) : null}
- <td className="py-2 pr-2">
- <input
- className="input-feudal pl-3"
- value={row.description}
- onChange={(event) => patch(index, { description: event.target.value })}
- />
- </td>
- {extra === 'faith' ? (
- <td className="py-2">
- <select
- className="input-feudal pl-3"
- value={row.faithPath}
- onChange={(event) => patch(index, { faithPath: event.target.value as Draft['faithPath'] })}
- >
- <option value="">Escolher caminho</option>
- <option value="luz">Luz</option>
- <option value="trevas">Trevas</option>
- </select>
- </td>
- ) : null}
- </tr>
- ))}
- </tbody>
- </table>
- </div>
- )
+  function patch(index: number, partial: Partial<Draft>) {
+    onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...partial } : row)))
+  }
+  const showGroup = extra === 'compendium' || extra === 'rich'
+  return (
+    <div className="max-h-64 overflow-auto">
+      <table className="w-full min-w-[42rem] text-left text-sm">
+        <thead className="text-xs uppercase text-on-surface-variant">
+          <tr>
+            {extra === 'class' ? <th className="py-2 pr-2">Classe</th> : null}
+            {extra === 'compendium' ? <th className="py-2 pr-2">Chave</th> : null}
+            <th className="py-2 pr-2">Nome</th>
+            {showGroup ? <th className="py-2 pr-2">Categoria / Família</th> : null}
+            <th className="py-2 pr-2">Descrição</th>
+            {extra === 'faith' ? <th className="py-2">Caminho</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={`${row.itemKey || row.name}-${index}`} className="border-t border-outline-variant/30">
+              {extra === 'class' ? (
+                <td className="py-2 pr-2">
+                  <input
+                    className="input-feudal"
+                    value={row.className}
+                    onChange={(event) => patch(index, { className: event.target.value })}
+                  />
+                </td>
+              ) : null}
+              {extra === 'compendium' ? (
+                <td className="py-2 pr-2">
+                  <input
+                    className="input-feudal font-mono text-xs"
+                    value={row.itemKey ?? ''}
+                    onChange={(event) => patch(index, { itemKey: event.target.value })}
+                  />
+                </td>
+              ) : null}
+              <td className="py-2 pr-2">
+                <input
+                  className="input-feudal"
+                  value={row.name}
+                  onChange={(event) => patch(index, { name: event.target.value })}
+                />
+              </td>
+              {showGroup ? (
+                <td className="py-2 pr-2">
+                  <input
+                    className="input-feudal text-xs"
+                    value={row.groupName ?? ''}
+                    onChange={(event) => patch(index, { groupName: event.target.value })}
+                  />
+                </td>
+              ) : null}
+              <td className="py-2 pr-2">
+                <input
+                  className="input-feudal"
+                  value={row.description}
+                  onChange={(event) => patch(index, { description: event.target.value })}
+                />
+              </td>
+              {extra === 'faith' ? (
+                <td className="py-2">
+                  <select
+                    className="input-feudal"
+                    value={row.faithPath}
+                    onChange={(event) => patch(index, { faithPath: event.target.value as Draft['faithPath'] })}
+                  >
+                    <option value="">Escolher caminho</option>
+                    <option value="luz">Luz</option>
+                    <option value="trevas">Trevas</option>
+                  </select>
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }

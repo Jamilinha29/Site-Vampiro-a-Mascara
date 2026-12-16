@@ -30,20 +30,25 @@ async function upsertOnFirstTable(
   const preferred = kind === 'profile' ? resolvedProfileTable : resolvedCharacterTable
   const candidates = preferred ? [preferred] : tables
   for (const table of candidates) {
-    const { data, error } = await admin.from(table).upsert(row, { onConflict }).select('id').maybeSingle()
-    if (!error && data && typeof data === 'object' && 'id' in data) {
-      if (kind === 'profile') resolvedProfileTable = table
-      else resolvedCharacterTable = table
-      return String((data as { id: string }).id)
-    }
-    const missingTable = error?.message?.includes('does not exist') || error?.code === 'PGRST205'
-    const missingCol = error?.code === 'PGRST204' || error?.code === '42703' || /column .* does not exist/i.test(error?.message ?? '')
-    if (missingCol) {
-      mirrorDisabledUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+    try {
+      const { data, error } = await admin.from(table).upsert(row, { onConflict }).select('id').maybeSingle()
+      if (!error && data && typeof data === 'object' && 'id' in data) {
+        if (kind === 'profile') resolvedProfileTable = table
+        else resolvedCharacterTable = table
+        return String((data as { id: string }).id)
+      }
+      const missingTable = error?.message?.includes('does not exist') || error?.code === 'PGRST205'
+      const missingCol = error?.code === 'PGRST204' || error?.code === '42703' || /column .* does not exist/i.test(error?.message ?? '')
+      if (missingCol) {
+        mirrorDisabledUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        return null
+      }
+      if (!missingTable) {
+        console.warn(`[sql-mirror] ${table}: ${error?.message ?? 'falha'}`)
+      }
+    } catch (err) {
+      console.warn(`[sql-mirror] ${table}:`, err instanceof Error ? err.message : err)
       return null
-    }
-    if (!missingTable) {
-      console.warn(`[sql-mirror] ${table}: ${error?.message ?? 'falha'}`)
     }
   }
   if (preferred === null) {
@@ -119,12 +124,72 @@ function characterRow(profileId: string, character: ProfileCharacter) {
 
 export async function mirrorProfileToSql(profile: UserProfile) {
   if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
-  const profileId = await upsertOnFirstTable('profile', PROFILE_TABLES, profileRow(profile), 'email')
-  if (!profileId) return
-  // Espelha personagens não-principais antes do principal para evitar colisão temporária em characters_one_primary_per_profile
-  const ordered = [...profile.characters].sort((a, b) => Number(Boolean(a.isPrimary)) - Number(Boolean(b.isPrimary)))
-  for (const character of ordered) {
-    await upsertOnFirstTable('character', CHARACTER_TABLES, characterRow(profileId, character), 'id')
+  if (Date.now() < mirrorDisabledUntil) return
+  try {
+    const profileId = await upsertOnFirstTable('profile', PROFILE_TABLES, profileRow(profile), 'email')
+    if (!profileId) return
+    const admin = getSupabaseAdmin()
+    const currentCharIds = new Set(profile.characters.map((c) => asUuid(c.id)))
+    const primaryChar = profile.characters.find((c) => c.isPrimary)
+    const primaryCharId = primaryChar ? asUuid(primaryChar.id) : null
+
+    if (admin) {
+      const charTables = resolvedCharacterTable ? [resolvedCharacterTable] : CHARACTER_TABLES
+      for (const table of charTables) {
+        const { data: existingRows, error } = await admin
+          .from(table)
+          .select('id, is_primary')
+          .eq('profile_id', profileId)
+        if (error) {
+          const missingTable = error.message?.includes('does not exist') || error.code === 'PGRST205'
+          if (!missingTable) {
+            console.warn(`[sql-mirror] ${table} sync check: ${error.message}`)
+            break
+          }
+          continue
+        }
+        resolvedCharacterTable = table
+        const rows = (existingRows ?? []) as Array<{ id?: unknown; is_primary?: unknown }>
+        const orphanIds = rows
+          .map((r) => (typeof r.id === 'string' ? r.id : ''))
+          .filter((id) => id && !currentCharIds.has(id))
+        if (orphanIds.length > 0) {
+          await admin.from(table).delete().eq('profile_id', profileId).in('id', orphanIds)
+        }
+        const stalePrimaryIds = rows
+          .filter((r) => r.is_primary === true && typeof r.id === 'string' && r.id !== primaryCharId && currentCharIds.has(r.id))
+          .map((r) => String(r.id))
+        if (stalePrimaryIds.length > 0) {
+          await admin.from(table).update({ is_primary: false }).eq('profile_id', profileId).in('id', stalePrimaryIds)
+        }
+        break
+      }
+    }
+
+    // Espelha personagens não-principais antes do principal para evitar colisão temporária em characters_one_primary_per_profile
+    const ordered = [...profile.characters].sort((a, b) => Number(Boolean(a.isPrimary)) - Number(Boolean(b.isPrimary)))
+    for (const character of ordered) {
+      await upsertOnFirstTable('character', CHARACTER_TABLES, characterRow(profileId, character), 'id')
+    }
+  } catch (err) {
+    console.warn('[sql-mirror] falha não-fatal ao espelhar perfil:', err instanceof Error ? err.message : err)
+  }
+}
+
+export async function deleteCharacterFromSql(characterId: string) {
+  if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return
+  const admin = getSupabaseAdmin()
+  if (!admin) return
+  const targetId = asUuid(characterId)
+  const candidates = resolvedCharacterTable ? [resolvedCharacterTable] : CHARACTER_TABLES
+  for (const table of candidates) {
+    try {
+      const { error } = await admin.from(table).delete().eq('id', targetId)
+      if (!error) break
+    } catch (err) {
+      console.warn(`[sql-mirror] ${table} delete:`, err instanceof Error ? err.message : err)
+      break
+    }
   }
 }
 
@@ -153,7 +218,12 @@ export async function deleteProfileFromSql(email: string) {
   const normalized = email.trim().toLowerCase()
   const candidates = resolvedProfileTable ? [resolvedProfileTable] : PROFILE_TABLES
   for (const table of candidates) {
-    const { error } = await admin.from(table).delete().eq('email', normalized)
-    if (!error) break
+    try {
+      const { error } = await admin.from(table).delete().eq('email', normalized)
+      if (!error) break
+    } catch (err) {
+      console.warn(`[sql-mirror] ${table} delete profile:`, err instanceof Error ? err.message : err)
+      break
+    }
   }
 }

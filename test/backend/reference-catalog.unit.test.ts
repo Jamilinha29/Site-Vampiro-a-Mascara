@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   deleteReference,
   hydrateReferenceCatalog,
+  kindFromSheet,
+  listEffectiveReference,
   mergeReferenceKind,
   listReference,
+  previewReferenceKind,
   resetReferenceCatalogForTests,
   upsertReference,
 } from '../../backend/src/services/referenceCatalog.js'
@@ -108,5 +111,125 @@ describe('reference catalog file snapshot', () => {
     writeJsonFile(FILE, diskRows)
     await hydrateReferenceCatalog()
     expect(listReference('magic').map((r) => r.name)).toEqual(['Necromancia'])
+  })
+
+  it('syncMode=sync adds, updates preserving id, keeps identical, removes absent items and blocks seed resurrection', async () => {
+    const kept = await upsertReference({
+      kind: 'craft',
+      itemKey: 'ferreiro',
+      name: 'Ferreiro',
+      groupName: 'Metalurgia e Armamento',
+      description: 'Forja armas e ferramentas.',
+    })
+    const toUpdate = await upsertReference({
+      kind: 'craft',
+      itemKey: 'boticario',
+      name: 'Boticário',
+      groupName: 'Saúde',
+      description: 'Descrição antiga.',
+    })
+    const obsolete = await upsertReference({
+      kind: 'craft',
+      itemKey: 'antigo_obsoleto',
+      name: 'Antigo Obsoleto',
+      groupName: 'Comércio e Hospedagem',
+      description: 'Deve ser removido.',
+    })
+    // Outro catálogo não enviado não pode ser afetado
+    const untouched = await upsertReference({
+      kind: 'faith',
+      name: 'Igreja do Sol',
+      faithPath: 'luz',
+      description: 'Permanece intacta.',
+    })
+
+    const nextBatch = [
+      {
+        itemKey: 'ferreiro',
+        name: 'Ferreiro',
+        groupName: 'Metalurgia e Armamento',
+        description: 'Forja armas e ferramentas.',
+      },
+      {
+        itemKey: 'boticario',
+        name: 'Boticário',
+        groupName: 'Saúde e Herbalismo',
+        description: 'Prepara elixires e bálsamos.',
+      },
+      {
+        itemKey: 'cacador_serras',
+        name: 'Caçador das Serras',
+        groupName: 'Campo, Caça e Extração',
+        description: 'Rastreia presas nas montanhas.',
+      },
+    ]
+
+    const preview = previewReferenceKind('craft', nextBatch, 'sync')
+    expect(preview.added).toBe(1)
+    expect(preview.updated).toBe(1)
+    expect(preview.skipped).toBe(1)
+    expect(preview.removed).toBeGreaterThanOrEqual(1)
+    expect(preview.removedItems.some((item) => item.id === obsolete.id)).toBe(true)
+
+    const applied = await mergeReferenceKind('craft', nextBatch, 'sync')
+    expect(applied.added).toBe(1)
+    expect(applied.updated).toBe(1)
+    expect(applied.skipped).toBe(1)
+    expect(applied.removed).toBe(preview.removed)
+
+    // Preserva IDs existentes e nomes completos das famílias compostas (sem truncar em 1 palavra)
+    const effectiveCrafts = listEffectiveReference('craft')
+    expect(effectiveCrafts).toHaveLength(3)
+    expect(effectiveCrafts.find((c) => c.itemKey === 'ferreiro')?.id).toBe(kept.id)
+    expect(effectiveCrafts.find((c) => c.itemKey === 'boticario')).toMatchObject({
+      id: toUpdate.id,
+      groupName: 'Saúde e Herbalismo',
+      description: 'Prepara elixires e bálsamos.',
+    })
+    expect(effectiveCrafts.find((c) => c.itemKey === 'cacador_serras')?.groupName).toBe(
+      'Campo, Caça e Extração',
+    )
+    // Nem o item obsoleto nem os itens ausentes do seed ressuscitam
+    expect(effectiveCrafts.some((c) => c.id === obsolete.id)).toBe(false)
+    // Aba não enviada permanece intocada
+    expect(listReference('faith').map((f) => f.id)).toEqual([untouched.id])
+
+    // Reimportar o mesmo lote em sync é 100% idempotente
+    const idempotent = await mergeReferenceKind('craft', nextBatch, 'sync')
+    expect(idempotent.added).toBe(0)
+    expect(idempotent.updated).toBe(0)
+    expect(idempotent.skipped).toBe(3)
+    expect(idempotent.removed).toBe(0)
+
+    // Segurança: aba vazia nunca apaga o catálogo existente
+    const emptySync = await mergeReferenceKind('craft', [], 'sync')
+    expect(emptySync.removed).toBe(0)
+    expect(listEffectiveReference('craft')).toHaveLength(3)
+  })
+
+  it('maps all 18 v13 sheet names via kindFromSheet', () => {
+    const cases: Array<[string, string]> = [
+      ['Religiões', 'faith'],
+      ['Caçadores', 'mortal_order'],
+      ['Monstros', 'monster_type'],
+      ['Equipamentos', 'equipment_type'],
+      ['Subclasses', 'subclass'],
+      ['Atributos', 'attribute'],
+      ['Aptidões', 'aptitude'],
+      ['Habilidades e Especialidades', 'ability'],
+      ['Ofícios', 'craft'],
+      ['Recursos', 'resource'],
+      ['Condições', 'condition'],
+      ['Materiais', 'material'],
+      ['NPCs', 'npc'],
+      ['Raças', 'race'],
+      ['Clãs Vampíricos', 'vampire_clan'],
+      ['Bloodlines', 'bloodline'],
+      ['Contos e Mitos', 'myth'],
+      ['Regras de XP', 'xp_rule'],
+    ]
+    for (const [sheetName, expected] of cases) {
+      expect(kindFromSheet(sheetName)).toBe(expected)
+    }
   })
 })

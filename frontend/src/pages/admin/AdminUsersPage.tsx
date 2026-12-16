@@ -250,7 +250,7 @@ export default function AdminUsersPage() {
  <input
  ref={searchInputRef}
  aria-label="Buscar conta ou jogador"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  value={query}
  onChange={(e) => {
  setQuery(e.target.value)
@@ -273,7 +273,7 @@ export default function AdminUsersPage() {
  <label className="flex items-center gap-1.5 text-on-surface-variant">
  <span>Papel</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs"
+ className="input-feudal w-auto py-1 text-xs"
  value={roleFilter}
  onChange={(e) => {
  setRoleFilter(e.target.value as typeof roleFilter)
@@ -288,7 +288,7 @@ export default function AdminUsersPage() {
  <label className="flex items-center gap-1.5 text-on-surface-variant">
  <span>Ordenar</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs"
+ className="input-feudal w-auto py-1 text-xs"
  value={sortBy}
  onChange={(e) => {
  setSortBy(e.target.value as typeof sortBy)
@@ -438,10 +438,10 @@ export default function AdminUsersPage() {
  )}
 
  <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/25 pt-3 text-xs text-on-surface-variant">
- <label className="flex items-center gap-2">
- Exibir
+ <label className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
+ <span>Exibir</span>
  <select
- className="input-feudal w-auto py-1 pl-2.5 text-xs normal-case"
+ className="input-feudal w-auto py-1 text-xs normal-case"
  value={pageSize}
  onChange={(e) => {
  setPageSize(Number(e.target.value))
@@ -454,7 +454,7 @@ export default function AdminUsersPage() {
  </option>
  ))}
  </select>
- por página
+ <span className="whitespace-nowrap">por página</span>
  </label>
  <div className="flex items-center gap-1">
  <PagerButton label="«" disabled={safePage <= 1} onClick={() => setPage(1)} />

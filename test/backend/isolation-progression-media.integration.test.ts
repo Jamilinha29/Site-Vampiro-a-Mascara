@@ -129,7 +129,7 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
     expect(inspectDownloadAsset(realPdf).contentType).toBe('application/pdf')
   })
 
-  it('T16/T17: progression enforces level 0-10, subclass I at 5, subclass II at 7, and non-destructive legacy review', async () => {
+  it('T16/T17: progression enforces level 0-20, subclass I at 5, subclass II at 10, and non-destructive legacy review', async () => {
     await mergeReferenceKind('subclass', [
       { name: 'Taumaturgo', className: 'Ocultista', description: 'Sangue e rituais' },
       { name: 'Alquimista', className: 'Ocultista', description: 'Poções e transmutação' },
@@ -144,9 +144,9 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
     expect(progMeta.status).toBe(200)
     expect(progMeta.body).toMatchObject({
       minLevel: 0,
-      maxLevel: 10,
+      maxLevel: 20,
       subclassLevel: 5,
-      secondarySubclassLevel: 7,
+      secondarySubclassLevel: 10,
     })
 
     const created = await request(app)
@@ -184,7 +184,7 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
       .send({ secondarySubclass: 'Alquimista' })
     expect(earlySub2.status).toBe(403)
 
-    await upsertCharacter(email, { ...getCharacter(email, created.body.id)!, level: 7 })
+    await upsertCharacter(email, { ...getCharacter(email, created.body.id)!, level: 10 })
     const dupSub2 = await request(app)
       .patch(`/api/v1/me/characters/${created.body.id}`)
       .set('Authorization', `Bearer ${playerToken}`)
@@ -202,7 +202,7 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
       id: 'legacy-anciao',
       name: 'Ancião Legado',
       species: 'Vampiro',
-      level: 14,
+      level: 25,
       subclass: 'Taumaturgo',
       hp: { current: 80, max: 80 },
       xp: { current: 100, toNext: 0 },
@@ -210,7 +210,7 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
     const existingProfile = (await ensureProfile(email, 'Prog', 'player'))
     await replaceProfiles([{ ...existingProfile, characters: [...existingProfile.characters, legacyChar] }])
 
-    expect(legacyChar.level).toBe(14)
+    expect(legacyChar.level).toBe(25)
     expect(legacyChar.subclass).toBe('Taumaturgo')
     expect(legacyChar.needsRuleReview).toBe(true)
 

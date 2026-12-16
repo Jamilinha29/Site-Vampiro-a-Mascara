@@ -1,4 +1,4 @@
-// Gerado a partir da planilha oficial de As Crônicas de Beladona (411 registros + 28 telas).
+// Gerado a partir da planilha oficial de As Crônicas de Beladona (398 registros medievais + 28 telas).
 import type { ReferenceEntry } from './referenceCatalog.js'
 
 export type CompendiumScreenDef = {
@@ -1189,35 +1189,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
-    "id": "8f91789d-9f70-4559-ade6-6d2ff182dc68",
-    "kind": "ability",
-    "itemKey": "conducao",
-    "name": "Condução",
-    "description": "Conduzir carroças e veículos da época. Montaria e navegação podem detalhar usos distintos.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Perícia",
-    "status": "approved",
-    "parentKey": "",
-    "era": "medieval",
-    "metadata": {
-      "rawGroup": "Perícias",
-      "rawStatus": "Existe",
-      "ambientacaoRaw": "Ajuste de nome opcional",
-      "suggestedAttribute": "Destreza",
-      "screens": [
-        "T05",
-        "T06",
-        "T07",
-        "T11",
-        "T17",
-        "T21"
-      ]
-    },
-    "sortOrder": 24,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
     "id": "f6622d01-abf2-4868-a898-4775ba10a865",
     "kind": "ability",
     "itemKey": "etiqueta",
@@ -1244,35 +1215,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 25,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "d8e853ad-2767-4696-a223-d11efdcccc7e",
-    "kind": "ability",
-    "itemKey": "armasFogo",
-    "name": "Armas de Fogo",
-    "description": "Representar uso de armas de fogo em campanhas que as admitam. Filtrar pela época e conservar a chave da ficha.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Perícia",
-    "status": "approved",
-    "parentKey": "",
-    "era": "depende_epoca",
-    "metadata": {
-      "rawGroup": "Perícias",
-      "rawStatus": "Existe",
-      "ambientacaoRaw": "Depende da época",
-      "suggestedAttribute": "Destreza",
-      "screens": [
-        "T05",
-        "T06",
-        "T07",
-        "T11",
-        "T17",
-        "T21"
-      ]
-    },
-    "sortOrder": 26,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -1517,7 +1459,7 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "faithPath": "",
     "groupName": "Perícia",
     "status": "specialty",
-    "parentKey": "conducao",
+    "parentKey": "empatiaAnimais",
     "era": "medieval",
     "metadata": {
       "rawGroup": "Perícias",
@@ -1534,64 +1476,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 35,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "0ec9bd5c-a037-4874-af53-2554a0b77a8c",
-    "kind": "ability",
-    "itemKey": "navegacao",
-    "name": "Navegação",
-    "description": "Planejar um rumo fluvial ou marítimo com cartas, costas e astros.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Perícia",
-    "status": "candidate",
-    "parentKey": "",
-    "era": "medieval",
-    "metadata": {
-      "rawGroup": "Perícias",
-      "rawStatus": "Habilidade candidata",
-      "ambientacaoRaw": "Base medieval",
-      "suggestedAttribute": "Inteligência",
-      "screens": [
-        "T05",
-        "T06",
-        "T07",
-        "T11",
-        "T17",
-        "T21"
-      ]
-    },
-    "sortOrder": 36,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "3dfb3f6f-ad8d-4c98-a167-34f67f0a8a31",
-    "kind": "ability",
-    "itemKey": "pilotagem_fluvial",
-    "name": "Pilotagem fluvial",
-    "description": "Conduzir embarcação rasa sob correnteza e obstáculos.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Perícia",
-    "status": "specialty",
-    "parentKey": "navegacao",
-    "era": "medieval",
-    "metadata": {
-      "rawGroup": "Perícias",
-      "rawStatus": "Especialidade sugerida",
-      "ambientacaoRaw": "Base medieval",
-      "suggestedAttribute": "Destreza",
-      "screens": [
-        "T05",
-        "T06",
-        "T07",
-        "T11",
-        "T17",
-        "T21"
-      ]
-    },
-    "sortOrder": 37,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -2027,35 +1911,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 52,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "480d2038-debf-4a4a-a18e-4063f374c4f7",
-    "kind": "ability",
-    "itemKey": "computadores",
-    "name": "Computadores",
-    "description": "Representar sistemas computacionais em cenários que os utilizem. Conservar a chave para fichas antigas.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Conhecimento",
-    "status": "approved",
-    "parentKey": "",
-    "era": "moderna",
-    "metadata": {
-      "rawGroup": "Conhecimentos",
-      "rawStatus": "Existe",
-      "ambientacaoRaw": "Campanha moderna",
-      "suggestedAttribute": "Inteligência",
-      "screens": [
-        "T05",
-        "T06",
-        "T07",
-        "T11",
-        "T17",
-        "T21"
-      ]
-    },
-    "sortOrder": 53,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -3732,38 +3587,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
-    "id": "1e039f6e-159d-498f-a55b-491929740b9d",
-    "kind": "craft",
-    "itemKey": "carpinteiro_naval",
-    "name": "Carpinteiro naval",
-    "description": "Repara casco, convés e peças de madeira de uma embarcação.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Madeira",
-    "status": "approved",
-    "parentKey": "oficios",
-    "era": "medieval",
-    "metadata": {
-      "family": "Madeira",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "oficios",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 26,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
     "id": "57252cd9-4ea1-49fa-a3fb-111fdb410643",
     "kind": "craft",
     "itemKey": "vidraceiro",
@@ -4241,38 +4064,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 41,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "6dd8531a-00e3-47a9-ab44-cc24140d9319",
-    "kind": "craft",
-    "itemKey": "veleiro",
-    "name": "Fabricante de velas náuticas",
-    "description": "Corta e costura velas para barcos e embarcações.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Têxteis",
-    "status": "approved",
-    "parentKey": "oficios",
-    "era": "medieval",
-    "metadata": {
-      "family": "Têxteis",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "oficios",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 42,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -5405,12 +5196,12 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "faithPath": "",
     "groupName": "Transporte",
     "status": "approved",
-    "parentKey": "conducao",
+    "parentKey": "empatiaAnimais",
     "era": "medieval",
     "metadata": {
       "family": "Transporte",
       "ambientacaoRaw": "Medieval",
-      "competenceKey": "conducao",
+      "competenceKey": "empatiaAnimais",
       "screens": [
         "T02",
         "T05",
@@ -5489,134 +5280,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 80,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "6466aae5-49a3-4389-af8f-0e7349350ad2",
-    "kind": "craft",
-    "itemKey": "barqueiro",
-    "name": "Barqueiro",
-    "description": "Transporta gente e encomendas em rios e travessias.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Transporte",
-    "status": "approved",
-    "parentKey": "pilotagem_fluvial",
-    "era": "medieval",
-    "metadata": {
-      "family": "Transporte",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "pilotagem_fluvial",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 81,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "1f15e184-632e-4572-ae75-dcb80f47f316",
-    "kind": "craft",
-    "itemKey": "marinheiro",
-    "name": "Marinheiro",
-    "description": "Trabalha na tripulação e executa manobras de viagem.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Transporte",
-    "status": "approved",
-    "parentKey": "navegacao",
-    "era": "medieval",
-    "metadata": {
-      "family": "Transporte",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "navegacao",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 82,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "300a812d-ff40-4d26-ae1c-8ba1bceb56d9",
-    "kind": "craft",
-    "itemKey": "piloto_naval",
-    "name": "Piloto naval",
-    "description": "Orienta a embarcação em correntes, canais e enseadas.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Transporte",
-    "status": "approved",
-    "parentKey": "navegacao",
-    "era": "medieval",
-    "metadata": {
-      "family": "Transporte",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "navegacao",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 83,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "43b6bfbf-a7c7-4235-ab25-054e6f4db01e",
-    "kind": "craft",
-    "itemKey": "estivador",
-    "name": "Estivador",
-    "description": "Move e organiza volumes de carga no cais.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Transporte",
-    "status": "approved",
-    "parentKey": "esportes",
-    "era": "medieval",
-    "metadata": {
-      "family": "Transporte",
-      "ambientacaoRaw": "Medieval",
-      "competenceKey": "esportes",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 84,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -6097,38 +5760,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 99,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "9b01ce19-548e-46b3-a917-4d0b24197328",
-    "kind": "craft",
-    "itemKey": "impressor",
-    "name": "Impressor",
-    "description": "Reproduz folhetos e livros onde houver imprensa disponível.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Escrita",
-    "status": "approved",
-    "parentKey": "oficios",
-    "era": "depende_epoca",
-    "metadata": {
-      "family": "Escrita",
-      "ambientacaoRaw": "Depende da época",
-      "competenceKey": "oficios",
-      "screens": [
-        "T02",
-        "T05",
-        "T06",
-        "T07",
-        "T10",
-        "T11",
-        "T17",
-        "T18",
-        "T22",
-        "T27"
-      ]
-    },
-    "sortOrder": 100,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
@@ -8878,33 +8509,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {
-    "id": "f401631d-1897-47ef-a31a-e6466c2aee82",
-    "kind": "resource",
-    "itemKey": "embarcacao",
-    "name": "Embarcação",
-    "description": "Disponibiliza transporte, tripulação e carga por uma rota.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Transporte",
-    "status": "proposed",
-    "parentKey": "",
-    "era": "medieval",
-    "metadata": {
-      "rawGroup": "Transporte",
-      "rawStatus": "Proposto",
-      "format": "Transporte",
-      "targetScope": "Personagem, grupo ou patrono",
-      "codeBinding": "",
-      "screens": [
-        "T07",
-        "T09",
-        "T12"
-      ]
-    },
-    "sortOrder": 60,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
     "id": "851a665c-5477-4871-a197-a1e1a7151b28",
     "kind": "resource",
     "itemKey": "concessao",
@@ -9218,33 +8822,6 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
       ]
     },
     "sortOrder": 3,
-    "updatedAt": "2026-12-04T12:00:00.000Z"
-  },
-  {
-    "id": "219879f9-bb9d-40f3-ae04-f348564a32da",
-    "kind": "condition",
-    "itemKey": "fera_baixo_escalao",
-    "name": "Fera de baixo escalão",
-    "description": "Categoria de identidade disponível para a opção Outros.",
-    "className": "",
-    "faithPath": "",
-    "groupName": "Social",
-    "status": "approved",
-    "parentKey": "",
-    "era": "medieval",
-    "metadata": {
-      "rawGroup": "Sociais",
-      "rawStatus": "Existe",
-      "removalRule": "Persistente. Mudança depende da história.",
-      "targetScope": "Outros",
-      "codeBinding": "socialRank no wizard. Salvo em identity.house.",
-      "screens": [
-        "T02",
-        "T06",
-        "T07"
-      ]
-    },
-    "sortOrder": 4,
     "updatedAt": "2026-12-04T12:00:00.000Z"
   },
   {

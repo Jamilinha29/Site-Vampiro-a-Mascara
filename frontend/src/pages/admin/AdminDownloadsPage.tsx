@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { FileDropzone } from '../../components/ui/FileDropzone'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { readDownloadFile } from '../../lib/profileMedia'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
@@ -277,9 +280,8 @@ export default function AdminDownloadsPage() {
  <div className="space-y-6 pb-8">
  <header>
  <h1 className="font-headline-lg text-2xl text-on-surface">Central de downloads</h1>
- <p className="mt-2 max-w-3xl text-sm text-on-surface-variant">
- Cadastre fichas oficiais por espécie — Vampiro, Mortal e Outras espécies — e livros de cada clã no Compêndio. Os
- arquivos ficam salvos no storage e sincronizam com a área do usuário.
+ <p className="mt-1 text-sm text-on-surface-variant">
+ Gerencie fichas por espécie, livros do compêndio e documentos em PDF sincronizados com os jogadores.
  </p>
  </header>
 
@@ -288,10 +290,8 @@ export default function AdminDownloadsPage() {
  <button
  key={c.id}
  type="button"
- className={`rounded px-3 py-1.5 text-xs font-semibold tracking-wider uppercase ${
- category === c.id
- ? 'border border-secondary bg-secondary/15 text-secondary'
- : 'border border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal uppercase tracking-wider ${
+ category === c.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => {
  setCategory(c.id)
@@ -321,7 +321,7 @@ export default function AdminDownloadsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Espécie / Tipo de ficha
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={sheetType}
  onChange={(e) => setSheetType(e.target.value)}
  >
@@ -338,7 +338,7 @@ export default function AdminDownloadsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Clã / Livro de destino
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={clan}
  onChange={(e) => setClan(e.target.value)}
  >
@@ -354,33 +354,35 @@ export default function AdminDownloadsPage() {
  {!(supportsBatch && pendingFiles.length > 0) ? (
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome
- <input className="input-feudal mt-1 pl-4 normal-case" value={name} onChange={(e) => setName(e.target.value)} />
+ <input className="input-feudal mt-1 normal-case" value={name} onChange={(e) => setName(e.target.value)} />
  </label>
  ) : null}
 
  <label className="flex flex-1 flex-col text-xs uppercase text-on-surface-variant">
  Descrição
  <textarea
- className="input-feudal textarea-compact mt-1 flex-1 pl-4 normal-case"
+ className="input-feudal textarea-compact mt-1 flex-1 normal-case"
  value={description}
  onChange={(e) => setDescription(e.target.value)}
  />
  </label>
 
- <label className="block text-xs uppercase text-on-surface-variant">
+ <div className="space-y-2">
+ <p className="text-xs uppercase text-on-surface-variant">
  {supportsBatch
  ? category === 'rules'
- ? 'Livros em PDF do clã — até 2 MB cada, seleção múltipla'
- : 'Fichas em PDF da espécie — até 2 MB cada, seleção múltipla'
- : 'Arquivo em PDF até 2 MB ou imagem'}
- <input
- type="file"
+ ? 'Livros em PDF do clã'
+ : 'Fichas em PDF da espécie'
+ : 'Arquivo em PDF ou imagem'}
+ </p>
+ <FileDropzone
+ icon="picture_as_pdf"
  accept="application/pdf,image/*"
  multiple={supportsBatch}
- className="mt-2 block text-sm"
- onChange={async (e) => {
- const input = e.currentTarget
- const files = Array.from(input.files ?? [])
+ label={supportsBatch ? 'Clique ou arraste PDFs (seleção múltipla)' : 'Clique ou arraste o arquivo PDF ou imagem'}
+ hint="Limite de 2 MB por arquivo"
+ fileName={fileName && pendingFiles.length === 0 ? fileName : null}
+ onFilesSelected={async (files) => {
  if (files.length === 0) return
  try {
  if (supportsBatch && (files.length > 1 || pendingFiles.length > 0)) {
@@ -407,15 +409,10 @@ export default function AdminDownloadsPage() {
  setError(null)
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
- } finally {
- input.value = ''
  }
  }}
  />
- {fileName && pendingFiles.length === 0 ? (
- <p className="mt-1 text-xs text-on-surface-variant">{fileName}</p>
- ) : null}
- </label>
+ </div>
 
  {pendingFiles.length > 0 ? (
  <div className="space-y-2 rounded border border-outline-variant/40 bg-surface-container-lowest/40 p-2.5">
@@ -435,7 +432,7 @@ export default function AdminDownloadsPage() {
  {pendingFiles.map((entry, idx) => (
  <li key={`${entry.fileName}-${idx}`} className="flex items-center gap-2">
  <input
- className="input-feudal flex-1 pl-3 text-xs normal-case"
+ className="input-feudal flex-1 text-xs normal-case"
  value={entry.name}
  onChange={(e) =>
  setPendingFiles((prev) =>
@@ -445,7 +442,7 @@ export default function AdminDownloadsPage() {
  />
  <button
  type="button"
- className="text-[11px] text-on-surface-variant underline hover:text-primary"
+ className="btn-ghost-danger px-2 py-1 text-[11px]"
  onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
  >
  Remover
@@ -459,21 +456,18 @@ export default function AdminDownloadsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Crônica de destino (vazio = visível para todos os jogadores)
  <input
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  placeholder="Global · todas as mesas"
  value={chronicleScope}
  onChange={(e) => setChronicleScope(e.target.value)}
  />
  </label>
 
- <label className="flex items-center gap-2 text-xs text-on-surface-variant">
- <input
- type="checkbox"
+ <ToggleSwitch
  checked={publishOnSave}
- onChange={(e) => setPublishOnSave(e.target.checked)}
+ onChange={setPublishOnSave}
+ label="Publicar para jogadores ao salvar"
  />
- Publicar para jogadores ao salvar
- </label>
  <p className="text-[11px] text-secondary">
  Público após salvar:{' '}
  {publishOnSave
@@ -506,7 +500,7 @@ export default function AdminDownloadsPage() {
  {category === 'sheets' ? (
  <select
  aria-label="Filtrar por espécie"
- className="input-feudal w-auto max-w-[13rem] py-1 pl-3 text-xs normal-case"
+ className="input-feudal w-auto max-w-[13rem] py-1 text-xs normal-case"
  value={groupFilter}
  onChange={(e) => setGroupFilter(e.target.value)}
  >
@@ -520,7 +514,7 @@ export default function AdminDownloadsPage() {
  ) : category === 'rules' ? (
  <select
  aria-label="Filtrar por clã"
- className="input-feudal w-auto max-w-[13rem] py-1 pl-3 text-xs normal-case"
+ className="input-feudal w-auto max-w-[13rem] py-1 text-xs normal-case"
  value={groupFilter}
  onChange={(e) => setGroupFilter(e.target.value)}
  >
@@ -536,7 +530,12 @@ export default function AdminDownloadsPage() {
 
  <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
  {filtered.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Nenhum arquivo nesta pasta.</p>
+ <EmptyState
+ icon="folder_open"
+ title="Nenhum arquivo nesta pasta"
+ description="Envie um PDF ou imagem ao lado para disponibilizar na biblioteca dos jogadores."
+ className="my-auto"
+ />
  ) : category === 'sheets' || category === 'rules' ? (
  groupedItems.map(([groupName, files]) => (
  <div
@@ -554,9 +553,14 @@ export default function AdminDownloadsPage() {
  <li key={file.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
  <div className="min-w-0 flex-1">
  <p className="truncate font-serif text-sm text-on-surface">{file.name}</p>
- <p className="truncate text-[10px] uppercase text-on-surface-variant">
- {file.visibility === 'published' ? 'Publicado' : 'Rascunho'} · {file.fileName ?? 'sem arquivo'}
- </p>
+ <div className="mt-1 flex flex-wrap items-center gap-1.5">
+ <span className={file.visibility === 'published' ? 'badge-success' : 'badge-warning'}>
+ {file.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </span>
+ {file.fileName ? (
+ <span className="truncate text-[11px] text-text-muted">{file.fileName}</span>
+ ) : null}
+ </div>
  </div>
  <div className="flex shrink-0 flex-wrap gap-2">
  <button type="button" className="btn-secondary px-2 py-1" onClick={() => load(file)}>
@@ -574,7 +578,7 @@ export default function AdminDownloadsPage() {
  ) : null}
  <button
  type="button"
- className="text-xs text-on-surface-variant underline"
+ className="btn-ghost-danger"
  disabled={remove.isPending}
  onClick={() => setPendingDelete({ id: file.id, name: file.name })}
  >
@@ -596,9 +600,14 @@ export default function AdminDownloadsPage() {
  <p className="mt-1 line-clamp-2 text-xs text-on-surface-variant">
  {file.description || 'Sem descrição.'}
  </p>
- <p className="mt-1 text-[10px] uppercase text-on-surface-variant">
- {file.visibility === 'published' ? 'Publicado' : 'Rascunho'} · {file.fileName ?? 'sem arquivo'}
- </p>
+ <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+ <span className={file.visibility === 'published' ? 'badge-success' : 'badge-warning'}>
+ {file.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </span>
+ {file.fileName ? (
+ <span className="truncate text-[11px] text-text-muted">{file.fileName}</span>
+ ) : null}
+ </div>
  <div className="mt-2 flex flex-wrap gap-2">
  <button type="button" className="btn-secondary px-2 py-1" onClick={() => load(file)}>
  Editar
@@ -615,7 +624,7 @@ export default function AdminDownloadsPage() {
  ) : null}
  <button
  type="button"
- className="text-xs text-on-surface-variant underline"
+ className="btn-ghost-danger"
  disabled={remove.isPending}
  onClick={() => setPendingDelete({ id: file.id, name: file.name })}
  >

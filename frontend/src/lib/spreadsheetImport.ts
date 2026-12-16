@@ -1,6 +1,31 @@
 import type { ReferenceEntry } from '../services/api'
+import { normalizeCraftCompetenceKey, normalizeDieNotation } from './valdombraRules'
 
 export type CompendiumKindId = 'attribute' | 'ability' | 'craft' | 'resource' | 'condition'
+
+export type ReferenceKindId =
+  | 'faith'
+  | 'mortal_order'
+  | 'monster_type'
+  | 'equipment_type'
+  | 'subclass'
+  | 'attribute'
+  | 'aptitude'
+  | 'ability'
+  | 'craft'
+  | 'resource'
+  | 'condition'
+  | 'material'
+  | 'npc'
+  | 'race'
+  | 'vampire_clan'
+  | 'bloodline'
+  | 'myth'
+  | 'xp_rule'
+  | 'magic'
+  | 'relic'
+
+export type ReferenceExtraMode = 'faith' | 'class' | 'compendium' | 'rich' | 'none'
 
 export type ParsedReferenceDraft = {
   name: string
@@ -47,6 +72,30 @@ export function normalizeSingleWordGroup(raw: string): string {
   return clean.split(/\s+/)[0] ?? clean
 }
 
+/**
+ * Normaliza o campo `groupName` conforme o catálogo:
+ * Ofícios (`craft`) e catálogos ricos da v13 preservam integralmente nomes compostos
+ * (como as 16 famílias consolidadas de Ofícios).
+ */
+export function normalizeGroupForKind(kind: string, raw: string): string {
+  const clean = raw.trim()
+  if (!clean) return ''
+  if (kind === 'attribute' || kind === 'ability') {
+    return normalizeSingleWordGroup(clean)
+  }
+  return clean
+}
+
+export function normalizeKeySlug(raw: string): string {
+  return raw
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+}
+
 export function normalizeStatusValue(
   raw: string,
 ): 'approved' | 'specialty' | 'candidate' | 'partial' | 'proposed' {
@@ -69,12 +118,104 @@ export function normalizeEraValue(
   return 'medieval'
 }
 
+export function normalizeFaithPathValue(raw: string): '' | 'luz' | 'trevas' {
+  const s = normalizeHeader(raw)
+  if (!s) return ''
+  if (s === 'luz' || s.includes('branc') || s.includes('iluminad') || s.includes('solar')) return 'luz'
+  if (s === 'trevas' || s.includes('negr') || s.includes('sombri') || s.includes('escur') || s.includes('pagan')) {
+    return 'trevas'
+  }
+  return ''
+}
+
+const SHEET_NAME_TO_KIND: Record<string, ReferenceKindId> = {
+  // 18 abas oficiais da v13
+  religioes: 'faith',
+  religiao: 'faith',
+  fe: 'faith',
+  faith: 'faith',
+  catedrais: 'faith',
+  cacadores: 'mortal_order',
+  cacador: 'mortal_order',
+  'ordens mortais': 'mortal_order',
+  ordens: 'mortal_order',
+  mortal_order: 'mortal_order',
+  monstros: 'monster_type',
+  monstro: 'monster_type',
+  'tipos de monstro': 'monster_type',
+  criaturas: 'monster_type',
+  monster_type: 'monster_type',
+  equipamentos: 'equipment_type',
+  equipamento: 'equipment_type',
+  'tipos de equipamento': 'equipment_type',
+  equipment_type: 'equipment_type',
+  subclasses: 'subclass',
+  subclasse: 'subclass',
+  subclass: 'subclass',
+  atributos: 'attribute',
+  atributo: 'attribute',
+  attribute: 'attribute',
+  aptidoes: 'aptitude',
+  aptidao: 'aptitude',
+  aptitude: 'aptitude',
+  'habilidades e especialidades': 'ability',
+  habilidades: 'ability',
+  habilidade: 'ability',
+  especialidades: 'ability',
+  ability: 'ability',
+  oficios: 'craft',
+  oficio: 'craft',
+  profissoes: 'craft',
+  profissao: 'craft',
+  craft: 'craft',
+  recursos: 'resource',
+  recurso: 'resource',
+  resource: 'resource',
+  condicoes: 'condition',
+  condicao: 'condition',
+  condition: 'condition',
+  materiais: 'material',
+  material: 'material',
+  npcs: 'npc',
+  npc: 'npc',
+  racas: 'race',
+  raca: 'race',
+  especies: 'race',
+  race: 'race',
+  'clas vampiricos': 'vampire_clan',
+  clas: 'vampire_clan',
+  vampire_clan: 'vampire_clan',
+  bloodlines: 'bloodline',
+  bloodline: 'bloodline',
+  'contos e mitos': 'myth',
+  mitos: 'myth',
+  contos: 'myth',
+  myth: 'myth',
+  'regras de xp': 'xp_rule',
+  'regra de xp': 'xp_rule',
+  xp: 'xp_rule',
+  xp_rule: 'xp_rule',
+  // Compatibilidade legada
+  magia: 'magic',
+  magic: 'magic',
+  reliquias: 'relic',
+  reliquia: 'relic',
+  relic: 'relic',
+}
+
+export function sheetNameToReferenceKind(sheetName: string): ReferenceKindId | null {
+  const norm = normalizeHeader(sheetName).replace(/^\d+[\s._-]+/, '').replace(/\s+/g, ' ').trim()
+  if (SHEET_NAME_TO_KIND[norm]) return SHEET_NAME_TO_KIND[norm]
+  const raw = sheetName.trim().toLowerCase()
+  if (SHEET_NAME_TO_KIND[raw]) return SHEET_NAME_TO_KIND[raw]
+  return null
+}
+
 /** Parser CSV compatível com células multilinhas entre aspas e delimitador `,` ou `;`. */
 export function parseMultilineCsv(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, '')
   if (!clean.trim()) return []
 
-  // Detecta delimitador fora de aspas na primeira linha lógica
   let commaCount = 0
   let semiCount = 0
   let inQuotes = false
@@ -133,130 +274,1013 @@ function normalizeHeader(cell: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[–—]/g, '-')
+    .replace(/\s+/g, ' ')
 }
 
-function detectCompendiumHeaderKind(headers: string[]): CompendiumKindId | null {
+function makeColReader(headers: string[], cells: string[]) {
   const norm = headers.map(normalizeHeader)
+  const consumed = new Set<number>()
+
+  const col = (...names: string[]) => {
+    const targets = names.map(normalizeHeader)
+    for (const target of targets) {
+      const exactIdx = norm.findIndex((h) => h === target)
+      if (exactIdx >= 0) {
+        consumed.add(exactIdx)
+        return (cells[exactIdx] ?? '').trim()
+      }
+    }
+    for (const target of targets) {
+      if (target.length < 4) continue
+      const partialIdx = norm.findIndex((h) => h.startsWith(target) || h.includes(target))
+      if (partialIdx >= 0) {
+        consumed.add(partialIdx)
+        return (cells[partialIdx] ?? '').trim()
+      }
+    }
+    return ''
+  }
+
+  const extraColumns = (): Record<string, string> => {
+    const extras: Record<string, string> = {}
+    for (let i = 0; i < headers.length; i += 1) {
+      if (consumed.has(i)) continue
+      const headerLabel = (headers[i] ?? '').trim()
+      const val = (cells[i] ?? '').trim()
+      if (!headerLabel || !val) continue
+      const key = normalizeKeySlug(headerLabel)
+      if (key) extras[key] = val
+    }
+    return extras
+  }
+
+  return { col, extraColumns, norm }
+}
+
+function nonEmptyCellCount(row: string[]): number {
+  let count = 0
+  for (const c of row) {
+    if (c.trim().length > 0) count += 1
+  }
+  return count
+}
+
+function isSectionBannerRow(row: string[]): boolean {
+  const nonEmpty = row.map((c) => c.trim()).filter(Boolean)
+  if (nonEmpty.length !== 1) return false
+  const text = nonEmpty[0]
+  const norm = normalizeHeader(text)
+  if (
+    norm.includes('classificacao e arquetipos de npcs') ||
+    norm.includes('arquetipos de npcs') ||
+    norm.startsWith('catalogo ') ||
+    norm.startsWith('observac') ||
+    norm.startsWith('nota:') ||
+    norm.startsWith('total:') ||
+    norm.startsWith('legenda')
+  ) {
+    return true
+  }
+  // Título de seção em caixa alta com várias palavras em célula única
+  if (text.length >= 16 && text === text.toUpperCase() && /[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{4}/.test(text)) {
+    return true
+  }
+  return false
+}
+
+const HEADER_SIGNATURES: Record<ReferenceKindId, { primary: string[]; support: string[] }> = {
+  faith: {
+    primary: ['religiao', 'catedral', 'fe', 'nome', 'name'],
+    support: ['alinhamento', 'divindade', 'poder', 'regiao', 'perfil', 'descricao', 'caminho', 'faith_path'],
+  },
+  mortal_order: {
+    primary: ['ordem', 'cacador', 'nome', 'name'],
+    support: ['raca', 'classe', 'especializacoes', 'presas', 'equipamentos', 'descricao'],
+  },
+  monster_type: {
+    primary: ['criatura', 'monstro', 'nome', 'name'],
+    support: ['categoria', 'tipo', 'perigo', 'fases', 'hp', 'mana', 'classe', 'habilidades', 'habitat', 'fraquezas', 'descricao'],
+  },
+  equipment_type: {
+    primary: ['equipamento', 'item', 'nome', 'name', 'tipo'],
+    support: ['categoria', 'tipo', 'funcao', 'raridade', 'atributo', 'classe', 'preco', 'peso', 'oficio', 'materiais', 'descricao'],
+  },
+  subclass: {
+    primary: ['subclasse', 'nome', 'name'],
+    support: [
+      'classe',
+      'class_name',
+      'tipo',
+      'religiao',
+      'funcao',
+      'atributos',
+      'dado hp',
+      'dado mana',
+      'dado ca',
+      'iniciativa base',
+      'iniciativa classe',
+      'vida',
+      'mana',
+      'desbloqueio',
+      'requisitos',
+      'marco',
+      'habilidades',
+    ],
+  },
+  attribute: {
+    primary: ['atributo', 'nome', 'name'],
+    support: ['chave', 'grupo', 'categoria', 'definicao', 'o que mede', 'exemplo', 'exemplo na cronica', 'descricao'],
+  },
+  aptitude: {
+    primary: ['aptidao', 'habilidade', 'nome', 'name'],
+    support: ['categoria', 'grupo', 'tipo', 'definicao', 'descricao', 'atributo', 'exemplo', 'chave'],
+  },
+  ability: {
+    primary: ['habilidade', 'especialidade', 'habilidade / especialidade', 'nome', 'name'],
+    support: ['aptidao', 'chave', 'tipo', 'dado', 'requisito', 'efeito', 'atributo', 'grupo', 'habilidade-base', 'descricao'],
+  },
+  craft: {
+    primary: ['oficio', 'profissao', 'nome', 'name'],
+    support: ['familia', 'grupo', 'chave', 'competencia', 'aptidao', 'descricao', 'como aparece em jogo', 'situacao'],
+  },
+  resource: {
+    primary: ['recurso', 'nome', 'name'],
+    support: ['chave', 'grupo', 'categoria', 'regra', 'uso ou regra', 'descricao', 'formato'],
+  },
+  condition: {
+    primary: ['condicao', 'nome', 'name'],
+    support: ['chave', 'grupo', 'categoria', 'efeito', 'remocao', 'termino ou remocao', 'efeito ou significado', 'descricao'],
+  },
+  material: {
+    primary: ['material', 'nome', 'item', 'name'],
+    support: ['categoria', 'tipo', 'raridade', 'origem', 'regiao', 'oficio', 'preco', 'peso', 'descricao', 'propriedades', 'uso'],
+  },
+  npc: {
+    primary: ['npc', 'nome', 'arquetipo', 'classificacao', 'titulo', 'name'],
+    support: ['categoria', 'classificacao', 'tipo', 'papel', 'funcao', 'faccao', 'raca', 'regiao', 'descricao', 'comportamento', 'alinhamento', 'hp', 'nivel'],
+  },
+  race: {
+    primary: ['raca', 'especie', 'nome', 'name'],
+    support: ['categoria', 'tipo', 'subtipos', 'subtipo', 'jogavel', 'recursos', 'virtudes', 'tracos', 'fraquezas', 'descricao'],
+  },
+  vampire_clan: {
+    primary: ['cla', 'nome', 'name'],
+    support: ['categoria', 'grupo', 'tipo', 'epiteto', 'disciplinas', 'fraqueza', 'maldicao', 'descricao', 'perfil'],
+  },
+  bloodline: {
+    primary: ['bloodline', 'linhagem', 'nome', 'name'],
+    support: ['cla', 'cla pai', 'cla de origem', 'origem', 'epiteto', 'disciplinas', 'fraqueza', 'descricao'],
+  },
+  myth: {
+    primary: ['conto', 'mito', 'titulo', 'lenda', 'nome', 'name'],
+    support: ['categoria', 'tipo', 'regiao', 'origem', 'verdade', 'gancho', 'descricao', 'resumo', 'narrativa', 'texto'],
+  },
+  xp_rule: {
+    primary: ['regra', 'nivel', 'faixa', 'acao', 'titulo', 'nome', 'categoria', 'name'],
+    support: ['xp', 'xp base', 'xp necessario', 'xp total', 'recompensa', 'limite', 'condicao', 'formula', 'descricao', 'detalhe', 'etapa'],
+  },
+  magic: {
+    primary: ['magia', 'tipo', 'nome', 'name'],
+    support: ['descricao', 'description', 'categoria'],
+  },
+  relic: {
+    primary: ['reliquia', 'tipo', 'nome', 'name'],
+    support: ['descricao', 'description', 'categoria'],
+  },
+}
+
+function matchesHeaderForKind(kind: ReferenceKindId, row: string[]): boolean {
+  if (nonEmptyCellCount(row) < 2) return false
+  const norm = row.map(normalizeHeader)
+  const sig = HEADER_SIGNATURES[kind]
+  const hasPrimary = norm.some((h) => sig.primary.includes(h))
+  if (!hasPrimary) return false
+  const supportHits = norm.filter((h) => sig.support.some((s) => h === s || (s.length >= 4 && h.includes(s)))).length
+  return supportHits >= 1
+}
+
+function detectHeaderKindFromRow(row: string[]): ReferenceKindId | null {
+  if (nonEmptyCellCount(row) < 2) return null
+  const norm = row.map(normalizeHeader)
+  // 1) Formato clássico do Compêndio (com coluna 'chave')
   if (norm.includes('chave') && norm.includes('atributo')) return 'attribute'
   if (norm.includes('chave') && norm.includes('habilidade')) return 'ability'
   if (norm.includes('chave') && norm.includes('oficio')) return 'craft'
   if (norm.includes('chave') && norm.includes('recurso')) return 'resource'
   if (norm.includes('chave') && norm.includes('condicao')) return 'condition'
+  if (norm.includes('chave') && norm.includes('aptidao')) return 'aptitude'
+
+  // 2) Assinaturas específicas da planilha v13 (ordem da mais específica para a mais genérica)
+  if (norm.includes('subclasse') && (norm.includes('classe') || norm.includes('class_name'))) return 'subclass'
+  if (norm.includes('religiao') && (norm.includes('alinhamento') || norm.includes('divindade'))) return 'faith'
+  if (norm.includes('ordem') && (norm.includes('presas') || norm.includes('especializacoes'))) return 'mortal_order'
+  if (norm.includes('criatura') && (norm.includes('perigo') || norm.includes('habitat') || norm.includes('fraquezas'))) {
+    return 'monster_type'
+  }
+  if (norm.includes('equipamento') && (norm.includes('categoria') || norm.includes('raridade') || norm.includes('preco'))) {
+    return 'equipment_type'
+  }
+  if (norm.includes('bloodline')) return 'bloodline'
+  if (norm.includes('cla') && (norm.includes('disciplinas') || norm.includes('epiteto') || norm.includes('fraqueza'))) {
+    return 'vampire_clan'
+  }
+  if (norm.includes('aptidao') && (norm.includes('efeito') || norm.includes('dado') || norm.includes('habilidade') || norm.includes('especialidade'))) {
+    return 'ability'
+  }
+  if (norm.includes('aptidao')) return 'aptitude'
+  if (norm.includes('oficio') && (norm.includes('familia') || norm.includes('grupo'))) return 'craft'
+  if (norm.includes('atributo') && (norm.includes('definicao') || norm.includes('exemplo'))) return 'attribute'
+  if (norm.includes('recurso') && norm.includes('regra')) return 'resource'
+  if (norm.includes('condicao') && (norm.includes('efeito') || norm.includes('remocao'))) return 'condition'
+  if (norm.includes('material')) return 'material'
+  if (norm.includes('raca') && (norm.includes('subtipos') || norm.includes('subtipo') || norm.includes('descricao'))) {
+    return 'race'
+  }
+  if (norm.includes('npc') || norm.includes('arquetipo')) return 'npc'
+  if (norm.includes('conto') || norm.includes('mito')) return 'myth'
+  if (norm.includes('xp') || norm.includes('xp necessario') || norm.includes('regras de xp')) return 'xp_rule'
+
   return null
 }
 
-function mapCompendiumRow(
-  kind: CompendiumKindId,
+function setIf(obj: Record<string, unknown>, key: string, value: string | undefined) {
+  if (value && value.trim()) obj[key] = value.trim()
+}
+
+function joinParts(parts: Array<[string, string]>): string {
+  return parts
+    .filter(([, value]) => Boolean(value && value.trim()))
+    .map(([label, value]) => `${label}: ${value.trim()}`)
+    .join(' · ')
+}
+
+function mapRowForKind(
+  kind: ReferenceKindId,
   headers: string[],
   cells: string[],
+  context?: { npcSection?: 'campanha' | 'arquetipo' },
 ): ParsedReferenceDraft | null {
-  const norm = headers.map(normalizeHeader)
-  const col = (...names: string[]) => {
-    const idx = norm.findIndex((h) => names.includes(h))
-    return idx >= 0 ? (cells[idx] ?? '').trim() : ''
+  const { col, extraColumns } = makeColReader(headers, cells)
+  const metadata: Record<string, unknown> = {}
+
+  const mergeExtras = () => {
+    const extras = extraColumns()
+    for (const [k, v] of Object.entries(extras)) {
+      if (!(k in metadata)) metadata[k] = v
+    }
   }
 
-  const itemKey = col('chave', 'item_key', 'key')
-  const name =
-    kind === 'attribute'
-      ? col('atributo', 'nome', 'name')
-      : kind === 'ability'
-        ? col('habilidade', 'nome', 'name')
-        : kind === 'craft'
-          ? col('oficio', 'nome', 'name')
-          : kind === 'resource'
-            ? col('recurso', 'nome', 'name')
-            : col('condicao', 'nome', 'name')
+  switch (kind) {
+    case 'faith': {
+      const alignment = col('alinhamento', 'caminho', 'faith_path', 'path')
+      const name = col('religiao', 'catedral', 'fe', 'nome', 'name', 'tipo')
+      const deity = col('divindade', 'entidade', 'deus')
+      const power = col('poder', 'dons', 'bencao', 'milagre')
+      const region = col('regiao', 'territorio', 'origem')
+      const profile = col('perfil', 'dogma', 'preceitos')
+      const rawDesc = col('descricao', 'description', 'resumo')
+      if (!name) return null
+      setIf(metadata, 'alignment', alignment)
+      setIf(metadata, 'deity', deity)
+      setIf(metadata, 'power', power)
+      setIf(metadata, 'region', region)
+      setIf(metadata, 'profile', profile)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Divindade', deity],
+          ['Poder', power],
+          ['Região', region],
+          ['Perfil', profile],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: normalizeFaithPathValue(alignment),
+        groupName: alignment || region || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
 
-  if (!name && !itemKey) return null
+    case 'mortal_order': {
+      const name = col('ordem', 'cacador', 'nome', 'name', 'tipo')
+      const race = col('raca', 'especie')
+      const suggestedClass = col('classe', 'classe sugerida')
+      const specializations = col('especializacoes', 'especializacao')
+      const prey = col('presas', 'alvo', 'alvos')
+      const equipment = col('equipamentos', 'equipamento', 'armas')
+      const rawDesc = col('descricao', 'description', 'resumo')
+      if (!name) return null
+      setIf(metadata, 'race', race)
+      setIf(metadata, 'suggestedClass', suggestedClass)
+      setIf(metadata, 'specializations', specializations)
+      setIf(metadata, 'prey', prey)
+      setIf(metadata, 'equipment', equipment)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Classe', suggestedClass],
+          ['Presas', prey],
+          ['Especializações', specializations],
+          ['Equipamentos', equipment],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: suggestedClass || race || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
 
-  const groupRaw = col('grupo', 'familia', 'group_name', 'group')
-  const statusRaw = col('situacao', 'status')
-  const eraRaw = col('ambientacao', 'era', 'epoca')
-  const parentKey = col('habilidade-base', 'competencia', 'parent_key')
-  const description = col(
-    'o que mede',
-    'uso em jogo',
-    'como aparece em jogo',
-    'uso ou regra',
-    'efeito ou significado',
-    'descricao',
-    'description',
-  )
-  const screensRaw = col('telas', 'screens')
-  const screens = screensRaw
-    ? screensRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : undefined
+    case 'monster_type': {
+      const name = col('criatura', 'monstro', 'nome', 'name', 'tipo')
+      const category = col('categoria', 'grupo')
+      const type = col('tipo', 'subtipo')
+      const danger = col('perigo', 'ameaca', 'nivel de ameaca')
+      const phases = col('fases', 'fase')
+      const hp = col('hp', 'vida')
+      const mana = col('mana', 'energia')
+      const suggestedClass = col('classe')
+      const abilities = col('habilidades', 'poderes')
+      const weapons = col('armas', 'ataques')
+      const region = col('regiao')
+      const habitat = col('habitat', 'local')
+      const stage = col('etapa', 'camada', 'ato')
+      const rawDesc = col('descricao', 'description')
+      const loot = col('ganhos', 'espolios', 'drop', 'drops', 'recompensa')
+      const baseXp = col('xp base')
+      const xp1to5 = col('xp 1-5 jogadores', 'xp 1 a 5 jogadores', 'xp jogadores')
+      const origin = col('origem')
+      const signs = col('sinais', 'indicios', 'rastros')
+      const weaknesses = col('fraquezas', 'fraqueza', 'vulnerabilidades')
+      if (!name) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'type', type)
+      setIf(metadata, 'danger', danger)
+      setIf(metadata, 'phases', phases)
+      setIf(metadata, 'hp', hp)
+      setIf(metadata, 'mana', mana)
+      setIf(metadata, 'suggestedClass', suggestedClass)
+      setIf(metadata, 'abilities', abilities)
+      setIf(metadata, 'weapons', weapons)
+      setIf(metadata, 'region', region)
+      setIf(metadata, 'habitat', habitat)
+      setIf(metadata, 'stage', stage)
+      setIf(metadata, 'loot', loot)
+      setIf(metadata, 'baseXp', baseXp)
+      setIf(metadata, 'xp1to5Players', xp1to5)
+      setIf(metadata, 'origin', origin)
+      setIf(metadata, 'signs', signs)
+      setIf(metadata, 'weaknesses', weaknesses)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Perigo', danger],
+          ['Habitat', habitat],
+          ['Fraquezas', weaknesses],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: category || type || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
 
-  const metadata: Record<string, unknown> = {}
-  const example = col('exemplo na cronica', 'example')
-  const scoreRange = col('pontuacao', 'score_range')
-  const suggestedAttribute = col('atributo sugerido', 'suggested_attribute')
-  const format = col('formato', 'format')
-  const targetScope = col('aplicacao', 'alvo / aplicacao', 'target_scope')
-  const removalRule = col('termino ou remocao', 'removal_rule')
-  const codeBinding = col('vinculo no codigo', 'code_binding')
-  if (example) metadata.example = example
-  if (scoreRange) metadata.scoreRange = scoreRange
-  if (suggestedAttribute) metadata.suggestedAttribute = suggestedAttribute
-  if (format) metadata.format = format
-  if (targetScope) metadata.targetScope = targetScope
-  if (removalRule) metadata.removalRule = removalRule
-  if (codeBinding) metadata.codeBinding = codeBinding
-  if (screens?.length) metadata.screens = screens
+    case 'equipment_type': {
+      const name = col('equipamento', 'item', 'nome', 'name')
+      const category = col('categoria', 'grupo')
+      const type = col('tipo', 'subtipo')
+      const role = col('funcao', 'uso')
+      const rarity = col('raridade')
+      const attribute = col('atributo', 'atributos')
+      const suggestedClass = col('classe')
+      const ability = col('habilidade', 'efeito')
+      const restriction = col('restricao', 'requisito')
+      const price = col('preco', 'valor', 'custo')
+      const hands = col('maos', 'empunhadura')
+      const size = col('porte', 'tamanho')
+      const weight = col('peso')
+      const storage = col('armazenamento', 'espaco', 'slots')
+      const evolution = col('evolucao', 'melhoria')
+      const craft = col('oficio', 'profissao')
+      const materials = col('materiais', 'material')
+      const rawDesc = col('descricao', 'description')
+      const fallbackName = name || type
+      if (!fallbackName) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'type', type)
+      setIf(metadata, 'role', role)
+      setIf(metadata, 'rarity', rarity)
+      setIf(metadata, 'attribute', attribute)
+      setIf(metadata, 'suggestedClass', suggestedClass)
+      setIf(metadata, 'ability', ability)
+      setIf(metadata, 'restriction', restriction)
+      setIf(metadata, 'price', price)
+      setIf(metadata, 'hands', hands)
+      setIf(metadata, 'size', size)
+      setIf(metadata, 'weight', weight)
+      setIf(metadata, 'storage', storage)
+      setIf(metadata, 'evolution', evolution)
+      setIf(metadata, 'craft', craft)
+      setIf(metadata, 'materials', materials)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Função', role],
+          ['Habilidade', ability],
+          ['Restrição', restriction],
+        ])
+      return {
+        name: fallbackName,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: category || type || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
 
-  return {
-    name,
-    description,
-    className: '',
-    faithPath: '',
-    itemKey: itemKey || undefined,
-    groupName: normalizeSingleWordGroup(groupRaw),
-    status: normalizeStatusValue(statusRaw),
-    parentKey: parentKey || undefined,
-    era: normalizeEraValue(eraRaw),
-    metadata: Object.keys(metadata).length ? metadata : undefined,
+    case 'subclass': {
+      const className = col('classe', 'class_name')
+      const name = col('subclasse', 'nome', 'name', 'tipo')
+      const type = col('tipo', 'categoria')
+      const religion = col('religiao', 'fe', 'alinhamento')
+      const role = col('funcao', 'papel')
+      const focusAttributes = col('atributos', 'atributo')
+      const hpDieRaw = col('dado hp', 'dado_hp', 'hp_die')
+      const manaDieRaw = col('dado mana', 'dado_mana', 'mana_die')
+      const caDieRaw = col('dado ca base', 'dado ca', 'dado_ca', 'ca_die')
+      const initiativeBase = col('iniciativa base', 'iniciativa (regra unica)', 'iniciativa regra unica', 'iniciativa_base')
+      const initiativeClass = col('iniciativa classe', 'iniciativa (por classe)', 'iniciativa por classe', 'iniciativa_classe')
+      const hp = col('vida', 'hp')
+      const mana = col('mana')
+      const equipment = col('equipamento', 'equipamentos')
+      const unlockLevel = col('desbloqueio', 'nivel', 'nivel de desbloqueio')
+      const requirements = col('requisitos', 'requisito')
+      const milestone = col('marco', 'marco narrativo')
+      const specialization = col('especializacao', 'especializacoes')
+      const skills = col('habilidades', 'poderes')
+      const rawDesc = col('descricao', 'description')
+      if (!name) return null
+      setIf(metadata, 'type', type)
+      setIf(metadata, 'religion', religion)
+      setIf(metadata, 'role', role)
+      setIf(metadata, 'focusAttributes', focusAttributes)
+      setIf(metadata, 'hpDie', normalizeDieNotation(hpDieRaw) ?? hpDieRaw)
+      setIf(metadata, 'manaDie', normalizeDieNotation(manaDieRaw) ?? manaDieRaw)
+      setIf(metadata, 'caDie', normalizeDieNotation(caDieRaw) ?? caDieRaw)
+      setIf(metadata, 'initiativeBase', initiativeBase)
+      setIf(metadata, 'initiativeClass', initiativeClass)
+      setIf(metadata, 'hp', hp)
+      setIf(metadata, 'mana', mana)
+      setIf(metadata, 'equipment', equipment)
+      setIf(metadata, 'unlockLevel', unlockLevel)
+      setIf(metadata, 'requirements', requirements)
+      setIf(metadata, 'milestone', milestone)
+      setIf(metadata, 'specialization', specialization)
+      setIf(metadata, 'skills', skills)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Função', role],
+          ['Religião', religion],
+          ['Atributos', focusAttributes],
+          ['Requisitos', requirements],
+          ['Marco', milestone],
+          ['Especialização', specialization],
+        ])
+      return {
+        name,
+        description,
+        className,
+        faithPath: '',
+        groupName: type || religion || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'aptitude': {
+      const itemKey = col('chave', 'item_key', 'key')
+      const name = col('aptidao', 'habilidade', 'nome', 'name')
+      const groupRaw = col('categoria', 'grupo', 'tipo')
+      const description = col('definicao', 'descricao', 'uso em jogo', 'description')
+      const example = col('exemplo', 'exemplo na cronica')
+      const attribute = col('atributo', 'atributo sugerido')
+      const statusRaw = col('situacao', 'status')
+      const eraRaw = col('ambientacao', 'era', 'epoca')
+      if (!name && !itemKey) return null
+      setIf(metadata, 'example', example)
+      setIf(metadata, 'suggestedAttribute', attribute)
+      mergeExtras()
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        itemKey: itemKey || normalizeKeySlug(name) || undefined,
+        groupName: groupRaw.trim() || undefined,
+        status: statusRaw ? normalizeStatusValue(statusRaw) : 'approved',
+        era: eraRaw ? normalizeEraValue(eraRaw) : 'medieval',
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'attribute':
+    case 'ability':
+    case 'craft':
+    case 'resource':
+    case 'condition': {
+      const itemKey = col('chave', 'item_key', 'key')
+      const name =
+        kind === 'attribute'
+          ? col('atributo', 'nome', 'name')
+          : kind === 'ability'
+            ? col('habilidade / especialidade', 'habilidade', 'especialidade', 'nome', 'name')
+            : kind === 'craft'
+              ? col('oficio', 'profissao', 'nome', 'name')
+              : kind === 'resource'
+                ? col('recurso', 'nome', 'name')
+                : col('condicao', 'nome', 'name')
+      if (!name && !itemKey) return null
+
+      const groupRaw =
+        kind === 'craft'
+          ? col('familia', 'grupo', 'categoria', 'group_name', 'group')
+          : col('grupo', 'categoria', 'familia', 'tipo', 'group_name', 'group')
+
+      const aptitudeRaw =
+        kind === 'ability'
+          ? col('aptidao', 'habilidade-base', 'competencia', 'parent_key')
+          : kind === 'craft'
+            ? col('competencia', 'aptidao', 'habilidade-base', 'parent_key')
+            : col('parent_key', 'habilidade-base')
+
+      const typeCol = col('tipo')
+      const statusRaw = col('situacao', 'status')
+      const eraRaw = col('ambientacao', 'era', 'epoca')
+      const die = col('dado', 'parada')
+      const requirement = col('requisito', 'requisitos', 'pre-requisito')
+      const effect = col('efeito', 'efeito ou significado')
+      const rule = col('regra', 'uso ou regra')
+      const removalRule = col('remocao', 'termino ou remocao', 'cura', 'alivio')
+      const definition = col('definicao', 'o que mede')
+      const example = col('exemplo', 'exemplo na cronica', 'example')
+      const scoreRange = col('pontuacao', 'escala', 'score_range')
+      const suggestedAttribute = col('atributo', 'atributo sugerido', 'suggested_attribute')
+      const format = col('formato', 'format')
+      const targetScope = col('aplicacao', 'alvo / aplicacao', 'alvo', 'target_scope')
+      const codeBinding = col('vinculo no codigo', 'code_binding')
+      const screensRaw = col('telas', 'screens')
+      const rawDesc = col('uso em jogo', 'como aparece em jogo', 'descricao', 'description')
+
+      const description =
+        kind === 'attribute'
+          ? definition || rawDesc
+          : kind === 'ability'
+            ? effect || rawDesc || definition
+            : kind === 'resource'
+              ? rule || rawDesc || effect
+              : kind === 'condition'
+                ? effect || rawDesc
+                : rawDesc || definition || effect
+
+      if (aptitudeRaw) setIf(metadata, 'aptitudeName', aptitudeRaw)
+      setIf(metadata, 'type', typeCol)
+      setIf(metadata, 'die', die)
+      setIf(metadata, 'requirement', requirement)
+      setIf(metadata, 'effect', effect)
+      setIf(metadata, 'rule', rule)
+      setIf(metadata, 'removalRule', removalRule)
+      setIf(metadata, 'example', example)
+      setIf(metadata, 'scoreRange', scoreRange)
+      setIf(metadata, 'suggestedAttribute', suggestedAttribute)
+      setIf(metadata, 'format', format)
+      setIf(metadata, 'targetScope', targetScope)
+      setIf(metadata, 'codeBinding', codeBinding)
+      if (screensRaw) {
+        const screens = screensRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (screens.length) metadata.screens = screens
+      }
+      mergeExtras()
+
+      const inferredStatus = statusRaw
+        ? normalizeStatusValue(statusRaw)
+        : kind === 'ability' && typeCol && normalizeHeader(typeCol).includes('especialidade')
+          ? 'specialty'
+          : 'approved'
+
+      const parentKey =
+        kind === 'craft'
+          ? normalizeCraftCompetenceKey(aptitudeRaw)
+          : aptitudeRaw
+            ? aptitudeRaw.includes('_') || /^[a-z0-9_]+$/.test(aptitudeRaw)
+              ? aptitudeRaw
+              : normalizeKeySlug(aptitudeRaw)
+            : ''
+      if (kind === 'craft' && parentKey) {
+        metadata.competenceKey = parentKey
+        if (aptitudeRaw && aptitudeRaw !== parentKey) {
+          metadata.rawCompetence = aptitudeRaw
+        }
+      }
+
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        itemKey: itemKey || undefined,
+        groupName: normalizeGroupForKind(kind, groupRaw),
+        status: inferredStatus,
+        parentKey: parentKey || undefined,
+        era: normalizeEraValue(eraRaw),
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'material': {
+      const name = col('material', 'nome', 'item', 'name')
+      const category = col('categoria', 'tipo', 'grupo')
+      const rarity = col('raridade')
+      const origin = col('origem', 'fonte', 'extracao')
+      const region = col('regiao', 'habitat', 'local')
+      const craft = col('oficio', 'oficios', 'uso em oficio')
+      const price = col('preco', 'valor')
+      const weight = col('peso')
+      const properties = col('propriedades', 'efeito', 'uso')
+      const rawDesc = col('descricao', 'description')
+      if (!name) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'rarity', rarity)
+      setIf(metadata, 'origin', origin)
+      setIf(metadata, 'region', region)
+      setIf(metadata, 'craft', craft)
+      setIf(metadata, 'price', price)
+      setIf(metadata, 'weight', weight)
+      setIf(metadata, 'properties', properties)
+      mergeExtras()
+      const description = rawDesc || properties || joinParts([['Origem', origin], ['Ofício', craft]])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: category || rarity || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'npc': {
+      const npcSection = context?.npcSection ?? 'campanha'
+      const name =
+        npcSection === 'arquetipo'
+          ? col('arquetipo', 'classificacao', 'nome', 'tipo', 'titulo', 'name')
+          : col('npc', 'nome', 'arquetipo', 'titulo', 'name')
+      const classification = col('classificacao', 'categoria', 'tipo', 'faccao')
+      const role = col('funcao', 'papel', 'ocupacao', 'oficio')
+      const race = col('raca', 'especie')
+      const clan = col('cla', 'linhagem', 'ordem')
+      const region = col('regiao', 'local', 'residencia')
+      const alignment = col('alinhamento', 'fe', 'religiao')
+      const behavior = col('comportamento', 'personalidade', 'motivacao')
+      const hp = col('hp', 'vida')
+      const mana = col('mana')
+      const attributes = col('atributos')
+      const abilities = col('habilidades', 'pericias')
+      const rawDesc = col('descricao', 'description', 'resumo', 'perfil', 'notas')
+      if (!name) return null
+      metadata.npcSection = npcSection
+      setIf(metadata, 'classification', classification)
+      setIf(metadata, 'role', role)
+      setIf(metadata, 'race', race)
+      setIf(metadata, 'clan', clan)
+      setIf(metadata, 'region', region)
+      setIf(metadata, 'alignment', alignment)
+      setIf(metadata, 'behavior', behavior)
+      setIf(metadata, 'hp', hp)
+      setIf(metadata, 'mana', mana)
+      setIf(metadata, 'attributes', attributes)
+      setIf(metadata, 'abilities', abilities)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Papel', role],
+          ['Raça', race],
+          ['Região', region],
+          ['Comportamento', behavior],
+        ])
+      const defaultGroup = npcSection === 'arquetipo' ? 'Arquétipo' : 'Campanha'
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: classification || defaultGroup,
+        metadata,
+      }
+    }
+
+    case 'race': {
+      const name = col('raca', 'especie', 'nome', 'name')
+      const category = col('categoria', 'tipo', 'grupo', 'origem')
+      const subtypes = col('subtipos', 'subtipo', 'variantes', 'linhagens')
+      const playable = col('jogavel', 'disponibilidade', 'status')
+      const resources = col('recursos', 'reservas', 'recurso')
+      const virtues = col('virtudes')
+      const traits = col('tracos', 'caracteristicas', 'habilidades', 'bonus')
+      const weaknesses = col('fraquezas', 'fraqueza', 'restricoes')
+      const rawDesc = col('descricao', 'description', 'resumo')
+      if (!name) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'subtypes', subtypes)
+      setIf(metadata, 'playable', playable)
+      setIf(metadata, 'resources', resources)
+      setIf(metadata, 'virtues', virtues)
+      setIf(metadata, 'traits', traits)
+      setIf(metadata, 'weaknesses', weaknesses)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Subtipos', subtypes],
+          ['Recursos', resources],
+          ['Traços', traits],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: category || playable || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'vampire_clan': {
+      const name = col('cla', 'nome', 'linhagem', 'name')
+      const tier = col('categoria', 'grupo', 'tipo', 'hierarquia', 'status')
+      const epithet = col('epiteto', 'alcunha', 'titulo')
+      const disciplines = col('disciplinas', 'poderes')
+      const weakness = col('fraqueza', 'maldicao', 'defeito', 'bane')
+      const faction = col('faccao', 'seita', 'alinhamento')
+      const rawDesc = col('descricao', 'description', 'perfil', 'resumo')
+      if (!name) return null
+      setIf(metadata, 'tier', tier)
+      setIf(metadata, 'epithet', epithet)
+      setIf(metadata, 'disciplines', disciplines)
+      setIf(metadata, 'weakness', weakness)
+      setIf(metadata, 'faction', faction)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Epíteto', epithet],
+          ['Disciplinas', disciplines],
+          ['Fraqueza', weakness],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: tier || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'bloodline': {
+      const name = col('bloodline', 'linhagem', 'nome', 'name')
+      const parentClan = col('cla pai', 'cla de origem', 'cla', 'origem')
+      const epithet = col('epiteto', 'alcunha', 'titulo')
+      const disciplines = col('disciplinas', 'poderes')
+      const weakness = col('fraqueza', 'maldicao', 'defeito')
+      const rarity = col('raridade', 'categoria', 'tipo')
+      const rawDesc = col('descricao', 'description', 'perfil', 'resumo')
+      if (!name) return null
+      setIf(metadata, 'parentClan', parentClan)
+      setIf(metadata, 'epithet', epithet)
+      setIf(metadata, 'disciplines', disciplines)
+      setIf(metadata, 'weakness', weakness)
+      setIf(metadata, 'rarity', rarity)
+      mergeExtras()
+      const description =
+        rawDesc ||
+        joinParts([
+          ['Clã de origem', parentClan],
+          ['Disciplinas', disciplines],
+          ['Fraqueza', weakness],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: parentClan || rarity || undefined,
+        parentKey: parentClan ? normalizeKeySlug(parentClan) : undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'myth': {
+      const name = col('conto', 'mito', 'titulo', 'lenda', 'nome', 'name')
+      const category = col('categoria', 'tipo', 'tema')
+      const region = col('regiao', 'origem', 'local')
+      const truth = col('verdade', 'fato', 'segredo')
+      const hook = col('gancho', 'uso em mesa', 'aventura')
+      const rawDesc = col('descricao', 'texto', 'narrativa', 'historia', 'resumo', 'description')
+      if (!name) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'region', region)
+      setIf(metadata, 'truth', truth)
+      setIf(metadata, 'hook', hook)
+      mergeExtras()
+      return {
+        name,
+        description: rawDesc || joinParts([['Região', region], ['Gancho', hook]]),
+        className: '',
+        faithPath: '',
+        groupName: category || region || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'xp_rule': {
+      const name = col('regra', 'nivel', 'faixa', 'acao', 'evento', 'titulo', 'nome', 'name')
+      const category = col('categoria', 'tipo', 'etapa', 'fase')
+      const xp = col('xp', 'xp base', 'xp necessario', 'xp ganho', 'valor', 'pontos')
+      const totalXp = col('xp total', 'xp acumulado')
+      const reward = col('recompensa', 'desbloqueio', 'beneficio')
+      const limit = col('limite', 'teto', 'frequencia')
+      const formula = col('formula', 'calculo')
+      const rawDesc = col('descricao', 'detalhe', 'condicao', 'observacao', 'regra', 'description')
+      if (!name) return null
+      setIf(metadata, 'category', category)
+      setIf(metadata, 'xp', xp)
+      setIf(metadata, 'totalXp', totalXp)
+      setIf(metadata, 'reward', reward)
+      setIf(metadata, 'limit', limit)
+      setIf(metadata, 'formula', formula)
+      mergeExtras()
+      const description =
+        (rawDesc && rawDesc !== name ? rawDesc : '') ||
+        joinParts([
+          ['XP', xp],
+          ['XP Total', totalXp],
+          ['Recompensa', reward],
+          ['Limite', limit],
+        ])
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: category || undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
+
+    case 'magic':
+    case 'relic':
+    default: {
+      const name = col('nome', 'name', 'tipo', 'magia', 'reliquia')
+      const description = col('descricao', 'description')
+      const group = col('categoria', 'grupo', 'tipo')
+      if (!name) return null
+      mergeExtras()
+      return {
+        name,
+        description,
+        className: '',
+        faithPath: '',
+        groupName: group && group !== name ? group : undefined,
+        metadata: Object.keys(metadata).length ? metadata : undefined,
+      }
+    }
   }
 }
 
 /**
- * Extrai múltiplas seções (ou aba única) de uma tabela de células vinda de CSV ou XLSX.
+ * Extrai registros de uma grade (aba de XLSX ou CSV) conhecendo opcionalmente o `kind` da aba.
+ * Detecta automaticamente a linha real de cabeçalho (ex.: linha 4 na planilha v13),
+ * pula títulos/subtítulos/linhas vazias e suporta seções duplas como NPCs + Arquétipos.
  */
-export function extractCompendiumFromGrid(
+export function extractSheetRows(
   grid: string[][],
-  fallbackSheetName?: string,
+  hintKind?: ReferenceKindId | null,
+  sheetLabel?: string,
 ): ParsedWorkbookResult {
   const sheets: Record<string, ParsedReferenceDraft[]> = {}
   const rejections: Array<{ sheet: string; line: number; message: string }> = []
 
-  let activeKind: CompendiumKindId | null = null
+  let activeKind: ReferenceKindId | null = null
   let activeHeaders: string[] = []
+  let npcSection: 'campanha' | 'arquetipo' = 'campanha'
+  let awaitingSecondNpcHeader = false
 
   for (let i = 0; i < grid.length; i += 1) {
     const row = grid[i]
-    const detected = detectCompendiumHeaderKind(row)
-    if (detected) {
-      activeKind = detected
-      activeHeaders = row
-      if (!sheets[detected]) sheets[detected] = []
+    if (!row || nonEmptyCellCount(row) === 0) continue
+
+    // Verifica banner de seção interna em NPCs ("CLASSIFICAÇÃO E ARQUÉTIPOS DE NPCS")
+    const joinedNorm = normalizeHeader(row.filter(Boolean).join(' '))
+    if (
+      (activeKind === 'npc' || hintKind === 'npc') &&
+      joinedNorm.includes('arquetipo') &&
+      (joinedNorm.includes('classificacao') || joinedNorm.includes('npc')) &&
+      nonEmptyCellCount(row) <= 2
+    ) {
+      npcSection = 'arquetipo'
+      awaitingSecondNpcHeader = true
       continue
     }
-    if (!activeKind) continue
-    // Ignora linhas de subtítulo/metatexto onde não há chave nem nome nas colunas mapeadas
-    const keyIdx = activeHeaders.map(normalizeHeader).indexOf('chave')
+
+    // Se aguardando segundo cabeçalho em NPCs, tenta detectar cabeçalho da tabela de arquétipos
+    if (awaitingSecondNpcHeader && matchesHeaderForKind('npc', row)) {
+      activeKind = 'npc'
+      activeHeaders = row
+      awaitingSecondNpcHeader = false
+      if (!sheets.npc) sheets.npc = []
+      continue
+    }
+
+    // Se a aba tem hintKind explícito (ex.: aba "Religiões" ou "Ofícios" do XLSX)
+    if (hintKind) {
+      if (!activeHeaders.length) {
+        if (matchesHeaderForKind(hintKind, row)) {
+          activeKind = hintKind
+          activeHeaders = row
+          if (!sheets[hintKind]) sheets[hintKind] = []
+        }
+        continue
+      }
+      // Em NPCs, também permite detectar um segundo cabeçalho mesmo sem banner explícito
+      if (hintKind === 'npc' && matchesHeaderForKind('npc', row)) {
+        const hasArchetypeCol = row.map(normalizeHeader).some((h) => h === 'arquetipo' || h === 'classificacao')
+        if (hasArchetypeCol) npcSection = 'arquetipo'
+        activeHeaders = row
+        continue
+      }
+    } else {
+      // Sem hintKind (ex.: CSV empilhado com múltiplas seções): detecta troca de seção pelo cabeçalho
+      const detected = detectHeaderKindFromRow(row)
+      if (detected) {
+        activeKind = detected
+        activeHeaders = row
+        npcSection = 'campanha'
+        if (!sheets[detected]) sheets[detected] = []
+        continue
+      }
+    }
+
+    if (!activeKind || !activeHeaders.length) continue
+    if (isSectionBannerRow(row)) continue
+
+    // Ignora linha de cabeçalho repetida por engano no meio da planilha
+    if (
+      row.length === activeHeaders.length &&
+      row.every((c, idx) => normalizeHeader(c) === normalizeHeader(activeHeaders[idx] ?? ''))
+    ) {
+      continue
+    }
+
+    // Na planilha clássica do Compêndio com coluna 'chave', pula subtítulos sem chave
+    const normHeaders = activeHeaders.map(normalizeHeader)
+    const keyIdx = normHeaders.indexOf('chave')
     if (keyIdx >= 0 && !(row[keyIdx] ?? '').trim()) {
       continue
     }
-    const mapped = mapCompendiumRow(activeKind, activeHeaders, row)
+
+    const mapped = mapRowForKind(activeKind, activeHeaders, row, { npcSection })
     if (!mapped) continue
     if (!mapped.name) {
       rejections.push({
-        sheet: fallbackSheetName || activeKind,
+        sheet: sheetLabel || activeKind,
         line: i + 1,
         message: `Chave "${mapped.itemKey ?? ''}" sem nome preenchido.`,
+      })
+      continue
+    }
+    if (activeKind === 'subclass' && !mapped.className) {
+      rejections.push({
+        sheet: sheetLabel || activeKind,
+        line: i + 1,
+        message: `Subclasse "${mapped.name}" sem classe vinculada.`,
       })
       continue
     }
@@ -266,14 +1290,36 @@ export function extractCompendiumFromGrid(
   return { sheets, rejections }
 }
 
-/** Lê linhas de CSV para uma aba específica (compatível com as 7 abas legadas e as 5 do Compêndio). */
+/**
+ * Extrai múltiplas seções (ou aba única) de uma tabela de células vinda de CSV ou XLSX.
+ */
+export function extractCompendiumFromGrid(
+  grid: string[][],
+  fallbackSheetName?: string,
+): ParsedWorkbookResult {
+  const hintKind = fallbackSheetName ? sheetNameToReferenceKind(fallbackSheetName) : null
+  return extractSheetRows(grid, hintKind, fallbackSheetName)
+}
+
+/** Lê linhas de CSV para uma aba específica (compatível com todas as 18 abas da v13 e CSVs simples). */
 export function parseSingleKindCsv(
   kind: string,
-  extra: 'faith' | 'class' | 'compendium' | 'none',
+  extra: ReferenceExtraMode,
   text: string,
 ): { rows: ParsedReferenceDraft[]; rejections: Array<{ line: number; message: string }> } {
   const table = parseMultilineCsv(text)
   if (!table.length) return { rows: [], rejections: [] }
+
+  const resolvedKind = sheetNameToReferenceKind(kind)
+  if (resolvedKind) {
+    const richExtract = extractSheetRows(table, resolvedKind, kind)
+    if (richExtract.sheets[resolvedKind]?.length) {
+      return {
+        rows: richExtract.sheets[resolvedKind],
+        rejections: richExtract.rejections.map((r) => ({ line: r.line, message: r.message })),
+      }
+    }
+  }
 
   if (extra === 'compendium') {
     const multi = extractCompendiumFromGrid(table, kind)
@@ -283,7 +1329,6 @@ export function parseSingleKindCsv(
         rejections: multi.rejections.map((r) => ({ line: r.line, message: r.message })),
       }
     }
-    // Fallback para CSV simples de 2-5 colunas (chave, nome, grupo, descrição)
     const header = table[0].map(normalizeHeader)
     const hasHeader = header.some((c) => ['chave', 'key', 'item_key', 'nome', 'name', 'descricao'].includes(c))
     const start = hasHeader ? 1 : 0
@@ -291,12 +1336,22 @@ export function parseSingleKindCsv(
     const rejections: Array<{ line: number; message: string }> = []
     for (let i = start; i < table.length; i += 1) {
       const cells = table[i]
-      const itemKey = hasHeader ? cells[header.findIndex((h) => ['chave', 'key', 'item_key'].includes(h))] ?? '' : cells[0] ?? ''
+      const itemKey = hasHeader
+        ? cells[header.findIndex((h) => ['chave', 'key', 'item_key'].includes(h))] ?? ''
+        : cells[0] ?? ''
       const name = hasHeader
-        ? cells[header.findIndex((h) => ['nome', 'name', 'tipo', 'atributo', 'habilidade', 'oficio', 'recurso', 'condicao'].includes(h))] ?? ''
+        ? cells[
+            header.findIndex((h) =>
+              ['nome', 'name', 'tipo', 'atributo', 'aptidao', 'habilidade', 'oficio', 'recurso', 'condicao'].includes(h),
+            )
+          ] ?? ''
         : cells[1] || cells[0] || ''
-      const groupName = hasHeader ? cells[header.findIndex((h) => ['grupo', 'familia', 'group'].includes(h))] ?? '' : cells[2] ?? ''
-      const description = hasHeader ? cells[header.findIndex((h) => ['descricao', 'description'].includes(h))] ?? '' : cells[3] ?? ''
+      const groupName = hasHeader
+        ? cells[header.findIndex((h) => ['familia', 'grupo', 'categoria', 'group'].includes(h))] ?? ''
+        : cells[2] ?? ''
+      const description = hasHeader
+        ? cells[header.findIndex((h) => ['descricao', 'description', 'definicao', 'efeito', 'regra'].includes(h))] ?? ''
+        : cells[3] ?? ''
       if (!name.trim()) {
         rejections.push({ line: i + 1, message: 'Nome obrigatório ausente.' })
         continue
@@ -307,7 +1362,7 @@ export function parseSingleKindCsv(
         className: '',
         faithPath: '',
         itemKey: itemKey.trim() || undefined,
-        groupName: normalizeSingleWordGroup(groupName),
+        groupName: normalizeGroupForKind(kind, groupName),
         status: 'approved',
         era: 'medieval',
       })
@@ -315,16 +1370,25 @@ export function parseSingleKindCsv(
     return { rows, rejections }
   }
 
-  const header = table[0].map((cell) => cell.toLowerCase())
-  const start = header.some((cell) => ['name', 'tipo', 'nome', 'class_name', 'classe'].includes(cell)) ? 1 : 0
+  const header = table[0].map(normalizeHeader)
+  const start = header.some((cell) =>
+    ['name', 'tipo', 'nome', 'class_name', 'classe', 'subclasse', 'religiao', 'ordem', 'criatura', 'equipamento'].includes(
+      cell,
+    ),
+  )
+    ? 1
+    : 0
   const index = (labels: string[]) => header.findIndex((cell) => labels.includes(cell))
   const nameAt =
     start === 0
-      ? (extra === 'class' ? 1 : 0)
-      : index(['name', 'nome', 'subclasse', 'tipo'])
-  const descriptionAt = start === 0 ? (extra === 'class' ? 2 : 1) : index(['description', 'descricao', 'descrição'])
+      ? extra === 'class'
+        ? 1
+        : 0
+      : index(['name', 'nome', 'subclasse', 'religiao', 'ordem', 'criatura', 'equipamento', 'material', 'raca', 'cla', 'tipo'])
+  const descriptionAt = start === 0 ? (extra === 'class' ? 2 : 1) : index(['description', 'descricao'])
   const classAt = start === 0 ? (extra === 'class' ? 0 : -1) : index(['class_name', 'classe'])
-  const pathAt = index(['faith_path', 'caminho', 'path'])
+  const pathAt = index(['faith_path', 'alinhamento', 'caminho', 'path'])
+  const groupAt = index(['categoria', 'familia', 'grupo', 'tipo'])
 
   const rows: ParsedReferenceDraft[] = []
   const rejections: Array<{ line: number; message: string }> = []
@@ -340,12 +1404,14 @@ export function parseSingleKindCsv(
       rejections.push({ line, message: `Subclasse "${name}" sem classe vinculada.` })
       return
     }
-    const path = ((pathAt >= 0 ? cells[pathAt] : '') ?? '').toLowerCase()
+    const path = normalizeFaithPathValue((pathAt >= 0 ? cells[pathAt] : '') ?? '')
+    const groupRaw = ((groupAt >= 0 ? cells[groupAt] : '') ?? '').trim()
     rows.push({
       name,
       description: ((descriptionAt >= 0 ? cells[descriptionAt] : '') ?? '').trim(),
       className,
-      faithPath: path === 'luz' || path === 'trevas' ? path : '',
+      faithPath: path,
+      ...(groupRaw && groupRaw !== name ? { groupName: groupRaw } : {}),
     })
   })
   return { rows, rejections }
@@ -386,7 +1452,6 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
 async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string>> {
   const bytes = new Uint8Array(buffer)
   const view = new DataView(buffer)
-  // Procura End of Central Directory (0x06054b50)
   let eocdOffset = -1
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i -= 1) {
     if (view.getUint32(i, true) === 0x06054b50) {
@@ -485,6 +1550,7 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
     const siNodes = Array.from(doc.getElementsByTagName('si'))
     for (const si of siNodes) {
       const text = Array.from(si.getElementsByTagName('t'))
+        .filter((t) => t.parentElement?.tagName !== 'rPh')
         .map((t) => t.textContent ?? '')
         .join('')
       sharedStrings.push(text)
@@ -514,13 +1580,19 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
   for (let i = 0; i < sheetNodes.length; i += 1) {
     const node = sheetNodes[i]
     const sheetName = node.getAttribute('name') ?? `sheet${i + 1}`
-    const rId = node.getAttribute('r:id') ?? node.getAttribute('id') ?? ''
+    const rId =
+      node.getAttribute('r:id') ??
+      node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ??
+      node.getAttribute('id') ??
+      ''
     const path = relMap.get(rId) ?? `xl/worksheets/sheet${i + 1}.xml`
     const sheetXml = entries.get(path)
     if (!sheetXml) continue
     const grid = parseSheetXmlToGrid(sheetXml, sharedStrings)
-    const extracted = extractCompendiumFromGrid(grid, sheetName)
+    const hintKind = sheetNameToReferenceKind(sheetName)
+    const extracted = extractSheetRows(grid, hintKind, sheetName)
     for (const [kindKey, list] of Object.entries(extracted.sheets)) {
+      if (!list.length) continue
       combinedSheets[kindKey] = [...(combinedSheets[kindKey] ?? []), ...list]
     }
     combinedRejections.push(...extracted.rejections)
@@ -530,9 +1602,10 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
 }
 
 export function draftToReferencePayload(
-  extra: 'faith' | 'class' | 'compendium' | 'none',
+  extra: ReferenceExtraMode,
   draft: ParsedReferenceDraft,
   existingId?: string,
+  kind?: string,
 ): Partial<ReferenceEntry> & { name: string } {
   const base: Partial<ReferenceEntry> & { name: string } = {
     ...(existingId ? { id: existingId } : {}),
@@ -541,15 +1614,23 @@ export function draftToReferencePayload(
     className: draft.className,
     faithPath: draft.faithPath,
   }
-  if (extra === 'compendium') {
+  const normalizedGroup = draft.groupName
+    ? kind
+      ? normalizeGroupForKind(kind, draft.groupName)
+      : extra === 'compendium'
+        ? draft.groupName.trim()
+        : draft.groupName.trim()
+    : ''
+
+  if (extra === 'compendium' || extra === 'rich' || extra === 'class' || extra === 'faith') {
     return {
       ...base,
       ...(draft.itemKey ? { itemKey: draft.itemKey.trim() } : {}),
-      ...(draft.groupName ? { groupName: normalizeSingleWordGroup(draft.groupName) } : {}),
+      ...(normalizedGroup ? { groupName: normalizedGroup } : {}),
       ...(draft.status ? { status: draft.status } : {}),
       ...(draft.parentKey ? { parentKey: draft.parentKey.trim() } : {}),
       ...(draft.era ? { era: draft.era } : {}),
-      ...(draft.metadata ? { metadata: draft.metadata } : {}),
+      ...(draft.metadata && Object.keys(draft.metadata).length ? { metadata: draft.metadata } : {}),
     }
   }
   return base

@@ -4,6 +4,7 @@ import { requireUser } from '../middlewares/optionalUser.js'
 import { syncSecretsIfStale, withTableSecrets } from '../services/campaignExtras.js'
 import {
   canManageMesa,
+  completePlayerCombatTurn,
   getPlayerSessionActCanon,
   getPlayerSessionActSummary,
   getScheduledSession,
@@ -14,22 +15,35 @@ import {
   listPublishedDownloads,
   listPublishedForArchive,
   listPublishedForBestiary,
+  listPublishedForNpcs,
   listPublishedForShop,
   listPublishedSessionsForPlayers,
   listSceneThreatsForSession,
   listSessionActions,
   recordSessionAction,
+  redactPhasedCombatForPlayer,
   refreshEntitiesFromDatabase,
   requireSessionParticipant,
+  resolvePlayerDamageRoll,
   sessionAccess,
   sessionLiveAccess,
+  setMesaTurnEconomy,
+  submitPlayerAttackRoll,
   syncSessionsIfStale,
 } from '../services/chronicleStore.js'
-import { errorPayload } from '../services/errors.js'
+import { errorPayload, ValidationError } from '../services/errors.js'
 import { readableImageUrl, withReadableImages } from '../services/mediaStorage.js'
 import { recordOperation } from '../services/operationLog.js'
-import { getProfile, syncProfilesIfStale } from '../services/profileStore.js'
+import {
+  ensureProfileCharactersMigrated,
+  getProfile,
+  removePersistentConditionValidated,
+  syncProfilesIfStale,
+} from '../services/profileStore.js'
 import { listRolls, rollForSession, syncRollsIfStale } from '../services/sessionRolls.js'
+import { publishSessionEvent, subscribeSessionEvents } from '../services/sessionRealtime.js'
+import { transferTreasuryOrPlayer } from '../services/partyTreasury.js'
+import { isConditionHidden } from '../services/valdombraRules.js'
 
 export const contentRouter = Router()
 contentRouter.use(requireUser)
@@ -85,6 +99,22 @@ contentRouter.get('/bestiary', async (req, res, next) => {
     if (sessionId) requireSessionParticipant(sessionId, req.user!)
     const rows = withTableSecrets(
       listPublishedForBestiary(tier, req.user?.email, sessionId, req.user?.role),
+      req.user?.email,
+    )
+    res.json(await withReadableImages(rows))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 3.2: Lista pública de NPCs filtrada pela Névoa de Informação (sem campos bloqueados). */
+contentRouter.get('/npcs', async (req, res, next) => {
+  try {
+    await Promise.all([refreshEntitiesFromDatabase(), syncSecretsIfStale()])
+    const { sessionId } = optionalSession.parse(req.query)
+    if (sessionId) requireSessionParticipant(sessionId, req.user!)
+    const rows = withTableSecrets(
+      listPublishedForNpcs(req.user?.email, sessionId, req.user?.role),
       req.user?.email,
     )
     res.json(await withReadableImages(rows))
@@ -187,9 +217,21 @@ function denySession(
   res.status(403).json(errorPayload('FORBIDDEN', 'Você não está nesta mesa.', { requestId }))
 }
 
+contentRouter.get('/sessions/:sessionId/events', (req, res) => {
+  const isManager = canManageMesa(req.params.sessionId, req.user!).ok
+  const access = sessionLiveAccess(req.params.sessionId, req.user!)
+  if (!isManager && !access.ok) {
+    denySession(res, access.reason, req.requestId)
+    return
+  }
+  const unsubscribe = subscribeSessionEvents(req.params.sessionId, res)
+  req.on('close', unsubscribe)
+})
+
 contentRouter.get('/sessions/:sessionId/live-state', async (req, res, next) => {
   try {
     await Promise.all([syncProfilesIfStale().catch(() => undefined), syncRollsIfStale().catch(() => undefined)])
+    await ensureProfileCharactersMigrated(req.user!.email).catch(() => undefined)
     const access = sessionLiveAccess(req.params.sessionId, req.user!)
     if (!access.ok) {
       denySession(res, access.reason, req.requestId)
@@ -202,7 +244,19 @@ contentRouter.get('/sessions/:sessionId/live-state', async (req, res, next) => {
     const myChar = mySeat
       ? getProfile(req.user!.email)?.characters.find((c) => c.id === mySeat.characterId)
       : undefined
-    const myEffects = (myChar?.effects ?? []).filter((eff) => eff.visibility !== 'private')
+    const myEffects = (myChar?.effects ?? []).filter((eff) => !isConditionHidden(eff.visibility))
+    const partyConditions = (access.session.seats ?? [])
+      .filter((s) => !s.leftAt)
+      .map((s) => {
+        const ch = getProfile(s.email)?.characters.find((c) => c.id === s.characterId)
+        return {
+          characterId: s.characterId,
+          characterName: s.characterName,
+          displayName: s.displayName,
+          isMe: s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+          effects: (ch?.effects ?? []).filter((eff) => !isConditionHidden(eff.visibility)),
+        }
+      })
     res.json({
       serverNow: new Date().toISOString(),
       sessionTiming: {
@@ -215,6 +269,7 @@ contentRouter.get('/sessions/:sessionId/live-state', async (req, res, next) => {
       liveBrief: getSessionLiveBrief(sid),
       myBag: getSessionBagForPlayer(sid, req.user!.email) ?? { rewards: [] },
       myEffects,
+      partyConditions,
       actions: listSessionActions(sid, 60),
       rolls: listRolls(sid, req.user!) ?? [],
     })
@@ -279,6 +334,59 @@ contentRouter.get('/sessions/:sessionId/act-summary', (req, res) => {
   res.json(row)
 })
 
+contentRouter.patch('/sessions/:sessionId/turn-economy', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z
+      .object({
+        actorLabel: z.string().trim().min(1).max(160),
+        acao: z.boolean().optional(),
+        reacao: z.boolean().optional(),
+        movimento: z.boolean().optional(),
+      })
+      .parse(req.body)
+    const isManager = canManageMesa(req.params.sessionId, req.user!).ok
+    const updated = await setMesaTurnEconomy(req.params.sessionId, req.user!, {
+      ...body,
+      selfOnly: !isManager,
+    })
+    publishSessionEvent(req.params.sessionId, 'economy_update', { actorKey: updated.actorKey })
+    res.json({ actorKey: updated.actorKey, slot: updated.slot, turnEconomy: updated.handout.turnEconomy ?? {} })
+  } catch (e) {
+    next(e)
+  }
+})
+
+contentRouter.post('/sessions/:sessionId/treasury/transfer', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z
+      .object({
+        direction: z.enum(['treasury_to_player', 'player_to_treasury', 'player_to_player']),
+        fromCharacterId: z.string().max(160).optional(),
+        toCharacterId: z.string().max(160).optional(),
+        coin: z.enum(['gold', 'silver', 'copper', 'bloodCoins', 'sealedContracts']).optional(),
+        amount: z.number().int().min(1).max(1_000_000).optional(),
+        itemId: z.string().max(160).optional(),
+        note: z.string().max(240).optional(),
+      })
+      .parse(req.body)
+    const result = await transferTreasuryOrPlayer(req.params.sessionId, req.user!, body)
+    publishSessionEvent(req.params.sessionId, 'treasury_update')
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
 contentRouter.get('/sessions/:sessionId/rolls', async (req, res, next) => {
   try {
     await syncRollsIfStale().catch(() => undefined)
@@ -315,6 +423,7 @@ contentRouter.post('/sessions/:sessionId/rolls', async (req, res, next) => {
       formula: body.formula,
       secret: body.secret,
     })
+    publishSessionEvent(req.params.sessionId, 'roll_update', { rollId: row.id })
     res.status(201).json(row)
   } catch (e) {
     next(e)
@@ -378,6 +487,153 @@ contentRouter.post('/sessions/:sessionId/actions', async (req, res, next) => {
       detail: body.detail,
     })
     res.status(201).json(created)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 4: Jogador rola acerto no Combate por Rounds em Fases (entra em Aguardando Reação). */
+contentRouter.post('/sessions/:sessionId/combat/attack-roll', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z
+      .object({
+        targetThreatId: z.string().min(1).max(160),
+        weaponName: z.string().max(120).optional(),
+        weaponType: z.string().max(80).nullable().optional(),
+        hitRoll: z.number().int().min(1).max(100).optional(),
+        hitAttribute: z.string().max(40).optional(),
+        hitBonus: z.number().int().min(-20).max(50).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await submitPlayerAttackRoll(req.params.sessionId, req.user!, body)
+    const redactedCombat = redactPhasedCombatForPlayer(result.phasedCombat)
+    res.status(201).json({
+      phasedCombat: redactedCombat,
+      pendingAttack: redactedCombat?.pendingAttack ?? null,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 4: Jogador rola/aplica dano após reação resolvida pelo Narrador. */
+contentRouter.post('/sessions/:sessionId/combat/roll-damage', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z
+      .object({
+        rawDamage: z.number().int().min(0).max(10_000),
+        skillName: z.string().max(120).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await resolvePlayerDamageRoll(req.params.sessionId, req.user!, body)
+    const redactedCombat = redactPhasedCombatForPlayer(result.phasedCombat)
+    res.json({
+      phasedCombat: redactedCombat,
+      pendingAttack: redactedCombat?.pendingAttack ?? null,
+      finalDamage: result.finalDamage,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 4: Jogador conclui sua vez na Fase dos Jogadores (avança fila ou inicia próximo Round). */
+contentRouter.post('/sessions/:sessionId/combat/end-player-turn', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const result = await completePlayerCombatTurn(req.params.sessionId, req.user!)
+    res.json({
+      phasedCombat: redactPhasedCombatForPlayer(result.phasedCombat),
+      roundCompleted: result.roundCompleted,
+      tickEvents: result.tickEvents,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 5.2: Tratar Aliado / Remover Condição Persistente na mesa (via habilidade de aliado ou consumível). */
+contentRouter.post('/sessions/:sessionId/treat-ally', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z
+      .object({
+        targetCharacterId: z.string().min(1).max(160),
+        conditionId: z.string().min(1).max(160).optional(),
+        conditionKey: z.string().min(1).max(160).optional(),
+        method: z.enum(['ally_skill', 'consumable']),
+        skillId: z.string().min(1).max(160).optional(),
+        itemId: z.string().min(1).max(160).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const seats = (access.session.seats ?? []).filter((s) => !s.leftAt)
+    const mySeat = seats.find(
+      (s) => s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+    )
+    const targetSeat = seats.find((s) => s.characterId === body.targetCharacterId)
+    if (!mySeat) {
+      throw new ValidationError('Você precisa estar sentado à mesa com um personagem ativo.')
+    }
+    if (!targetSeat) {
+      throw new ValidationError('Personagem alvo não está sentado nesta mesa.')
+    }
+
+    const result = await removePersistentConditionValidated({
+      targetEmail: targetSeat.email,
+      targetCharacterId: targetSeat.characterId,
+      conditionIds: body.conditionId ? [body.conditionId] : undefined,
+      conditionKey: body.conditionKey,
+      method: body.method,
+      actorEmail: mySeat.email,
+      actorCharacterId: mySeat.characterId,
+      skillId: body.skillId,
+      itemId: body.itemId,
+      sessionId: req.params.sessionId,
+    })
+
+    await recordSessionAction({
+      sessionId: req.params.sessionId,
+      actorEmail: req.user!.email,
+      characterName: mySeat.characterName,
+      characterId: mySeat.characterId,
+      kind: body.method === 'consumable' ? 'potion' : 'skill',
+      summary: `${mySeat.characterName} removeu ${result.removed.map((r) => r.name).join(', ')} de ${targetSeat.characterName} (${
+        result.usedSkillName || result.consumedItemName || body.method
+      })`,
+    }).catch(() => undefined)
+    publishSessionEvent(req.params.sessionId, 'condition_update', {
+      targetCharacterId: targetSeat.characterId,
+    })
+    publishSessionEvent(req.params.sessionId, 'vitals_update', {
+      characterId: mySeat.characterId,
+    })
+
+    res.json({
+      targetCharacterId: targetSeat.characterId,
+      removed: result.removed,
+      removedBy: result.removedBy,
+      usedSkillName: result.usedSkillName ?? null,
+      consumedItemName: result.consumedItemName ?? null,
+    })
   } catch (e) {
     next(e)
   }

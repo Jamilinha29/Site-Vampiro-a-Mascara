@@ -17,18 +17,52 @@ import {
   zonedMonthStart,
 } from './dateFormat.js'
 import {
+  addItemToCharacterInventory,
+  adjustCharacterHp,
   advanceTurnEffects,
   appendCharacterHistoryEvent,
+  applyCharacterXp,
   applyConditionToCharacter,
   getProfile,
   pauseEffectsForSeats,
   removeConditionFromCharacter,
+  restoreCharacterVitalsSnapshot,
   resumeEffectsForSeats,
+  type ActiveEffect,
+  type ConditionTickEvent,
 } from './profileStore.js'
 import { listEffectiveReference } from './referenceCatalog.js'
+import { publishSessionEvent } from './sessionRealtime.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
-import { ForbiddenError, NotFoundError } from './errors.js'
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
+import {
+  DEFAULT_TURN_ECONOMY,
+  FOG_OF_WAR_MONSTER_FIELDS,
+  FOG_OF_WAR_NPC_FIELDS,
+  computeArmorClassFromState,
+  computeDefendedDamage,
+  computeEncounterXp,
+  computeMaxEnemyReactions,
+  defaultBaseXpForThreatLevel,
+  foldLookup,
+  inferConditionMechanics,
+  inferEnemyReactionTier,
+  isConditionHidden,
+  monsterHasTwoPhases,
+  normalizeActorEconomyKey,
+  normalizeConditionVisibility,
+  parseIntegerFromText,
+  parseMonsterLootList,
+  shouldAlertPhase2,
+  type ConditionTickTrigger,
+  type ConditionVisibility,
+  type EncounterMultiplierKey,
+  type EnemyReactionTier,
+  type FogOfWarFieldKey,
+  type ReactionDecisionKind,
+  type TurnEconomyState,
+} from './valdombraRules.js'
 
 export type EntityKind = 'npc' | 'monster' | 'equipment' | 'consumable' | 'archive' | 'download'
 
@@ -91,6 +125,22 @@ export type ChronicleEntity = {
   secondaryAttackDesc?: string
   sceneTrigger?: string
   narratorNotes?: string
+  phasesCount?: number
+  phase2Name?: string
+  phase2TriggerText?: string
+  phase2Abilities?: string[]
+  phase2Resistances?: string
+  phase2HpBonus?: number
+  lootTable?: string[]
+  baseXp?: number
+  signs?: string
+  weaknesses?: string
+  resistances?: string
+  isCraftMentor?: boolean
+  mentorSpecialties?: string[]
+  secretNote?: string
+  hiddenAffiliation?: string
+  revealedFields?: string[]
   chronicleScope?: string | null
   narratorScope?: string | null
   ownerEmail?: string | null
@@ -107,6 +157,131 @@ export type HandoutReward = {
   gold?: number
   silver?: number
   xp?: number
+}
+
+export type PartyTreasuryItem = {
+  id: string
+  label: string
+  quantity: number
+  category?: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
+  rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
+  source?: string
+  addedAt: string
+}
+
+export type PartyTreasuryState = {
+  gold: number
+  silver: number
+  copper: number
+  bloodCoins: number
+  sealedContracts: number
+  items: PartyTreasuryItem[]
+}
+
+export const DEFAULT_PARTY_TREASURY: PartyTreasuryState = {
+  gold: 0,
+  silver: 0,
+  copper: 0,
+  bloodCoins: 0,
+  sealedContracts: 0,
+  items: [],
+}
+
+export type GroupJournalEntry = {
+  id: string
+  category: 'pessoas' | 'criaturas' | 'locais' | 'pistas'
+  entityId?: string
+  title: string
+  fieldKey?: string
+  fieldLabel?: string
+  content: string
+  revealedAt: string
+  revealedBy: string
+}
+
+export type SessionUndoEntry = {
+  id: string
+  at: string
+  actorEmail: string
+  label: string
+  kind: 'threat_delta' | 'condition_apply' | 'condition_remove' | 'xp_grant' | 'coin_grant'
+  payload: Record<string, unknown>
+}
+
+export type PendingAttackReaction = {
+  id: string
+  round: number
+  attackerCharacterId: string
+  attackerEmail: string
+  attackerName: string
+  targetThreatId: string
+  targetThreatName: string
+  weaponName: string
+  weaponType?: string | null
+  hitRoll: number
+  hitAttribute: string
+  hitBonus: number
+  hitTotal: number
+  targetCa: number
+  status: 'awaiting_reaction' | 'ready_for_damage' | 'negated' | 'resolved'
+  reactionDecision?: ReactionDecisionKind | null
+  reactionRoll?: number | null
+  reactionBonus?: number | null
+  reactionTotal?: number | null
+  reactionSucceeded?: boolean | null
+  damageHalf?: boolean
+  counterAttack?: {
+    roll: number
+    bonus: number
+    total: number
+    targetCa: number
+    hit: boolean
+    damage: number
+    summary: string
+  } | null
+  damageRolled?: number | null
+  finalDamageApplied?: number | null
+  summary?: string
+  createdAt: string
+}
+
+export type ThreatAttackBatchLog = {
+  id: string
+  round: number
+  at: string
+  threatId: string
+  threatName: string
+  mode: 'single' | 'area'
+  attackLabel: string
+  attackRoll: number
+  attackTotal: number
+  damageBase: number
+  targets: Array<{
+    characterId: string
+    characterName: string
+    targetCa: number
+    hit: boolean
+    damage: number
+    reactionAvailable: boolean
+  }>
+}
+
+export type PhasedCombatState = {
+  active: boolean
+  round: number
+  phase: 'threat_phase' | 'players_phase'
+  playerOrder: Array<{
+    characterId: string
+    email: string
+    characterName: string
+    displayName: string
+    done: boolean
+  }>
+  activePlayerIndex: number
+  threatReactions: Record<string, { current: number; max: number; tier: EnemyReactionTier }>
+  pendingAttack: PendingAttackReaction | null
+  threatAttackLogs: ThreatAttackBatchLog[]
+  updatedAt: string
 }
 
 export type SessionHandout = {
@@ -133,6 +308,13 @@ export type SessionHandout = {
   round?: number
   activeTurnIndex?: number
   initiativeOrder?: string[]
+  turnEconomy?: Record<string, TurnEconomyState>
+  partyTreasury?: PartyTreasuryState
+  allowPlayerTreasuryTransfer?: boolean
+  revealedFields?: Record<string, string[]>
+  groupJournal?: GroupJournalEntry[]
+  undoStack?: SessionUndoEntry[]
+  phasedCombat?: PhasedCombatState | null
   publishedToPlayers: boolean
   createdAt: string
   closedAt?: string
@@ -145,7 +327,12 @@ export type SceneCondition = {
   effectText?: string
   removalRule?: string
   remainingTurns: number | null
-  visibility?: 'public' | 'private'
+  durationRounds?: number | null
+  visibility?: ConditionVisibility
+  tickTrigger?: ConditionTickTrigger
+  rollModifier?: number | null
+  recurringDamage?: number | null
+  damageType?: string | null
   startedAt: string
 }
 
@@ -157,6 +344,16 @@ export type SceneThreat = {
   hpMax: number
   manaCurrent: number
   manaMax: number
+  threatLevel?: ChronicleEntity['threatLevel']
+  baseXp?: number
+  lootItems?: string[]
+  hasPhase2?: boolean
+  activePhase?: 1 | 2
+  phase2Name?: string
+  phase2TriggerText?: string
+  phase2Abilities?: string[]
+  phase2Resistances?: string
+  phase2HpBonus?: number
   conditions?: SceneCondition[]
 }
 
@@ -667,10 +864,52 @@ export type CatalogScopeContext = {
   narratorEmail?: string
 }
 
-function forPlayers(rows: ChronicleEntity[]) {
+function sanitizeEntityForPlayer(
+  entity: ChronicleEntity,
+  extraUnlocked?: Iterable<string>,
+): Omit<ChronicleEntity, 'ownerEmail' | 'sceneTrigger'> & { unlockedFields: string[] } {
+  const unlocked = new Set<string>(entity.revealedFields ?? [])
+  if (extraUnlocked) {
+    for (const k of extraUnlocked) unlocked.add(k)
+  }
+  const {
+    ownerEmail: _owner,
+    sceneTrigger: _trigger,
+    narratorNotes,
+    secretNote,
+    hiddenAffiliation,
+    signs,
+    weaknesses,
+    resistances,
+    phase2Abilities,
+    phase2Resistances,
+    phase2TriggerText,
+    ...rest
+  } = entity
+
+  const safe: Omit<ChronicleEntity, 'ownerEmail' | 'sceneTrigger'> & { unlockedFields: string[] } = {
+    ...rest,
+    unlockedFields: [...unlocked],
+  }
+  // Névoa de Informação: só expõe campos sensíveis ao jogador depois que o narrador destrancar
+  if (unlocked.has('narratorNotes') && narratorNotes) safe.narratorNotes = narratorNotes
+  if (unlocked.has('secretNote') && secretNote) safe.secretNote = secretNote
+  if (unlocked.has('hiddenAffiliation') && hiddenAffiliation) safe.hiddenAffiliation = hiddenAffiliation
+  if (unlocked.has('signs') && signs) safe.signs = signs
+  if (unlocked.has('weaknesses') && weaknesses) safe.weaknesses = weaknesses
+  if (unlocked.has('resistances') && resistances) safe.resistances = resistances
+  if (unlocked.has('phase2')) {
+    if (phase2Abilities) safe.phase2Abilities = phase2Abilities
+    if (phase2Resistances) safe.phase2Resistances = phase2Resistances
+    if (phase2TriggerText) safe.phase2TriggerText = phase2TriggerText
+  }
+  return safe
+}
+
+function forPlayers(rows: ChronicleEntity[], sessionRevealed?: Record<string, string[]>) {
   return rows
     .filter((e) => e.visibility === 'published')
-    .map(({ narratorNotes: _notes, sceneTrigger: _trigger, ownerEmail: _owner, ...rest }) => rest)
+    .map((entity) => sanitizeEntityForPlayer(entity, sessionRevealed?.[entity.id]))
 }
 
 export function entityMatchesCatalogScope(entity: ChronicleEntity, contexts: CatalogScopeContext[]) {
@@ -720,8 +959,25 @@ function toPlayerHandoutDTO(handout: SessionHandout): SessionHandout {
   return rest
 }
 
-function scopedPublished(rows: ChronicleEntity[], contexts: CatalogScopeContext[]) {
-  return forPlayers(rows.filter((entity) => entityMatchesCatalogScope(entity, contexts)))
+function scopedPublished(
+  rows: ChronicleEntity[],
+  contexts: CatalogScopeContext[],
+  sessionRevealed?: Record<string, string[]>,
+) {
+  return forPlayers(
+    rows.filter((entity) => entityMatchesCatalogScope(entity, contexts)),
+    sessionRevealed,
+  )
+}
+
+export function listPublishedForNpcs(email?: string, sessionId?: string, role?: string) {
+  const contexts = resolveCatalogScopeForViewer(email, sessionId, role)
+  const handout = sessionId ? findHandoutByScheduledSession(sessionId) : undefined
+  return scopedPublished(
+    listEntities().filter((e) => e.kind === 'npc'),
+    contexts,
+    handout?.revealedFields,
+  )
 }
 
 export function listPublishedForArchive(category: ArchiveCategory, email?: string, sessionId?: string, role?: string) {
@@ -759,9 +1015,11 @@ export function listPublishedForShop(category: ShopCategory, email?: string, ses
 
 export function listPublishedForBestiary(tier: BestiaryTier, email?: string, sessionId?: string, role?: string) {
   const contexts = resolveCatalogScopeForViewer(email, sessionId, role)
+  const handout = sessionId ? findHandoutByScheduledSession(sessionId) : undefined
   return scopedPublished(
     listEntities().filter((e) => e.kind === 'monster' && (e.bestiaryTier ?? 'known') === tier),
     contexts,
+    handout?.revealedFields,
   )
 }
 
@@ -1654,12 +1912,22 @@ export function canManageMesa(sessionId: string, user: { email: string; role: st
 export function listSceneThreatsForSession(sessionId: string, includePrivate = false) {
   const handout = findHandoutByScheduledSession(sessionId)
   if (!handout) return null
-  return (handout.sceneThreats ?? []).map((threat) => ({
-    ...threat,
-    conditions: (threat.conditions ?? []).filter(
-      (cond) => includePrivate || cond.visibility !== 'private',
-    ),
-  }))
+  return (handout.sceneThreats ?? []).map((threat) => {
+    const base = {
+      ...threat,
+      conditions: (threat.conditions ?? []).filter(
+        (cond) => includePrivate || !isConditionHidden(cond.visibility),
+      ),
+    }
+    if (includePrivate || (threat.activePhase ?? 1) >= 2) return base
+    // Oculta habilidades/resistências da Fase 2 até ser ativada pelo narrador
+    return {
+      ...base,
+      phase2Abilities: undefined,
+      phase2Resistances: undefined,
+      phase2TriggerText: undefined,
+    }
+  })
 }
 
 export async function addSceneThreat(
@@ -1676,9 +1944,47 @@ export async function addSceneThreat(
     if (!entity || entity.kind !== 'monster' || !canUseEntityInScene(entity, user)) {
       return { ok: false as const, reason: 'bad_entity' as const }
     }
+    const catalogMatch = listEffectiveReference('monster_type', { includeProposed: true }).find(
+      (ref) => foldLookup(ref.name) === foldLookup(entity.name),
+    )
+    const meta = catalogMatch?.metadata ?? {}
     const parsed = parseVitalsFromStats(entity.statsText)
-    const hpMax = typeof entity.hpMax === 'number' && entity.hpMax > 0 ? Math.round(entity.hpMax) : parsed.hpMax
-    const manaMax = typeof entity.manaMax === 'number' && entity.manaMax >= 0 ? Math.round(entity.manaMax) : parsed.manaMax
+    const metaHp = parseIntegerFromText(meta.hp)
+    const metaMana = parseIntegerFromText(meta.mana)
+    const hpMax =
+      typeof entity.hpMax === 'number' && entity.hpMax > 0
+        ? Math.floor(entity.hpMax)
+        : metaHp && metaHp > 0
+          ? metaHp
+          : parsed.hpMax
+    const manaMax =
+      typeof entity.manaMax === 'number' && entity.manaMax >= 0
+        ? Math.floor(entity.manaMax)
+        : metaMana != null && metaMana >= 0
+          ? metaMana
+          : parsed.manaMax
+    const phasesText = typeof meta.phases === 'string' ? meta.phases : null
+    const hasPhase2 = monsterHasTwoPhases({
+      phasesCount: entity.phasesCount,
+      phasesText,
+      sceneTrigger: entity.sceneTrigger,
+      phase2Abilities: entity.phase2Abilities,
+      phase2Summary: entity.phase2Name ?? entity.phase2TriggerText,
+    })
+    const metaLoot = parseMonsterLootList(typeof meta.loot === 'string' ? meta.loot : null)
+    const lootItems = entity.lootTable?.length ? entity.lootTable : metaLoot
+    const baseXp =
+      typeof entity.baseXp === 'number' && Number.isFinite(entity.baseXp) && entity.baseXp >= 0
+        ? Math.floor(entity.baseXp)
+        : (parseIntegerFromText(meta.baseXp) ?? defaultBaseXpForThreatLevel(entity.threatLevel))
+    const phase2Abilities =
+      entity.phase2Abilities?.length
+        ? entity.phase2Abilities
+        : hasPhase2 && entity.secondaryAttackName
+          ? [`${entity.secondaryAttackName}${entity.secondaryAttackDesc ? `: ${entity.secondaryAttackDesc}` : ''}`]
+          : hasPhase2 && typeof meta.abilities === 'string' && meta.abilities.trim()
+            ? meta.abilities.split(/[;,\n]+/).map((s) => s.trim()).filter(Boolean)
+            : undefined
     const threat: SceneThreat = {
       id: randomUUID(),
       entityId,
@@ -1687,6 +1993,21 @@ export async function addSceneThreat(
       hpMax,
       manaCurrent: manaMax,
       manaMax,
+      threatLevel: entity.threatLevel,
+      baseXp,
+      lootItems,
+      hasPhase2,
+      activePhase: 1,
+      phase2Name: entity.phase2Name ?? (hasPhase2 ? `${entity.name} (Fase 2)` : undefined),
+      phase2TriggerText:
+        entity.phase2TriggerText ??
+        (hasPhase2 ? entity.sceneTrigger || 'Ativa ao atingir 50% de HP ou 0 HP na Fase 1.' : undefined),
+      phase2Abilities,
+      phase2Resistances: entity.phase2Resistances ?? entity.resistances ?? entity.defenseNote,
+      phase2HpBonus:
+        typeof entity.phase2HpBonus === 'number' && entity.phase2HpBonus > 0
+          ? Math.floor(entity.phase2HpBonus)
+          : undefined,
     }
     const updated: SessionHandout = { ...handout, sceneThreats: [...(handout.sceneThreats ?? []), threat] }
     handouts.set(handout.id, updated)
@@ -1712,24 +2033,386 @@ export async function applySceneThreatDelta(
     const t = threats[idx]
     const next: SceneThreat = { ...t }
     if (delta.hpDelta != null && Number.isFinite(delta.hpDelta)) {
-      next.hpCurrent = Math.max(0, Math.min(t.hpMax, t.hpCurrent + delta.hpDelta))
+      next.hpCurrent = Math.max(0, Math.min(Math.floor(t.hpMax), Math.floor(t.hpCurrent) + Math.trunc(delta.hpDelta)))
     }
     if (delta.manaDelta != null && Number.isFinite(delta.manaDelta)) {
-      next.manaCurrent = Math.max(0, Math.min(t.manaMax, t.manaCurrent + delta.manaDelta))
+      next.manaCurrent = Math.max(
+        0,
+        Math.min(Math.floor(t.manaMax), Math.floor(t.manaCurrent) + Math.trunc(delta.manaDelta)),
+      )
     }
     const sceneThreats = [...threats]
     sceneThreats[idx] = next
-    const updated: SessionHandout = { ...handout, sceneThreats }
+    const undoEntry: SessionUndoEntry = {
+      id: randomUUID(),
+      at: now(),
+      actorEmail: user.email,
+      label: `HP/Mana de ${t.name} (${t.hpCurrent}→${next.hpCurrent} HP)`,
+      kind: 'threat_delta',
+      payload: {
+        threatId: t.id,
+        prevHpCurrent: t.hpCurrent,
+        prevManaCurrent: t.manaCurrent,
+      },
+    }
+    const updated: SessionHandout = {
+      ...handout,
+      sceneThreats,
+      undoStack: [undoEntry, ...(handout.undoStack ?? [])].slice(0, 25),
+    }
     handouts.set(handout.id, updated)
     await commitSessions()
-    if (next.hpCurrent === 0) {
+    publishSessionEvent(sessionId, 'vitals_update', { threatId: t.id })
+    const awaitingPhase2 = Boolean(next.hasPhase2 && (next.activePhase ?? 1) < 2)
+    if (next.hpCurrent === 0 && !awaitingPhase2) {
       const entity = getEntity(next.entityId)
       if (entity && entity.lifeStatus !== 'dead' && canEditCatalogEntity(entity, user)) {
         await updateEntity(entity.id, { lifeStatus: 'dead' })
       }
     }
-    return { ok: true as const, handout: updated }
+    return {
+      ok: true as const,
+      handout: updated,
+      phase2Alert: shouldAlertPhase2(next),
+    }
   })
+}
+
+export async function activateSceneThreatPhase2(
+  sessionId: string,
+  threatId: string,
+  user: { email: string; role: string },
+  options?: {
+    restoreHp?: number
+    phase2Name?: string
+    phase2Abilities?: string[]
+    phase2Resistances?: string
+  },
+) {
+  const access = canManageMesa(sessionId, user)
+  if (!access.ok) return access
+  let activatedThreat: SceneThreat | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const handout = findHandoutByScheduledSession(sessionId)
+    if (!handout) return null
+    const threats = handout.sceneThreats ?? []
+    const idx = threats.findIndex((t) => t.id === threatId)
+    if (idx < 0) return null
+    const current = threats[idx]!
+    const hpBonus =
+      typeof options?.restoreHp === 'number' && Number.isFinite(options.restoreHp) && options.restoreHp > 0
+        ? Math.floor(options.restoreHp)
+        : current.phase2HpBonus && current.phase2HpBonus > 0
+          ? Math.floor(current.phase2HpBonus)
+          : current.hpCurrent <= 0
+            ? Math.max(1, Math.floor(current.hpMax / 2))
+            : 0
+    const nextHpMax =
+      hpBonus > 0 && current.hpCurrent + hpBonus > current.hpMax
+        ? Math.floor(current.hpMax) + hpBonus
+        : Math.floor(current.hpMax)
+    const nextHpCurrent =
+      hpBonus > 0
+        ? Math.min(nextHpMax, Math.floor(current.hpCurrent) + hpBonus)
+        : Math.floor(current.hpCurrent)
+    const nextThreat: SceneThreat = {
+      ...current,
+      hasPhase2: true,
+      activePhase: 2,
+      hpCurrent: nextHpCurrent,
+      hpMax: nextHpMax,
+      phase2Name: options?.phase2Name?.trim() || current.phase2Name || `${current.name} (Fase 2)`,
+      phase2Abilities:
+        options?.phase2Abilities?.length
+          ? options.phase2Abilities
+          : current.phase2Abilities?.length
+            ? current.phase2Abilities
+            : ['Postura Desperta · Ações intensificadas na Fase 2'],
+      phase2Resistances:
+        options?.phase2Resistances?.trim() ||
+        current.phase2Resistances ||
+        'Resistência elevada na Fase 2',
+    }
+    activatedThreat = nextThreat
+    const sceneThreats = [...threats]
+    sceneThreats[idx] = nextThreat
+    // Se combate por fases estiver ativo, Boss em Fase 2 ganha +1 reação extra automaticamente
+    let nextPhasedCombat = handout.phasedCombat ?? null
+    if (nextPhasedCombat?.active) {
+      const existingSlot = nextPhasedCombat.threatReactions[threatId]
+      const activePlayersCount = Math.max(1, nextPhasedCombat.playerOrder.length)
+      const nextMax = existingSlot
+        ? existingSlot.max + 1
+        : computeMaxEnemyReactions('boss', activePlayersCount, 1)
+      nextPhasedCombat = {
+        ...nextPhasedCombat,
+        threatReactions: {
+          ...nextPhasedCombat.threatReactions,
+          [threatId]: {
+            tier: 'boss',
+            max: nextMax,
+            current: (existingSlot?.current ?? nextMax - 1) + 1,
+          },
+        },
+        updatedAt: now(),
+      }
+    }
+    // Preserva rigorosamente handout.initiativeOrder e activeTurnIndex sem alterar a fila
+    const nextHandout: SessionHandout = { ...handout, sceneThreats, phasedCombat: nextPhasedCombat }
+    handouts.set(handout.id, nextHandout)
+    await commitSessions()
+    return nextHandout
+  })
+  if (!updatedHandout || !activatedThreat) {
+    return { ok: false as const, reason: 'not_found' as const }
+  }
+  const threatObj = activatedThreat as SceneThreat
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: threatObj.name,
+    kind: 'system',
+    summary: `Fase 2 ativada: ${threatObj.phase2Name || threatObj.name}`,
+    detail: [
+      threatObj.phase2Resistances ? `Resistências: ${threatObj.phase2Resistances}` : '',
+      threatObj.phase2Abilities?.length ? `Habilidades: ${threatObj.phase2Abilities.join(' · ')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | '),
+  }).catch(() => undefined)
+  return { ok: true as const, threat: threatObj, handout: updatedHandout }
+}
+
+export async function setMesaTurnEconomy(
+  sessionId: string,
+  user: { email: string; role: string },
+  input: {
+    actorLabel: string
+    acao?: boolean
+    reacao?: boolean
+    movimento?: boolean
+    selfOnly?: boolean
+  },
+) {
+  const session = getScheduledSession(sessionId)
+  if (!session) throw new NotFoundError('Sessão não encontrada.')
+  if (input.selfOnly) {
+    const mySeat = (session.seats ?? []).find(
+      (s) => !s.leftAt && sameEmail(s.email, user.email),
+    )
+    if (!mySeat) throw new ForbiddenError('Você não está sentado nesta mesa.')
+    if (normalizeActorEconomyKey(mySeat.characterName) !== normalizeActorEconomyKey(input.actorLabel)) {
+      throw new ForbiddenError('Você só pode marcar a economia de turno do seu próprio personagem.')
+    }
+  } else {
+    requireSessionManager(sessionId, user)
+  }
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const key = normalizeActorEconomyKey(input.actorLabel)
+  if (!key) throw new NotFoundError('Participante inválido.')
+  const updated = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const prevMap = row.turnEconomy ?? {}
+    const prevSlot = prevMap[key] ?? { ...DEFAULT_TURN_ECONOMY }
+    const nextSlot: TurnEconomyState = {
+      acao: input.acao !== undefined ? Boolean(input.acao) : prevSlot.acao,
+      reacao: input.reacao !== undefined ? Boolean(input.reacao) : prevSlot.reacao,
+      movimento: input.movimento !== undefined ? Boolean(input.movimento) : prevSlot.movimento,
+    }
+    const nextHandout: SessionHandout = {
+      ...row,
+      turnEconomy: { ...prevMap, [key]: nextSlot },
+    }
+    handouts.set(row.id, nextHandout)
+    await commitSessions()
+    return { handout: nextHandout, slot: nextSlot, actorKey: key }
+  })
+  return updated
+}
+
+export async function closeMesaEncounter(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    threatIds?: string[]
+    multiplierKey?: EncounterMultiplierKey
+    playerCharacterIds?: string[]
+    lootAssignments?: Array<{ label: string; target: 'party_treasury' | string }>
+    clearDefeatedThreats?: boolean
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  const allThreats = ensured.sceneThreats ?? []
+  const selectedIds = new Set(input.threatIds ?? [])
+  const defeated =
+    selectedIds.size > 0
+      ? allThreats.filter((t) => selectedIds.has(t.id))
+      : allThreats.filter((t) => t.hpCurrent <= 0)
+
+  const seats = openSeats(sessionId)
+  const chosenCharIds = new Set(input.playerCharacterIds ?? [])
+  const targetSeats =
+    chosenCharIds.size > 0
+      ? seats.filter((s) => chosenCharIds.has(s.characterId))
+      : seats
+
+  const xpSummary = computeEncounterXp({
+    threats: defeated.map((t) => ({ baseXp: t.baseXp, threatLevel: t.threatLevel })),
+    multiplierKey: input.multiplierKey ?? 'padrao',
+    playerCount: targetSeats.length,
+  })
+
+  const awardedPlayers: Array<{
+    characterId: string
+    characterName: string
+    displayName: string
+    xpAwarded: number
+    previousLevel: number
+    newLevel: number
+    leveledUp: boolean
+  }> = []
+
+  for (const seat of targetSeats) {
+    if (xpSummary.xpPerPlayer <= 0) continue
+    const beforeChar = getProfile(seat.email)?.characters.find((c) => c.id === seat.characterId)
+    const previousLevel = beforeChar?.level ?? 0
+    const updatedChar = await applyCharacterXp(seat.email, seat.characterId, xpSummary.xpPerPlayer, {
+      actorEmail: user.email,
+      sessionId,
+    })
+    const newLevel = updatedChar?.level ?? previousLevel
+    awardedPlayers.push({
+      characterId: seat.characterId,
+      characterName: seat.characterName,
+      displayName: seat.displayName,
+      xpAwarded: xpSummary.xpPerPlayer,
+      previousLevel,
+      newLevel,
+      leveledUp: newLevel > previousLevel,
+    })
+  }
+
+  const defaultLoot = defeated.flatMap((t) => t.lootItems ?? [])
+  const assignments =
+    input.lootAssignments && input.lootAssignments.length > 0
+      ? input.lootAssignments
+      : defaultLoot.map((label) => ({ label, target: 'party_treasury' as const }))
+
+  const treasuryAdded: PartyTreasuryItem[] = []
+  const deliveredLoot: Array<{ label: string; destination: string }> = []
+
+  for (const assign of assignments) {
+    const label = assign.label.trim()
+    if (!label) continue
+    if (assign.target === 'party_treasury') {
+      treasuryAdded.push({
+        id: randomUUID(),
+        label,
+        quantity: 1,
+        category: 'material',
+        rarity: 'comum',
+        source: defeated.map((d) => d.name).join(', ') || 'Encontro',
+        addedAt: now(),
+      })
+      deliveredLoot.push({ label, destination: 'Tesouro do Grupo' })
+    } else {
+      const targetSeat = seats.find(
+        (s) => s.characterId === assign.target || sameEmail(s.email, assign.target),
+      )
+      if (targetSeat) {
+        await addItemToCharacterInventory({
+          email: targetSeat.email,
+          characterId: targetSeat.characterId,
+          item: {
+            name: label,
+            description: `Espólio de encontro (${defeated.map((d) => d.name).join(', ') || 'Combate'}).`,
+            category: 'material',
+            rarity: 'comum',
+            weightKg: 0.2,
+            quantity: 1,
+          },
+          actorEmail: user.email,
+          reason: `Espólio recebido: ${label}`,
+          sessionId,
+        })
+        deliveredLoot.push({ label, destination: targetSeat.characterName })
+      }
+    }
+  }
+
+  const clearDefeated = input.clearDefeatedThreats !== false
+  const defeatedIdSet = new Set(defeated.map((d) => d.id))
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const prevTreasury = row.partyTreasury ?? { ...DEFAULT_PARTY_TREASURY, items: [] }
+    const nextTreasury: PartyTreasuryState = {
+      ...prevTreasury,
+      items: [...treasuryAdded, ...(prevTreasury.items ?? [])],
+    }
+    const nextSlain = [
+      ...(row.monstersSlain ?? []),
+      ...defeated.map((d) => ({
+        entityId: d.entityId,
+        name: d.name,
+        statsText: `XP base ${d.baseXp ?? defaultBaseXpForThreatLevel(d.threatLevel)}`,
+      })),
+    ]
+    const nextParticipants = (row.participants ?? []).map((p) => {
+      const match = awardedPlayers.find(
+        (a) => a.characterName.trim().toLowerCase() === p.characterName.trim().toLowerCase(),
+      )
+      if (!match || match.xpAwarded <= 0) return p
+      return {
+        ...p,
+        rewards: [
+          ...p.rewards,
+          {
+            type: 'xp' as const,
+            label: `+${match.xpAwarded} XP (Encontro · ${xpSummary.multiplierLabel})`,
+            xp: match.xpAwarded,
+          },
+        ],
+      }
+    })
+    const nextHandout: SessionHandout = {
+      ...row,
+      monstersSlain: nextSlain,
+      participants: nextParticipants,
+      partyTreasury: nextTreasury,
+      sceneThreats: clearDefeated
+        ? (row.sceneThreats ?? []).filter((t) => !defeatedIdSet.has(t.id))
+        : row.sceneThreats,
+    }
+    handouts.set(row.id, nextHandout)
+    await commitSessions()
+    return nextHandout
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: user.displayName || 'Narrador',
+    kind: 'system',
+    summary: `Encontro encerrado · ${xpSummary.xpTotal} XP total (${xpSummary.xpPerPlayer} XP por jogador)`,
+    detail: [
+      defeated.length ? `Derrotados: ${defeated.map((d) => d.name).join(', ')}` : '',
+      deliveredLoot.length ? `Ganhos: ${deliveredLoot.map((l) => `${l.label} → ${l.destination}`).join(' · ')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | '),
+  }).catch(() => undefined)
+
+  return {
+    xp: xpSummary,
+    defeated: defeated.map((d) => ({ id: d.id, entityId: d.entityId, name: d.name })),
+    awardedPlayers,
+    deliveredLoot,
+    handout: updatedHandout,
+  }
 }
 
 export async function removeSceneThreat(
@@ -1834,43 +2517,444 @@ export async function setMesaRestMode(
   })
 }
 
+export type RedactedPhasedCombatState = Omit<PhasedCombatState, 'playerOrder' | 'pendingAttack'> & {
+  playerOrder: Array<{
+    characterId: string
+    characterName: string
+    displayName: string
+    done: boolean
+  }>
+  pendingAttack: (Omit<PendingAttackReaction, 'attackerEmail'> & { attackerEmail?: never }) | null
+}
+
+/** Remove e-mails privados dos jogadores antes de expor estado do combate em rotas de jogador. */
+export function redactPhasedCombatForPlayer(
+  combat: PhasedCombatState | null | undefined,
+): RedactedPhasedCombatState | null {
+  if (!combat) return null
+  const pendingAttack = combat.pendingAttack
+    ? (() => {
+        const { attackerEmail: _omit, ...rest } = combat.pendingAttack
+        void _omit
+        return rest
+      })()
+    : null
+  return {
+    ...combat,
+    playerOrder: combat.playerOrder.map(({ characterId, characterName, displayName, done }) => ({
+      characterId,
+      characterName,
+      displayName,
+      done,
+    })),
+    pendingAttack,
+  }
+}
+
 export type SessionLiveBrief = {
   narrativeSummary: string
   restMode: boolean
   round: number
   activeTurnIndex: number
   initiativeOrder: string[]
+  turnEconomy: Record<string, TurnEconomyState>
+  partyTreasury: PartyTreasuryState
+  allowPlayerTreasuryTransfer: boolean
+  revealedFields: Record<string, string[]>
+  groupJournal: GroupJournalEntry[]
+  phasedCombat: RedactedPhasedCombatState | null
   serverNow: string
   startedAt?: string
   lastOpenedAt?: string
   activeDurationMs: number
   chronicleAmbience: ChronicleAmbience
   missions: SessionHandout['missions']
-  sceneNpcs: Array<{ id: string; name: string; description: string; conditions?: SceneCondition[] }>
+  sceneNpcs: Array<{
+    id: string
+    entityId: string
+    name: string
+    description: string
+    secretNote?: string
+    hiddenAffiliation?: string
+    narratorNotes?: string
+    conditions?: SceneCondition[]
+  }>
 }
 
 export function getSessionLiveBrief(sessionId: string): SessionLiveBrief | null {
   const handout = findHandoutByScheduledSession(sessionId)
   if (!handout) return null
   const session = getScheduledSession(sessionId)
+  const revealedMap = handout.revealedFields ?? {}
   return {
     narrativeSummary: handout.narrativeSummary,
     restMode: handout.restMode ?? false,
     round: handout.round ?? 1,
     activeTurnIndex: handout.activeTurnIndex ?? 0,
     initiativeOrder: handout.initiativeOrder ?? [],
+    turnEconomy: handout.turnEconomy ?? {},
+    partyTreasury: handout.partyTreasury ?? { ...DEFAULT_PARTY_TREASURY, items: [] },
+    allowPlayerTreasuryTransfer: handout.allowPlayerTreasuryTransfer !== false,
+    revealedFields: revealedMap,
+    groupJournal: handout.groupJournal ?? [],
+    phasedCombat: redactPhasedCombatForPlayer(handout.phasedCombat),
     serverNow: now(),
     startedAt: session?.startedAt,
     lastOpenedAt: session?.lastOpenedAt,
     activeDurationMs: session?.activeDurationMs ?? 0,
     chronicleAmbience: handout.chronicleAmbience ?? DEFAULT_CHRONICLE_AMBIENCE,
     missions: handout.missions ?? [],
-    sceneNpcs: (handout.sceneNpcs ?? []).map((n) => ({
-      id: n.id,
-      name: n.name,
-      description: n.description,
-      conditions: (n.conditions ?? []).filter((c) => c.visibility !== 'private'),
-    })),
+    sceneNpcs: (handout.sceneNpcs ?? []).map((n) => {
+      const entity = getEntity(n.entityId)
+      const unlocked = new Set<string>([
+        ...(entity?.revealedFields ?? []),
+        ...(revealedMap[n.entityId] ?? []),
+      ])
+      return {
+        id: n.id,
+        entityId: n.entityId,
+        name: n.name,
+        description: n.description,
+        ...(unlocked.has('secretNote') && entity?.secretNote ? { secretNote: entity.secretNote } : {}),
+        ...(unlocked.has('hiddenAffiliation') && entity?.hiddenAffiliation
+          ? { hiddenAffiliation: entity.hiddenAffiliation }
+          : {}),
+        ...(unlocked.has('narratorNotes') && entity?.narratorNotes
+          ? { narratorNotes: entity.narratorNotes }
+          : {}),
+        conditions: (n.conditions ?? []).filter((c) => !isConditionHidden(c.visibility)),
+      }
+    }),
+  }
+}
+
+export async function updateSessionPartyTreasury(
+  sessionId: string,
+  updater: (current: PartyTreasuryState) => PartyTreasuryState,
+): Promise<{ handout: SessionHandout; treasury: PartyTreasuryState }> {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  return runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const current = clone(row.partyTreasury ?? { ...DEFAULT_PARTY_TREASURY, items: [] })
+    const nextTreasury = updater(current)
+    const updated: SessionHandout = { ...row, partyTreasury: nextTreasury }
+    handouts.set(row.id, updated)
+    await commitSessions()
+    return { handout: updated, treasury: nextTreasury }
+  })
+}
+
+export async function revealEntityFieldInSession(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    entityId: string
+    fieldKey: FogOfWarFieldKey
+    reveal: boolean
+    customContent?: string
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const entity = getEntity(input.entityId)
+  if (!entity) throw new NotFoundError('NPC ou Monstro não encontrado.')
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  const nextEntityFields = new Set<string>(entity.revealedFields ?? [])
+  if (input.reveal) nextEntityFields.add(input.fieldKey)
+  else nextEntityFields.delete(input.fieldKey)
+  await updateEntity(entity.id, { revealedFields: [...nextEntityFields] })
+
+  const allLabels = [...FOG_OF_WAR_NPC_FIELDS, ...FOG_OF_WAR_MONSTER_FIELDS]
+  const fieldLabel = allLabels.find((f) => f.key === input.fieldKey)?.label ?? input.fieldKey
+  const resolveFieldContent = (): string => {
+    if (input.customContent?.trim()) return input.customContent.trim()
+    switch (input.fieldKey) {
+      case 'secretNote':
+        return entity.secretNote || entity.narratorNotes || 'Segredo revelado pelo narrador.'
+      case 'hiddenAffiliation':
+        return entity.hiddenAffiliation || entity.clan || 'Filiação revelada pelo narrador.'
+      case 'narratorNotes':
+        return entity.narratorNotes || 'Nota revelada pelo narrador.'
+      case 'signs':
+        return entity.signs || entity.creatureSenses || 'Sinais e indícios identificados.'
+      case 'weaknesses':
+        return entity.weaknesses || 'Fraqueza identificada pelo grupo.'
+      case 'resistances':
+        return entity.resistances || entity.defenseNote || 'Resistências identificadas.'
+      case 'phase2':
+        return [
+          entity.phase2Name ? `Postura: ${entity.phase2Name}` : '',
+          entity.phase2Abilities?.length ? `Habilidades: ${entity.phase2Abilities.join(', ')}` : '',
+          entity.phase2Resistances ? `Resistências: ${entity.phase2Resistances}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'Habilidades de Fase 2 descobertas.'
+    }
+  }
+
+  let journalEntry: GroupJournalEntry | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const prevRevealed = { ...(row.revealedFields ?? {}) }
+    const set = new Set<string>(prevRevealed[entity.id] ?? [])
+    if (input.reveal) set.add(input.fieldKey)
+    else set.delete(input.fieldKey)
+    prevRevealed[entity.id] = [...set]
+
+    let nextJournal = [...(row.groupJournal ?? [])]
+    if (input.reveal) {
+      const category: GroupJournalEntry['category'] =
+        entity.kind === 'monster' ? 'criaturas' : 'pessoas'
+      const entry: GroupJournalEntry = {
+        id: randomUUID(),
+        category,
+        entityId: entity.id,
+        title: `${entity.name} · ${fieldLabel}`,
+        fieldKey: input.fieldKey,
+        fieldLabel,
+        content: resolveFieldContent(),
+        revealedAt: now(),
+        revealedBy: user.displayName || 'Narrador',
+      }
+      nextJournal = [
+        entry,
+        ...nextJournal.filter(
+          (j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey),
+        ),
+      ].slice(0, 200)
+      journalEntry = entry
+    } else {
+      nextJournal = nextJournal.filter(
+        (j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey),
+      )
+    }
+
+    const updated: SessionHandout = {
+      ...row,
+      revealedFields: prevRevealed,
+      groupJournal: nextJournal,
+    }
+    handouts.set(row.id, updated)
+    await commitSessions()
+    return updated
+  })
+
+  if (input.reveal) {
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Narrador',
+      kind: 'system',
+      summary: `Diário do Grupo atualizado: ${entity.name} (${fieldLabel} revelado)`,
+    }).catch(() => undefined)
+  }
+
+  return {
+    entityId: entity.id,
+    fieldKey: input.fieldKey,
+    revealed: input.reveal,
+    journalEntry,
+    handout: updatedHandout,
+  }
+}
+
+export async function addGroupJournalEntry(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    category: 'pessoas' | 'criaturas' | 'locais' | 'pistas'
+    title: string
+    content: string
+    entityId?: string
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const entry: GroupJournalEntry = {
+    id: randomUUID(),
+    category: input.category,
+    entityId: input.entityId,
+    title: input.title.trim().slice(0, 160),
+    content: input.content.trim().slice(0, 2000),
+    revealedAt: now(),
+    revealedBy: user.displayName || 'Narrador',
+  }
+  const handout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const updated: SessionHandout = {
+      ...row,
+      groupJournal: [entry, ...(row.groupJournal ?? [])].slice(0, 200),
+    }
+    handouts.set(row.id, updated)
+    await commitSessions()
+    publishSessionEvent(sessionId, 'journal_update', { category: input.category })
+    return updated
+  })
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: user.displayName || 'Narrador',
+    kind: 'system',
+    summary: `Nova anotação no Diário do Grupo (${input.category}): ${entry.title}`,
+  }).catch(() => undefined)
+  return { entry, handout }
+}
+
+export async function pushSessionUndoEntry(
+  sessionId: string,
+  entry: Omit<SessionUndoEntry, 'id' | 'at'>,
+): Promise<SessionUndoEntry | null> {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) return null
+  const full: SessionUndoEntry = {
+    ...entry,
+    id: randomUUID(),
+    at: now(),
+  }
+  await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const next: SessionHandout = {
+      ...row,
+      undoStack: [full, ...(row.undoStack ?? [])].slice(0, 25),
+    }
+    handouts.set(row.id, next)
+    await commitSessions()
+  })
+  return full
+}
+
+export function listSessionUndoStack(sessionId: string) {
+  const handout = findHandoutByScheduledSession(sessionId)
+  return (handout?.undoStack ?? []).map(({ id, at, label, kind }) => ({ id, at, label, kind }))
+}
+
+export async function undoLastMesaAction(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  coinReverser?: (payload: {
+    email: string
+    coin: 'gold' | 'silver' | 'copper'
+    amount: number
+    label: string
+  }) => Promise<void>,
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const stack = ensured.undoStack ?? []
+  if (stack.length === 0) {
+    return { undone: null, remaining: 0, handout: ensured }
+  }
+  const latest = stack[0]!
+  const restStack = stack.slice(1)
+
+  if (latest.kind === 'threat_delta') {
+    const threatId = String(latest.payload.threatId ?? '')
+    const prevHp = Math.floor(Number(latest.payload.prevHpCurrent ?? 0))
+    const prevMana = Math.floor(Number(latest.payload.prevManaCurrent ?? 0))
+    await runSessionMutation(async () => {
+      const row = handouts.get(ensured.id) ?? ensured
+      const nextThreats = (row.sceneThreats ?? []).map((t) =>
+        t.id === threatId ? { ...t, hpCurrent: prevHp, manaCurrent: prevMana } : t,
+      )
+      handouts.set(row.id, { ...row, sceneThreats: nextThreats, undoStack: restStack })
+      await commitSessions()
+    })
+  } else if (latest.kind === 'condition_apply') {
+    const targetType = latest.payload.targetType as 'character' | 'threat' | 'npc'
+    const targetId = String(latest.payload.targetId ?? '')
+    const effectId = String(latest.payload.effectId ?? '')
+    await removeMesaSceneCondition(sessionId, user, {
+      targetType,
+      targetId,
+      effectId,
+      skipUndoPush: true,
+    })
+    await runSessionMutation(async () => {
+      const row = handouts.get(ensured.id) ?? ensured
+      handouts.set(row.id, { ...row, undoStack: restStack })
+      await commitSessions()
+    })
+  } else if (latest.kind === 'condition_remove') {
+    const targetType = latest.payload.targetType as 'character' | 'threat' | 'npc'
+    const targetId = String(latest.payload.targetId ?? '')
+    const saved = latest.payload.effect as (SceneCondition | ActiveEffect) | undefined
+    if (saved) {
+      await applyMesaSceneCondition(sessionId, user, {
+        targetType,
+        targetId,
+        conditionKey: saved.conditionKey || saved.name,
+        name: saved.name,
+        effectText: saved.effectText,
+        removalRule: saved.removalRule,
+        visibility: saved.visibility,
+        tickTrigger: saved.tickTrigger,
+        rollModifier: saved.rollModifier,
+        recurringDamage: saved.recurringDamage,
+        damageType: saved.damageType,
+        remainingTurns: saved.remainingTurns,
+        durationRounds: saved.durationRounds ?? saved.remainingTurns,
+        skipUndoPush: true,
+      })
+    }
+    await runSessionMutation(async () => {
+      const row = handouts.get(ensured.id) ?? ensured
+      handouts.set(row.id, { ...row, undoStack: restStack })
+      await commitSessions()
+    })
+  } else if (latest.kind === 'xp_grant') {
+    const email = String(latest.payload.email ?? '')
+    const characterId = String(latest.payload.characterId ?? '')
+    const snapshot = latest.payload.snapshot as Parameters<typeof restoreCharacterVitalsSnapshot>[0]['snapshot']
+    if (email && characterId && snapshot) {
+      await restoreCharacterVitalsSnapshot({
+        email,
+        characterId,
+        snapshot,
+        reason: `Desfeito pelo narrador: ${latest.label}`,
+        sessionId,
+      })
+    }
+    await runSessionMutation(async () => {
+      const row = handouts.get(ensured.id) ?? ensured
+      handouts.set(row.id, { ...row, undoStack: restStack })
+      await commitSessions()
+    })
+  } else if (latest.kind === 'coin_grant') {
+    const email = String(latest.payload.email ?? '')
+    const coin = latest.payload.coin as 'gold' | 'silver' | 'copper'
+    const amount = Math.floor(Number(latest.payload.amount ?? 0))
+    if (email && amount > 0 && coinReverser) {
+      await coinReverser({
+        email,
+        coin,
+        amount,
+        label: `Estorno (Desfazer): ${latest.label}`,
+      })
+    }
+    await runSessionMutation(async () => {
+      const row = handouts.get(ensured.id) ?? ensured
+      handouts.set(row.id, { ...row, undoStack: restStack })
+      await commitSessions()
+    })
+  }
+
+  const finalHandout = handouts.get(ensured.id) ?? ensured
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: user.displayName || 'Narrador',
+    kind: 'system',
+    summary: `Desfeito pelo narrador: ${latest.label}`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'undo_update', { undoneId: latest.id })
+  return {
+    undone: { id: latest.id, label: latest.label, kind: latest.kind, at: latest.at },
+    remaining: finalHandout.undoStack?.length ?? 0,
+    handout: finalHandout,
   }
 }
 
@@ -1884,6 +2968,9 @@ export async function advanceMesaTurnOrRound(
     initiativeOrder?: string[]
     tickEffects?: boolean
     actorLabel?: string
+    leavingActorLabel?: string
+    enteringActorLabel?: string
+    autoApplyTickDamage?: boolean
   },
 ) {
   const session = requireSessionManager(sessionId, user)
@@ -1899,47 +2986,157 @@ export async function advanceMesaTurnOrRound(
       input.initiativeOrder === undefined)
 
   const shouldAdvanceRound = Boolean(input?.advanceRound)
-  const shouldTickEffects = input?.tickEffects ?? (isLegacyCall || shouldAdvanceRound)
-
   const nextRound =
     typeof input?.round === 'number' && input.round >= 1
-      ? Math.round(input.round)
+      ? Math.floor(input.round)
       : shouldAdvanceRound
         ? currentRound + 1
         : currentRound
+  const isNewRound = shouldAdvanceRound || nextRound > currentRound
   const nextTurnIndex =
     typeof input?.activeTurnIndex === 'number' && input.activeTurnIndex >= 0
-      ? Math.round(input.activeTurnIndex)
+      ? Math.floor(input.activeTurnIndex)
       : shouldAdvanceRound
         ? 0
         : currentTurn
 
+  const autoApplyDamage = input?.autoApplyTickDamage !== false
+  const leavingKey = normalizeActorEconomyKey(input?.leavingActorLabel ?? input?.actorLabel)
+  const enteringKey = normalizeActorEconomyKey(input?.enteringActorLabel)
+  const hasPerTurnActors = Boolean(leavingKey || enteringKey)
+  const shouldTickOnRound = input?.tickEffects ?? (isLegacyCall || isNewRound)
+
   let sceneChanged = 0
-  const tickConditions = (list?: SceneCondition[]) => {
-    if (!shouldTickEffects || !list?.length) return list ?? []
+  const tickEvents: ConditionTickEvent[] = []
+
+  const tickSceneList = (
+    targetType: 'threat' | 'npc',
+    targetId: string,
+    targetName: string,
+    list: SceneCondition[] | undefined,
+    triggerMode: 'start_of_turn' | 'end_of_turn' | 'round_wrap' | 'all',
+    applyDamageFn?: (dmg: number) => void,
+  ): SceneCondition[] => {
+    if (!list?.length) return list ?? []
     return list.flatMap((cond) => {
-      if (cond.remainingTurns == null) return [cond]
+      const condTrigger: ConditionTickTrigger = cond.tickTrigger ?? 'none'
+      const matches =
+        triggerMode === 'all' ||
+        (triggerMode === 'round_wrap' && condTrigger === 'none') ||
+        condTrigger === triggerMode
+      if (!matches) return [cond]
+      const vis = normalizeConditionVisibility(cond.visibility)
+      const dmg =
+        typeof cond.recurringDamage === 'number' && Number.isFinite(cond.recurringDamage) && cond.recurringDamage > 0
+          ? Math.floor(cond.recurringDamage)
+          : 0
+      if (dmg > 0) {
+        if (autoApplyDamage && applyDamageFn) {
+          applyDamageFn(dmg)
+          sceneChanged += 1
+        }
+        tickEvents.push({
+          targetType,
+          targetId,
+          targetName,
+          conditionKey: cond.conditionKey,
+          conditionName: cond.name,
+          visibility: vis,
+          action: 'damage',
+          remainingTurns: cond.remainingTurns,
+          damageApplied: autoApplyDamage && applyDamageFn ? dmg : 0,
+          damageType: cond.damageType ?? null,
+        })
+      }
+      const curTurns = cond.remainingTurns ?? cond.durationRounds ?? null
+      if (curTurns == null) return [cond]
       sceneChanged += 1
-      const remaining = cond.remainingTurns - 1
-      return remaining > 0 ? [{ ...cond, remainingTurns: remaining }] : []
+      const remaining = Math.floor(curTurns) - 1
+      if (remaining <= 0) {
+        tickEvents.push({
+          targetType,
+          targetId,
+          targetName,
+          conditionKey: cond.conditionKey,
+          conditionName: cond.name,
+          visibility: vis,
+          action: 'expired',
+          remainingTurns: 0,
+        })
+        return []
+      }
+      tickEvents.push({
+        targetType,
+        targetId,
+        targetName,
+        conditionKey: cond.conditionKey,
+        conditionName: cond.name,
+        visibility: vis,
+        action: 'tick',
+        remainingTurns: remaining,
+      })
+      return [{ ...cond, remainingTurns: remaining, durationRounds: remaining }]
     })
   }
 
   const updatedHandout = await runSessionMutation(async () => {
     const row = handouts.get(ensured.id) ?? ensured
+    const nextThreats = (row.sceneThreats ?? []).map((t) => {
+      let hpCurrent = Math.floor(t.hpCurrent)
+      let conditions = t.conditions ?? []
+      const tKey = normalizeActorEconomyKey(t.name)
+      const applyDmg = (dmg: number) => {
+        hpCurrent = Math.max(0, hpCurrent - dmg)
+      }
+      if (input?.tickEffects !== false && leavingKey && tKey === leavingKey) {
+        conditions = tickSceneList('threat', t.id, t.name, conditions, 'end_of_turn', applyDmg)
+      }
+      if (input?.tickEffects !== false && enteringKey && tKey === enteringKey) {
+        conditions = tickSceneList('threat', t.id, t.name, conditions, 'start_of_turn', applyDmg)
+      }
+      if (shouldTickOnRound) {
+        conditions = tickSceneList(
+          'threat',
+          t.id,
+          t.name,
+          conditions,
+          hasPerTurnActors ? 'round_wrap' : 'all',
+          applyDmg,
+        )
+      }
+      return { ...t, hpCurrent, conditions }
+    })
+
+    const nextNpcs = (row.sceneNpcs ?? []).map((n) => {
+      let conditions = n.conditions ?? []
+      const nKey = normalizeActorEconomyKey(n.name)
+      if (input?.tickEffects !== false && leavingKey && nKey === leavingKey) {
+        conditions = tickSceneList('npc', n.id, n.name, conditions, 'end_of_turn')
+      }
+      if (input?.tickEffects !== false && enteringKey && nKey === enteringKey) {
+        conditions = tickSceneList('npc', n.id, n.name, conditions, 'start_of_turn')
+      }
+      if (shouldTickOnRound) {
+        conditions = tickSceneList(
+          'npc',
+          n.id,
+          n.name,
+          conditions,
+          hasPerTurnActors ? 'round_wrap' : 'all',
+        )
+      }
+      return { ...n, conditions }
+    })
+
     const next: SessionHandout = {
       ...row,
       round: nextRound,
       activeTurnIndex: nextTurnIndex,
       ...(input?.initiativeOrder ? { initiativeOrder: input.initiativeOrder } : {}),
-      sceneThreats: (row.sceneThreats ?? []).map((t) => ({
-        ...t,
-        conditions: tickConditions(t.conditions),
-      })),
-      sceneNpcs: (row.sceneNpcs ?? []).map((n) => ({
-        ...n,
-        conditions: tickConditions(n.conditions),
-      })),
+      // Reset automático da economia de turno (Ação, Reação, Movimento) na virada de rodada
+      ...(isNewRound ? { turnEconomy: {} } : {}),
+      sceneThreats: nextThreats,
+      sceneNpcs: nextNpcs,
     }
     handouts.set(row.id, next)
     await commitSessions()
@@ -1947,34 +3144,82 @@ export async function advanceMesaTurnOrRound(
   })
 
   let seatsChanged = 0
-  if (shouldTickEffects) {
-    const targets = openSeats(session.id).map((seat) => ({
+  const openSeatList = openSeats(session.id)
+  if (input?.tickEffects !== false && leavingKey) {
+    const leavingSeats = openSeatList
+      .filter((s) => normalizeActorEconomyKey(s.characterName) === leavingKey)
+      .map((s) => ({ email: s.email, characterId: s.characterId }))
+    if (leavingSeats.length > 0) {
+      const res = await advanceTurnEffects(leavingSeats, { trigger: 'end_of_turn', autoApplyDamage })
+      seatsChanged += res.changed
+      tickEvents.push(...res.events)
+    }
+  }
+  if (input?.tickEffects !== false && enteringKey) {
+    const enteringSeats = openSeatList
+      .filter((s) => normalizeActorEconomyKey(s.characterName) === enteringKey)
+      .map((s) => ({ email: s.email, characterId: s.characterId }))
+    if (enteringSeats.length > 0) {
+      const res = await advanceTurnEffects(enteringSeats, { trigger: 'start_of_turn', autoApplyDamage })
+      seatsChanged += res.changed
+      tickEvents.push(...res.events)
+    }
+  }
+  if (shouldTickOnRound) {
+    const allTargets = openSeatList.map((seat) => ({
       email: seat.email,
       characterId: seat.characterId,
     }))
-    seatsChanged = await advanceTurnEffects(targets)
+    if (allTargets.length > 0) {
+      const res = await advanceTurnEffects(allTargets, {
+        trigger: hasPerTurnActors ? 'round_wrap' : 'all',
+        autoApplyDamage,
+      })
+      seatsChanged += res.changed
+      tickEvents.push(...res.events)
+    }
   }
+
+  const publicTickNotes = tickEvents
+    .filter((ev) => !isConditionHidden(ev.visibility))
+    .map((ev) => {
+      if (ev.action === 'damage' && ev.damageApplied) {
+        return `${ev.targetName} sofreu ${ev.damageApplied} de dano (${ev.damageType || ev.conditionName})`
+      }
+      if (ev.action === 'expired') {
+        return `${ev.conditionName} encerrou em ${ev.targetName}`
+      }
+      return ''
+    })
+    .filter(Boolean)
 
   if (!isLegacyCall) {
     await recordSessionAction({
       sessionId,
       actorEmail: user.email,
       characterName: 'Narrador',
-      kind: shouldAdvanceRound ? 'round_end' : 'turn_end',
-      summary: shouldAdvanceRound
+      kind: isNewRound ? 'round_end' : 'turn_end',
+      summary: isNewRound
         ? `Rodada ${nextRound} iniciada na mesa`
-        : `Turno avançado${input?.actorLabel ? ` · vez de ${input.actorLabel}` : ` (#${nextTurnIndex + 1})`}`,
-      detail:
-        seatsChanged + sceneChanged > 0
-          ? `${seatsChanged + sceneChanged} condição(ões) de cena atualizadas.`
-          : '',
+        : `Turno avançado${input?.enteringActorLabel ? ` · vez de ${input.enteringActorLabel}` : input?.actorLabel ? ` · após ${input.actorLabel}` : ` (#${nextTurnIndex + 1})`}`,
+      detail: [
+        isNewRound ? 'Economia de turno resetada.' : '',
+        ...publicTickNotes,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     })
   }
 
+  publishSessionEvent(sessionId, 'turn_update', {
+    round: updatedHandout.round ?? nextRound,
+    activeTurnIndex: updatedHandout.activeTurnIndex ?? nextTurnIndex,
+  })
   return {
     changed: seatsChanged + sceneChanged,
     round: updatedHandout.round ?? nextRound,
     activeTurnIndex: updatedHandout.activeTurnIndex ?? nextTurnIndex,
+    tickEvents,
     handout: updatedHandout,
   }
 }
@@ -1989,9 +3234,15 @@ export async function applyMesaSceneCondition(
     name?: string
     effectText?: string
     removalRule?: string
-    visibility?: 'public' | 'private'
+    visibility?: ConditionVisibility
+    tickTrigger?: ConditionTickTrigger
+    rollModifier?: number | null
+    recurringDamage?: number | null
+    damageType?: string | null
     remainingTurns?: number | null
+    durationRounds?: number | null
     durationMinutes?: number | null
+    skipUndoPush?: boolean
   },
 ) {
   const session = requireSessionManager(sessionId, user)
@@ -2006,8 +3257,37 @@ export async function applyMesaSceneCondition(
     undefined
   const resolvedRemoval =
     input.removalRule?.trim() ||
-    (typeof catalogEntry?.metadata?.removal === 'string' ? catalogEntry.metadata.removal : undefined)
-  const visibility = input.visibility ?? 'public'
+    (typeof catalogEntry?.metadata?.removalRule === 'string'
+      ? catalogEntry.metadata.removalRule
+      : typeof catalogEntry?.metadata?.removal === 'string'
+        ? catalogEntry.metadata.removal
+        : undefined)
+  const visibility = normalizeConditionVisibility(input.visibility)
+  const inferred = inferConditionMechanics({
+    itemKey: resolvedKey,
+    name: resolvedName,
+    description: resolvedEffect,
+    metadata: catalogEntry?.metadata,
+  })
+  const tickTrigger: ConditionTickTrigger = input.tickTrigger ?? inferred.tickTrigger
+  const rollModifier =
+    input.rollModifier !== undefined
+      ? (typeof input.rollModifier === 'number' && Number.isFinite(input.rollModifier) && input.rollModifier !== 0
+          ? Math.trunc(input.rollModifier)
+          : null)
+      : inferred.rollModifier
+  const recurringDamage =
+    input.recurringDamage !== undefined
+      ? (typeof input.recurringDamage === 'number' && Number.isFinite(input.recurringDamage) && input.recurringDamage > 0
+          ? Math.floor(input.recurringDamage)
+          : null)
+      : inferred.recurringDamage
+  const damageType = input.damageType ?? inferred.damageType
+  const rawTurns = input.durationRounds !== undefined ? input.durationRounds : input.remainingTurns
+  const normalizedTurns =
+    typeof rawTurns === 'number' && Number.isFinite(rawTurns) && rawTurns >= 1
+      ? Math.floor(rawTurns)
+      : null
 
   if (input.targetType === 'character') {
     const seat = openSeats(session.id).find(
@@ -2023,12 +3303,17 @@ export async function applyMesaSceneCondition(
       removalRule: resolvedRemoval,
       source: `Mesa · ${session.title}`,
       visibility,
-      remainingTurns: input.remainingTurns ?? null,
+      tickTrigger,
+      rollModifier,
+      recurringDamage,
+      damageType,
+      remainingTurns: normalizedTurns,
+      durationRounds: normalizedTurns,
       durationMinutes: input.durationMinutes ?? null,
       actorEmail: user.email,
       sessionId,
     })
-    if (visibility !== 'private') {
+    if (!isConditionHidden(visibility)) {
       await recordSessionAction({
         sessionId,
         actorEmail: user.email,
@@ -2039,6 +3324,19 @@ export async function applyMesaSceneCondition(
         detail: resolvedEffect ?? '',
       })
     }
+    if (!input.skipUndoPush) {
+      await pushSessionUndoEntry(sessionId, {
+        actorEmail: user.email,
+        label: `Condição "${resolvedName}" aplicada em ${seat.characterName}`,
+        kind: 'condition_apply',
+        payload: {
+          targetType: 'character',
+          targetId: seat.characterId,
+          effectId: applied.effect.id,
+        },
+      })
+    }
+    publishSessionEvent(sessionId, 'condition_update', { targetType: 'character', targetId: seat.characterId })
     return { targetType: 'character' as const, effect: applied.effect, character: applied.character }
   }
 
@@ -2050,8 +3348,13 @@ export async function applyMesaSceneCondition(
     name: resolvedName,
     effectText: resolvedEffect,
     removalRule: resolvedRemoval,
-    remainingTurns: input.remainingTurns ?? null,
+    remainingTurns: normalizedTurns,
+    durationRounds: normalizedTurns,
     visibility,
+    tickTrigger,
+    rollModifier,
+    recurringDamage,
+    damageType,
     startedAt: now(),
   }
 
@@ -2096,7 +3399,7 @@ export async function applyMesaSceneCondition(
     return updated
   })
 
-  if (visibility !== 'private' && targetLabel) {
+  if (!isConditionHidden(visibility) && targetLabel) {
     await recordSessionAction({
       sessionId,
       actorEmail: user.email,
@@ -2106,7 +3409,19 @@ export async function applyMesaSceneCondition(
       detail: resolvedEffect ?? '',
     })
   }
-
+  if (!input.skipUndoPush) {
+    await pushSessionUndoEntry(sessionId, {
+      actorEmail: user.email,
+      label: `Condição "${resolvedName}" aplicada em ${targetLabel || input.targetType}`,
+      kind: 'condition_apply',
+      payload: {
+        targetType: input.targetType,
+        targetId: input.targetId,
+        effectId: cond.id,
+      },
+    })
+  }
+  publishSessionEvent(sessionId, 'condition_update', { targetType: input.targetType, targetId: input.targetId })
   return { targetType: input.targetType, effect: cond, handout }
 }
 
@@ -2117,6 +3432,7 @@ export async function removeMesaSceneCondition(
     targetType: 'character' | 'threat' | 'npc'
     targetId: string
     effectId: string
+    skipUndoPush?: boolean
   },
 ) {
   const session = requireSessionManager(sessionId, user)
@@ -2125,6 +3441,10 @@ export async function removeMesaSceneCondition(
       (s) => s.characterId === input.targetId || `${s.email}:${s.characterId}` === input.targetId,
     )
     if (!seat) throw new NotFoundError('Personagem não está sentado nesta mesa.')
+    const beforeChar = getProfile(seat.email)?.characters.find((c) => c.id === seat.characterId)
+    const removedEffect = beforeChar?.effects?.find(
+      (e) => e.id === input.effectId || e.conditionKey === input.effectId,
+    )
     const res = await removeConditionFromCharacter({
       email: seat.email,
       characterId: seat.characterId,
@@ -2132,18 +3452,36 @@ export async function removeMesaSceneCondition(
       actorEmail: user.email,
       sessionId,
     })
+    if (res.removed && removedEffect && !input.skipUndoPush) {
+      await pushSessionUndoEntry(sessionId, {
+        actorEmail: user.email,
+        label: `Condição "${removedEffect.name}" removida de ${seat.characterName}`,
+        kind: 'condition_remove',
+        payload: {
+          targetType: 'character',
+          targetId: seat.characterId,
+          effect: removedEffect,
+        },
+      })
+    }
+    publishSessionEvent(sessionId, 'condition_update', { targetType: 'character', targetId: seat.characterId })
     return { removed: res.removed, character: res.character }
   }
 
   const ensured = await ensureHandoutForScheduledSession(sessionId)
   if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
   let removed = false
+  let removedSceneCond: SceneCondition | null = null
+  let removedTargetName = ''
   const handout = await runSessionMutation(async () => {
     const row = handouts.get(ensured.id) ?? ensured
     if (input.targetType === 'threat') {
       const nextThreats = (row.sceneThreats ?? []).map((t) => {
         if (t.id !== input.targetId) return t
+        removedTargetName = t.name
         const before = t.conditions ?? []
+        removedSceneCond =
+          before.find((c) => c.id === input.effectId || c.conditionKey === input.effectId) ?? null
         const after = before.filter((c) => c.id !== input.effectId && c.conditionKey !== input.effectId)
         if (after.length !== before.length) removed = true
         return { ...t, conditions: after }
@@ -2155,7 +3493,10 @@ export async function removeMesaSceneCondition(
     }
     const nextNpcs = (row.sceneNpcs ?? []).map((n) => {
       if (n.id !== input.targetId) return n
+      removedTargetName = n.name
       const before = n.conditions ?? []
+      removedSceneCond =
+        before.find((c) => c.id === input.effectId || c.conditionKey === input.effectId) ?? null
       const after = before.filter((c) => c.id !== input.effectId && c.conditionKey !== input.effectId)
       if (after.length !== before.length) removed = true
       return { ...n, conditions: after }
@@ -2165,6 +3506,20 @@ export async function removeMesaSceneCondition(
     await commitSessions()
     return updated
   })
+  if (removed && removedSceneCond && !input.skipUndoPush) {
+    const condObj = removedSceneCond as SceneCondition
+    await pushSessionUndoEntry(sessionId, {
+      actorEmail: user.email,
+      label: `Condição "${condObj.name}" removida de ${removedTargetName || input.targetType}`,
+      kind: 'condition_remove',
+      payload: {
+        targetType: input.targetType,
+        targetId: input.targetId,
+        effect: condObj,
+      },
+    })
+  }
+  publishSessionEvent(sessionId, 'condition_update', { targetType: input.targetType, targetId: input.targetId })
   return { removed, handout }
 }
 
@@ -2472,4 +3827,773 @@ export async function purgeUserFromSessions(email: string) {
       await commitSessions()
     }
   })
+}
+
+/* ============================================================================
+ * ETAPA 4 — COMBATE POR ROUNDS EM FASES & JANELA DE REAÇÕES (T11 / T12)
+ * ============================================================================ */
+
+function buildThreatReactionsMap(
+  threats: readonly SceneThreat[],
+  playersCount: number,
+): Record<string, { current: number; max: number; tier: EnemyReactionTier }> {
+  const map: Record<string, { current: number; max: number; tier: EnemyReactionTier }> = {}
+  for (const t of threats) {
+    const tier = inferEnemyReactionTier(t.threatLevel, t.hasPhase2 ? 2 : 1)
+    const phase2Bonus = t.activePhase === 2 ? 1 : 0
+    const max = computeMaxEnemyReactions(tier, playersCount, phase2Bonus)
+    map[t.id] = { current: max, max, tier }
+  }
+  return map
+}
+
+function resolveThreatDefenseCa(threat: SceneThreat): number {
+  const ent = getEntity(threat.entityId)
+  if (ent?.defense != null && Number.isFinite(ent.defense) && ent.defense > 0) {
+    return Math.trunc(ent.defense)
+  }
+  const fromNote = parseIntegerFromText(ent?.defenseNote)
+  if (fromNote != null && fromNote >= 6) return Math.trunc(fromNote)
+  const tier = inferEnemyReactionTier(threat.threatLevel, threat.hasPhase2 ? 2 : 1)
+  if (tier === 'boss') return 14
+  if (tier === 'mini_boss') return 13
+  if (tier === 'elite') return 12
+  return 11
+}
+
+export async function startPhasedCombat(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  options?: {
+    initialPhase?: 'threat_phase' | 'players_phase'
+    customReactionOverrides?: Record<string, number>
+  },
+): Promise<{ handout: SessionHandout; phasedCombat: PhasedCombatState }> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+
+  const result = await runSessionMutation(async () => {
+    const handout = handouts.get(ensured.id) ?? ensured
+    const seats = openSeats(sessionId)
+    const playerOrder = seats.map((s) => ({
+      characterId: s.characterId,
+      email: s.email,
+      characterName: s.characterName,
+      displayName: s.displayName,
+      done: false,
+    }))
+    const threats = handout.sceneThreats ?? []
+    const threatReactions = buildThreatReactionsMap(threats, Math.max(1, playerOrder.length))
+    if (options?.customReactionOverrides) {
+      for (const [tid, val] of Object.entries(options.customReactionOverrides)) {
+        if (threatReactions[tid]) {
+          const safeMax = Math.max(0, Math.min(20, Math.trunc(val)))
+          threatReactions[tid] = { ...threatReactions[tid]!, max: safeMax, current: safeMax }
+        }
+      }
+    }
+    const phasedCombat: PhasedCombatState = {
+      active: true,
+      round: 1,
+      phase: options?.initialPhase ?? 'threat_phase',
+      playerOrder,
+      activePlayerIndex: 0,
+      threatReactions,
+      pendingAttack: null,
+      threatAttackLogs: [],
+      updatedAt: now(),
+    }
+    const updated: SessionHandout = {
+      ...handout,
+      round: 1,
+      phasedCombat,
+    }
+    handouts.set(handout.id, updated)
+    await commitSessions()
+    return { handout: updated, phasedCombat }
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: user.displayName || 'Narrador',
+    kind: 'system',
+    summary: `Combate por Rounds em Fases iniciado — Round 1 (${result.phasedCombat.phase === 'threat_phase' ? 'Fase da Ameaça' : 'Fase dos Jogadores'})`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { round: 1, phase: result.phasedCombat.phase })
+  return result
+}
+
+export async function stopPhasedCombat(
+  sessionId: string,
+  user: { email: string; role: string },
+): Promise<{ handout: SessionHandout }> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const updated = await runSessionMutation(async () => {
+    const handout = handouts.get(ensured.id) ?? ensured
+    const next: SessionHandout = {
+      ...handout,
+      phasedCombat: handout.phasedCombat
+        ? { ...handout.phasedCombat, active: false, pendingAttack: null, updatedAt: now() }
+        : null,
+    }
+    handouts.set(handout.id, next)
+    await commitSessions()
+    return next
+  })
+  publishSessionEvent(sessionId, 'turn_update', { combatActive: false })
+  return { handout: updated }
+}
+
+export async function adjustThreatReactionsInCombat(
+  sessionId: string,
+  user: { email: string; role: string },
+  threatId: string,
+  patch: { max?: number; current?: number },
+): Promise<PhasedCombatState> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const combat = await runSessionMutation(async () => {
+    const handout = handouts.get(ensured.id) ?? ensured
+    const cur = handout.phasedCombat
+    if (!cur?.active) throw new ConflictError('Nenhum combate por fases ativo nesta mesa.')
+    const slot = cur.threatReactions[threatId] ?? { current: 1, max: 1, tier: 'common' as const }
+    const nextMax = patch.max != null ? Math.max(0, Math.min(20, Math.trunc(patch.max))) : slot.max
+    const nextCurrent =
+      patch.current != null
+        ? Math.max(0, Math.min(nextMax, Math.trunc(patch.current)))
+        : Math.min(nextMax, slot.current)
+    const nextCombat: PhasedCombatState = {
+      ...cur,
+      threatReactions: {
+        ...cur.threatReactions,
+        [threatId]: { ...slot, max: nextMax, current: nextCurrent },
+      },
+      updatedAt: now(),
+    }
+    handouts.set(handout.id, { ...handout, phasedCombat: nextCombat })
+    await commitSessions()
+    return nextCombat
+  })
+  publishSessionEvent(sessionId, 'turn_update', { threatId })
+  return combat
+}
+
+export async function executeThreatAttackInCombat(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    threatId: string
+    mode: 'single' | 'area'
+    targetCharacterIds?: string[]
+    attackLabel?: string
+    attackRoll?: number
+    attackBonus?: number
+    damageBase: number
+    applyDamageNow?: boolean
+  },
+): Promise<{ phasedCombat: PhasedCombatState; batch: ThreatAttackBatchLog }> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+
+  const handoutNow = handouts.get(ensured.id) ?? ensured
+  const curCombat = handoutNow.phasedCombat
+  if (!curCombat?.active) {
+    throw new ConflictError('Inicie o Combate por Rounds em Fases antes de executar ações da ameaça.')
+  }
+  if (curCombat.phase !== 'threat_phase') {
+    throw new ConflictError('A Fase da Ameaça já foi encerrada neste round. Aguarde a vez dos jogadores terminar.')
+  }
+
+  const threat = (handoutNow.sceneThreats ?? []).find((t) => t.id === input.threatId)
+  if (!threat) throw new NotFoundError('Ameaça não encontrada em cena.')
+
+  const seats = openSeats(sessionId)
+  const chosenSeats =
+    input.mode === 'area'
+      ? input.targetCharacterIds?.length
+        ? seats.filter((s) => input.targetCharacterIds!.includes(s.characterId))
+        : seats
+      : seats.filter((s) => input.targetCharacterIds?.includes(s.characterId)).slice(0, 1)
+
+  if (chosenSeats.length === 0) {
+    throw new ValidationError('Selecione ao menos 1 jogador alvo na mesa.')
+  }
+
+  const roll =
+    input.attackRoll != null && Number.isFinite(input.attackRoll)
+      ? Math.trunc(input.attackRoll)
+      : randomInt(1, 21)
+  const bonus = Math.trunc(input.attackBonus ?? 0)
+  const attackTotal = Math.trunc(roll + bonus)
+  const damageBase = Math.max(0, Math.trunc(input.damageBase))
+  const attackLabel = input.attackLabel?.trim() || (input.mode === 'area' ? 'Ataque em Área' : 'Ataque Alvo Único')
+  const turnEcon = handoutNow.turnEconomy ?? {}
+
+  const targets: ThreatAttackBatchLog['targets'] = []
+  for (const seat of chosenSeats) {
+    const ch = getProfile(seat.email)?.characters.find((c) => c.id === seat.characterId)
+    const ca = ch
+      ? computeArmorClassFromState({
+          caBaseRoll: ch.vitals?.caBaseRoll,
+          caValue: ch.vitals?.caValue,
+          level: ch.level,
+          inventory: ch.inventory,
+        }).total
+      : 10
+    const hit = attackTotal >= ca
+    const damage = hit ? damageBase : 0
+    const econKey = normalizeActorEconomyKey(seat.characterName)
+    const reactionUsed = Boolean(turnEcon[econKey]?.reacao)
+    if (hit && damage > 0 && input.applyDamageNow !== false) {
+      await adjustCharacterHp({
+        email: seat.email,
+        characterId: seat.characterId,
+        delta: -damage,
+        reason: `${threat.name} (${attackLabel}): -${damage} HP`,
+        sessionId,
+      })
+    }
+    targets.push({
+      characterId: seat.characterId,
+      characterName: seat.characterName,
+      targetCa: ca,
+      hit,
+      damage,
+      reactionAvailable: !reactionUsed,
+    })
+  }
+
+  const batch: ThreatAttackBatchLog = {
+    id: randomUUID(),
+    round: curCombat.round,
+    at: now(),
+    threatId: threat.id,
+    threatName: threat.name,
+    mode: input.mode,
+    attackLabel,
+    attackRoll: roll,
+    attackTotal,
+    damageBase,
+    targets,
+  }
+
+  const nextCombat = await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat!
+    const next: PhasedCombatState = {
+      ...c,
+      threatAttackLogs: [batch, ...(c.threatAttackLogs ?? [])].slice(0, 30),
+      updatedAt: now(),
+    }
+    handouts.set(h.id, { ...h, phasedCombat: next })
+    await commitSessions()
+    return next
+  })
+
+  const hitNames = targets.filter((t) => t.hit).map((t) => `${t.characterName} (-${t.damage} HP)`)
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: threat.name,
+    kind: 'damage',
+    summary: `${threat.name} usou ${attackLabel} (Acerto ${attackTotal}): ${
+      hitNames.length > 0 ? `atingiu ${hitNames.join(', ')}` : 'nenhum alvo atingido'
+    }`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'vitals_update', { threatId: threat.id })
+  publishSessionEvent(sessionId, 'turn_update', { round: nextCombat.round })
+  return { phasedCombat: nextCombat, batch }
+}
+
+export async function endThreatPhaseInCombat(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+): Promise<PhasedCombatState> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const combat = await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat
+    if (!c?.active) throw new ConflictError('Nenhum combate por fases ativo.')
+    const seats = openSeats(sessionId)
+    const playerOrder =
+      c.playerOrder.length > 0
+        ? c.playerOrder.map((p) => ({ ...p, done: false }))
+        : seats.map((s) => ({
+            characterId: s.characterId,
+            email: s.email,
+            characterName: s.characterName,
+            displayName: s.displayName,
+            done: false,
+          }))
+    const next: PhasedCombatState = {
+      ...c,
+      phase: 'players_phase',
+      playerOrder,
+      activePlayerIndex: 0,
+      pendingAttack: null,
+      updatedAt: now(),
+    }
+    handouts.set(h.id, { ...h, phasedCombat: next })
+    await commitSessions()
+    return next
+  })
+  const firstName = combat.playerOrder[0]?.characterName ?? 'Jogadores'
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: user.displayName || 'Narrador',
+    kind: 'turn_end',
+    summary: `Fase da Ameaça encerrada — Round ${combat.round} · Fase dos Jogadores (1/${Math.max(1, combat.playerOrder.length)}) · Vez de ${firstName}`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { round: combat.round, phase: 'players_phase' })
+  return combat
+}
+
+export async function submitPlayerAttackRoll(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    targetThreatId: string
+    weaponName?: string
+    weaponType?: string | null
+    hitRoll?: number
+    hitAttribute?: string
+    hitBonus?: number
+  },
+): Promise<{ phasedCombat: PhasedCombatState; pendingAttack: PendingAttackReaction }> {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const isManager = canManageMesa(sessionId, user).ok
+
+  const result = await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat
+    if (!c?.active) throw new ConflictError('Nenhum combate por fases ativo nesta mesa.')
+    if (c.phase !== 'players_phase') {
+      throw new ConflictError('Aguarde o Narrador encerrar a Fase da Ameaça para atacar.')
+    }
+    if (c.pendingAttack && (c.pendingAttack.status === 'awaiting_reaction' || c.pendingAttack.status === 'ready_for_damage')) {
+      throw new ConflictError('Já existe um ataque em resolução nesta rodada.')
+    }
+
+    const activeSlot = c.playerOrder[c.activePlayerIndex]
+    if (!activeSlot) throw new ConflictError('Nenhum jogador ativo na fila do round.')
+    if (!isManager && !sameEmail(activeSlot.email, user.email)) {
+      throw new ForbiddenError(`Ainda não é sua vez. Aguardando turno de ${activeSlot.characterName}.`)
+    }
+
+    const threat = (h.sceneThreats ?? []).find((t) => t.id === input.targetThreatId)
+    if (!threat) throw new NotFoundError('Ameaça alvo não encontrada em cena.')
+
+    const hitRoll =
+      input.hitRoll != null && Number.isFinite(input.hitRoll)
+        ? Math.trunc(input.hitRoll)
+        : randomInt(1, 21)
+    const hitBonus = Math.trunc(input.hitBonus ?? 0)
+    const hitTotal = Math.trunc(hitRoll + hitBonus)
+    const targetCa = resolveThreatDefenseCa(threat)
+
+    const pendingAttack: PendingAttackReaction = {
+      id: randomUUID(),
+      round: c.round,
+      attackerCharacterId: activeSlot.characterId,
+      attackerEmail: activeSlot.email,
+      attackerName: activeSlot.characterName,
+      targetThreatId: threat.id,
+      targetThreatName: threat.name,
+      weaponName: input.weaponName?.trim() || 'Ataque com Arma',
+      weaponType: input.weaponType ?? null,
+      hitRoll,
+      hitAttribute: input.hitAttribute?.trim() || 'Força',
+      hitBonus,
+      hitTotal,
+      targetCa,
+      status: 'awaiting_reaction',
+      reactionDecision: null,
+      damageHalf: false,
+      counterAttack: null,
+      createdAt: now(),
+    }
+
+    const nextCombat: PhasedCombatState = {
+      ...c,
+      pendingAttack,
+      updatedAt: now(),
+    }
+    handouts.set(h.id, { ...h, phasedCombat: nextCombat })
+    await commitSessions()
+    return { phasedCombat: nextCombat, pendingAttack }
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: result.pendingAttack.attackerName,
+    characterId: result.pendingAttack.attackerCharacterId,
+    kind: 'declaration',
+    summary: `${result.pendingAttack.attackerName} rolou acerto ${result.pendingAttack.hitTotal} (${result.pendingAttack.weaponName}) contra ${result.pendingAttack.targetThreatName} — Aguardando Reação`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { attackId: result.pendingAttack.id })
+  return result
+}
+
+export async function resolveEnemyReactionInCombat(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    decision: ReactionDecisionKind
+    reactionRoll?: number
+    reactionBonus?: number
+    autoSuccess?: boolean
+    counterDamage?: number
+    counterMitigation?: 'negate' | 'half'
+  },
+): Promise<{ phasedCombat: PhasedCombatState; pendingAttack: PendingAttackReaction }> {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+
+  const hBefore = handouts.get(ensured.id) ?? ensured
+  const cBefore = hBefore.phasedCombat
+  if (!cBefore?.active || !cBefore.pendingAttack || cBefore.pendingAttack.status !== 'awaiting_reaction') {
+    throw new ConflictError('Não há nenhum ataque aguardando reação neste momento.')
+  }
+
+  const atk = cBefore.pendingAttack
+  const reactionsSlot = cBefore.threatReactions[atk.targetThreatId] ?? {
+    current: 0,
+    max: 1,
+    tier: 'common' as const,
+  }
+
+  if (input.decision !== 'accept' && reactionsSlot.current <= 0) {
+    throw new ConflictError(
+      `${atk.targetThreatName} não possui mais cargas de Reação neste round (0/${reactionsSlot.max}). Use Aceitar Golpe.`,
+    )
+  }
+
+  let nextStatus: PendingAttackReaction['status'] = 'ready_for_damage'
+  let reactionRoll: number | null = null
+  let reactionBonus: number | null = null
+  let reactionTotal: number | null = null
+  let reactionSucceeded: boolean | null = null
+  let damageHalf = false
+  let counterAttack: PendingAttackReaction['counterAttack'] = null
+  let summary = ''
+
+  if (input.decision === 'accept') {
+    const hit = atk.hitTotal >= atk.targetCa
+    nextStatus = hit ? 'ready_for_damage' : 'negated'
+    summary = hit
+      ? `${atk.targetThreatName} aceitou o golpe (Acerto ${atk.hitTotal} vs CA ${atk.targetCa}) — Dano liberado.`
+      : `${atk.targetThreatName} aceitou o golpe, mas o ataque não superou a CA (${atk.hitTotal} vs CA ${atk.targetCa}).`
+  } else {
+    reactionRoll =
+      input.reactionRoll != null && Number.isFinite(input.reactionRoll)
+        ? Math.trunc(input.reactionRoll)
+        : randomInt(1, 21)
+    reactionBonus = Math.trunc(input.reactionBonus ?? 0)
+    reactionTotal = Math.trunc(reactionRoll + reactionBonus)
+    reactionSucceeded = Boolean(input.autoSuccess) || reactionTotal >= atk.hitTotal
+
+    if (input.decision === 'dodge') {
+      if (reactionSucceeded) {
+        nextStatus = 'negated'
+        summary = `${atk.targetThreatName} usou Desviar (${reactionTotal} vs ${atk.hitTotal}) e anulou o ataque (0 de dano).`
+      } else {
+        nextStatus = 'ready_for_damage'
+        summary = `${atk.targetThreatName} tentou Desviar (${reactionTotal} vs ${atk.hitTotal}) e falhou — Dano integral liberado.`
+      }
+    } else if (input.decision === 'defend') {
+      if (reactionSucceeded) {
+        nextStatus = 'ready_for_damage'
+        damageHalf = true
+        summary = `${atk.targetThreatName} usou Defender (${reactionTotal} vs ${atk.hitTotal}) com sucesso — Dano reduzido pela metade inteira.`
+      } else {
+        nextStatus = 'ready_for_damage'
+        damageHalf = false
+        summary = `${atk.targetThreatName} tentou Defender (${reactionTotal} vs ${atk.hitTotal}) e falhou — Dano integral liberado.`
+      }
+    } else if (input.decision === 'counter') {
+      if (reactionSucceeded) {
+        const halfInsteadOfNegate = input.counterMitigation === 'half'
+        nextStatus = halfInsteadOfNegate ? 'ready_for_damage' : 'negated'
+        damageHalf = halfInsteadOfNegate
+        const attackerChar = getProfile(atk.attackerEmail)?.characters.find(
+          (c) => c.id === atk.attackerCharacterId,
+        )
+        const attackerCa = attackerChar
+          ? computeArmorClassFromState({
+              caBaseRoll: attackerChar.vitals?.caBaseRoll,
+              caValue: attackerChar.vitals?.caValue,
+              level: attackerChar.level,
+              inventory: attackerChar.inventory,
+            }).total
+          : 10
+        const counterDmg = Math.max(1, Math.trunc(input.counterDamage ?? 4))
+        const counterHit = true
+        await adjustCharacterHp({
+          email: atk.attackerEmail,
+          characterId: atk.attackerCharacterId,
+          delta: -counterDmg,
+          reason: `Contra-ataque (Rebater) de ${atk.targetThreatName}: -${counterDmg} HP`,
+          sessionId,
+        })
+        counterAttack = {
+          roll: reactionRoll,
+          bonus: reactionBonus,
+          total: reactionTotal,
+          targetCa: attackerCa,
+          hit: counterHit,
+          damage: counterDmg,
+          summary: `${atk.targetThreatName} rebateu e contra-atacou ${atk.attackerName} causando ${counterDmg} de dano!`,
+        }
+        summary = `${atk.targetThreatName} usou Rebater (${reactionTotal} vs ${atk.hitTotal}) com sucesso — ${
+          halfInsteadOfNegate ? 'dano reduzido pela metade' : 'ataque anulado'
+        } + contra-ataque de ${counterDmg} HP em ${atk.attackerName}.`
+      } else {
+        nextStatus = 'ready_for_damage'
+        summary = `${atk.targetThreatName} tentou Rebater (${reactionTotal} vs ${atk.hitTotal}) e abriu a guarda — Dano integral liberado.`
+      }
+    }
+  }
+
+  const nextAttack: PendingAttackReaction = {
+    ...atk,
+    status: nextStatus,
+    reactionDecision: input.decision,
+    reactionRoll,
+    reactionBonus,
+    reactionTotal,
+    reactionSucceeded,
+    damageHalf,
+    counterAttack,
+    summary,
+  }
+
+  const nextCombat = await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat!
+    const nextReactions = { ...c.threatReactions }
+    if (input.decision !== 'accept') {
+      nextReactions[atk.targetThreatId] = {
+        ...reactionsSlot,
+        current: Math.max(0, reactionsSlot.current - 1),
+      }
+    }
+    const next: PhasedCombatState = {
+      ...c,
+      threatReactions: nextReactions,
+      pendingAttack: nextAttack,
+      updatedAt: now(),
+    }
+    handouts.set(h.id, { ...h, phasedCombat: next })
+    await commitSessions()
+    return next
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: atk.targetThreatName,
+    kind: 'damage',
+    summary,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { attackId: nextAttack.id, decision: input.decision })
+  if (counterAttack) {
+    publishSessionEvent(sessionId, 'vitals_update', { characterId: atk.attackerCharacterId })
+  }
+  return { phasedCombat: nextCombat, pendingAttack: nextAttack }
+}
+
+export async function resolvePlayerDamageRoll(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: { rawDamage: number; skillName?: string },
+): Promise<{ phasedCombat: PhasedCombatState; pendingAttack: PendingAttackReaction; finalDamage: number }> {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const isManager = canManageMesa(sessionId, user).ok
+
+  const result = await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat
+    if (!c?.active || !c.pendingAttack || c.pendingAttack.status !== 'ready_for_damage') {
+      throw new ConflictError('Nenhum ataque liberado para rolagem de dano.')
+    }
+    const atk = c.pendingAttack
+    if (!isManager && !sameEmail(atk.attackerEmail, user.email)) {
+      throw new ForbiddenError('Apenas o jogador atacante ou o narrador pode aplicar o dano deste golpe.')
+    }
+    const rawDamage = Math.max(0, Math.trunc(input.rawDamage))
+    const finalDamage = atk.damageHalf ? computeDefendedDamage(rawDamage) : rawDamage
+
+    const threats = [...(h.sceneThreats ?? [])]
+    const tIdx = threats.findIndex((t) => t.id === atk.targetThreatId)
+    let nextUndo = [...(h.undoStack ?? [])]
+    if (tIdx >= 0 && finalDamage > 0) {
+      const prevThreat = threats[tIdx]!
+      const nextHp = Math.max(0, Math.trunc(prevThreat.hpCurrent - finalDamage))
+      threats[tIdx] = { ...prevThreat, hpCurrent: nextHp }
+      nextUndo = [
+        {
+          id: randomUUID(),
+          at: now(),
+          actorEmail: user.email,
+          label: `Dano (${finalDamage} HP) em ${prevThreat.name}`,
+          kind: 'threat_delta' as const,
+          payload: {
+            threatId: prevThreat.id,
+            prevHp: prevThreat.hpCurrent,
+            prevMana: prevThreat.manaCurrent,
+          },
+        },
+        ...nextUndo,
+      ].slice(0, 20)
+    }
+
+    const resolvedAttack: PendingAttackReaction = {
+      ...atk,
+      status: 'resolved',
+      damageRolled: rawDamage,
+      finalDamageApplied: finalDamage,
+      summary: `${atk.attackerName} causou ${finalDamage} de dano${atk.damageHalf ? ` (reduzido pela metade de ${rawDamage})` : ''} em ${atk.targetThreatName}${input.skillName ? ` usando ${input.skillName}` : ''}.`,
+    }
+    const nextCombat: PhasedCombatState = {
+      ...c,
+      pendingAttack: resolvedAttack,
+      updatedAt: now(),
+    }
+    handouts.set(h.id, {
+      ...h,
+      sceneThreats: threats,
+      undoStack: nextUndo,
+      phasedCombat: nextCombat,
+    })
+    await commitSessions()
+    return { phasedCombat: nextCombat, pendingAttack: resolvedAttack, finalDamage }
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: result.pendingAttack.attackerName,
+    characterId: result.pendingAttack.attackerCharacterId,
+    kind: 'damage',
+    summary: result.pendingAttack.summary || `Dano aplicado: ${result.finalDamage}`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { attackId: result.pendingAttack.id })
+  return result
+}
+
+export async function completePlayerCombatTurn(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+): Promise<{ phasedCombat: PhasedCombatState; roundCompleted: boolean; tickEvents: ConditionTickEvent[] }> {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const isManager = canManageMesa(sessionId, user).ok
+
+  let roundCompleted = false
+  let nextCombatState!: PhasedCombatState
+  const tickEvents: ConditionTickEvent[] = []
+
+  await runSessionMutation(async () => {
+    const h = handouts.get(ensured.id) ?? ensured
+    const c = h.phasedCombat
+    if (!c?.active || c.phase !== 'players_phase') {
+      throw new ConflictError('A Fase dos Jogadores não está ativa neste momento.')
+    }
+    const activeSlot = c.playerOrder[c.activePlayerIndex]
+    if (!activeSlot) throw new ConflictError('Nenhum jogador ativo neste turno.')
+    if (!isManager && !sameEmail(activeSlot.email, user.email)) {
+      throw new ForbiddenError(`Apenas ${activeSlot.characterName} ou o narrador pode concluir este turno.`)
+    }
+
+    const nextOrder = c.playerOrder.map((p, i) =>
+      i === c.activePlayerIndex ? { ...p, done: true } : p,
+    )
+    const nextIdx = c.activePlayerIndex + 1
+
+    if (nextIdx < nextOrder.length) {
+      nextCombatState = {
+        ...c,
+        playerOrder: nextOrder,
+        activePlayerIndex: nextIdx,
+        pendingAttack: null,
+        updatedAt: now(),
+      }
+      handouts.set(h.id, { ...h, phasedCombat: nextCombatState })
+      await commitSessions()
+    } else {
+      // Último jogador concluiu: encerra Round, recarrega TODAS as reações, zera turnEconomy e volta à Fase da Ameaça
+      roundCompleted = true
+      const nextRound = c.round + 1
+      const rechargedReactions: PhasedCombatState['threatReactions'] = {}
+      for (const [tid, slot] of Object.entries(c.threatReactions)) {
+        rechargedReactions[tid] = { ...slot, current: slot.max }
+      }
+      // Garante ameaças novas adicionadas durante o round também recarregadas
+      for (const t of h.sceneThreats ?? []) {
+        if (!rechargedReactions[t.id]) {
+          const tier = inferEnemyReactionTier(t.threatLevel, t.hasPhase2 ? 2 : 1)
+          const max = computeMaxEnemyReactions(tier, Math.max(1, nextOrder.length), t.activePhase === 2 ? 1 : 0)
+          rechargedReactions[t.id] = { current: max, max, tier }
+        }
+      }
+      nextCombatState = {
+        ...c,
+        round: nextRound,
+        phase: 'threat_phase',
+        playerOrder: nextOrder.map((p) => ({ ...p, done: false })),
+        activePlayerIndex: 0,
+        threatReactions: rechargedReactions,
+        pendingAttack: null,
+        updatedAt: now(),
+      }
+      handouts.set(h.id, {
+        ...h,
+        round: nextRound,
+        turnEconomy: {},
+        phasedCombat: nextCombatState,
+      })
+      await commitSessions()
+    }
+  })
+
+  if (roundCompleted) {
+    const seats = openSeats(sessionId)
+    const tickRes = await advanceTurnEffects(seats, { trigger: 'end_of_turn', autoApplyDamage: true }).catch(() => ({
+      changed: 0,
+      events: [] as ConditionTickEvent[],
+    }))
+    tickEvents.push(...tickRes.events)
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Sistema',
+      kind: 'round_end',
+      summary: `Round ${nextCombatState.round - 1} concluído — Reações recarregadas. Iniciando Round ${nextCombatState.round} (Fase da Ameaça).`,
+    }).catch(() => undefined)
+    publishSessionEvent(sessionId, 'vitals_update', { round: nextCombatState.round })
+  } else {
+    const nextPlayer = nextCombatState.playerOrder[nextCombatState.activePlayerIndex]
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Jogador',
+      kind: 'turn_end',
+      summary: `Round ${nextCombatState.round} · Fase dos Jogadores (${nextCombatState.activePlayerIndex + 1}/${nextCombatState.playerOrder.length}) · Vez de ${nextPlayer?.characterName ?? 'próximo jogador'}`,
+    }).catch(() => undefined)
+  }
+  publishSessionEvent(sessionId, 'turn_update', { round: nextCombatState.round, phase: nextCombatState.phase })
+  return { phasedCombat: nextCombatState, roundCompleted, tickEvents }
 }

@@ -124,8 +124,8 @@ export function AppSidebarShell({
   const roleLabel = context === 'admin' ? 'Mestre de Mesa' : 'Jogador da Corte'
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col bg-surface-container-lowest">
-      <div className="flex h-12 shrink-0 items-center border-b border-outline-variant/30 px-3">
+    <div className="flex h-full min-h-0 flex-col bg-surface">
+      <div className="flex h-12 shrink-0 items-center border-b border-border-subtle px-3">
         <Link to={homePath} className="flex min-w-0 items-center gap-2 transition hover:opacity-90">
           <BrandLogo size="xs" withGlow className="h-7 w-7 shrink-0" />
           <div className="min-w-0 leading-tight">
@@ -199,15 +199,15 @@ export function AppSidebarShell({
                       [
                         'flex min-h-7 items-center gap-2 rounded-md border px-2 py-1 text-[11.5px] leading-tight transition',
                         isActive
-                          ? 'border-primary-container/50 bg-primary-container/20 font-medium text-on-surface shadow-[inset_0_0_0_1px_rgba(255,179,179,0.08)]'
-                          : 'border-transparent text-on-surface-variant hover:bg-surface-container-low/80 hover:text-on-surface',
+                          ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.5)]'
+                          : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
                       ].join(' ')
                     }
                   >
                     {({ isActive }) => (
                       <>
                         <span
-                          className={`material-symbols-outlined text-[16px] ${isActive ? 'text-primary' : 'text-outline'}`}
+                          className={`material-symbols-outlined text-[16px] ${isActive ? 'text-white' : 'text-text-muted'}`}
                           aria-hidden
                         >
                           {item.icon}
@@ -255,15 +255,15 @@ export function AppSidebarShell({
             [
               'flex items-center gap-2 rounded-md border px-2 py-1 transition',
               isActive
-                ? 'border-primary-container/50 bg-primary-container/20 font-medium text-on-surface shadow-[inset_0_0_0_1px_rgba(255,179,179,0.08)]'
-                : 'border-transparent text-on-surface-variant hover:bg-surface-container-low/80 hover:text-on-surface',
+                ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.5)]'
+                : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
             ].join(' ')
           }
         >
           {({ isActive }) => (
             <>
               <span
-                className={`material-symbols-outlined text-[16px] ${isActive ? 'text-primary' : 'text-outline'}`}
+                className={`material-symbols-outlined text-[16px] ${isActive ? 'text-white' : 'text-text-muted'}`}
                 aria-hidden
               >
                 tune
@@ -288,14 +288,14 @@ export function AppSidebarShell({
   )
 
   return (
-    <div className="flex min-h-svh min-h-dvh w-full min-w-0 bg-surface-container-lowest text-on-surface">
+    <div className="flex min-h-svh min-h-dvh w-full min-w-0 bg-bg-base text-text-primary">
       <a
         href="#conteudo-principal"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-md focus:border focus:border-secondary focus:bg-surface-container focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-surface focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-md focus:border focus:border-accent-primary-hover focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-text-primary focus:shadow-lg"
       >
         Pular para o conteúdo principal
       </a>
-      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 border-r border-outline-variant/30 lg:block xl:w-60">
+      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 border-r border-outline-variant/30 bg-surface lg:block xl:w-60">
         {sidebarContent}
       </aside>
 
@@ -309,13 +309,13 @@ export function AppSidebarShell({
           />
           <aside
             ref={drawerRef}
-            className="relative z-10 h-full w-64 max-w-[82vw] border-r border-outline-variant/40 bg-surface-container-lowest shadow-2xl"
+            className="relative z-10 h-full w-64 max-w-[82vw] border-r border-border-subtle bg-surface shadow-2xl"
           >
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Fechar menu lateral"
-              className="absolute top-2.5 right-2.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-secondary/50 hover:text-on-surface"
+              className="absolute top-2.5 right-2.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-strong bg-bg-inset text-text-secondary hover:border-accent-gold/50 hover:text-text-primary"
             >
               <span className="material-symbols-outlined text-lg" aria-hidden="true">close</span>
             </button>
@@ -324,14 +324,14 @@ export function AppSidebarShell({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-base">
         {offline ? (
-          <p role="status" className="bg-primary px-4 py-2 text-center text-sm text-on-primary">
+          <p role="status" className="bg-accent-primary px-4 py-2 text-center text-sm font-medium text-white">
             Sem conexão. Uma ação só vale depois que o servidor confirmar.
           </p>
         ) : null}
 
-        <header className="sticky top-0 z-[45] border-b border-outline-variant/30 bg-surface-container-lowest/90 backdrop-blur-md">
+        <header className="sticky top-0 z-[45] border-b border-border-subtle bg-surface/95 backdrop-blur-md">
           <div className="flex h-12 w-full items-center justify-between gap-3 px-[clamp(1rem,2.5vw,2.5rem)]">
             <div className="flex min-w-0 items-center gap-3">
               <button

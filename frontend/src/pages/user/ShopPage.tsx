@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CurrencyVault } from '../../components/domain/CurrencyVault'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
 import type { ChronicleEntity } from '../../types/chronicle'
 import { playerQueryKeys } from '../../lib/queryKeys'
+import {
+ applyCraftDiscountToPriceParts,
+ evaluateCraftActionPermission,
+ matchCharacterCraftForShopItem,
+ type CoinPricePart,
+} from '../../lib/valdombraRules'
 import { useToast } from '../../components/ui/useToast'
 
 const PAGE_SIZE = 6
@@ -130,11 +137,68 @@ export default function ShopPage() {
  },
  })
 
+ const selectedDiscountLocal = useMemo(
+ () => (selected ? matchCharacterCraftForShopItem(primary, selected) : null),
+ [primary, selected],
+ )
+ const effectiveDiscountPercent =
+ stock?.discountPercent !== undefined
+ ? stock.discountPercent
+ : (selectedDiscountLocal?.discountPercent ?? 0)
+ const effectiveDiscountCraftName =
+ stock?.discountCraftName !== undefined
+ ? stock.discountCraftName
+ : (selectedDiscountLocal?.matchedCraftName ?? null)
+
+ const effectiveSelectedPrice = useMemo(() => {
+ if (!selected) return { gold: 0, silver: 0, copper: 0 }
+ if (
+ stock &&
+ (stock.discountedPriceGold !== undefined ||
+ stock.discountedPriceSilver !== undefined ||
+ stock.discountedPriceCopper !== undefined)
+ ) {
+ return {
+ gold: stock.discountedPriceGold ?? 0,
+ silver: stock.discountedPriceSilver ?? 0,
+ copper: stock.discountedPriceCopper ?? 0,
+ }
+ }
+ const rawParts: CoinPricePart[] = []
+ if ((selected.priceGold ?? 0) > 0) rawParts.push({ coin: 'gold', amount: selected.priceGold ?? 0 })
+ if ((selected.priceSilver ?? 0) > 0) rawParts.push({ coin: 'silver', amount: selected.priceSilver ?? 0 })
+ if ((selected.priceCopper ?? 0) > 0) rawParts.push({ coin: 'copper', amount: selected.priceCopper ?? 0 })
+ const finalParts = effectiveDiscountPercent > 0
+ ? applyCraftDiscountToPriceParts(rawParts, effectiveDiscountPercent)
+ : rawParts
+ return {
+ gold: finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+ silver: finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+ copper: finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
+ }
+ }, [selected, stock, effectiveDiscountPercent])
+
+ const selectedMasteryLock = useMemo(() => {
+ if (!selected) return null
+ const blob = `${selected.name} ${selected.description} ${selected.serviceType ?? ''}`.toLowerCase()
+ const isEvolution = blob.includes('evolu') || blob.includes('aprimor')
+ const isFullRepair = blob.includes('reparo completo') || blob.includes('forja')
+ if (!isEvolution && !isFullRepair && selected.shopCategory !== 'services') return null
+ const primarySpec = primary?.identity?.craftSpecializations?.[0]
+ const perm = evaluateCraftActionPermission({
+ specialtyLevel: primarySpec?.specialtyLevel ?? 0,
+ actionKind: isEvolution ? 'evolve' : isFullRepair ? 'repair_full' : 'craft_full_gear',
+ targetRarity: selected.rarity ?? 'comum',
+ familyLabel: primarySpec?.oficioOrigemId,
+ })
+ return perm.allowed ? null : perm.reason ?? null
+ }, [primary, selected])
+
  const canAfford =
  !selected ||
- ((selected.priceGold ?? 0) <= (wallet?.gold ?? 0) &&
- (selected.priceSilver ?? 0) <= (wallet?.silver ?? 0) &&
- (selected.priceCopper ?? 0) <= (wallet?.copper ?? 0))
+ (effectiveSelectedPrice.gold <= (wallet?.gold ?? 0) &&
+ effectiveSelectedPrice.silver <= (wallet?.silver ?? 0) &&
+ effectiveSelectedPrice.copper <= (wallet?.copper ?? 0))
  const soldOut =
  (stock?.remaining != null && stock.remaining <= 0) ||
  (selected != null &&
@@ -154,7 +218,7 @@ export default function ShopPage() {
  <div>
  <h1 className="font-headline-lg text-2xl text-on-surface">Loja da sessão</h1>
  <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
- Vitrine feudal publicada pelo mestre. A compra entra no inventário do personagem ativo.
+ Vitrine feudal publicada pelo mestre para o personagem ativo.
  </p>
  </div>
  <CurrencyVault variant="header" />
@@ -167,7 +231,7 @@ export default function ShopPage() {
  </span>
  <input
  aria-label="Buscar itens na loja"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  placeholder="Buscar item…"
  value={query}
  onChange={(e) => {
@@ -182,8 +246,8 @@ export default function ShopPage() {
  <button
  key={c.id}
  type="button"
- className={`rounded px-3.5 py-1.5 text-xs font-semibold tracking-wider uppercase ${
- category === c.id ? 'bg-primary-container text-white' : 'border border-outline-variant/40 text-on-surface-variant hover:border-secondary/50'
+ className={`tab-feudal px-3.5 uppercase tracking-wider ${
+ category === c.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => {
  setCategory(c.id)
@@ -201,21 +265,32 @@ export default function ShopPage() {
 
  <div className={`grid items-start gap-4 ${selected ? 'lg:grid-cols-12' : ''}`}>
  <div className={`grid auto-rows-fr gap-3.5 sm:grid-cols-2 ${selected ? 'lg:col-span-7' : 'lg:grid-cols-3'}`}>
- {pageItems.map((item) => (
+ {pageItems.map((item) => {
+ const itemDiscount = matchCharacterCraftForShopItem(primary, item)
+ return (
  <ShopCard
  key={item.id}
  item={item}
+ discountPercent={itemDiscount?.discountPercent ?? 0}
+ discountCraftName={itemDiscount?.matchedCraftName ?? null}
  active={selected?.id === item.id}
  onOpen={() => setSelectedId(item.id)}
  />
- ))}
+ )
+ })}
  {!isLoading && filtered.length === 0 ? (
- <p className="text-sm text-on-surface-variant sm:col-span-2">Nenhum item publicado nesta vitrine.</p>
+ <div className={selected ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3'}>
+ <EmptyState
+ icon="storefront"
+ title="Vitrine vazia"
+ description="Nenhum item publicado nesta categoria."
+ />
+ </div>
  ) : null}
  </div>
 
  {selected ? (
- <aside className="self-start lg:col-span-5">
+ <aside className="self-start lg:sticky lg:top-16 lg:col-span-5">
  <PurchasePanel
  item={selected}
  category={category}
@@ -229,6 +304,12 @@ export default function ShopPage() {
  walletGold={wallet?.gold ?? 0}
  walletSilver={wallet?.silver ?? 0}
  walletCopper={wallet?.copper ?? 0}
+ discountPercent={effectiveDiscountPercent}
+ discountCraftName={effectiveDiscountCraftName}
+ masteryNotice={selectedMasteryLock}
+ effectivePriceGold={effectiveSelectedPrice.gold}
+ effectivePriceSilver={effectiveSelectedPrice.silver}
+ effectivePriceCopper={effectiveSelectedPrice.copper}
  stockRemaining={stock?.remaining}
  requiredLevel={requiredLevel}
  levelOk={levelOk}
@@ -260,10 +341,10 @@ export default function ShopPage() {
  key={n}
  type="button"
  aria-current={n === safePage ? 'page' : undefined}
- className={`min-w-8 rounded border px-2 py-1 text-xs font-semibold ${
+ className={`min-w-8 rounded-md border px-2 py-1 text-xs font-semibold transition ${
  n === safePage
- ? 'border-secondary bg-secondary/25 text-secondary'
- : 'border-secondary/40 text-secondary/80 hover:border-secondary'
+ ? 'border-accent-primary-hover bg-accent-primary text-white'
+ : 'border-border-subtle bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'
  }`}
  onClick={() => setPage(n)}
  >
@@ -295,19 +376,39 @@ function visiblePageNumbers(page: number, pageCount: number) {
 
 function ShopCard({
  item,
+ discountPercent = 0,
+ discountCraftName = null,
  active,
  onOpen,
 }: {
  item: ChronicleEntity
+ discountPercent?: number
+ discountCraftName?: string | null
  active: boolean
  onOpen: () => void
 }) {
  const rarity = rarityLabel[item.rarity ?? 'comum'] ?? 'Comum'
  const available = item.stockTotal == null || item.stockTotal > 0
+ const discountedItem = useMemo(() => {
+ if (!discountPercent) return item
+ const rawParts: CoinPricePart[] = []
+ if ((item.priceGold ?? 0) > 0) rawParts.push({ coin: 'gold', amount: item.priceGold ?? 0 })
+ if ((item.priceSilver ?? 0) > 0) rawParts.push({ coin: 'silver', amount: item.priceSilver ?? 0 })
+ if ((item.priceCopper ?? 0) > 0) rawParts.push({ coin: 'copper', amount: item.priceCopper ?? 0 })
+ const next = applyCraftDiscountToPriceParts(rawParts, discountPercent)
+ return {
+ ...item,
+ priceGold: next.find((p) => p.coin === 'gold')?.amount ?? 0,
+ priceSilver: next.find((p) => p.coin === 'silver')?.amount ?? 0,
+ priceCopper: next.find((p) => p.coin === 'copper')?.amount ?? 0,
+ }
+ }, [item, discountPercent])
  return (
  <article
- className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface-container-low transition ${
- active ? 'border-secondary/70' : 'border-outline-variant/40 hover:border-outline-variant/80'
+ className={`flex h-full flex-col overflow-hidden rounded-xl border bg-surface transition ${
+ active
+ ? 'border-accent-primary shadow-[0_0_0_1px_rgba(158,42,43,0.45)]'
+ : 'border-border-subtle hover:border-border-strong'
  }`}
  >
  <div className="relative aspect-[16/9] max-h-40 w-full shrink-0 overflow-hidden bg-surface-container-lowest">
@@ -321,23 +422,34 @@ function ShopCard({
  <span className="absolute top-2.5 left-2.5 rounded border border-white/20 bg-black/60 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white/85 uppercase">
  {rarity}
  </span>
+ {discountPercent > 0 ? (
+ <span
+ title={discountCraftName ? `Desconto de ofício (${discountCraftName})` : 'Desconto de ofício'}
+ className="absolute top-2.5 right-2.5 rounded border border-success/60 bg-black/75 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-success uppercase"
+ >
+ −{discountPercent}% Ofício
+ </span>
+ ) : null}
  </div>
  <div className="flex flex-1 flex-col px-4 pt-3.5 pb-3.5">
  <h2 className="font-serif text-base font-semibold text-white">{item.name}</h2>
- <p className="mt-1 flex items-center gap-1 text-xs text-[#d6b25e]">
+ <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#d6b25e]">
  <span className="material-symbols-outlined text-sm" aria-hidden="true">payments</span>
- {priceShort(item)}
+ <span>{priceShort(discountedItem)}</span>
+ {discountPercent > 0 && priceShort(discountedItem) !== priceShort(item) ? (
+ <span className="text-[11px] text-white/40 line-through">{priceShort(item)}</span>
+ ) : null}
  </p>
  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/60">
  {item.description || 'Sem descrição pública.'}
  </p>
  <div className="mt-auto flex items-center justify-between gap-2 pt-3">
- <span className={`text-xs uppercase ${available ? 'text-emerald-400' : 'text-primary'}`}>
+ <span className={available ? 'badge-success' : 'badge-danger'}>
  {available ? 'Disponível' : 'Esgotado'}
  </span>
  <button
  type="button"
- className="inline-flex items-center gap-1 text-xs font-medium text-white/80 hover:text-secondary"
+ className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary transition hover:text-accent-gold"
  onClick={onOpen}
  >
  <span className="material-symbols-outlined text-base" aria-hidden="true">visibility</span>
@@ -356,6 +468,12 @@ function PurchasePanel({
  walletGold,
  walletSilver,
  walletCopper,
+ discountPercent = 0,
+ discountCraftName = null,
+ masteryNotice = null,
+ effectivePriceGold,
+ effectivePriceSilver,
+ effectivePriceCopper,
  stockRemaining,
  requiredLevel,
  levelOk,
@@ -374,6 +492,12 @@ function PurchasePanel({
  walletGold: number
  walletSilver: number
  walletCopper: number
+ discountPercent?: number
+ discountCraftName?: string | null
+ masteryNotice?: string | null
+ effectivePriceGold: number
+ effectivePriceSilver: number
+ effectivePriceCopper: number
  stockRemaining: number | null | undefined
  requiredLevel: number
  levelOk: boolean
@@ -391,9 +515,15 @@ function PurchasePanel({
  const type = item.equipmentType || item.serviceType || item.relicAmuletType || kind
  const modifiers = item.attributeMods?.map((m) => `${m.value > 0 ? '+' : ''}${m.value} ${m.attr}`).join(', ') || null
  const shownStock = stockRemaining ?? item.stockTotal
- const needGold = item.priceGold ?? 0
- const needSilver = item.priceSilver ?? 0
- const needCopper = item.priceCopper ?? 0
+ const needGold = effectivePriceGold
+ const needSilver = effectivePriceSilver
+ const needCopper = effectivePriceCopper
+ const effectiveItemForLabel: ChronicleEntity = {
+ ...item,
+ priceGold: needGold,
+ priceSilver: needSilver,
+ priceCopper: needCopper,
+ }
  const missingCoins = [
  needGold > walletGold ? `${needGold - walletGold} ouro` : null,
  needSilver > walletSilver ? `${needSilver - walletSilver} prata` : null,
@@ -433,13 +563,13 @@ function PurchasePanel({
  <div className="space-y-4 px-4 py-4">
  <div>
  <h2 className="font-serif text-2xl">{item.name}</h2>
- <p className="mt-1 text-sm text-white/60 italic">
+ <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
  {item.description || 'O narrador ainda não descreveu este item.'}
  </p>
  </div>
 
  <div className="grid grid-cols-3 gap-2 text-center">
- <DetailStat icon="payments" label="Preço" value={priceLong(item)} />
+ <DetailStat icon="payments" label="Preço" value={priceLong(effectiveItemForLabel)} />
  <DetailStat icon="weight" label="Peso" value={item.weightKg != null ? `${item.weightKg} kg` : '—'} />
  <DetailStat
  icon="inventory_2"
@@ -448,46 +578,95 @@ function PurchasePanel({
  />
  </div>
 
- <div className="rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
- <p className="text-xs font-semibold tracking-wider text-secondary uppercase">Compra</p>
- <p className="mt-2">
- Entra no personagem sentado na mesa aberta
- {primaryName ? ` — ${primaryName} é o ativo nesta conta` : ''}.
- </p>
- <p className="mt-1">
- Saldo: {walletGold} ouro · {walletSilver} prata · {walletCopper} bronze
- </p>
- <p className="mt-1">
- Custo: {priceLong(item)} ·{' '}
+ <div className="rounded-lg border border-border-subtle bg-bg-inset/80 p-3.5 text-xs">
+ <p className="text-[11px] font-semibold tracking-wider text-secondary uppercase">Compra</p>
+ <dl className="mt-2.5 space-y-1.5">
+ <div className="flex items-start justify-between gap-3 border-b border-border-subtle/60 pb-1.5">
+ <dt className="text-text-muted">Destino</dt>
+ <dd className="text-right text-text-primary">
+ {primaryName || 'Personagem sentado na mesa'}
+ </dd>
+ </div>
+ <div className="flex items-start justify-between gap-3 border-b border-border-subtle/60 pb-1.5">
+ <dt className="text-text-muted">Saldo</dt>
+ <dd className="text-right font-medium text-text-primary">
+ {walletGold} ouro · {walletSilver} prata · {walletCopper} bronze
+ </dd>
+ </div>
+ <div className="flex items-start justify-between gap-3 border-b border-border-subtle/60 pb-1.5">
+ <dt className="text-text-muted">Custo</dt>
+ <dd className="text-right text-accent-gold">
+ <span>{priceLong(effectiveItemForLabel)}</span>
+ {discountPercent > 0 ? (
+ <span className="ml-1.5 inline-block rounded border border-success/45 bg-success/10 px-1.5 py-0 text-[10px] font-semibold text-success">
+ −{discountPercent}% {discountCraftName ?? 'Ofício'}
+ </span>
+ ) : null}
+ </dd>
+ </div>
+ <div className="flex items-start justify-between gap-3 border-b border-border-subtle/60 pb-1.5">
+ <dt className="text-text-muted">Após compra</dt>
+ <dd className="text-right">
  {missingCoins.length === 0 ? (
- <span className="text-emerald-300">
- Após compra: {nextGold} ouro · {nextSilver} prata · {nextCopper} bronze
+ <span className="font-medium text-success">
+ {nextGold} ouro · {nextSilver} prata · {nextCopper} bronze
  </span>
  ) : (
- <span className="text-primary">Faltam {missingCoins.join(' e ')}</span>
+ <span className="font-medium text-danger">Faltam {missingCoins.join(' e ')}</span>
  )}
- </p>
- <p className="mt-1">Já possui: {owned} · Nível exigido: Nv. {requiredLevel}</p>
+ </dd>
+ </div>
+ <div className="flex items-start justify-between gap-3">
+ <dt className="text-text-muted">Posse · Nível</dt>
+ <dd className="text-right text-text-secondary">
+ Já possui: {owned} · Nv. {requiredLevel}
+ </dd>
+ </div>
+ {modifiers ? (
+ <div className="flex items-start justify-between gap-3 border-t border-border-subtle/60 pt-1.5">
+ <dt className="text-text-muted">Atributos</dt>
+ <dd className="text-right text-text-primary">{modifiers}</dd>
+ </div>
+ ) : null}
+ </dl>
  {openSeatCount === 0 ? (
- <p className="mt-1 text-primary">Sem assento ativo em mesa aberta — entre em uma sessão ao vivo para comprar.</p>
+ <p className="mt-2.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-danger">
+ Sem assento ativo em mesa aberta — entre em uma sessão ao vivo para comprar.
+ </p>
  ) : openSeatCount && openSeatCount > 1 ? (
- <p className="mt-1 text-primary">Você está sentado em múltiplas mesas abertas — deixe apenas uma ativa.</p>
+ <p className="mt-2.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-danger">
+ Você está sentado em múltiplas mesas abertas — deixe apenas uma ativa.
+ </p>
  ) : null}
  {!levelOk ? (
- <p className="mt-1 text-primary">Nível insuficiente para este item (exige Nv. {requiredLevel}).</p>
+ <p className="mt-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-danger">
+ Nível insuficiente para este item (exige Nv. {requiredLevel}).
+ </p>
  ) : null}
  {restBlocked ? (
- <p className="mt-1 text-primary">Mesa em modo descanso — compras pausadas pelo narrador.</p>
+ <p className="mt-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-warning">
+ Mesa em modo descanso — compras pausadas pelo narrador.
+ </p>
  ) : null}
- {modifiers ? <p className="mt-1">Atributos: {modifiers}</p> : null}
+ {masteryNotice ? (
+ <p className="mt-2 flex items-start gap-1.5 rounded-md border border-secondary/40 bg-secondary/10 px-2.5 py-1.5 text-[11px] text-secondary">
+ <span className="material-symbols-outlined text-sm shrink-0" aria-hidden="true">lock</span>
+ <span>Produção / Evolução própria bloqueada: {masteryNotice}</span>
+ </p>
+ ) : null}
  </div>
 
- <button type="button" className="btn-primary w-full text-xs" disabled={!canBuy} onClick={onBuy}>
+ <button
+ type="button"
+ className="btn-primary w-full text-xs disabled:border disabled:border-border-strong disabled:bg-surface-elevated disabled:text-text-secondary disabled:opacity-90"
+ disabled={!canBuy}
+ onClick={onBuy}
+ >
  <span className="material-symbols-outlined text-sm" aria-hidden="true">shopping_cart</span>
  {pending ? 'Comprando…' : soldOut ? 'Esgotado' : 'Confirmar compra'}
  </button>
  {!canBuy && !pending ? (
- <p className="text-xs text-primary">Compra bloqueada. Confira o saldo, o estoque e se há uma mesa aberta com você sentado.</p>
+ <p className="text-xs text-text-muted">Confira saldo, estoque, nível e assento ativo em mesa aberta.</p>
  ) : null}
  </div>
  </div>

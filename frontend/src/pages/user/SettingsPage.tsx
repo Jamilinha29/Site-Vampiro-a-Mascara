@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ProfileMediaSettings } from '../../components/profile/ProfileMediaSettings'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import type { UserProfile } from '../../types/profile'
@@ -39,16 +40,32 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  const exportData = useMutation({
  mutationFn: () => api.exportMyData(),
  onSuccess: (data) => {
- const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+ const rec = data as Record<string, unknown>
+ const lines = [
+ 'RELATÓRIO DE DADOS PESSOAIS (LGPD) — AS CRÔNICAS DE BELADONA',
+ `Exportado em: ${new Date().toLocaleString('pt-BR')}`,
+ `Titular: ${profile.displayName} (${profile.handle})`,
+ `E-mail: ${profile.email}`,
+ `Membro desde: ${profile.memberSince}`,
+ `Personagens registrados: ${profile.characters.length}`,
+ '',
+ '--- PERSONAGENS ---',
+ ...profile.characters.map(
+ (c) => `- ${c.name} (${c.species}${c.clan ? ` / ${c.clan}` : ''}) · Nível ${c.level} · HP ${c.hp.current}/${c.hp.max}`,
+ ),
+ '',
+ `Seções incluídas no registro: ${Object.keys(rec).join(', ')}`,
+ ]
+ const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
  const url = URL.createObjectURL(blob)
  const link = document.createElement('a')
  link.href = url
- link.download = 'beladona-meus-dados.json'
+ link.download = 'beladona-meus-dados.txt'
  document.body.appendChild(link)
  link.click()
  link.remove()
  URL.revokeObjectURL(url)
- setFeedback({ text: 'Exportação concluída (beladona-meus-dados.json).', isError: false })
+ setFeedback({ text: 'Relatório de dados exportado (beladona-meus-dados.txt).', isError: false })
  },
  onError: (e: Error) => setFeedback({ text: e.message || 'Falha ao exportar dados.', isError: true }),
  })
@@ -108,7 +125,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <div>
  <h1 className="font-headline-lg text-2xl text-on-surface">Configurações</h1>
  <p className="mt-1 text-sm text-on-surface-variant">
- Tudo o que você pode editar na conta: aparência, identidade, preferências e avisos.
+ Aparência, identidade, preferências narrativas e privacidade da conta.
  </p>
  </div>
  <Link to="/user/profile" className="btn-secondary text-xs">
@@ -118,32 +135,49 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
 
  <SettingsSection title="Foto de perfil e banner">
  <ProfileMediaSettings avatarUrl={profile.avatarUrl} bannerUrl={profile.bannerUrl} />
- <p className="mt-2 text-xs text-on-surface-variant">PNG, JPEG ou WebP. Exibido no seu perfil e no menu lateral.</p>
  </SettingsSection>
 
  <SettingsSection title="Identidade da conta">
  <div className="grid gap-3 sm:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
  Nome de exibição
- <input className="input-feudal mt-1 pl-4" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+ <input className="input-feudal mt-1" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome de usuário @
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={handle}
  onChange={(e) => setHandle(e.target.value)}
  placeholder="@seu_usuario"
  />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
+ <span className="inline-flex items-center gap-1">
  E-mail de acesso
- <input className="input-feudal mt-1 pl-4 opacity-70" value={profile.email} readOnly disabled />
+ <span className="material-symbols-outlined text-xs text-text-muted" title="Somente leitura" aria-hidden="true">
+ lock
+ </span>
+ </span>
+ <div className="relative mt-1">
+ <span
+ className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted"
+ aria-hidden="true"
+ >
+ lock
+ </span>
+ <input
+ className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
+ value={profile.email}
+ readOnly
+ disabled
+ />
+ </div>
  </label>
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
  Biografia do jogador
  <textarea
- className="input-feudal mt-1 min-h-20 pl-4"
+ className="input-feudal mt-1 min-h-20"
  value={bio}
  onChange={(e) => setBio(e.target.value)}
  placeholder="Linhas sobre seu estilo de jogo, juramentos ou linhagem…"
@@ -157,7 +191,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant">
  Feudo de origem
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={fiefOrigin}
  onChange={(e) => setFiefOrigin(e.target.value)}
  placeholder="Ex.: Corte de Lisboa"
@@ -166,7 +200,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant">
  Estilo narrativo preferido
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={narrativePreference}
  onChange={(e) => setNarrativePreference(e.target.value)}
  placeholder="Ex.: Intriga política, horror gótico…"
@@ -179,7 +213,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant">
  Visibilidade do perfil
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={visibility}
  onChange={(e) => setVisibility(e.target.value as UserProfile['preferences']['visibility'])}
  >
@@ -188,15 +222,17 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <option value="open">Aberto — perfil visível na corte</option>
  </select>
  </label>
- <div className="mt-3 space-y-2 text-sm">
- <label className="flex items-center gap-2">
- <input type="checkbox" checked={notifySessions} onChange={(e) => setNotifySessions(e.target.checked)} />
- <span className="text-on-surface">Lembrar sessões agendadas e códigos da mesa</span>
- </label>
- <label className="flex items-center gap-2">
- <input type="checkbox" checked={notifyChronicle} onChange={(e) => setNotifyChronicle(e.target.checked)} />
- <span className="text-on-surface">Novidades da crônica e handouts publicados</span>
- </label>
+ <div className="mt-3 space-y-3 text-sm">
+ <ToggleSwitch
+ checked={notifySessions}
+ onChange={setNotifySessions}
+ label="Lembrar sessões agendadas e códigos da mesa"
+ />
+ <ToggleSwitch
+ checked={notifyChronicle}
+ onChange={setNotifyChronicle}
+ label="Novidades da crônica e handouts publicados"
+ />
  </div>
  <p className="mt-2 text-xs text-on-surface-variant">Envios de e-mail dependem da configuração do servidor em produção.</p>
  </SettingsSection>
@@ -206,18 +242,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  Papel na mesa: <strong className="text-on-surface">Jogador</strong>
  {profile.role !== 'player' ? ' · esta conta também acessa o painel do mestre' : ''}
  </p>
- <p className="mt-2 text-xs text-on-surface-variant">
- Para alterar seu selo com segurança, utilize a recuperação oficial enviada ao seu e-mail cadastrado.
- </p>
- <div className="mt-4 flex flex-wrap gap-2">
- <button
- type="button"
- className="btn-primary text-xs"
- disabled={saveAccount.isPending || displayName.trim().length < 2 || handle.trim().length < 3}
- onClick={() => saveAccount.mutate()}
- >
- {saveAccount.isPending ? 'Salvando…' : 'Salvar alterações'}
- </button>
+ <div className="mt-3 flex flex-wrap gap-2">
  <button
  type="button"
  className="btn-secondary text-xs"
@@ -227,7 +252,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  </button>
  <button
  type="button"
- className="btn-secondary text-xs"
+ className="btn-ghost-danger text-xs"
  onClick={() => {
  logout()
  navigate('/auth/login')
@@ -236,10 +261,25 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  Sair da conta
  </button>
  </div>
- {feedback ? (
- <p className={`mt-2 text-xs ${feedback.isError ? 'text-primary' : 'text-secondary'}`}>{feedback.text}</p>
- ) : null}
  </SettingsSection>
+
+ <footer className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-4 py-3">
+ <div className="min-h-[1rem] text-xs">
+ {feedback ? (
+ <span className={feedback.isError ? 'text-primary' : 'text-[#7ee0b4]'}>{feedback.text}</span>
+ ) : (
+ <span className="text-text-muted">Salve para aplicar alterações de identidade e avisos.</span>
+ )}
+ </div>
+ <button
+ type="button"
+ className="btn-primary text-xs"
+ disabled={saveAccount.isPending || displayName.trim().length < 2 || handle.trim().length < 3}
+ onClick={() => saveAccount.mutate()}
+ >
+ {saveAccount.isPending ? 'Salvando…' : 'Salvar configurações'}
+ </button>
+ </footer>
 
  <SettingsSection title="Privacidade e dados pessoais (LGPD)">
  <p className="text-sm text-on-surface-variant">
@@ -253,7 +293,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  disabled={exportData.isPending}
  onClick={() => exportData.mutate()}
  >
- {exportData.isPending ? 'Gerando JSON…' : 'Exportar meus dados (JSON)'}
+ {exportData.isPending ? 'Gerando relatório…' : 'Exportar meus dados'}
  </button>
  <button
  type="button"

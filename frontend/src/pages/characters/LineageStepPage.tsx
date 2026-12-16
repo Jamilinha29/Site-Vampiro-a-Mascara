@@ -1,7 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CLAN_STATUS_OPTIONS, MORTAL_CLAN_OPTIONS, OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
-import { api } from '../../services/api'
+import {
+  MORTAL_CLAN_OPTIONS,
+  OTHER_SPECIES_OPTIONS,
+  VAMPIRE_LINEAGE_CONDITIONS,
+  VAMPIRE_STAGE_OPTIONS,
+} from '../../lib/characterOptions'
+import { api, type ReferenceEntry } from '../../services/api'
 import {
   useCharacterWizardStore,
   type FaithOrientation,
@@ -25,44 +30,152 @@ const SPECIES = [
   {
     id: 'outros',
     label: 'Outras espécies',
-    desc: 'Seres ocultos — escolha a espécie e, em seguida, o tipo. Requer aprovação do narrador.',
+    desc: 'Seres ocultos jogáveis — escolha a raça e o subtipo. Requer aprovação do narrador.',
     icon: 'pets',
   },
 ]
 
-const FAITH_ORIENTATIONS: { id: FaithOrientation; label: string; desc: string; accent: 'gold' | 'red' | 'muted' }[] = [
+const FAITH_ORIENTATIONS: { id: FaithOrientation; label: string; desc: string }[] = [
   {
     id: 'depois',
     label: 'Decidir depois',
     desc: 'Recomendado para novos jogadores. A orientação de fé fica oculta na próxima etapa.',
-    accent: 'gold',
   },
   {
     id: 'verdadeira',
     label: 'Luz',
     desc: 'Rara. Devotos cuja fé fere a própria Noite — abre o Caminho Iluminado.',
-    accent: 'red',
   },
   {
     id: 'paganismo',
     label: 'Trevas',
     desc: 'Crenças antigas e cultos esquecidos — abre o Caminho Negro.',
-    accent: 'muted',
   },
 ]
+
+const WIZARD_CARD_SELECTED =
+  'border-accent-primary bg-accent-primary/12 text-text-primary shadow-[inset_0_0_0_1px_rgba(158,42,43,0.35)]'
+const WIZARD_CARD_IDLE =
+  'border-border-subtle bg-bg-inset/70 text-text-secondary hover:border-border-strong hover:bg-surface-elevated'
+
+const CANONICAL_HIGH_CLANS = new Set([
+  'brujah',
+  'cappadocian',
+  'capadocio',
+  'hecata',
+  'lasombra',
+  'toreador',
+  'tzimisce',
+  'ventrue',
+])
+
+type PlayableOtherRace = {
+  id: string
+  label: string
+  types: readonly string[]
+  description?: string
+}
+
+function fold(value: string | null | undefined): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+function metaString(meta: Record<string, unknown> | undefined, key: string): string {
+  const val = meta?.[key]
+  return typeof val === 'string' ? val.trim() : ''
+}
+
+function parseSubtypesList(raw: string): string[] {
+  return raw
+    .split(/[,;/·|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function resolvePlayableOtherRaces(catalogRows: ReferenceEntry[] | undefined): PlayableOtherRace[] {
+  if (!catalogRows?.length) {
+    return OTHER_SPECIES_OPTIONS.map((o) => ({ id: o.id, label: o.label, types: o.types }))
+  }
+
+  const excludedTokens = ['humano', 'humana', 'mortal', 'cacador', 'vampiro', 'cainita', 'fantasma', 'espectro', 'monstro']
+  const parsed: PlayableOtherRace[] = []
+  const seenIds = new Set<string>()
+
+  for (const row of catalogRows) {
+    const normName = fold(row.name)
+    if (!normName) continue
+    if (excludedTokens.some((tok) => normName.includes(tok))) continue
+
+    const playableFlag = fold(metaString(row.metadata, 'playable') || row.groupName)
+    if (playableFlag && (playableFlag.startsWith('nao') || playableFlag.includes('monstro') || playableFlag === 'false')) {
+      continue
+    }
+
+    const canonical = OTHER_SPECIES_OPTIONS.find(
+      (opt) => normName.includes(opt.id) || fold(opt.label) === normName,
+    )
+    const id = canonical?.id ?? normName.replace(/[^a-z0-9]+/g, '-')
+    if (seenIds.has(id)) continue
+    seenIds.add(id)
+
+    const rawSubtypes = parseSubtypesList(metaString(row.metadata, 'subtypes'))
+    const types = rawSubtypes.length > 0 ? rawSubtypes : (canonical?.types ?? ['Tradicional', 'Errante'])
+    parsed.push({
+      id,
+      label: canonical?.label ?? row.name.trim(),
+      types,
+      description: row.description?.trim() || undefined,
+    })
+  }
+
+  if (parsed.length === 0) {
+    return OTHER_SPECIES_OPTIONS.map((o) => ({ id: o.id, label: o.label, types: o.types }))
+  }
+  return parsed
+}
+
+function classifyClanTier(clan: {
+  name: string
+  slug: string
+  groupName?: string
+  metadata?: Record<string, unknown>
+}): 'Alto Clã' | 'Baixo Clã' {
+  const tierRaw = fold(metaString(clan.metadata, 'tier') || clan.groupName)
+  if (tierRaw.includes('alto') || tierRaw.includes('high')) return 'Alto Clã'
+  if (tierRaw.includes('baixo') || tierRaw.includes('low')) return 'Baixo Clã'
+  const normName = fold(clan.name)
+  const normSlug = fold(clan.slug)
+  if (CANONICAL_HIGH_CLANS.has(normName) || CANONICAL_HIGH_CLANS.has(normSlug)) {
+    return 'Alto Clã'
+  }
+  return 'Baixo Clã'
+}
 
 export default function LineageStepPage() {
   const species = useCharacterWizardStore((s) => s.species)
   const clanId = useCharacterWizardStore((s) => s.clanId)
   const clanName = useCharacterWizardStore((s) => s.clanName)
+  const vampireStage = useCharacterWizardStore((s) => s.vampireStage)
+  const lineageCondition = useCharacterWizardStore((s) => s.lineageCondition)
+  const bloodlineId = useCharacterWizardStore((s) => s.bloodlineId)
+  const bloodlineName = useCharacterWizardStore((s) => s.bloodlineName)
   const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
   const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
   const faithOrientation = useCharacterWizardStore((s) => s.faithOrientation)
   const setSpecies = useCharacterWizardStore((s) => s.setSpecies)
   const setClan = useCharacterWizardStore((s) => s.setClan)
+  const setVampireStage = useCharacterWizardStore((s) => s.setVampireStage)
+  const setLineageCondition = useCharacterWizardStore((s) => s.setLineageCondition)
+  const setBloodline = useCharacterWizardStore((s) => s.setBloodline)
   const setOtherSpecies = useCharacterWizardStore((s) => s.setOtherSpecies)
   const setFaithOrientation = useCharacterWizardStore((s) => s.setFaithOrientation)
+
   const [clanQuery, setClanQuery] = useState('')
+  const [showBloodlines, setShowBloodlines] = useState(false)
 
   const { data: clans } = useQuery({
     queryKey: ['catalog-clans'],
@@ -70,14 +183,75 @@ export default function LineageStepPage() {
     enabled: species === 'vampiro',
   })
 
+  const { data: bloodlines = [] } = useQuery({
+    queryKey: ['reference-catalog', 'bloodline'],
+    queryFn: () => api.listReferenceCatalog('bloodline'),
+    enabled: species === 'vampiro',
+  })
+
+  const { data: raceCatalog } = useQuery({
+    queryKey: ['reference-catalog', 'race'],
+    queryFn: () => api.listReferenceCatalog('race'),
+    enabled: species === 'outros',
+  })
+
+  const playableOtherRaces = useMemo(
+    () => resolvePlayableOtherRaces(raceCatalog),
+    [raceCatalog],
+  )
+
   const filteredClans = useMemo(() => {
     const list = clans ?? []
-    const q = clanQuery.trim().toLowerCase()
+    const q = fold(clanQuery)
     if (!q) return list
-    return list.filter((c) => c.name.toLowerCase().includes(q) || c.slug.toLowerCase().includes(q))
+    return list.filter((c) => {
+      const hay = fold(
+        [
+          c.name,
+          c.slug,
+          c.groupName,
+          c.description,
+          metaString(c.metadata, 'epithet'),
+          metaString(c.metadata, 'disciplines'),
+          metaString(c.metadata, 'weakness'),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      )
+      return hay.includes(q)
+    })
   }, [clans, clanQuery])
 
-  const selectedOther = OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)
+  const groupedClans = useMemo(() => {
+    const high: typeof filteredClans = []
+    const low: typeof filteredClans = []
+    for (const clan of filteredClans) {
+      if (classifyClanTier(clan) === 'Alto Clã') high.push(clan)
+      else low.push(clan)
+    }
+    return [
+      { label: 'Alto Clã', items: high },
+      { label: 'Baixo Clã', items: low },
+    ].filter((g) => g.items.length > 0)
+  }, [filteredClans])
+
+  const selectedClan = useMemo(
+    () => (clans ?? []).find((c) => c.id === clanId || c.name === clanName) ?? null,
+    [clans, clanId, clanName],
+  )
+
+  const sortedBloodlines = useMemo(() => {
+    if (!bloodlines.length) return []
+    const selectedClanFold = fold(clanName)
+    return [...bloodlines].sort((a, b) => {
+      const aMatch = selectedClanFold && fold(metaString(a.metadata, 'parentClan') || a.groupName).includes(selectedClanFold) ? 0 : 1
+      const bMatch = selectedClanFold && fold(metaString(b.metadata, 'parentClan') || b.groupName).includes(selectedClanFold) ? 0 : 1
+      if (aMatch !== bMatch) return aMatch - bMatch
+      return a.name.localeCompare(b.name, 'pt-BR')
+    })
+  }, [bloodlines, clanName])
+
+  const selectedOther = playableOtherRaces.find((o) => o.id === otherSpeciesKind)
 
   return (
     <CharacterWizardLayout>
@@ -91,14 +265,12 @@ export default function LineageStepPage() {
                 type="button"
                 onClick={() => setSpecies(s.id)}
                 className={`relative flex w-full items-start gap-4 rounded-lg border px-4 py-4 text-left transition ${
-                  selected
-                    ? 'border-primary-container bg-primary-container/10 shadow-[inset_0_0_0_1px_rgba(158,27,45,0.4)]'
-                    : 'border-outline-variant/40 bg-surface-container-low hover:border-outline-variant'
+                  selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
                 }`}
               >
                 <span
                   className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                    selected ? 'border-primary-container bg-primary-container' : 'border-outline-variant'
+                    selected ? 'border-accent-primary bg-accent-primary' : 'border-border-strong'
                   }`}
                 >
                   {selected ? <span className="material-symbols-outlined text-sm text-white" aria-hidden="true">check</span> : null}
@@ -108,7 +280,7 @@ export default function LineageStepPage() {
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="font-serif text-lg text-on-surface">{s.label}</span>
                     {s.badge ? (
-                      <span className="rounded bg-primary-container/25 px-2 py-0.5 text-[10px] font-bold tracking-wide text-primary uppercase">
+                      <span className="badge-crimson">
                         {s.badge}
                       </span>
                     ) : null}
@@ -122,22 +294,23 @@ export default function LineageStepPage() {
 
         {species === 'outros' ? (
           <div className="mt-5 space-y-4">
-            <p className="text-[10px] font-bold tracking-wider text-secondary uppercase">Lista de espécies</p>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {OTHER_SPECIES_OPTIONS.map((opt) => {
+            <p className="text-[10px] font-bold tracking-wider text-secondary uppercase">Raças jogáveis</p>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {playableOtherRaces.map((opt) => {
                 const selected = otherSpeciesKind === opt.id
                 return (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => setOtherSpecies(opt.id, null)}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      selected
-                        ? 'border-primary-container bg-primary-container/10'
-                        : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'
+                    className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
+                      selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
                     }`}
                   >
                     <span className="font-serif text-sm text-on-surface">{opt.label}</span>
+                    <span className="mt-1 block text-[11px] text-on-surface-variant">
+                      {opt.types.join(' · ')}
+                    </span>
                   </button>
                 )
               })}
@@ -146,9 +319,12 @@ export default function LineageStepPage() {
             {selectedOther ? (
               <div>
                 <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
-                  Tipos de {selectedOther.label}
+                  Subtipos de {selectedOther.label}
                 </p>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {selectedOther.description ? (
+                  <p className="mb-2.5 text-xs text-on-surface-variant">{selectedOther.description}</p>
+                ) : null}
+                <div className="grid gap-2 sm:grid-cols-3">
                   {selectedOther.types.map((type) => {
                     const selected = otherSpeciesType === type
                     return (
@@ -157,9 +333,7 @@ export default function LineageStepPage() {
                         type="button"
                         onClick={() => setOtherSpecies(selectedOther.id, type)}
                         className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                          selected
-                            ? 'border-secondary bg-secondary/10 text-on-surface'
-                            : 'border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-outline-variant'
+                          selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
                         }`}
                       >
                         {type}
@@ -177,7 +351,7 @@ export default function LineageStepPage() {
         <Section
           number="02"
           title="Clã Vampírico na Idade das Trevas"
-          hint="Catálogo dos clãs canônicos disponíveis na criação."
+          hint="Selecione o Clã (agrupado entre Alto Clã e Baixo Clã) e, de forma independente, o estágio e a condição de linhagem."
           action={
             <div className="relative w-full max-w-xs">
               <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
@@ -185,62 +359,216 @@ export default function LineageStepPage() {
               </span>
               <input
                 aria-label="Filtrar clãs"
-                className="input-feudal py-2 pl-10 text-sm normal-case"
-                placeholder="Filtrar clãs…"
+                className="input-feudal input-feudal--icon py-2 text-sm normal-case"
+                placeholder="Filtrar clãs ou disciplinas…"
                 value={clanQuery}
                 onChange={(e) => setClanQuery(e.target.value)}
               />
             </div>
           }
         >
-          <div className="grid max-h-[28rem] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
-            {filteredClans.map((clan) => {
-              const selected = clanId === clan.id
-              return (
-                <button
-                  key={clan.id}
-                  type="button"
-                  onClick={() => setClan(clan.id, clan.name)}
-                  className={`rounded-lg border px-3.5 py-2 text-left text-xs transition ${
-                    selected
-                      ? 'border-primary-container bg-primary-container/10'
-                      : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'
-                  }`}
-                >
-                  <span className="font-serif text-base text-on-surface">{clan.name}</span>
-                  <span className="mt-1 block text-[10px] tracking-wide text-secondary uppercase">
-                    {clan.slug.replace(/-/g, ' ')}
-                  </span>
-                </button>
-              )
-            })}
-            {!clans?.length ? (
-              <p className="text-sm text-on-surface-variant sm:col-span-2">Carregando clãs do catálogo…</p>
+          {!clans?.length ? (
+            <p className="text-sm text-on-surface-variant">Carregando clãs do catálogo…</p>
+          ) : groupedClans.length === 0 ? (
+            <p className="text-sm text-on-surface-variant">Nenhum clã encontrado para "{clanQuery}".</p>
+          ) : (
+            <div className="max-h-[28rem] space-y-5 overflow-y-auto pr-1">
+              {groupedClans.map((group) => (
+                <div key={group.label}>
+                  <p className="mb-2 text-[10px] font-bold tracking-[0.16em] text-secondary uppercase">
+                    {group.label} ({group.items.length})
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {group.items.map((clan) => {
+                      const selected = clanId === clan.id || clanName === clan.name
+                      const epithet = metaString(clan.metadata, 'epithet')
+                      return (
+                        <button
+                          key={clan.id}
+                          type="button"
+                          onClick={() => setClan(clan.id, clan.name)}
+                          className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
+                            selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                          }`}
+                        >
+                          <span className="font-serif text-base text-on-surface">{clan.name}</span>
+                          {epithet ? (
+                            <span className="mt-0.5 block text-[11px] text-secondary">{epithet}</span>
+                          ) : (
+                            <span className="mt-0.5 block text-[10px] tracking-wide text-on-surface-variant uppercase">
+                              {group.label}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {selectedClan ? (
+            <div className="mt-4 rounded-lg border border-accent-primary/40 bg-accent-primary/8 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-serif text-base text-on-surface">{selectedClan.name}</h3>
+                <span className="badge-gold">{classifyClanTier(selectedClan)}</span>
+              </div>
+              <dl className="mt-2.5 grid gap-2 sm:grid-cols-3">
+                {metaString(selectedClan.metadata, 'epithet') ? (
+                  <div>
+                    <dt className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Epíteto</dt>
+                    <dd className="mt-0.5 text-on-surface">{metaString(selectedClan.metadata, 'epithet')}</dd>
+                  </div>
+                ) : null}
+                {metaString(selectedClan.metadata, 'disciplines') ? (
+                  <div>
+                    <dt className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Disciplinas</dt>
+                    <dd className="mt-0.5 text-on-surface">{metaString(selectedClan.metadata, 'disciplines')}</dd>
+                  </div>
+                ) : null}
+                {metaString(selectedClan.metadata, 'weakness') ? (
+                  <div>
+                    <dt className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Fraqueza</dt>
+                    <dd className="mt-0.5 text-on-surface">{metaString(selectedClan.metadata, 'weakness')}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {selectedClan.description &&
+              !metaString(selectedClan.metadata, 'disciplines') &&
+              !metaString(selectedClan.metadata, 'weakness') ? (
+                <p className="mt-2 text-on-surface-variant">{selectedClan.description}</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Bloodlines (seção colapsável) */}
+          <div className="mt-4 rounded-lg border border-border-subtle bg-bg-inset/50">
+            <button
+              type="button"
+              aria-expanded={showBloodlines}
+              onClick={() => setShowBloodlines((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-semibold text-on-surface transition hover:bg-surface-elevated/60"
+            >
+              <span className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">
+                  water_drop
+                </span>
+                <span>Bloodlines (opcional)</span>
+                {bloodlineName ? <span className="badge-crimson">{bloodlineName}</span> : null}
+              </span>
+              <span className="material-symbols-outlined text-base text-on-surface-variant" aria-hidden="true">
+                {showBloodlines ? 'expand_less' : 'expand_more'}
+              </span>
+            </button>
+            {showBloodlines ? (
+              <div className="border-t border-border-subtle px-4 py-3">
+                {sortedBloodlines.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant">
+                    Nenhuma bloodline publicada no catálogo. Quando importada na aba Bloodlines, aparecerá aqui.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {bloodlineName ? (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-on-surface-variant">
+                          Selecionada: <strong className="text-on-surface">{bloodlineName}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBloodline(null, null)}
+                          className="text-xs font-medium text-secondary hover:text-on-surface"
+                        >
+                          Limpar bloodline
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="grid max-h-60 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                      {sortedBloodlines.map((bl) => {
+                        const selected = bloodlineId === bl.id || bloodlineName === bl.name
+                        const parentClan = metaString(bl.metadata, 'parentClan') || bl.groupName
+                        const disciplines = metaString(bl.metadata, 'disciplines')
+                        return (
+                          <button
+                            key={bl.id}
+                            type="button"
+                            onClick={() => (selected ? setBloodline(null, null) : setBloodline(bl.id, bl.name))}
+                            className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                              selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                            }`}
+                          >
+                            <span className="font-serif text-sm text-on-surface">{bl.name}</span>
+                            {parentClan ? (
+                              <span className="mt-0.5 block text-[10px] tracking-wide text-secondary uppercase">
+                                Origem: {parentClan}
+                              </span>
+                            ) : null}
+                            {disciplines ? (
+                              <span className="mt-1 block line-clamp-2 text-[11px] text-on-surface-variant">
+                                {disciplines}
+                              </span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : null}
           </div>
 
-          <div className="mt-4">
-            <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
-              Condições especiais de linhagem
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {CLAN_STATUS_OPTIONS.map((statusLabel) => {
-                const selected = clanName === statusLabel
-                return (
-                  <button
-                    key={statusLabel}
-                    type="button"
-                    onClick={() => setClan(`status:${statusLabel.toLowerCase()}`, statusLabel)}
-                    className={`rounded-lg border px-3 py-2 text-xs transition ${
-                      selected
-                        ? 'border-primary-container bg-primary-container/15 text-primary'
-                        : 'border-outline-variant/40 bg-surface-container-low text-on-surface-variant hover:border-outline-variant'
-                    }`}
-                  >
-                    {statusLabel}
-                  </button>
-                )
-              })}
+          {/* Estágio vampírico + Condição especial (independentes — nunca apagam o clã) */}
+          <div className="mt-5 grid gap-4 rounded-lg border border-border-subtle bg-bg-inset/50 p-4 md:grid-cols-2">
+            <div>
+              <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
+                Estágio vampírico
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {VAMPIRE_STAGE_OPTIONS.map((stage) => {
+                  const selected = vampireStage === stage
+                  return (
+                    <button
+                      key={stage}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setVampireStage(stage)}
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                        selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                      }`}
+                    >
+                      {stage}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
+                Condição especial de linhagem
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {VAMPIRE_LINEAGE_CONDITIONS.map((condition) => {
+                  const selected = (lineageCondition || 'Nenhuma') === condition
+                  return (
+                    <button
+                      key={condition}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setLineageCondition(condition)}
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                        selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                      }`}
+                    >
+                      {condition}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-on-surface-variant">
+                Independente do Clã escolhido — marcar uma condição especial nunca apaga sua linhagem.
+              </p>
             </div>
           </div>
         </Section>
@@ -253,21 +581,17 @@ export default function LineageStepPage() {
       ) : null}
 
       <Section number="03" title="Credo" hint="Define se a fé aparece na etapa seguinte.">
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-3 md:items-stretch">
           {FAITH_ORIENTATIONS.map((f) => {
             const selected = faithOrientation === f.id
-            const border =
-              selected && f.accent === 'gold'
-                ? 'border-secondary bg-secondary/10'
-                : selected
-                  ? 'border-primary-container bg-primary-container/10'
-                  : 'border-outline-variant/40 bg-surface-container-low hover:border-outline-variant'
             return (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setFaithOrientation(f.id)}
-                className={`rounded-lg border px-4 py-4 text-left transition ${border}`}
+                className={`flex h-full flex-col rounded-lg border px-4 py-4 text-left transition ${
+                  selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                }`}
               >
                 <span className="font-serif text-base text-on-surface">{f.label}</span>
                 <span className="mt-1 block text-xs leading-relaxed text-on-surface-variant">{f.desc}</span>
@@ -285,9 +609,22 @@ function MortalOrderPicker({ clanName, onPick }: { clanName: string | null; onPi
     queryKey: ['reference-catalog', 'mortal_order'],
     queryFn: () => api.listReferenceCatalog('mortal_order'),
   })
-  const cards = orders.data?.length
-    ? orders.data
+  const cards: Array<{
+    id: string
+    name: string
+    description: string
+    suggestedClass?: string
+    prey?: string
+  }> = orders.data?.length
+    ? orders.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        suggestedClass: metaString(row.metadata, 'suggestedClass'),
+        prey: metaString(row.metadata, 'prey'),
+      }))
     : MORTAL_CLAN_OPTIONS.map((name) => ({ id: name, name, description: '' }))
+
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {cards.map((order) => {
@@ -297,14 +634,22 @@ function MortalOrderPicker({ clanName, onPick }: { clanName: string | null; onPi
             key={order.id}
             type="button"
             onClick={() => onPick(order.name)}
-            className={`rounded-lg border px-3.5 py-2 text-left text-xs transition ${
-              selected
-                ? 'border-primary-container bg-primary-container/10'
-                : 'border-outline-variant/40 bg-surface-container-lowest/50 hover:border-outline-variant'
+            className={`flex h-full flex-col rounded-lg border px-3.5 py-3 text-left text-xs transition ${
+              selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
             }`}
           >
             <span className="font-serif text-sm text-on-surface">{order.name}</span>
-            {order.description ? (
+            {order.suggestedClass ? (
+              <span className="mt-1 block text-[11px] text-secondary">
+                Classe sugerida: <strong className="font-medium text-on-surface">{order.suggestedClass}</strong>
+              </span>
+            ) : null}
+            {order.prey ? (
+              <span className="mt-0.5 block text-[11px] text-on-surface-variant">
+                Presas: {order.prey}
+              </span>
+            ) : null}
+            {!order.suggestedClass && !order.prey && order.description ? (
               <span className="mt-1 block text-xs text-on-surface-variant">{order.description}</span>
             ) : null}
           </button>

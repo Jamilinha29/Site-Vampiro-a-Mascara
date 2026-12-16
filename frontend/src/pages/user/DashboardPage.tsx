@@ -4,6 +4,7 @@ import { AchievementMural } from '../../components/domain/AchievementMural'
 import { StatBar } from '../../components/domain/StatBar'
 import { WalletLedgerPanel } from '../../components/domain/WalletLedgerPanel'
 import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
 import { formatNotificationDateTime, formatScheduledDateTime } from '../../lib/mesaSession'
 import { playerQueryKeys } from '../../lib/queryKeys'
@@ -91,8 +92,11 @@ export default function DashboardPage() {
  </p>
  ) : null}
  </div>
- <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 sm:px-4">
- <p className="text-xs text-secondary">Modo descanso pode restringir combates e feira — conforme mesa ao vivo.</p>
+ <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4">
+ <span className="badge-gold normal-case tracking-normal font-medium" title="Modo descanso pode restringir combates e feira conforme mesa ao vivo">
+ <span className="material-symbols-outlined text-xs" aria-hidden="true">bedtime</span>
+ Modo descanso conforme mesa ao vivo
+ </span>
  <Link to="/user/sessions" className="btn-secondary text-xs">
  Ver sessões
  </Link>
@@ -189,7 +193,13 @@ export default function DashboardPage() {
  </p>
  </>
  ) : (
- <p className="mt-2 text-sm text-on-surface-variant">Aguardando agenda do narrador.</p>
+ <EmptyState
+ compact
+ icon="event_upcoming"
+ title="Nenhuma sessão agendada"
+ description="Aguardando agenda do narrador."
+ className="mt-3"
+ />
  )}
  </div>
  <div className="mt-3 flex flex-col gap-2">
@@ -251,10 +261,10 @@ export default function DashboardPage() {
  <button
  type="button"
  onClick={() => navigate('/user/characters/new/lineage')}
- className="mesa-panel flex h-full min-h-[7.5rem] flex-col items-center justify-center border-dashed p-4 text-on-surface-variant hover:border-secondary/50"
+ className="group flex h-full min-h-[7.5rem] flex-col items-center justify-center rounded-lg border-2 border-dashed border-border-strong bg-bg-inset/50 p-4 text-text-secondary transition hover:border-accent-primary-hover hover:bg-surface-elevated hover:text-text-primary"
  >
- <span className="material-symbols-outlined text-3xl" aria-hidden="true">add</span>
- <span className="mt-1.5 text-center text-xs">Criar novo personagem</span>
+ <span className="material-symbols-outlined text-3xl text-accent-gold transition group-hover:scale-105" aria-hidden="true">add</span>
+ <span className="mt-1.5 text-center text-xs font-medium">+ Criar novo personagem</span>
  </button>
  </div>
  </section>

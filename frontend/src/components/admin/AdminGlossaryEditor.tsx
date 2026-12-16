@@ -18,12 +18,16 @@ import type { AttributeMod, ChronicleEntity, CreateEntityPayload } from '../../t
 import { api } from '../../services/api'
 import { useReferenceNames } from '../../hooks/useReferenceNames'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { EmptyState } from '../ui/EmptyState'
+import { FileDropzone } from '../ui/FileDropzone'
+import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { GlossaryMonsterSheetFields } from './GlossaryMonsterSheetFields'
 
 const emptyMods = (): AttributeMod[] => [{ attr: 'forca', value: 1 }]
 
 export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } = {}) {
   const qc = useQueryClient()
+  const [editorMode, setEditorMode] = useState<'manual' | 'import'>('manual')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
   const [classification, setClassification] = useState<GlossaryClassId>('grimoire')
@@ -59,6 +63,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
     'Quando a vitalidade cai abaixo de 50%, a criatura muda de postura e prioriza alvos isolados.',
   )
   const [narratorNotes, setNarratorNotes] = useState('')
+  const [signs, setSigns] = useState('')
+  const [weaknesses, setWeaknesses] = useState('')
+  const [resistances, setResistances] = useState('')
+  const [phasesCount, setPhasesCount] = useState<1 | 2>(1)
+  const [phase2Name, setPhase2Name] = useState('')
+  const [baseXp, setBaseXp] = useState(0)
   const [creatureStats, setCreatureStats] = useState(defaultCreatureStats())
   const [passiveText, setPassiveText] = useState('')
 
@@ -130,6 +140,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
       'Quando a vitalidade cai abaixo de 50%, a criatura muda de postura e prioriza alvos isolados.',
     )
     setNarratorNotes('')
+    setSigns('')
+    setWeaknesses('')
+    setResistances('')
+    setPhasesCount(1)
+    setPhase2Name('')
+    setBaseXp(0)
     setCreatureStats(defaultCreatureStats())
     setPassiveText('')
     setError(null)
@@ -189,6 +205,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
       'Quando a vitalidade cai abaixo de 50%, a criatura muda de postura e prioriza alvos isolados.',
     )
     setNarratorNotes(item.narratorNotes ?? '')
+    setSigns(item.signs ?? '')
+    setWeaknesses(item.weaknesses ?? '')
+    setResistances(item.resistances ?? '')
+    setPhasesCount(item.phasesCount === 2 ? 2 : 1)
+    setPhase2Name(item.phase2Name ?? '')
+    setBaseXp(Math.max(0, Math.floor(item.baseXp ?? 0)))
     setCreatureStats(item.creatureStats ?? defaultCreatureStats())
     setPassiveText((item.passiveTraits ?? []).join('\n'))
     setError(null)
@@ -237,6 +259,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
       body.secondaryAttackDesc = secondaryAttackDesc
       body.sceneTrigger = sceneTrigger
       body.narratorNotes = narratorNotes
+      body.signs = signs.trim() || undefined
+      body.weaknesses = weaknesses.trim() || undefined
+      body.resistances = resistances.trim() || undefined
+      body.phasesCount = phasesCount
+      body.phase2Name = phase2Name.trim() || undefined
+      body.baseXp = Math.max(0, Math.floor(baseXp))
       body.creatureStats = creatureStats
       body.passiveTraits = passiveText
         .split('\n')
@@ -366,7 +394,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Classificação
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={classification}
  onChange={(e) => setClassification(e.target.value as GlossaryClassId)}
  >
@@ -380,7 +408,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome
  <input
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={name}
  onChange={(e) => setName(e.target.value)}
  placeholder="Nome do registro"
@@ -392,7 +420,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Preencher a partir da loja (opcional)
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={shopPickId}
  onChange={(e) => {
  const id = e.target.value
@@ -417,7 +445,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Descrição
  <textarea
- className="input-feudal textarea-compact mt-1 pl-4"
+ className="input-feudal textarea-compact mt-1"
  value={description}
  onChange={(e) => setDescription(e.target.value)}
  />
@@ -427,7 +455,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Raridade
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={rarity}
  onChange={(e) => setRarity(e.target.value as typeof rarity)}
  >
@@ -442,7 +470,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de nível
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={threatLevel}
  onChange={(e) => setThreatLevel(e.target.value as ThreatLevelId)}
  >
@@ -460,7 +488,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  type="number"
  min={0}
  step={0.1}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={weightKg}
  onChange={(e) => setWeightKg(Number(e.target.value) || 0)}
  />
@@ -475,21 +503,23 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  type="number"
  min={0}
  step={0.1}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={weightKg}
  onChange={(e) => setWeightKg(Number(e.target.value) || 0)}
  />
  </label>
  ) : null}
 
- <label className="block text-xs uppercase text-on-surface-variant">
- Foto / ilustração
- <input
- type="file"
+ <div className="space-y-2">
+ <p className="text-xs uppercase text-on-surface-variant">Foto / ilustração</p>
+ <FileDropzone
+ variant="compact"
+ icon="add_photo_alternate"
+ label="Escolher imagem"
+ hint="PNG, JPG ou WebP"
  accept="image/*"
- className="mt-2 block text-sm"
- onChange={async (e) => {
- const file = e.target.files?.[0]
+ onFilesSelected={async (files) => {
+ const file = files[0]
  if (!file) return
  try {
  setImageUrl(await readProfileImageFile(file))
@@ -497,7 +527,6 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
  }
- e.target.value = ''
  }}
  />
  {imageUrl ? (
@@ -505,14 +534,14 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <img src={imageUrl} alt="" className="h-24 w-24 rounded border border-outline-variant/40 object-cover" loading="lazy" />
  <button
  type="button"
- className="text-xs text-on-surface-variant underline hover:text-primary"
+ className="btn-ghost-danger"
  onClick={() => setImageUrl(undefined)}
  >
  Limpar imagem
  </button>
  </div>
  ) : null}
- </label>
+ </div>
 
  {classification === 'monster' ? (
  <div className="space-y-3">
@@ -520,7 +549,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de monstro
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={typeOptions.includes(creatureType) ? creatureType : 'Outro'}
  onChange={(e) => {
  const next = e.target.value
@@ -539,7 +568,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant md:col-span-2">
  Escrever tipo
  <input
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={customCreatureType}
  onChange={(e) => setCustomCreatureType(e.target.value)}
  placeholder="Ex: Homúnculo de ossos"
@@ -553,7 +582,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <input
  type="number"
  min={1}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={hpMax}
  onChange={(e) => setHpMax(Number(e.target.value) || 1)}
  />
@@ -563,7 +592,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <input
  type="number"
  min={0}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={manaMax}
  onChange={(e) => setManaMax(Number(e.target.value) || 0)}
  />
@@ -571,7 +600,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Camada do bestiário
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={bestiaryTier}
  onChange={(e) => setBestiaryTier(e.target.value as typeof bestiaryTier)}
  >
@@ -592,6 +621,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  secondaryAttackDesc={secondaryAttackDesc}
  sceneTrigger={sceneTrigger}
  narratorNotes={narratorNotes}
+ signs={signs}
+ weaknesses={weaknesses}
+ resistances={resistances}
+ phasesCount={phasesCount}
+ phase2Name={phase2Name}
+ baseXp={baseXp}
  creatureStats={creatureStats}
  passiveText={passiveText}
  onChange={(patch) => {
@@ -605,6 +640,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  if (patch.secondaryAttackDesc !== undefined) setSecondaryAttackDesc(patch.secondaryAttackDesc)
  if (patch.sceneTrigger !== undefined) setSceneTrigger(patch.sceneTrigger)
  if (patch.narratorNotes !== undefined) setNarratorNotes(patch.narratorNotes)
+ if (patch.signs !== undefined) setSigns(patch.signs)
+ if (patch.weaknesses !== undefined) setWeaknesses(patch.weaknesses)
+ if (patch.resistances !== undefined) setResistances(patch.resistances)
+ if (patch.phasesCount !== undefined) setPhasesCount(patch.phasesCount === 2 ? 2 : 1)
+ if (patch.phase2Name !== undefined) setPhase2Name(patch.phase2Name)
+ if (patch.baseXp !== undefined) setBaseXp(Math.max(0, Math.floor(patch.baseXp)))
  if (patch.creatureStats !== undefined) setCreatureStats(patch.creatureStats)
  if (patch.passiveText !== undefined) setPassiveText(patch.passiveText)
  }}
@@ -617,7 +658,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de magia
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={magicType}
  onChange={(e) => setMagicType(e.target.value)}
  >
@@ -631,7 +672,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Tempo de recarga
  <input
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={cooldownText}
  onChange={(e) => setCooldownText(e.target.value)}
  placeholder="Ex: 2 rodadas"
@@ -645,7 +686,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de {classification === 'amulet' ? 'amuleto' : 'relíquia'}
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={relicAmuletType}
  onChange={(e) => setRelicAmuletType(e.target.value)}
  >
@@ -663,7 +704,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <li key={idx} className="flex flex-wrap gap-2">
  <select
  aria-label={`Atributo do modificador ${idx + 1}`}
- className="input-feudal w-auto pl-3 normal-case"
+ className="input-feudal w-auto normal-case"
  value={mod.attr}
  onChange={(e) =>
  setMods((prev) => prev.map((m, i) => (i === idx ? { ...m, attr: e.target.value } : m)))
@@ -678,7 +719,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  <input
  aria-label={`Valor do modificador ${idx + 1}`}
  type="number"
- className="input-feudal w-24 pl-3"
+ className="input-feudal w-24"
  value={mod.value}
  onChange={(e) =>
  setMods((prev) =>
@@ -710,14 +751,12 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  ) : null}
 
  <div className="mt-auto space-y-2.5 pt-2">
- <label className="flex items-center gap-2 text-xs text-on-surface-variant">
- <input
- type="checkbox"
+ <ToggleSwitch
  checked={publishOnSave}
- onChange={(e) => setPublishOnSave(e.target.checked)}
+ onChange={setPublishOnSave}
+ label="Publicar para jogadores ao salvar"
+ description="Desativado mantém o registro como rascunho na lista abaixo."
  />
- Publicar para jogadores ao salvar (sem isso fica só como rascunho na lista abaixo)
- </label>
 
  {error ? <p className="text-sm text-primary">{error}</p> : null}
  <div>
@@ -732,9 +771,28 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  return (
  <div className="space-y-4">
  {importSlot ? (
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <div className="flex min-w-0 flex-col">{formPanel}</div>
- <div className="flex min-w-0 flex-col">{importSlot}</div>
+ <div className="space-y-3">
+ <div className="flex flex-wrap gap-2" role="tablist" aria-label="Modo de cadastro do glossário">
+ <button
+ type="button"
+ role="tab"
+ aria-selected={editorMode === 'manual'}
+ className={`tab-feudal uppercase tracking-wider ${editorMode === 'manual' ? 'tab-feudal--active' : ''}`}
+ onClick={() => setEditorMode('manual')}
+ >
+ Cadastro manual
+ </button>
+ <button
+ type="button"
+ role="tab"
+ aria-selected={editorMode === 'import'}
+ className={`tab-feudal uppercase tracking-wider ${editorMode === 'import' ? 'tab-feudal--active' : ''}`}
+ onClick={() => setEditorMode('import')}
+ >
+ Importar planilha
+ </button>
+ </div>
+ {editorMode === 'manual' ? formPanel : importSlot}
  </div>
  ) : (
  formPanel
@@ -749,13 +807,13 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  </span>
  <input
  aria-label="Buscar registro do glossário"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  placeholder="Buscar registro do glossário…"
  value={registryQuery}
  onChange={(e) => setRegistryQuery(e.target.value)}
  />
  </div>
- <select aria-label="Filtrar registros por raridade" className="input-feudal w-full pl-3.5" value={registryRarity} onChange={(e) => setRegistryRarity(e.target.value)}>
+ <select aria-label="Filtrar registros por raridade" className="input-feudal w-full" value={registryRarity} onChange={(e) => setRegistryRarity(e.target.value)}>
  <option value="all">Raridade: todas</option>
  <option value="ancestral">Raridade: Ancestral</option>
  <option value="raro">Raridade: Raro</option>
@@ -765,7 +823,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  </select>
  <select
  aria-label="Ordenar registros do glossário"
- className="input-feudal w-full pl-3.5"
+ className="input-feudal w-full"
  value={registrySort}
  onChange={(e) => setRegistrySort(e.target.value as 'recent' | 'name')}
  >
@@ -788,21 +846,33 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  )}
  <div>
  <p className="font-serif text-on-surface">{item.name}</p>
- <p className="text-xs text-on-surface-variant">
+ <div className="mt-1 flex flex-wrap items-center gap-1.5">
+ <span className={item.classification === 'monster' || item._class === 'monster' ? 'badge-crimson' : 'badge-gold'}>
  {({ grimoire: 'Grimório', amulet: 'Amuleto', relic: 'Relíquia', monster: 'Monstro' } as Record<string, string>)[
  item.classification ?? item._class
- ] ??
- (item.classification ?? item._class)}
- {item.creatureType ? ` · ${item.creatureType}` : ''}
- {item.threatLevel
- ? ` · ${THREAT_LEVELS.find((t) => t.id === item.threatLevel)?.label ?? item.threatLevel}`
- : ''}{' '}
- · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
- </p>
+ ] ?? (item.classification ?? item._class)}
+ </span>
+ <span className={item.visibility === 'published' ? 'badge-success' : 'badge-warning'}>
+ {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </span>
+ {item.creatureType ? <span className="badge-neutral">{item.creatureType}</span> : null}
+ {item.threatLevel ? (
+ <span className="badge-neutral">
+ {THREAT_LEVELS.find((t) => t.id === item.threatLevel)?.label ?? item.threatLevel}
+ </span>
+ ) : null}
  </div>
  </div>
- <div className="flex flex-wrap gap-2">
- <button type="button" className="btn-secondary text-xs" onClick={() => loadItem(item)}>
+ </div>
+ <div className="flex flex-wrap items-center gap-2">
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => {
+ setEditorMode('manual')
+ loadItem(item)
+ }}
+ >
  Editar
  </button>
  {item.visibility === 'draft' ? (
@@ -817,7 +887,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  ) : null}
  <button
  type="button"
- className="text-xs text-on-surface-variant underline disabled:opacity-40"
+ className="btn-ghost-danger"
  disabled={remove.isPending}
  onClick={() => setConfirmDelete({ id: item.id, name: item.name })}
  >
@@ -827,7 +897,14 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
  </li>
  ))}
  {filteredEntries.length === 0 ? (
- <li className="text-sm text-on-surface-variant">Nenhum registro neste filtro.</li>
+ <li>
+ <EmptyState
+ compact
+ icon="auto_stories"
+ title="Nenhum registro encontrado"
+ description="Cadastre um tomo, relíquia ou criatura acima, ou ajuste os filtros de busca."
+ />
+ </li>
  ) : null}
  </ul>
  </section>

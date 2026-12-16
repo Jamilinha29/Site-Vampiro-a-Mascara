@@ -1,20 +1,21 @@
 export const MIN_CHARACTER_LEVEL = 0
-export const MAX_CHARACTER_LEVEL = 10
+export const MAX_CHARACTER_LEVEL = 20
 export const SUBCLASS_CHOICE_LEVEL = 5
-export const SECOND_SUBCLASS_CHOICE_LEVEL = 7
+export const SECOND_SUBCLASS_CHOICE_LEVEL = 10
 export const STARTING_CHARACTER_XP = 0
 export const VITALS_PER_LEVEL = 5
 
 /**
  * Mesmo cálculo do servidor (`progressionRules.ts`):
  * - Nível 0 -> 1: 25 XP
- * - Níveis 1..9: 50 * nível * (nível + 1) / 2
- * - Nível 10: 0 XP (nível máximo)
+ * - Níveis 1..19: Math.trunc(50 * nível * (nível + 1) / 2)
+ * - Nível 20: 0 XP (nível máximo)
  */
 export function xpRequiredToAdvance(level: number, maxLevel = MAX_CHARACTER_LEVEL): number {
-  if (level < MIN_CHARACTER_LEVEL || level >= maxLevel) return 0
-  if (level === 0) return 25
-  return (50 * level * (level + 1)) / 2
+  const safeLevel = Math.trunc(level)
+  if (safeLevel < MIN_CHARACTER_LEVEL || safeLevel >= maxLevel) return 0
+  if (safeLevel === 0) return 25
+  return Math.trunc((50 * safeLevel * (safeLevel + 1)) / 2)
 }
 
 export function needsSubclassChoice(

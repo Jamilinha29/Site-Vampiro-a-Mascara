@@ -342,7 +342,7 @@ export default function ProfilePage() {
  <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Personagens vinculados à linhagem</h2>
  <Link to="/user/characters/new/lineage" className="btn-primary text-xs">
- Criar novo cainita
+ Criar personagem
  </Link>
  </div>
  {profile.characters.length === 0 ? (

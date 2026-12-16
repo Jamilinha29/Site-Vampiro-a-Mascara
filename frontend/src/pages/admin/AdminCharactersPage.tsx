@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { CreatureCombatSheetModal } from '../../components/admin/CreatureCombatSheetModal'
 import { StatBar } from '../../components/domain/StatBar'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { THREAT_LEVELS } from '../../lib/glossaryCatalog'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
@@ -65,12 +66,12 @@ function CharacterCard({
 
  return (
  <article
- className={`mesa-panel flex h-full flex-col justify-between p-4 transition ${
+ className={`mesa-panel flex h-full flex-col p-4 transition ${
  isDead ? 'border-primary/40 opacity-85' : inActiveSession ? 'border-secondary/55 ring-1 ring-secondary/20' : ''
  }`}
  >
  <div className="flex gap-3">
- <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-outline-variant/50 bg-surface-container-high">
+ <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg-inset">
  {item.imageUrl ? (
  <img src={item.imageUrl} alt={item.name} className={`h-full w-full object-cover ${isDead ? 'grayscale' : ''}`} />
  ) : (
@@ -80,35 +81,37 @@ function CharacterCard({
  )}
  </div>
 
- <div className="min-w-0 flex-1">
- <div className="flex flex-wrap items-start justify-between gap-1.5">
- <p className="font-serif text-lg uppercase tracking-wide text-on-surface">{item.name}</p>
+ <div className="flex min-w-0 flex-1 flex-col">
+ <p className="truncate font-serif text-lg uppercase tracking-wide text-on-surface" title={item.name}>
+ {item.name}
+ </p>
+ <div className="mt-1 flex">
  <span
- className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+ className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
  isDead
- ? 'border-primary/50 bg-primary/15 text-primary'
+ ? 'border-semantic-danger/50 bg-semantic-danger/15 text-[#f59a9a]'
  : inActiveSession
- ? 'border-secondary/50 bg-secondary/15 text-secondary'
- : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+ ? 'border-accent-gold/50 bg-accent-gold/15 text-accent-gold'
+ : 'border-semantic-success/45 bg-semantic-success/15 text-[#7ee0b4]'
  }`}
  >
  {isDead ? 'Morto' : inActiveSession ? 'Vivo · em sessão' : 'Vivo · aguardando sessão'}
  </span>
  </div>
 
- <p className="mt-0.5 text-xs text-on-surface-variant">
+ <p className="mt-1.5 truncate text-xs text-on-surface-variant">
  {item.kind === 'npc' ? 'NPC' : 'Monstro'}
  {item.creatureType ? ` · ${item.creatureType}` : ''}
  {item.craftName ? ` · ${item.craftName}` : ''}
  </p>
 
- <p className="mt-1 text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ <p className="mt-1 truncate text-[10px] font-semibold tracking-wider text-secondary uppercase">
  Classificação: {classification} · {draft ? 'Rascunho' : 'Publicado'}
  </p>
 
- {item.location ? (
- <p className="mt-0.5 truncate text-[11px] text-on-surface-variant">Local: {item.location}</p>
- ) : null}
+ <p className="mt-0.5 min-h-[1rem] truncate text-[11px] text-on-surface-variant">
+ {item.location ? `Local: ${item.location}` : ''}
+ </p>
  </div>
  </div>
 
@@ -118,7 +121,7 @@ function CharacterCard({
  <StatBar label="Defesa" current={defense} max={Math.max(defense, 20)} variant="defense" />
  </div>
 
- <div className="mt-4 flex flex-wrap items-center gap-2">
+ <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
  <button type="button" className="btn-secondary" disabled={busy} onClick={onToggleLife}>
  {isDead ? 'Marcar vivo' : 'Marcar morto'}
  </button>
@@ -259,10 +262,8 @@ export default function AdminCharactersPage() {
  <button
  key={f.id}
  type="button"
- className={`rounded px-3 py-1.5 text-xs font-semibold tracking-wider uppercase ${
- filter === f.id
- ? 'border border-secondary bg-secondary/15 text-secondary'
- : 'border border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal uppercase tracking-wider ${
+ filter === f.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => {
  setFilter(f.id)
@@ -280,7 +281,7 @@ export default function AdminCharactersPage() {
  </span>
  <input
  aria-label="Buscar cadastro de personagem"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  placeholder="Buscar cadastro…"
  value={query}
  onChange={(event) => {
@@ -309,7 +310,16 @@ export default function AdminCharactersPage() {
  </div>
  <CreatureCombatSheetModal entity={inspectEntity} onClose={() => setInspectEntity(null)} />
  {!loading && all.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Nenhum personagem cadastrado neste filtro.</p>
+ <EmptyState
+ icon="groups"
+ title="Nenhum personagem encontrado"
+ description="Crie um NPC ou monstro, ou ajuste a busca e os filtros selecionados."
+ action={
+ <Link to="/admin/characters/new" className="btn-primary text-xs">
+ Criar monstros &amp; NPCs
+ </Link>
+ }
+ />
  ) : null}
  {!loading && all.length > 0 ? (
  <nav className="flex flex-wrap items-center justify-center gap-2 pt-2" aria-label="Paginação dos personagens">
@@ -325,11 +335,7 @@ export default function AdminCharactersPage() {
  <button
  key={n}
  type="button"
- className={`min-w-8 rounded border px-2 py-1 text-xs font-semibold ${
- n === safePage
- ? 'border-secondary bg-secondary/25 text-secondary'
- : 'border-secondary/40 text-secondary/80 hover:border-secondary'
- }`}
+ className={`tab-feudal min-w-8 px-2 py-1 ${n === safePage ? 'tab-feudal--active' : ''}`}
  onClick={() => setPage(n)}
  >
  {n}

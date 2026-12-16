@@ -4,6 +4,7 @@ import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
 import { api, type CampaignRules } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { useToast } from '../../components/ui/useToast'
 
 const kinds = [
@@ -58,14 +59,19 @@ function CampaignRulesCard({
 }) {
  const { push } = useToast()
  const queryClient = useQueryClient()
- const [maxLevel, setMaxLevel] = useState(rules?.maxLevel ?? 10)
+ const [maxLevel, setMaxLevel] = useState(rules?.maxLevel ?? 20)
  const [subclassLevel, setSubclassLevel] = useState(rules?.subclassLevel ?? 5)
- const [secondarySubclassLevel, setSecondarySubclassLevel] = useState(rules?.secondarySubclassLevel ?? 7)
+ const [secondarySubclassLevel, setSecondarySubclassLevel] = useState(rules?.secondarySubclassLevel ?? 10)
  const [startingXp, setStartingXp] = useState(rules?.startingXp ?? 0)
  const [shopBudgetCopper, setShopBudgetCopper] = useState(rules?.shopBudgetCopper ?? 0)
- const [era, setEra] = useState<NonNullable<CampaignRules['era']>>(rules?.era ?? 'fantasia_medieval')
- const [allowEpochDependent, setAllowEpochDependent] = useState(Boolean(rules?.allowEpochDependent))
+ const [era, setEra] = useState<NonNullable<CampaignRules['era']>>(
+ rules?.era && rules.era !== 'moderna' ? rules.era : 'fantasia_medieval',
+ )
+ const legacyAllowEpochDependent = Boolean(rules?.allowEpochDependent)
  const [allowLevelZero, setAllowLevelZero] = useState(Boolean(rules?.allowLevelZero))
+ const [initiativeRule, setInitiativeRule] = useState<'uniform' | 'by_class'>(
+ rules?.initiativeRule === 'uniform' ? 'uniform' : 'by_class',
+ )
  const [enabledGroups, setEnabledGroups] = useState<string[]>(
  rules?.enabledOptionalGroups ?? ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
  )
@@ -76,9 +82,9 @@ function CampaignRulesCard({
 
  const saveRules = useMutation({
  mutationFn: (decision: 'keep-existing' | 'mark-review') => {
- const safeMax = Math.min(10, Math.max(1, Number.isFinite(maxLevel) ? maxLevel : 10))
+ const safeMax = Math.min(20, Math.max(1, Number.isFinite(maxLevel) ? maxLevel : 20))
  const safeSub1 = Math.min(safeMax, Math.max(1, Number.isFinite(subclassLevel) ? subclassLevel : 5))
- const safeSub2 = Math.min(safeMax, Math.max(safeSub1, Number.isFinite(secondarySubclassLevel) ? secondarySubclassLevel : 7))
+ const safeSub2 = Math.min(safeMax, Math.max(safeSub1, Number.isFinite(secondarySubclassLevel) ? secondarySubclassLevel : 10))
  return api.adminSaveRules({
  maxLevel: safeMax,
  subclassLevel: safeSub1,
@@ -86,8 +92,9 @@ function CampaignRulesCard({
  startingXp: Math.max(0, Number.isFinite(startingXp) ? startingXp : 0),
  shopBudgetCopper: Math.max(0, Number.isFinite(shopBudgetCopper) ? shopBudgetCopper : 0),
  era,
- allowEpochDependent,
+ allowEpochDependent: legacyAllowEpochDependent,
  allowLevelZero,
+ initiativeRule,
  enabledOptionalGroups: enabledGroups,
  decision,
  })
@@ -115,17 +122,17 @@ function CampaignRulesCard({
  ) : null}
  </div>
  <p className="text-sm text-on-surface-variant">
- Versão atual: {rules?.version ?? 1}. Nível máximo {rules?.maxLevel ?? 10}. Subclasse I no nível{' '}
- {rules?.subclassLevel ?? 5}. Subclasse II no nível {rules?.secondarySubclassLevel ?? 7}.
+ Versão atual: {rules?.version ?? 1}. Nível máximo {rules?.maxLevel ?? 20}. Subclasse I no nível{' '}
+ {rules?.subclassLevel ?? 5}. Subclasse II no nível {rules?.secondarySubclassLevel ?? 10}.
  </p>
  <div className="grid gap-3 sm:grid-cols-2">
  <label className="text-xs text-on-surface-variant">
  Nível máximo
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  type="number"
  min={1}
- max={10}
+ max={20}
  disabled={!canEdit}
  value={maxLevel}
  onChange={(event) => setMaxLevel(Number(event.target.value))}
@@ -134,10 +141,10 @@ function CampaignRulesCard({
  <label className="text-xs text-on-surface-variant">
  Subclasse I · nível
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  type="number"
  min={1}
- max={10}
+ max={20}
  disabled={!canEdit}
  value={subclassLevel}
  onChange={(event) => setSubclassLevel(Number(event.target.value))}
@@ -146,10 +153,10 @@ function CampaignRulesCard({
  <label className="text-xs text-on-surface-variant">
  Subclasse II · nível
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  type="number"
  min={1}
- max={10}
+ max={20}
  disabled={!canEdit}
  value={secondarySubclassLevel}
  onChange={(event) => setSecondarySubclassLevel(Number(event.target.value))}
@@ -158,7 +165,7 @@ function CampaignRulesCard({
  <label className="text-xs text-on-surface-variant">
  XP inicial de novas fichas
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  type="number"
  min={0}
  max={10000}
@@ -170,21 +177,20 @@ function CampaignRulesCard({
  <label className="text-xs text-on-surface-variant">
  Época / filtro do catálogo
  <select
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  disabled={!canEdit}
  value={era}
  onChange={(event) => setEra(event.target.value as NonNullable<CampaignRules['era']>)}
  >
  <option value="fantasia_medieval">Fantasia medieval (Padrão Beladona)</option>
  <option value="medieval">Base medieval estrita</option>
- <option value="moderna">Campanha moderna</option>
- <option value="todas">Todas as épocas</option>
+ <option value="todas">Todas as entradas medievais</option>
  </select>
  </label>
  <label className="text-xs text-on-surface-variant">
  Teto de bronze da loja
  <input
- className="input-feudal mt-1 w-full pl-3"
+ className="input-feudal mt-1 w-full"
  type="number"
  min={0}
  max={1000000}
@@ -193,34 +199,35 @@ function CampaignRulesCard({
  onChange={(event) => setShopBudgetCopper(Number(event.target.value))}
  />
  </label>
+ <label className="text-xs text-on-surface-variant sm:col-span-2">
+ Regra de iniciativa
+ <select
+ className="input-feudal mt-1 w-full"
+ aria-label="Regra de iniciativa"
+ disabled={!canEdit}
+ value={initiativeRule}
+ onChange={(event) => setInitiativeRule(event.target.value as 'uniform' | 'by_class')}
+ >
+ <option value="by_class">Por Classe (padrão — fórmula de cada classe; sem classe usa 1d20 + Raciocínio)</option>
+ <option value="uniform">Regra Única (1d20 + Raciocínio para todos)</option>
+ </select>
+ </label>
  </div>
 
- <div className="space-y-1.5 pt-1 text-xs text-on-surface-variant">
- <label className="flex items-center gap-2">
- <input
- type="checkbox"
- disabled={!canEdit}
- checked={allowEpochDependent}
- onChange={(e) => setAllowEpochDependent(e.target.checked)}
- />
- <span>Liberar opções dependentes da época (Armas de Fogo, Impressor)</span>
- </label>
- <label className="flex items-center gap-2">
- <input
- type="checkbox"
+ <div className="space-y-2 pt-1 text-xs text-on-surface-variant">
+ <ToggleSwitch
  disabled={!canEdit}
  checked={allowLevelZero}
- onChange={(e) => setAllowLevelZero(e.target.checked)}
+ onChange={setAllowLevelZero}
+ label="Permitir opção de criação iniciante no nível 0"
  />
- <span>Permitir opção de criação iniciante no nível 0</span>
- </label>
  </div>
 
- <div className="space-y-1.5 pt-1">
+ <div className="space-y-2 pt-1">
  <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
  Grupos de recursos e condições ativos na campanha
  </p>
- <div className="flex flex-wrap gap-1.5">
+ <div className="flex flex-wrap gap-2">
  {OPTIONAL_GROUPS.map((group) => {
  const active = enabledGroups.includes(group)
  return (
@@ -229,11 +236,9 @@ function CampaignRulesCard({
  type="button"
  disabled={!canEdit}
  onClick={() => toggleGroup(group)}
- className={`rounded border px-2 py-0.5 text-[11px] transition ${
- active
- ? 'border-secondary bg-secondary/15 text-secondary'
- : 'border-outline-variant/35 text-on-surface-variant'
- } disabled:opacity-60`}
+ className={`tab-feudal px-2.5 py-1 text-[11px] ${
+ active ? 'tab-feudal--active' : 'bg-bg-inset/80 text-text-secondary'
+ }`}
  >
  {group}
  </button>
@@ -329,30 +334,30 @@ export default function AdminCampaignPage() {
  <div className="space-y-6">
  <header>
  <h1 className="font-headline-lg text-2xl text-on-surface">Campanha</h1>
- <p className="mt-2 max-w-3xl text-sm text-on-surface-variant">
- Mistérios, missões, locais e pendências da crônica. Confirmado é regra da mesa. Proposto ainda é ideia.
+ <p className="mt-1 text-sm text-on-surface-variant">
+ Organize o quadro da crônica, ajuste as regras globais e registre segredos revelados por mesa.
  </p>
  </header>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-3 lg:items-stretch">
+ <div className="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(360px,1fr))] items-stretch">
  <section className="card-surface flex h-full flex-col space-y-3 p-5">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Novo cartão</h2>
  <div className="grid gap-3 sm:grid-cols-2">
- <select aria-label="Tipo de cartão" className="input-feudal pl-3" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+ <select aria-label="Tipo de cartão" className="input-feudal" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
  {kinds.map((item) => (
  <option key={item.id} value={item.id}>
  {item.label}
  </option>
  ))}
  </select>
- <select aria-label="Situação do cartão" className="input-feudal pl-3" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+ <select aria-label="Situação do cartão" className="input-feudal" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
  <option value="pending">Pendente</option>
  <option value="proposed">Proposto</option>
  <option value="confirmed">Confirmado</option>
  </select>
  <input
  aria-label="Título do cartão"
- className="input-feudal pl-3 sm:col-span-2"
+ className="input-feudal sm:col-span-2"
  placeholder="Título"
  value={title}
  onChange={(event) => setTitle(event.target.value)}
@@ -360,7 +365,7 @@ export default function AdminCampaignPage() {
  </div>
  <textarea
  aria-label="Detalhe do cartão"
- className="input-feudal min-h-24 w-full flex-1 pl-3"
+ className="input-feudal min-h-24 w-full flex-1"
  placeholder="Detalhe"
  value={detail}
  onChange={(event) => setDetail(event.target.value)}
@@ -420,7 +425,7 @@ export default function AdminCampaignPage() {
  <section className="card-surface flex h-full flex-col space-y-3 p-5">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Segredo por mesa</h2>
  <div className="grid gap-3 sm:grid-cols-2">
- <select className="input-feudal pl-3" value={sessionId} onChange={(event) => setSessionId(event.target.value)}>
+ <select className="input-feudal" value={sessionId} onChange={(event) => setSessionId(event.target.value)}>
  <option value="">Mesa</option>
  {(sessions.data ?? []).map((session) => (
  <option key={session.id} value={session.id}>
@@ -429,7 +434,7 @@ export default function AdminCampaignPage() {
  ))}
  </select>
  <select
- className="input-feudal pl-3"
+ className="input-feudal"
  aria-label="Selecionar NPC ou alvo do segredo"
  value={entityId}
  onChange={(event) => setEntityId(event.target.value)}
@@ -443,7 +448,7 @@ export default function AdminCampaignPage() {
  </select>
  {recipientOptions.length > 0 ? (
  <select
- className="input-feudal pl-3 sm:col-span-2"
+ className="input-feudal sm:col-span-2"
  aria-label="Destinatário do segredo"
  value={audienceEmail}
  onChange={(event) => setAudienceEmail(event.target.value)}
@@ -458,7 +463,7 @@ export default function AdminCampaignPage() {
  ) : (
  <input
  aria-label="E-mail do jogador destinatário"
- className="input-feudal pl-3 sm:col-span-2"
+ className="input-feudal sm:col-span-2"
  placeholder="E-mail do jogador — opcional"
  value={audienceEmail}
  onChange={(event) => setAudienceEmail(event.target.value)}
@@ -466,7 +471,7 @@ export default function AdminCampaignPage() {
  )}
  <textarea
  aria-label="Texto do segredo da mesa"
- className="input-feudal min-h-20 w-full flex-1 pl-3 sm:col-span-2"
+ className="input-feudal min-h-20 w-full flex-1 sm:col-span-2"
  placeholder="O que essa mesa descobriu"
  value={secret}
  onChange={(event) => setSecret(event.target.value)}

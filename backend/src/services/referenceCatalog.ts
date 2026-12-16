@@ -4,6 +4,7 @@ import { COMPENDIUM_SCREENS, COMPENDIUM_SEED_ENTRIES } from './compendiumSeed.js
 import { PersistenceError } from './errors.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
+import { normalizeCraftCompetenceKey, normalizeDieNotation } from './valdombraRules.js'
 
 export const LEGACY_REFERENCE_KINDS = [
   'faith',
@@ -23,12 +24,38 @@ export const COMPENDIUM_KINDS = [
   'condition',
 ] as const
 
-export const REFERENCE_KINDS = [...LEGACY_REFERENCE_KINDS, ...COMPENDIUM_KINDS] as const
+export const EXTENDED_V13_KINDS = [
+  'aptitude',
+  'material',
+  'npc',
+  'race',
+  'vampire_clan',
+  'bloodline',
+  'myth',
+  'xp_rule',
+] as const
+
+export const REFERENCE_KINDS = [
+  ...LEGACY_REFERENCE_KINDS,
+  ...COMPENDIUM_KINDS,
+  ...EXTENDED_V13_KINDS,
+] as const
 
 export type CompendiumKind = (typeof COMPENDIUM_KINDS)[number]
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number]
 export type ReferenceStatus = 'approved' | 'specialty' | 'candidate' | 'partial' | 'proposed'
 export type ReferenceEra = 'medieval' | 'fantasia' | 'moderna' | 'depende_epoca'
+export type ReferenceSyncMode = 'merge' | 'sync'
+
+export type ReferenceRemovedItem = {
+  id: string
+  kind: ReferenceKind
+  name: string
+  className?: string
+  itemKey?: string
+  groupName?: string
+  fromSeed?: boolean
+}
 
 export type ReferenceEntry = {
   id: string
@@ -72,29 +99,101 @@ function isKind(value: string): value is ReferenceKind {
 }
 
 const KIND_FROM_SHEET: Record<string, ReferenceKind> = {
+  // Legados / compatibilidade
   magic_type: 'magic',
+  magia: 'magic',
   relic_amulet_type: 'relic',
   relic_type: 'relic',
-  atributos: 'attribute',
+  reliquia: 'relic',
+  reliquias: 'relic',
+  // 18 abas oficiais v13
+  fe: 'faith',
+  religiao: 'faith',
+  religioes: 'faith',
+  religions: 'faith',
+  catedrais: 'faith',
+  cacador: 'mortal_order',
+  cacadores: 'mortal_order',
+  ordens: 'mortal_order',
+  'ordens mortais': 'mortal_order',
+  hunters: 'mortal_order',
+  monstro: 'monster_type',
+  monstros: 'monster_type',
+  'tipos de monstro': 'monster_type',
+  criaturas: 'monster_type',
+  monsters: 'monster_type',
+  equipamento: 'equipment_type',
+  equipamentos: 'equipment_type',
+  'tipos de equipamento': 'equipment_type',
+  equipment: 'equipment_type',
+  subclasse: 'subclass',
+  subclasses: 'subclass',
   atributo: 'attribute',
-  habilidades: 'ability',
+  atributos: 'attribute',
+  attributes: 'attribute',
+  aptidao: 'aptitude',
+  aptidoes: 'aptitude',
+  aptitudes: 'aptitude',
   habilidade: 'ability',
-  oficios: 'craft',
-  'ofícios': 'craft',
+  habilidades: 'ability',
+  'habilidades e especialidades': 'ability',
+  especialidades: 'ability',
+  abilities: 'ability',
   oficio: 'craft',
-  'ofício': 'craft',
-  recursos: 'resource',
+  oficios: 'craft',
+  profissao: 'craft',
+  profissoes: 'craft',
+  crafts: 'craft',
   recurso: 'resource',
-  condicoes: 'condition',
-  'condições': 'condition',
+  recursos: 'resource',
+  resources: 'resource',
   condicao: 'condition',
-  'condição': 'condition',
+  condicoes: 'condition',
+  conditions: 'condition',
+  material: 'material',
+  materiais: 'material',
+  materials: 'material',
+  npc: 'npc',
+  npcs: 'npc',
+  raca: 'race',
+  racas: 'race',
+  especies: 'race',
+  races: 'race',
+  cla: 'vampire_clan',
+  clas: 'vampire_clan',
+  'clas vampiricos': 'vampire_clan',
+  'vampire clans': 'vampire_clan',
+  bloodline: 'bloodline',
+  bloodlines: 'bloodline',
+  linhagens: 'bloodline',
+  'linhagens vampiricas': 'bloodline',
+  mito: 'myth',
+  mitos: 'myth',
+  contos: 'myth',
+  'contos e mitos': 'myth',
+  myths: 'myth',
+  xp: 'xp_rule',
+  'regra de xp': 'xp_rule',
+  'regras de xp': 'xp_rule',
+  experiencia: 'xp_rule',
+}
+
+function normalizeSheetLookup(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^\d+[\s._-]+/, '')
+    .replace(/\s+/g, ' ')
 }
 
 export function kindFromSheet(value: string): ReferenceKind | null {
-  const clean = value.trim().toLowerCase()
-  if (isKind(clean)) return clean
-  return KIND_FROM_SHEET[clean] ?? null
+  const raw = value.trim().toLowerCase()
+  if (isKind(raw)) return raw
+  const norm = normalizeSheetLookup(value)
+  if (isKind(norm)) return norm
+  return KIND_FROM_SHEET[norm] ?? KIND_FROM_SHEET[raw] ?? null
 }
 
 const GROUP_SINGULAR_MAP: Record<string, string> = {
@@ -122,6 +221,24 @@ export function normalizeGroupSingleWord(raw?: string): string {
   const mapped = GROUP_SINGULAR_MAP[trimmed.toLowerCase()]
   if (mapped) return mapped
   return trimmed.split(/\s+/)[0] ?? trimmed
+}
+
+/**
+ * Normaliza o grupo/família respeitando a regra da v13:
+ * Ofícios (`craft`) e catálogos ricos preservam integralmente os nomes compostos
+ * (como as 16 famílias de Ofícios: "Campo, Caça e Extração", "Metalurgia e Armamento", etc.).
+ */
+export function normalizeGroupForKind(kind: ReferenceKind, raw?: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return ''
+  if (kind === 'attribute' || kind === 'ability') {
+    return normalizeGroupSingleWord(trimmed)
+  }
+  return trimmed
+}
+
+function usesGeneratedItemKey(kind: ReferenceKind): boolean {
+  return isCompendiumKind(kind) || kind === 'aptitude'
 }
 
 export function normalizeItemKey(raw?: string, fallbackName?: string): string {
@@ -170,6 +287,85 @@ export function listReference(kind?: ReferenceKind) {
  * mescla com o seed oficial dos 411 registros caso ainda não tenham sido persistidos no banco/memória,
  * respeitando edições e exclusões feitas pela narradora.
  */
+function pickMetaStr(meta: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = meta[key]
+    if (typeof val === 'string' && val.trim()) return val.trim()
+  }
+  return ''
+}
+
+function normalizeEntryMetadataAndParent(
+  kind: ReferenceKind,
+  rawParentKey?: string,
+  rawMetadata?: Record<string, unknown>,
+): { parentKey: string; metadata?: Record<string, unknown> } {
+  const baseMeta = rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : undefined
+  if (kind === 'craft') {
+    const rawComp =
+      (rawParentKey ?? '').trim() ||
+      (baseMeta ? pickMetaStr(baseMeta, 'competenceKey', 'competencia', 'aptitudeName', 'aptidao', 'parent_key') : '')
+    const normalizedComp = normalizeCraftCompetenceKey(rawComp)
+    const nextMeta = baseMeta ? { ...baseMeta } : {}
+    if (rawComp && normalizedComp && rawComp !== normalizedComp && !nextMeta.rawCompetence) {
+      nextMeta.rawCompetence = rawComp
+    }
+    if (normalizedComp) {
+      nextMeta.competenceKey = normalizedComp
+    }
+    return {
+      parentKey: normalizedComp || (rawParentKey ?? '').trim(),
+      metadata: Object.keys(nextMeta).length ? nextMeta : undefined,
+    }
+  }
+
+  if (kind === 'subclass' && baseMeta) {
+    const nextMeta = { ...baseMeta }
+    const rawHpDie = pickMetaStr(nextMeta, 'hpDie', 'dado_hp', 'dadoHp', 'hp_die', 'Dado HP')
+    const rawManaDie = pickMetaStr(nextMeta, 'manaDie', 'dado_mana', 'dadoMana', 'mana_die', 'Dado Mana')
+    const rawCaDie = pickMetaStr(
+      nextMeta,
+      'caDie',
+      'dado_ca',
+      'dado_ca_base',
+      'dadoCa',
+      'ca_die',
+      'Dado CA',
+      'Dado CA Base',
+    )
+    const rawInitBase = pickMetaStr(
+      nextMeta,
+      'initiativeBase',
+      'iniciativa_base',
+      'iniciativaBase',
+      'iniciativa_regra_unica',
+      'Iniciativa Base',
+    )
+    const rawInitClass = pickMetaStr(
+      nextMeta,
+      'initiativeClass',
+      'iniciativa_classe',
+      'iniciativaClasse',
+      'iniciativa_por_classe',
+      'Iniciativa Classe',
+    )
+    if (rawHpDie) nextMeta.hpDie = normalizeDieNotation(rawHpDie) ?? rawHpDie
+    if (rawManaDie) nextMeta.manaDie = normalizeDieNotation(rawManaDie) ?? rawManaDie
+    if (rawCaDie) nextMeta.caDie = normalizeDieNotation(rawCaDie) ?? rawCaDie
+    if (rawInitBase) nextMeta.initiativeBase = rawInitBase
+    if (rawInitClass) nextMeta.initiativeClass = rawInitClass
+    return {
+      parentKey: (rawParentKey ?? '').trim(),
+      metadata: Object.keys(nextMeta).length ? nextMeta : undefined,
+    }
+  }
+
+  return {
+    parentKey: (rawParentKey ?? '').trim(),
+    metadata: baseMeta && Object.keys(baseMeta).length ? baseMeta : undefined,
+  }
+}
+
 export function listEffectiveReference(
   kind: ReferenceKind,
   filters?: {
@@ -199,6 +395,23 @@ export function listEffectiveReference(
     base = [...byKey.values()].sort(
       (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'),
     )
+  }
+
+  if (kind === 'craft') {
+    base = base.map((row) => {
+      const normalized = normalizeEntryMetadataAndParent('craft', row.parentKey, row.metadata)
+      if (
+        normalized.parentKey === (row.parentKey ?? '') &&
+        sameMetadata(normalized.metadata, row.metadata)
+      ) {
+        return row
+      }
+      return {
+        ...row,
+        ...(normalized.parentKey ? { parentKey: normalized.parentKey } : {}),
+        ...(normalized.metadata ? { metadata: normalized.metadata } : {}),
+      }
+    })
   }
 
   if (!filters) return base
@@ -265,18 +478,43 @@ function sameMetadata(a?: Record<string, unknown>, b?: Record<string, unknown>) 
 
 export type ReferenceRowInput = Partial<ReferenceEntry> & { name?: string }
 
-function prepareMergePlan(kind: ReferenceKind, rows: ReferenceRowInput[]) {
+function seedKeyFor(kind: ReferenceKind, itemKey?: string, name?: string): string {
+  return `${kind}:${(itemKey || name || '').trim().toLowerCase()}`
+}
+
+function findMatchingSeedEntry(
+  kind: ReferenceKind,
+  name: string,
+  className: string,
+  itemKey?: string,
+): ReferenceEntry | undefined {
+  if (!isCompendiumKind(kind)) return undefined
+  const activeSeeds = COMPENDIUM_SEED_ENTRIES.filter(
+    (seed) => seed.kind === kind && !deletedSeedKeys.has(seedKeyFor(seed.kind, seed.itemKey, seed.name)),
+  )
+  return findSameEntry(activeSeeds, kind, name, className, itemKey)
+}
+
+function prepareMergePlan(
+  kind: ReferenceKind,
+  rows: ReferenceRowInput[],
+  syncMode: ReferenceSyncMode = 'merge',
+) {
   const now = new Date().toISOString()
   const added: ReferenceEntry[] = []
   const updated: ReferenceEntry[] = []
   const rejections: ReferenceRejection[] = []
   let skipped = 0
   const seenKeysInBatch = new Set<string>()
+  const seenNamesInBatch = new Set<string>()
+  const matchedEntryIds = new Set<string>()
+  const matchedSeedKeys = new Set<string>()
+  const restoredSeedKeys = new Set<string>()
   const baseCount = listReference(kind).length
 
   rows.forEach((row, idx) => {
     const line = idx + 1
-    const name = (row.name ?? '').trim()
+    let name = (row.name ?? '').trim()
     if (!name) {
       rejections.push({ line, key: row.itemKey, message: 'Nome obrigatório ausente.' })
       return
@@ -288,51 +526,106 @@ function prepareMergePlan(kind: ReferenceKind, rows: ReferenceRowInput[]) {
     }
     const faithPath =
       kind === 'faith' && (row.faithPath === 'luz' || row.faithPath === 'trevas') ? row.faithPath : ''
-    const itemKey = isCompendiumKind(kind)
+    const normalizedLink = normalizeEntryMetadataAndParent(
+      kind,
+      row.parentKey,
+      row.metadata && typeof row.metadata === 'object' ? row.metadata : undefined,
+    )
+    const parentKey = normalizedLink.parentKey
+    let itemKey = usesGeneratedItemKey(kind)
       ? normalizeItemKey(row.itemKey, name)
       : (row.itemKey ?? '').trim()
 
-    if (isCompendiumKind(kind) && !itemKey) {
+    if (usesGeneratedItemKey(kind) && !itemKey) {
       rejections.push({ line, name, message: 'Chave estável inválida.' })
       return
+    }
+
+    // Se houver duas habilidades/especialidades com mesmo nome sob aptidões diferentes na mesma aba, desambigua
+    const nameKey = `${kind}:${className.toLowerCase()}:${name.toLowerCase()}`
+    if (seenNamesInBatch.has(nameKey) && parentKey && kind === 'ability') {
+      const parentLabel =
+        typeof row.metadata?.aptitudeName === 'string' && row.metadata.aptitudeName.trim()
+          ? row.metadata.aptitudeName.trim()
+          : parentKey
+      const disambiguated = `${name} (${parentLabel})`
+      const nextNameKey = `${kind}:${className.toLowerCase()}:${disambiguated.toLowerCase()}`
+      if (!seenNamesInBatch.has(nextNameKey)) {
+        name = disambiguated
+        if (!row.itemKey?.trim()) {
+          itemKey = normalizeItemKey('', `${name}`)
+        }
+      }
     }
 
     const batchDedupeKey = itemKey
       ? `${kind}:key:${itemKey.toLowerCase()}`
       : `${kind}:name:${className.toLowerCase()}:${name.toLowerCase()}`
-    if (seenKeysInBatch.has(batchDedupeKey)) {
+    const finalNameKey = `${kind}:${className.toLowerCase()}:${name.toLowerCase()}`
+    if (seenKeysInBatch.has(batchDedupeKey) || seenNamesInBatch.has(finalNameKey)) {
       skipped += 1
       return
     }
     seenKeysInBatch.add(batchDedupeKey)
+    seenNamesInBatch.add(finalNameKey)
 
     const description = row.description?.trim() ?? ''
-    const groupName = isCompendiumKind(kind)
-      ? normalizeGroupSingleWord(row.groupName)
-      : (row.groupName ?? '').trim()
+    const groupName = normalizeGroupForKind(kind, row.groupName)
     const status = isCompendiumKind(kind)
       ? normalizeReferenceStatus(row.status)
       : row.status
-    const parentKey = (row.parentKey ?? '').trim()
     const era = isCompendiumKind(kind) ? normalizeReferenceEra(row.era) : row.era
-    const metadata = row.metadata && typeof row.metadata === 'object' ? row.metadata : undefined
+    const metadata = normalizedLink.metadata
 
-    const existing =
+    const existingInDb =
       findSameEntry(entries.values(), kind, name, className, itemKey) ??
       findSameEntry(added, kind, name, className, itemKey) ??
       findSameEntry(updated, kind, name, className, itemKey)
 
+    const existingSeed = !existingInDb && syncMode === 'sync'
+      ? findMatchingSeedEntry(kind, name, className, itemKey)
+      : undefined
+    const existing = existingInDb ?? existingSeed
+
+    if (isCompendiumKind(kind)) {
+      restoredSeedKeys.add(seedKeyFor(kind, itemKey, name))
+      if (existing) {
+        matchedSeedKeys.add(seedKeyFor(kind, existing.itemKey, existing.name))
+      }
+      const anySeedMatch = findSameEntry(COMPENDIUM_SEED_ENTRIES, kind, name, className, itemKey)
+      if (anySeedMatch) {
+        matchedSeedKeys.add(seedKeyFor(kind, anySeedMatch.itemKey, anySeedMatch.name))
+        restoredSeedKeys.add(seedKeyFor(kind, anySeedMatch.itemKey, anySeedMatch.name))
+      }
+    }
+
     if (existing) {
+      if (existingInDb) {
+        matchedEntryIds.add(existingInDb.id)
+      }
+      const effectiveItemKey = itemKey || existing.itemKey || ''
+      const mergedMetadata =
+        metadata || existing.metadata
+          ? { ...(existing.metadata ?? {}), ...(metadata ?? {}) }
+          : undefined
+      const effectiveName = name || existing.name
+      const effectiveDescription = description || existing.description
+      const effectiveFaithPath = faithPath || existing.faithPath
+      const effectiveGroupName = groupName || existing.groupName || ''
+      const effectiveStatus = status ?? existing.status ?? 'approved'
+      const effectiveParentKey = parentKey || existing.parentKey || ''
+      const effectiveEra = era ?? existing.era ?? 'medieval'
+
       const unchanged =
-        sameText(existing.name, name) &&
-        sameText(existing.description, description) &&
-        existing.faithPath === faithPath &&
-        (existing.itemKey ?? '') === itemKey &&
-        (existing.groupName ?? '') === groupName &&
-        (existing.status ?? 'approved') === (status ?? 'approved') &&
-        (existing.parentKey ?? '') === parentKey &&
-        (existing.era ?? 'medieval') === (era ?? 'medieval') &&
-        sameMetadata(existing.metadata, metadata ?? existing.metadata)
+        sameText(existing.name, effectiveName) &&
+        sameText(existing.description, effectiveDescription) &&
+        existing.faithPath === effectiveFaithPath &&
+        (existing.itemKey ?? '') === effectiveItemKey &&
+        (existing.groupName ?? '') === effectiveGroupName &&
+        (existing.status ?? 'approved') === effectiveStatus &&
+        (existing.parentKey ?? '') === effectiveParentKey &&
+        (existing.era ?? 'medieval') === effectiveEra &&
+        sameMetadata(existing.metadata, mergedMetadata)
 
       if (unchanged) {
         skipped += 1
@@ -341,15 +634,15 @@ function prepareMergePlan(kind: ReferenceKind, rows: ReferenceRowInput[]) {
 
       const next: ReferenceEntry = {
         ...existing,
-        name: name || existing.name,
-        description: description || existing.description,
-        faithPath: faithPath || existing.faithPath,
-        ...(itemKey ? { itemKey } : {}),
-        ...(groupName ? { groupName } : {}),
-        ...(status ? { status } : {}),
-        ...(parentKey || existing.parentKey ? { parentKey: parentKey || existing.parentKey } : {}),
-        ...(era ? { era } : {}),
-        ...(metadata || existing.metadata ? { metadata: { ...(existing.metadata ?? {}), ...(metadata ?? {}) } } : {}),
+        name: effectiveName,
+        description: effectiveDescription,
+        faithPath: effectiveFaithPath,
+        ...(effectiveItemKey ? { itemKey: effectiveItemKey } : {}),
+        ...(effectiveGroupName ? { groupName: effectiveGroupName } : {}),
+        ...(status || existing.status ? { status: effectiveStatus } : {}),
+        ...(effectiveParentKey ? { parentKey: effectiveParentKey } : {}),
+        ...(era || existing.era ? { era: effectiveEra } : {}),
+        ...(mergedMetadata ? { metadata: mergedMetadata } : {}),
         updatedAt: now,
       }
       const addedIndex = added.findIndex((item) => item.id === existing.id)
@@ -381,40 +674,153 @@ function prepareMergePlan(kind: ReferenceKind, rows: ReferenceRowInput[]) {
     })
   })
 
-  return { added, updated, skipped, rejections }
+  // Modo 'sync': calcula itens existentes no banco ou seed ausentes na planilha recebida.
+  // Segurança: nunca remove nada se a aba veio vazia ou sem nenhuma linha válida aceita.
+  const removedEntries: ReferenceEntry[] = []
+  const removedSeedKeys: string[] = []
+  const removedItems: ReferenceRemovedItem[] = []
+  const validIncomingCount = added.length + updated.length + skipped
+
+  if (syncMode === 'sync' && rows.length > 0 && validIncomingCount > 0) {
+    const removedKeyGuard = new Set<string>()
+
+    for (const row of entries.values()) {
+      if (row.kind !== kind) continue
+      if (matchedEntryIds.has(row.id)) continue
+      removedEntries.push(row)
+      removedItems.push({
+        id: row.id,
+        kind: row.kind,
+        name: row.name,
+        ...(row.className ? { className: row.className } : {}),
+        ...(row.itemKey ? { itemKey: row.itemKey } : {}),
+        ...(row.groupName ? { groupName: row.groupName } : {}),
+      })
+      if (isCompendiumKind(kind)) {
+        const sk = seedKeyFor(row.kind, row.itemKey, row.name)
+        removedKeyGuard.add(sk)
+        if (COMPENDIUM_SEED_ENTRIES.some((s) => s.kind === kind && seedKeyFor(s.kind, s.itemKey, s.name) === sk)) {
+          removedSeedKeys.push(sk)
+        }
+      }
+    }
+
+    if (isCompendiumKind(kind)) {
+      for (const seedRow of COMPENDIUM_SEED_ENTRIES) {
+        if (seedRow.kind !== kind) continue
+        const sk = seedKeyFor(seedRow.kind, seedRow.itemKey, seedRow.name)
+        if (deletedSeedKeys.has(sk)) continue
+        if (matchedSeedKeys.has(sk)) continue
+        if (removedKeyGuard.has(sk)) continue
+        // Verifica se já está coberto por algum item que permaneceu em DB (mesmo id ou mesmo nome)
+        const coveredByKeptDb = [...matchedEntryIds].some((id) => {
+          const kept = entries.get(id)
+          return kept && kept.kind === kind && (sameText(kept.name, seedRow.name) || sameText(kept.itemKey ?? '', seedRow.itemKey ?? ''))
+        })
+        if (coveredByKeptDb) continue
+        removedSeedKeys.push(sk)
+        removedItems.push({
+          id: seedRow.id,
+          kind: seedRow.kind,
+          name: seedRow.name,
+          ...(seedRow.itemKey ? { itemKey: seedRow.itemKey } : {}),
+          ...(seedRow.groupName ? { groupName: seedRow.groupName } : {}),
+          fromSeed: true,
+        })
+      }
+    }
+  }
+
+  return {
+    added,
+    updated,
+    skipped,
+    removed: removedItems.length,
+    removedItems,
+    removedEntries,
+    removedSeedKeys,
+    restoredSeedKeys,
+    rejections,
+  }
 }
 
-export function previewReferenceKind(kind: ReferenceKind, rows: ReferenceRowInput[]) {
-  const plan = prepareMergePlan(kind, rows)
+export function previewReferenceKind(
+  kind: ReferenceKind,
+  rows: ReferenceRowInput[],
+  syncMode: ReferenceSyncMode = 'merge',
+) {
+  const plan = prepareMergePlan(kind, rows, syncMode)
   return {
     preview: true as const,
     kind,
+    syncMode,
     added: plan.added.length,
     updated: plan.updated.length,
     skipped: plan.skipped,
+    removed: plan.removed,
+    removedItems: plan.removedItems,
     rejected: plan.rejections.length,
     rejections: plan.rejections,
   }
 }
 
-/** Acrescenta linhas novas. Nome/chave igual com os mesmos dados é duplicata e fica de fora. */
+/**
+ * Acrescenta/atualiza linhas recebidas. Em `syncMode: 'sync'` (quando `rows.length > 0`),
+ * remove itens antigos ausentes da nova planilha sem ressuscitar entradas de seed.
+ */
 export async function mergeReferenceKind(
   kind: ReferenceKind,
   rows: Array<Partial<ReferenceEntry> & { name: string }>,
+  syncMode: ReferenceSyncMode = 'merge',
 ) {
-  const { added, updated, skipped, rejections } = prepareMergePlan(kind, rows)
+  const {
+    added,
+    updated,
+    skipped,
+    removed,
+    removedItems,
+    removedEntries,
+    removedSeedKeys,
+    restoredSeedKeys,
+    rejections,
+  } = prepareMergePlan(kind, rows, syncMode)
+
+  if (removedEntries.length > 0) {
+    await deleteReferenceRows(removedEntries.map((r) => r.id))
+    for (const row of removedEntries) {
+      entries.delete(row.id)
+    }
+  }
+
   await upsertReferenceRows([...added, ...updated])
   for (const row of [...added, ...updated]) {
     entries.set(row.id, row)
-    if (isCompendiumKind(row.kind)) {
-      deletedSeedKeys.delete(`${row.kind}:${(row.itemKey || row.name).toLowerCase()}`)
+  }
+
+  let deletedSeedsChanged = false
+  if (isCompendiumKind(kind)) {
+    for (const sk of restoredSeedKeys) {
+      if (deletedSeedKeys.delete(sk)) deletedSeedsChanged = true
+    }
+    for (const sk of removedSeedKeys) {
+      if (!deletedSeedKeys.has(sk)) {
+        deletedSeedKeys.add(sk)
+        deletedSeedsChanged = true
+      }
     }
   }
+  if (deletedSeedsChanged) {
+    await persistDeletedSeedKeys()
+  }
+
   snapshot()
   return {
+    syncMode,
     added: added.length,
     updated: updated.length,
     skipped,
+    removed,
+    removedItems,
     rejected: rejections.length,
     rejections,
     items: isCompendiumKind(kind) ? listEffectiveReference(kind) : listReference(kind),
@@ -441,7 +847,7 @@ export async function seedCompendiumDefaults() {
 
 export async function upsertReference(input: Partial<ReferenceEntry> & { kind: ReferenceKind; name: string }) {
   const className = input.kind === 'subclass' ? input.className?.trim() ?? '' : ''
-  const itemKey = isCompendiumKind(input.kind)
+  const itemKey = usesGeneratedItemKey(input.kind)
     ? normalizeItemKey(input.itemKey, input.name)
     : (input.itemKey ?? '').trim()
   const current =
@@ -453,23 +859,24 @@ export async function upsertReference(input: Partial<ReferenceEntry> & { kind: R
 
   const groupName =
     input.groupName !== undefined
-      ? isCompendiumKind(input.kind)
-        ? normalizeGroupSingleWord(input.groupName)
-        : input.groupName.trim()
+      ? normalizeGroupForKind(input.kind, input.groupName)
       : current?.groupName
   const status =
     input.status !== undefined
       ? normalizeReferenceStatus(input.status)
       : current?.status ?? (isCompendiumKind(input.kind) ? 'approved' : undefined)
-  const parentKey = input.parentKey !== undefined ? input.parentKey.trim() : current?.parentKey
+  const rawParentKey = input.parentKey !== undefined ? input.parentKey.trim() : current?.parentKey
   const era =
     input.era !== undefined
       ? normalizeReferenceEra(input.era)
       : current?.era ?? (isCompendiumKind(input.kind) ? 'medieval' : undefined)
-  const metadata =
+  const rawMetadata =
     input.metadata !== undefined || current?.metadata
       ? { ...(current?.metadata ?? {}), ...(input.metadata ?? {}) }
       : undefined
+  const normalizedLink = normalizeEntryMetadataAndParent(input.kind, rawParentKey, rawMetadata)
+  const parentKey = normalizedLink.parentKey || undefined
+  const metadata = normalizedLink.metadata
 
   const row: ReferenceEntry = {
     id: current?.id ?? input.id ?? randomUUID(),
@@ -575,6 +982,32 @@ function dbRecord(row: ReferenceEntry) {
   }
 }
 
+async function deleteReferenceRows(ids: string[]) {
+  lastRefreshedAt = Date.now()
+  const useEnvInTest = process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV === 'true'
+  if (process.env.NODE_ENV === 'test' && !useEnvInTest) return
+  const sb = getSupabaseAdmin()
+  if (!sb) {
+    if (isSharedDeploymentEnvironment()) {
+      throw new PersistenceError('Banco durável não configurado neste ambiente publicado.')
+    }
+    return
+  }
+  if (!ids.length) return
+  const CHUNK = 200
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const slice = ids.slice(i, i + CHUNK)
+    const { error } = await sb.from('CatalogoReferencia').delete().in('id', slice)
+    if (error) {
+      console.warn('[catálogo] Falha ao remover itens ausentes na sincronização:', error.message)
+      throw new PersistenceError(
+        'Não foi possível remover itens antigos no banco durante a sincronização.',
+        error,
+      )
+    }
+  }
+}
+
 async function upsertReferenceRows(rows: ReferenceEntry[]) {
   lastRefreshedAt = Date.now()
   const useEnvInTest = process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV === 'true'
@@ -587,33 +1020,37 @@ async function upsertReferenceRows(rows: ReferenceEntry[]) {
     return
   }
   if (!rows.length) return
-  let { error } = await sb.from('CatalogoReferencia').upsert(rows.map(dbRecord), { onConflict: 'id' })
-  if (error && extendedColumnsSupported && /column .* does not exist|PGRST204/i.test(error.message)) {
-    extendedColumnsSupported = false
-    const fallbackRes = await sb.from('CatalogoReferencia').upsert(rows.map(legacyDbRecord), { onConflict: 'id' })
-    error = fallbackRes.error
-  }
-  if (!error) return
-  if (!/duplicate key/i.test(error.message)) {
-    console.warn('[catálogo] Falha ao gravar:', error.message)
-    throw new PersistenceError('Não foi possível gravar o catálogo no banco. A lista anterior continua valendo.', error)
-  }
-  for (const row of rows) {
-    const record = dbRecord(row)
-    const { id: _id, ...rest } = record
-    const { data, error: updateError } = await sb
-      .from('CatalogoReferencia')
-      .update(rest)
-      .eq('kind', row.kind)
-      .eq('name', row.name)
-      .eq('class_name', row.className)
-      .select('id')
-    if (updateError || !data?.length) {
-      console.warn('[catálogo] Falha ao gravar:', updateError?.message ?? error.message)
-      throw new PersistenceError(
-        'Não foi possível gravar o catálogo no banco. A lista anterior continua valendo.',
-        updateError ?? error,
-      )
+  const CHUNK = 200
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const slice = rows.slice(i, i + CHUNK)
+    let { error } = await sb.from('CatalogoReferencia').upsert(slice.map(dbRecord), { onConflict: 'id' })
+    if (error && extendedColumnsSupported && /column .* does not exist|PGRST204/i.test(error.message)) {
+      extendedColumnsSupported = false
+      const fallbackRes = await sb.from('CatalogoReferencia').upsert(slice.map(legacyDbRecord), { onConflict: 'id' })
+      error = fallbackRes.error
+    }
+    if (!error) continue
+    if (!/duplicate key/i.test(error.message)) {
+      console.warn('[catálogo] Falha ao gravar:', error.message)
+      throw new PersistenceError('Não foi possível gravar o catálogo no banco. A lista anterior continua valendo.', error)
+    }
+    for (const row of slice) {
+      const record = dbRecord(row)
+      const { id: _id, ...rest } = record
+      const { data, error: updateError } = await sb
+        .from('CatalogoReferencia')
+        .update(rest)
+        .eq('kind', row.kind)
+        .eq('name', row.name)
+        .eq('class_name', row.className)
+        .select('id')
+      if (updateError || !data?.length) {
+        console.warn('[catálogo] Falha ao gravar:', updateError?.message ?? error.message)
+        throw new PersistenceError(
+          'Não foi possível gravar o catálogo no banco. A lista anterior continua valendo.',
+          updateError ?? error,
+        )
+      }
     }
   }
 }
@@ -639,20 +1076,27 @@ export async function hydrateReferenceCatalog() {
   }
   const PAGE = 1000
   const loadPaged = async (columns: string): Promise<{ rows: Array<Record<string, unknown>>; error: { message: string } | null }> => {
-    const acc: Array<Record<string, unknown>> = []
-    for (let offset = 0; offset < 50_000; offset += PAGE) {
-      const res = await sb
-        .from('CatalogoReferencia')
-        .select(columns)
-        .order('sort_order', { ascending: true })
-        .order('id', { ascending: true })
-        .range(offset, offset + PAGE - 1)
-      if (res.error) return { rows: [], error: res.error }
-      const chunk = (res.data as unknown as Array<Record<string, unknown>> | null) ?? []
-      acc.push(...chunk)
-      if (chunk.length < PAGE) break
+    try {
+      const acc: Array<Record<string, unknown>> = []
+      for (let offset = 0; offset < 50_000; offset += PAGE) {
+        const res = await sb
+          .from('CatalogoReferencia')
+          .select(columns)
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true })
+          .range(offset, offset + PAGE - 1)
+        if (res.error) return { rows: [], error: res.error }
+        const chunk = (res.data as unknown as Array<Record<string, unknown>> | null) ?? []
+        acc.push(...chunk)
+        if (chunk.length < PAGE) break
+      }
+      return { rows: acc, error: null }
+    } catch (err) {
+      return {
+        rows: [],
+        error: { message: err instanceof Error ? err.message : String(err) },
+      }
     }
-    return { rows: acc, error: null }
   }
 
   let data: Array<Record<string, unknown>> | null = null

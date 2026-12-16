@@ -96,7 +96,7 @@ export function SessionTableMetaForm({
         >
           {f.label}
           <input
-            className="input-feudal mt-1 pl-4 normal-case disabled:cursor-not-allowed disabled:opacity-70"
+            className="input-feudal mt-1 normal-case disabled:cursor-not-allowed disabled:opacity-70"
             value={(f.key === 'campaignName' ? synced.campaignName : value[f.key]) ?? ''}
             readOnly={f.readOnly}
             onChange={(e) => patchField(f.key, e.target.value)}

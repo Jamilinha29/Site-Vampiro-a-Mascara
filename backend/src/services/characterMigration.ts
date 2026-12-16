@@ -1,0 +1,571 @@
+import type { ReferenceEntry } from './referenceCatalog.js'
+import type {
+  ActiveEffect,
+  CharacterIdentity,
+  CharacterInventoryItem,
+  CharacterLevelUpEntry,
+  CharacterTurnEconomy,
+  CharacterVitalsMeta,
+  CharacterWallet,
+  CharacterWalletLedgerEntry,
+  CraftSpecializationSelection,
+  CreatedSkill,
+  PendingMigrationChoices,
+  ProfileCharacter,
+} from './profileStore.js'
+import {
+  CURRENT_CHARACTER_SCHEMA_VERSION,
+  computeItemPotentialDefenseBonus,
+  durabilityMaxForRarity,
+  foldLookup,
+  getManaAttributeForClass,
+  getOfficialClassProfile,
+  inferWeaponMetadata,
+  initialToolForCraft,
+  isCombatWeaponSkill,
+  isShieldLikeItem,
+  isVampireSpecies,
+  resolveCanonicalCraftFamily,
+  resolveEffectiveClassProfile,
+  resolvePrimaryCraftFamily,
+  sumEquippedDefenseBonus,
+  type SubclassDiceOverride,
+} from './valdombraRules.js'
+
+export { CURRENT_CHARACTER_SCHEMA_VERSION }
+
+export type MigrationCatalogInput =
+  | readonly ReferenceEntry[]
+  | {
+      equipment?: readonly ReferenceEntry[]
+      subclasses?: readonly ReferenceEntry[]
+      crafts?: readonly ReferenceEntry[]
+    }
+  | null
+  | undefined
+
+export type LegacyCharacterMigrationInput = Partial<ProfileCharacter> & {
+  id: string
+  name: string
+  species: string
+  level: number
+  hp: { current: number; max: number }
+  copper?: number
+  wallet?: Partial<CharacterWallet> & { copper?: number }
+}
+
+function toInt(value: unknown, fallback = 0): number {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return Math.trunc(fallback)
+  return Math.trunc(n)
+}
+
+function normalizeCatalog(catalog: MigrationCatalogInput): {
+  equipment: readonly ReferenceEntry[]
+  subclasses: readonly ReferenceEntry[]
+  crafts: readonly ReferenceEntry[]
+} {
+  if (!catalog) return { equipment: [], subclasses: [], crafts: [] }
+  if (Array.isArray(catalog)) {
+    const entries = catalog as readonly ReferenceEntry[]
+    return {
+      equipment: entries.filter((e) => e.kind === 'equipment_type'),
+      subclasses: entries.filter((e) => e.kind === 'subclass'),
+      crafts: entries.filter((e) => e.kind === 'craft'),
+    }
+  }
+  const obj = catalog as {
+    equipment?: readonly ReferenceEntry[]
+    subclasses?: readonly ReferenceEntry[]
+    crafts?: readonly ReferenceEntry[]
+  }
+  return {
+    equipment: obj.equipment ?? [],
+    subclasses: obj.subclasses ?? [],
+    crafts: obj.crafts ?? [],
+  }
+}
+
+function toSubclassOverride(
+  subclassName: string | null | undefined,
+  subclasses: readonly ReferenceEntry[],
+): SubclassDiceOverride | null {
+  if (!subclassName?.trim()) return null
+  const needle = foldLookup(subclassName)
+  const entry = subclasses.find((s) => foldLookup(s.name) === needle)
+  if (!entry?.metadata) return null
+  const m = entry.metadata
+  return {
+    hpDie: typeof m.hpDie === 'string' ? m.hpDie : null,
+    manaDie: typeof m.manaDie === 'string' ? m.manaDie : null,
+    caDie: typeof m.caDie === 'string' ? m.caDie : null,
+    initiativeBase: typeof m.initiativeBase === 'string' ? m.initiativeBase : null,
+    initiativeClass: typeof m.initiativeClass === 'string' ? m.initiativeClass : null,
+  }
+}
+
+function enrichInventoryItem(
+  item: CharacterInventoryItem,
+  equipmentById: Map<string, ReferenceEntry>,
+  equipmentByName: Map<string, ReferenceEntry>,
+): CharacterInventoryItem {
+  const catalogMatch =
+    (item.sourceEntityId ? equipmentById.get(item.sourceEntityId) : undefined) ??
+    equipmentById.get(item.id) ??
+    equipmentByName.get(foldLookup(item.name))
+  const meta = (catalogMatch?.metadata as Record<string, unknown> | undefined) ?? null
+  const next: CharacterInventoryItem = { ...item }
+
+  const isWeapon = next.category === 'weapon'
+  const isArmor = next.category === 'armor'
+  const isShield = isShieldLikeItem(next)
+  const isDefensiveSlot =
+    next.slot === 'head' || next.slot === 'torso' || next.slot === 'hands' || next.slot === 'feet'
+
+  if (isWeapon) {
+    const inferred = inferWeaponMetadata(next.name, meta)
+    if (!next.weaponType) next.weaponType = inferred.weaponType
+    if (!next.gripType) next.gripType = inferred.gripType
+    if (!next.activeGrip) {
+      next.activeGrip =
+        next.gripType === 'two_hands' || next.gripType === 'ranged' ? 'two_hands' : 'one_hand'
+    }
+    if (next.damageDieOneHand === undefined) next.damageDieOneHand = inferred.damageDieOneHand
+    if (next.damageDieTwoHands === undefined) next.damageDieTwoHands = inferred.damageDieTwoHands
+    if (!next.attackAttribute) next.attackAttribute = inferred.attackAttribute
+    if (!next.damageTags || next.damageTags.length === 0) next.damageTags = inferred.damageTags
+    if (!next.linkedSkillKey) next.linkedSkillKey = inferred.linkedSkillKey
+  }
+
+  if (isWeapon || isArmor || isShield) {
+    const fallbackMax = durabilityMaxForRarity(next.rarity)
+    const durMax = Math.max(
+      1,
+      toInt(next.durabilityMax ?? next.durability?.max ?? fallbackMax, fallbackMax),
+    )
+    const rawCur = next.durabilityCurrent ?? next.durability?.current ?? durMax
+    const durCur = Math.max(0, Math.min(durMax, toInt(rawCur, durMax)))
+    next.durabilityMax = durMax
+    next.durabilityCurrent = durCur
+    next.durability = {
+      current: durCur,
+      max: durMax,
+    }
+  }
+
+  if (isArmor || isShield || isDefensiveSlot) {
+    const derivedBonus = Math.max(0, toInt(computeItemPotentialDefenseBonus(next), 0))
+    if (next.defenseBonus === undefined || next.defenseBonus === null) {
+      if (isArmor || isShield || derivedBonus > 0) {
+        next.defenseBonus = derivedBonus
+      }
+    } else {
+      next.defenseBonus = Math.max(0, toInt(next.defenseBonus, derivedBonus))
+    }
+  }
+
+  return next
+}
+
+function normalizeCharacterWallet(sheet: LegacyCharacterMigrationInput): {
+  wallet: CharacterWallet
+  walletLedger: CharacterWalletLedgerEntry[]
+} {
+  const rawWallet = (sheet.wallet ?? {}) as Partial<CharacterWallet> & { copper?: number }
+  const legacyRootCopper =
+    typeof sheet.copper === 'number' && Number.isFinite(sheet.copper) ? Math.max(0, toInt(sheet.copper)) : 0
+  const legacyWalletCopper =
+    typeof rawWallet.copper === 'number' && Number.isFinite(rawWallet.copper)
+      ? Math.max(0, toInt(rawWallet.copper))
+      : 0
+  const existingBronze = Math.max(0, toInt(rawWallet.bronze ?? 0))
+
+  const wallet: CharacterWallet = {
+    gold: Math.max(0, toInt(rawWallet.gold ?? 0)),
+    silver: Math.max(0, toInt(rawWallet.silver ?? 0)),
+    bronze: Math.max(0, toInt(existingBronze + legacyWalletCopper + legacyRootCopper)),
+    bloodCoins: Math.max(0, toInt(rawWallet.bloodCoins ?? 0)),
+    sealedContracts: Math.max(0, toInt(rawWallet.sealedContracts ?? 0)),
+    faeFavors: Math.max(0, toInt(rawWallet.faeFavors ?? 0)),
+  }
+
+  const walletLedger: CharacterWalletLedgerEntry[] = Array.isArray(sheet.walletLedger)
+    ? sheet.walletLedger.map((entry) => ({
+        ...entry,
+        amount: toInt(entry.amount, 0),
+      }))
+    : []
+
+  return { wallet, walletLedger }
+}
+
+function migrateCraftIdentity(
+  identity: CharacterIdentity,
+  craftsCatalog: readonly ReferenceEntry[],
+): {
+  identity: CharacterIdentity
+  needsProfessions: boolean
+} {
+  const nextIdentity: CharacterIdentity = {
+    ...identity,
+    patrons: Array.isArray(identity.patrons) ? [...identity.patrons] : [],
+    editCounts: {
+      house: toInt(identity.editCounts?.house ?? 0),
+      nature: toInt(identity.editCounts?.nature ?? 0),
+      demeanor: toInt(identity.editCounts?.demeanor ?? 0),
+      concept: toInt(identity.editCounts?.concept ?? 0),
+      residence: toInt(identity.editCounts?.residence ?? 0),
+    },
+  }
+
+  const rawSpecs = Array.isArray(nextIdentity.craftSpecializations)
+    ? nextIdentity.craftSpecializations
+    : []
+
+  if (rawSpecs.length > 0) {
+    nextIdentity.craftSpecializations = rawSpecs.map((spec, index): CraftSpecializationSelection => {
+      const origin = resolveCanonicalCraftFamily(spec.oficioOrigemId) ?? spec.oficioOrigemId
+      return {
+        ...spec,
+        oficioOrigemId: origin,
+        role: spec.role ?? (index === 0 ? 'primary' : 'secondary'),
+        specialtyLevel: Math.max(0, Math.min(5, toInt(spec.specialtyLevel ?? 0))),
+        knowledgePoints: Math.max(0, toInt(spec.knowledgePoints ?? 0)),
+        unlockedRecipes: Array.isArray(spec.unlockedRecipes) ? [...spec.unlockedRecipes] : [],
+      }
+    })
+    if (!nextIdentity.craftFamilies || nextIdentity.craftFamilies.length === 0) {
+      nextIdentity.craftFamilies = Array.from(
+        new Set(nextIdentity.craftSpecializations.map((s) => s.oficioOrigemId).filter(Boolean)),
+      ).slice(0, 2)
+    }
+    return { identity: nextIdentity, needsProfessions: false }
+  }
+
+  // Ficha antiga com craftKey/craftName único salvo: preserva como especialização Nv. 0 sem inventar nada
+  const legacyCraftName = nextIdentity.craftName?.trim()
+  const legacyCraftKey = nextIdentity.craftKey?.trim()
+  if (legacyCraftName || legacyCraftKey) {
+    const matched = craftsCatalog.find(
+      (c) =>
+        (legacyCraftKey && foldLookup(c.itemKey ?? c.id) === foldLookup(legacyCraftKey)) ||
+        (legacyCraftName && foldLookup(c.name) === foldLookup(legacyCraftName)),
+    )
+    const family =
+      resolveCanonicalCraftFamily(matched?.groupName) ??
+      resolveCanonicalCraftFamily(nextIdentity.craftFamilies?.[0]) ??
+      resolveCanonicalCraftFamily(legacyCraftName) ??
+      matched?.groupName?.trim() ??
+      'Metalurgia e Armamento'
+
+    const spec: CraftSpecializationSelection = {
+      oficioOrigemId: family,
+      craftKey: legacyCraftKey || matched?.itemKey || foldLookup(legacyCraftName || family),
+      craftName: legacyCraftName || matched?.name || family,
+      competenceKey:
+        typeof matched?.metadata?.competenceKey === 'string'
+          ? matched.metadata.competenceKey
+          : null,
+      role: 'primary',
+      specialtyLevel: 0,
+      knowledgePoints: 0,
+      unlockedRecipes: [],
+    }
+    nextIdentity.craftSpecializations = [spec]
+    if (!nextIdentity.craftFamilies || nextIdentity.craftFamilies.length === 0) {
+      nextIdentity.craftFamilies = [family]
+    }
+    return { identity: nextIdentity, needsProfessions: false }
+  }
+
+  // Sem ofícios ou especializações escolhidos -> sinalizar pendência visual (NUNCA sortear/inventar)
+  const hasFamiliesOnly = Array.isArray(nextIdentity.craftFamilies) && nextIdentity.craftFamilies.length > 0
+  return { identity: nextIdentity, needsProfessions: !hasFamiliesOnly }
+}
+
+/** Calcula de forma determinística todas as pendências visuais de migração de uma ficha. */
+export function computePendingMigrationChoices(sheet: {
+  level: number
+  subclass?: string | null
+  identity?: Partial<CharacterIdentity> | null
+  createdSkills?: readonly CreatedSkill[] | null
+}): PendingMigrationChoices {
+  const idn = sheet.identity ?? {}
+  const hasSpecs = Array.isArray(idn.craftSpecializations) && idn.craftSpecializations.length > 0
+  const hasLegacyCraft = Boolean(idn.craftKey?.trim() || idn.craftName?.trim())
+  const hasFamilies = Array.isArray(idn.craftFamilies) && idn.craftFamilies.length > 0
+  const needsProfessions = !hasSpecs && !hasLegacyCraft && !hasFamilies
+
+  const skillsMissingWeaponType = (sheet.createdSkills ?? [])
+    .filter((sk) => isCombatWeaponSkill(sk))
+    .map((sk) => sk.id)
+
+  const needsSubclass = Math.trunc(sheet.level) >= 5 && !sheet.subclass?.trim()
+
+  const out: PendingMigrationChoices = {}
+  if (needsProfessions) out.needsProfessions = true
+  if (skillsMissingWeaponType.length > 0) out.skillsMissingWeaponType = skillsMissingWeaponType
+  if (needsSubclass) out.needsSubclass = true
+  return out
+}
+
+function hasExistingInitialTool(
+  inventory: readonly CharacterInventoryItem[],
+  identity: CharacterIdentity,
+): boolean {
+  const primaryFamily = resolvePrimaryCraftFamily(identity)
+  if (!primaryFamily) return false
+  const expectedTool = initialToolForCraft({ family: primaryFamily })
+  if (!expectedTool) return false
+  const targetName = foldLookup(expectedTool.name)
+  return inventory.some(
+    (item) =>
+      foldLookup(item.name) === targetName ||
+      foldLookup(item.sourceEntityId ?? '') === foldLookup(`initial-tool:${primaryFamily}`),
+  )
+}
+
+/**
+ * Migrador Automático de Fichas Antigas (Valdombra 1242 — `schemaVersion = 2`).
+ *
+ * Regras garantidas:
+ * - Inclui TODOS os estados de ficha: rascunho (`draft`), fichas que viraram rascunho/revisão
+ *   (`changes` / `needsRuleReview`), aguardando (`submitted`) e aprovadas (`approved`).
+ * - Zero perda de dados: preserva HP, Mana/Glamour, Sangue, CA, XP, nível, atributos, aptidões,
+ *   inventário, habilidades, histórico, aprovação e saldos existentes.
+ * - Zero números flutuantes: todos os cálculos numéricos usam inteiros estritos (`Math.trunc`).
+ * - 100% idempotente: executar 1 vez ou N vezes produz resultado idêntico.
+ */
+export function migrateCharacterSheet(
+  rawSheet: LegacyCharacterMigrationInput,
+  catalog?: MigrationCatalogInput,
+): ProfileCharacter {
+  const { equipment, subclasses, crafts } = normalizeCatalog(catalog)
+  const equipmentById = new Map<string, ReferenceEntry>()
+  const equipmentByName = new Map<string, ReferenceEntry>()
+  for (const entry of equipment) {
+    if (entry.id) equipmentById.set(entry.id, entry)
+    if (entry.itemKey) equipmentById.set(entry.itemKey, entry)
+    if (entry.name) equipmentByName.set(foldLookup(entry.name), entry)
+  }
+
+  // Clona removendo eventual campo legado `copper` da raiz sem alterar a referência recebida
+  const { copper: _rootCopper, ...baseCopy } = rawSheet as LegacyCharacterMigrationInput & {
+    copper?: number
+  }
+  const cloned = JSON.parse(JSON.stringify(baseCopy)) as ProfileCharacter
+
+  const safeLevel = Math.max(0, toInt(cloned.level ?? 1, 1))
+  const safeHpMax = Math.max(1, toInt(cloned.hp?.max ?? 10, 10))
+  const safeHpCurrent = Math.max(0, Math.min(safeHpMax, toInt(cloned.hp?.current ?? safeHpMax, safeHpMax)))
+
+  // 2. Enriquecimento de Armas e Equipamentos no Inventário (executado antes da CA reversa)
+  const enrichedInventory = (Array.isArray(cloned.inventory) ? cloned.inventory : []).map((item) =>
+    enrichInventoryItem(item, equipmentById, equipmentByName),
+  )
+
+  // 1. Dados da Classe e Bases Reversas (estritamente inteiras >= 1, sem sobrescrever existentes)
+  const className = cloned.characterClass?.trim() || null
+  const subclassOverride = toSubclassOverride(cloned.subclass, subclasses)
+  const effectiveClass = resolveEffectiveClassProfile(className, subclassOverride)
+  const officialClass = getOfficialClassProfile(className)
+
+  const prevVitals: CharacterVitalsMeta = { ...(cloned.vitals ?? {}) }
+  const speciesIsVampire = isVampireSpecies(cloned.species)
+  const speciesUsesMana =
+    !speciesIsVampire &&
+    cloned.mana != null &&
+    Number.isFinite(cloned.mana.max) &&
+    toInt(cloned.mana.max) > 0
+
+  const hpDie = prevVitals.hpDie ?? prevVitals.dadoHp ?? effectiveClass?.hpDie ?? officialClass?.hpDie ?? null
+  const manaDie = speciesIsVampire
+    ? null
+    : (prevVitals.manaDie ?? prevVitals.dadoMana ?? effectiveClass?.manaDie ?? officialClass?.manaDie ?? null)
+  const caDie = prevVitals.caDie ?? prevVitals.dadoCa ?? effectiveClass?.caDie ?? officialClass?.caDie ?? null
+  const divisorCa = Math.max(1, toInt(prevVitals.divisorCa ?? 2, 2))
+  const iniciativa =
+    prevVitals.iniciativa ??
+    effectiveClass?.initiativeByClass.formula ??
+    officialClass?.initiativeByClass.formula ??
+    '1d20 + Raciocínio'
+
+  const vigor = toInt(cloned.balanceStats?.vigor ?? 0, 0)
+  const hpRoll =
+    prevVitals.hpRoll != null && Number.isFinite(prevVitals.hpRoll)
+      ? Math.max(1, toInt(prevVitals.hpRoll))
+      : Math.max(1, toInt(safeHpMax - vigor))
+
+  let manaRoll: number | null = null
+  if (speciesIsVampire) {
+    manaRoll = null
+  } else if (prevVitals.manaRoll != null && Number.isFinite(prevVitals.manaRoll)) {
+    manaRoll = Math.max(1, toInt(prevVitals.manaRoll))
+  } else if (speciesUsesMana && cloned.mana) {
+    const manaAttrKey = effectiveClass?.manaAttribute ?? getManaAttributeForClass(className)
+    const manaAttrVal = toInt(cloned.balanceStats?.[manaAttrKey] ?? 0, 0)
+    manaRoll = Math.max(1, toInt(toInt(cloned.mana.max) - manaAttrVal))
+  }
+
+  const equippedDefenseBonus = Math.max(0, toInt(sumEquippedDefenseBonus(enrichedInventory), 0))
+  const hasExplicitCaValue = prevVitals.caValue != null && Number.isFinite(prevVitals.caValue)
+  const fallbackBase = 10 + Math.max(0, safeLevel - 1)
+  const existingCaValue = hasExplicitCaValue
+    ? Math.max(1, toInt(prevVitals.caValue))
+    : Math.max(1, toInt(fallbackBase + equippedDefenseBonus))
+  const caBaseRoll =
+    prevVitals.caBaseRoll != null && Number.isFinite(prevVitals.caBaseRoll)
+      ? Math.max(1, toInt(prevVitals.caBaseRoll))
+      : hasExplicitCaValue
+        ? Math.max(1, toInt(existingCaValue - equippedDefenseBonus))
+        : Math.max(1, toInt(fallbackBase))
+
+  const nextVitals: CharacterVitalsMeta = {
+    ...prevVitals,
+    hpDie,
+    dadoHp: hpDie,
+    hpRoll,
+    manaDie,
+    dadoMana: manaDie,
+    manaRoll,
+    caDie,
+    dadoCa: caDie,
+    divisorCa,
+    iniciativa,
+    caBaseRoll,
+    caValue: existingCaValue,
+  }
+
+  const levelUpHistory: CharacterLevelUpEntry[] = Array.isArray(cloned.levelUpHistory)
+    ? cloned.levelUpHistory
+    : []
+  const lastRolledLevel =
+    cloned.lastRolledLevel != null && Number.isFinite(cloned.lastRolledLevel)
+      ? Math.max(0, toInt(cloned.lastRolledLevel))
+      : safeLevel
+
+  // 3. Carteira por Personagem e Padronização de Bronze (copper -> bronze sem perda, idempotente)
+  const { wallet, walletLedger } = normalizeCharacterWallet(rawSheet)
+
+  // 4. Ofícios, Especializações e Maestria (Nv. 0 a 5)
+  const rawIdn = cloned.identity ?? ({} as Partial<CharacterIdentity>)
+  const baseIdentity: CharacterIdentity = {
+    faith: null,
+    house: null,
+    nature: null,
+    demeanor: null,
+    concept: null,
+    residence: null,
+    chronicleName: null,
+    ...rawIdn,
+    patrons: Array.isArray(rawIdn.patrons) ? rawIdn.patrons : [],
+    editCounts: {
+      house: toInt(rawIdn.editCounts?.house ?? 0),
+      nature: toInt(rawIdn.editCounts?.nature ?? 0),
+      demeanor: toInt(rawIdn.editCounts?.demeanor ?? 0),
+      concept: toInt(rawIdn.editCounts?.concept ?? 0),
+      residence: toInt(rawIdn.editCounts?.residence ?? 0),
+    },
+  }
+  const { identity: migratedIdentity } = migrateCraftIdentity(baseIdentity, crafts)
+  const initialToolGranted =
+    Boolean(cloned.initialToolGranted) || hasExistingInitialTool(enrichedInventory, migratedIdentity)
+
+  // 5. Habilidades Legadas e Subclasse (Nível 5+)
+  const safeSkills: CreatedSkill[] = Array.isArray(cloned.createdSkills) ? cloned.createdSkills : []
+  const pendingMigrationChoices = computePendingMigrationChoices({
+    level: safeLevel,
+    subclass: cloned.subclass,
+    identity: migratedIdentity,
+    createdSkills: safeSkills,
+  })
+
+  // 6. Estruturas da Mesa e Condições (inicializar somente se ausentes)
+  const safeEffects: ActiveEffect[] = Array.isArray(cloned.effects)
+    ? cloned.effects
+    : Array.isArray(cloned.activeConditions)
+      ? cloned.activeConditions
+      : []
+  const activeConditions: ActiveEffect[] = Array.isArray(cloned.activeConditions)
+    ? cloned.activeConditions
+    : [...safeEffects]
+  const turnEconomy: CharacterTurnEconomy = cloned.turnEconomy
+    ? {
+        action: Boolean(cloned.turnEconomy.action),
+        reaction: Boolean(cloned.turnEconomy.reaction),
+        movement: Boolean(cloned.turnEconomy.movement),
+      }
+    : { action: false, reaction: false, movement: false }
+  const discoveredCodexIds: string[] = Array.isArray(cloned.discoveredCodexIds)
+    ? cloned.discoveredCodexIds
+    : []
+
+  const existingClaimed = Array.isArray(cloned.claimedRewardLevels)
+    ? cloned.claimedRewardLevels.map((n) => Math.trunc(n)).filter((n) => n >= 1 && n <= 20)
+    : Array.from({ length: Math.min(20, safeLevel) }, (_, i) => i + 1)
+
+  const expectedUnlockedTiers: number[] = []
+  if (safeLevel >= 1) expectedUnlockedTiers.push(1)
+  if (safeLevel >= 7) expectedUnlockedTiers.push(2)
+  if (safeLevel >= 14) expectedUnlockedTiers.push(3)
+  if (safeLevel >= 18) expectedUnlockedTiers.push(4)
+  const unlockedSpeciesTraitTiers = Array.from(
+    new Set([...(cloned.unlockedSpeciesTraitTiers ?? []), ...expectedUnlockedTiers]),
+  ).sort((a, b) => a - b)
+
+  const primarySubclass = cloned.subclass ?? cloned.subclasses?.primary ?? null
+  const secondarySubclass = cloned.secondarySubclass ?? cloned.subclasses?.secondary ?? null
+  const prevPending = cloned.pendingRewards
+  const pendingRewards = {
+    aptitudePoints: Math.max(0, toInt(prevPending?.aptitudePoints ?? 0)),
+    attributePoints: Math.max(0, toInt(prevPending?.attributePoints ?? 0)),
+    pendingPrimarySubclass:
+      prevPending?.pendingPrimarySubclass ?? (safeLevel >= 5 && !primarySubclass),
+    pendingSecondarySubclass:
+      prevPending?.pendingSecondarySubclass ?? (safeLevel >= 10 && !secondarySubclass),
+  }
+
+  const migrated: ProfileCharacter = {
+    ...cloned,
+    level: safeLevel,
+    subclass: primarySubclass,
+    secondarySubclass,
+    subclasses: { primary: primarySubclass, secondary: secondarySubclass },
+    claimedRewardLevels: existingClaimed,
+    unlockedSpeciesTraitTiers,
+    pendingRewards,
+    hp: {
+      current: safeHpCurrent,
+      max: safeHpMax,
+    },
+    ...(speciesIsVampire
+      ? {
+          blood: cloned.blood
+            ? {
+                current: Math.max(0, toInt(cloned.blood.current)),
+                max: Math.max(1, toInt(cloned.blood.max)),
+              }
+            : undefined,
+        }
+      : {}),
+    identity: migratedIdentity,
+    inventory: enrichedInventory,
+    createdSkills: safeSkills,
+    carryCapacityKg: cloned.carryCapacityKg ?? 28,
+    sheetRevision: cloned.sheetRevision ?? 0,
+    vitals: nextVitals,
+    schemaVersion: CURRENT_CHARACTER_SCHEMA_VERSION,
+    levelUpHistory,
+    lastRolledLevel,
+    wallet,
+    walletLedger,
+    initialToolGranted,
+    pendingMigrationChoices,
+    effects: safeEffects,
+    activeConditions,
+    turnEconomy,
+    discoveredCodexIds,
+  }
+
+  return migrated
+}

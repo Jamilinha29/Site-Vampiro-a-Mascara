@@ -31,7 +31,7 @@ export function AdminNoticesPanel() {
           <label className="mt-1 block text-xs uppercase text-on-surface-variant">
             Título
             <input
-              className="input-feudal mt-1 pl-4"
+              className="input-feudal mt-1"
               value={title}
               maxLength={120}
               onChange={(e) => setTitle(e.target.value)}
@@ -40,7 +40,7 @@ export function AdminNoticesPanel() {
           <label className="block text-xs uppercase text-on-surface-variant">
             Mensagem
             <textarea
-              className="input-feudal textarea-compact mt-1 pl-4"
+              className="input-feudal textarea-compact mt-1"
               value={message}
               maxLength={500}
               onChange={(e) => setMessage(e.target.value)}

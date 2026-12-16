@@ -1,0 +1,484 @@
+import request from 'supertest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { app } from '../../backend/src/index.js'
+import { signDevToken } from '../../backend/src/services/devAuth.js'
+import {
+  resetDocumentRevisionsForTests,
+  setRemoteDocumentBackendForTests,
+} from '../../backend/src/services/campaignDocuments.js'
+import {
+  createEntity,
+  createScheduledSession,
+  publishEntity,
+  resetEntitiesForTests,
+  resetSessionsForTests,
+  updateScheduledSession,
+} from '../../backend/src/services/chronicleStore.js'
+import { creditCoins, getCourtWallet, resetCourtForTests } from '../../backend/src/services/courtStore.js'
+import { resetIdempotencyStoreForTests } from '../../backend/src/services/idempotencyStore.js'
+import { resetOperationsForTests } from '../../backend/src/services/operationLog.js'
+import {
+  applyCharacterXp,
+  getCharacter,
+  performInventoryItemAction,
+  resetProfilesForTests,
+  upsertCharacter,
+} from '../../backend/src/services/profileStore.js'
+import { resetReferenceCatalogForTests, upsertReference } from '../../backend/src/services/referenceCatalog.js'
+import { resetRulesForTests } from '../../backend/src/services/rulesState.js'
+import { buyAtTable } from '../../backend/src/services/shopPurchase.js'
+import { resetShopForTests } from '../../backend/src/services/shopStore.js'
+import * as BackendRules from '../../backend/src/services/valdombraRules.js'
+import * as FrontendRules from '../../frontend/src/lib/valdombraRules.js'
+
+const playerEmail = 'etapa2.jogador@ci.local'
+
+describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 15%', () => {
+  let playerToken: string
+
+  beforeEach(() => {
+    setRemoteDocumentBackendForTests(null)
+    resetDocumentRevisionsForTests()
+    resetIdempotencyStoreForTests()
+    resetOperationsForTests()
+    resetProfilesForTests()
+    resetSessionsForTests()
+    resetEntitiesForTests()
+    resetCourtForTests()
+    resetShopForTests()
+    resetReferenceCatalogForTests()
+    resetRulesForTests()
+    playerToken = signDevToken(playerEmail, 'Jogador Etapa 2', 'player').accessToken
+  })
+
+  it('mantém paridade total entre backend e frontend para fórmulas de HP, Mana, CA, Iniciativa e Ofícios', () => {
+    const attrs = { forca: 2, destreza: 4, vigor: 3, inteligencia: 2, raciocinio: 5, percepcao: 3 }
+    expect(BackendRules.computeMaxHp(10, attrs)).toBe(13)
+    expect(FrontendRules.computeMaxHp(10, attrs)).toBe(13)
+
+    // Fé e Ritos & Natureza usam Raciocínio; demais usam Inteligência
+    expect(BackendRules.computeMaxMana(8, 'Clérigo', attrs)).toBe(13)
+    expect(FrontendRules.computeMaxMana(8, 'Clérigo', attrs)).toBe(13)
+    expect(BackendRules.computeMaxMana(8, 'Exorcista', attrs)).toBe(13)
+    expect(BackendRules.computeMaxMana(8, 'Druida', attrs)).toBe(13)
+    expect(BackendRules.computeMaxMana(8, 'Xamã', attrs)).toBe(13)
+    expect(BackendRules.computeMaxMana(8, 'Elementalista', attrs)).toBe(10)
+    expect(FrontendRules.computeMaxMana(8, 'Elementalista', attrs)).toBe(10)
+    expect(BackendRules.computeMaxMana(6, 'Alquimista', attrs)).toBe(8)
+
+    // CA = caBaseRoll + bônus defensivo equipado (nunca soma Destreza automaticamente)
+    const inv = [
+      { name: 'Cota de Malha', category: 'armor', slot: 'torso', rarity: 'incomum', equipped: true, status: 'ok' }, // +2
+      { name: 'Elmo de Ferro', category: 'armor', slot: 'head', rarity: 'raro', equipped: true, status: 'ok' }, // +2
+      { name: 'Escudo Quebrado', category: 'armor', slot: 'hands', rarity: 'ancestral', equipped: true, status: 'broken' }, // 0
+      { name: 'Armadura na Mochila', category: 'armor', slot: 'torso', rarity: 'raro', equipped: false, status: 'ok' }, // 0
+      { name: 'Amuleto Rúnico', category: 'trinket', slot: 'accessory', rarity: 'comum', equipped: true, status: 'ok', statsLabel: '+1 CA' }, // +1 explícito
+    ]
+    expect(BackendRules.computeArmorClassFromState({ caBaseRoll: 8, inventory: inv })).toEqual({
+      base: 8,
+      bonus: 5,
+      total: 13,
+      hasBaseRoll: true,
+    })
+    expect(FrontendRules.computeArmorClassFromState({ caBaseRoll: 8, inventory: inv })).toEqual({
+      base: 8,
+      bonus: 5,
+      total: 13,
+      hasBaseRoll: true,
+    })
+
+    // Verifica todas as raridades para armadura/escudo e elmo/acessório
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'torso', rarity: 'comum', equipped: true })).toBe(1)
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'torso', rarity: 'incomum', equipped: true })).toBe(2)
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'hands', name: 'Escudo Pesado', rarity: 'raro', equipped: true })).toBe(3)
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'torso', rarity: 'ancestral', equipped: true })).toBe(4)
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'head', rarity: 'comum', equipped: true })).toBe(1)
+    expect(BackendRules.computeEquipmentDefenseBonus({ category: 'armor', slot: 'head', rarity: 'raro', equipped: true })).toBe(2)
+  })
+
+  it('calcula Iniciativa nos modos uniform e by_class com fallback de NPC e desempate por Raciocínio e Destreza', () => {
+    const attrs = { raciocinio: 2, destreza: 4, percepcao: 3 }
+
+    const uniformDuelist = BackendRules.computeInitiativeSpec({
+      mode: 'uniform',
+      characterClass: 'Duelista',
+      attributes: attrs,
+    })
+    expect(uniformDuelist).toMatchObject({ formula: '1d20 + Raciocínio', attribute: 'raciocinio', classBonus: 0, modifier: 2 })
+
+    const classDuelist = BackendRules.computeInitiativeSpec({
+      mode: 'by_class',
+      characterClass: 'Duelista',
+      attributes: attrs,
+    })
+    expect(classDuelist).toMatchObject({ formula: '1d20 + Destreza + 2', attribute: 'destreza', classBonus: 2, modifier: 6 })
+
+    const classHunter = BackendRules.computeInitiativeSpec({
+      mode: 'by_class',
+      characterClass: 'Caçador',
+      attributes: attrs,
+    })
+    expect(classHunter).toMatchObject({ formula: '1d20 + Percepção + 2', attribute: 'percepcao', classBonus: 2, modifier: 5 })
+
+    // NPC / Monstro sem classe usa 1d20 + Raciocínio mesmo em by_class
+    const npcInit = BackendRules.computeInitiativeSpec({
+      mode: 'by_class',
+      characterClass: null,
+      attributes: { raciocinio: 3, destreza: 5 },
+    })
+    expect(npcInit).toMatchObject({ formula: '1d20 + Raciocínio', attribute: 'raciocinio', modifier: 3 })
+
+    // Desempate: total desc -> Raciocínio desc -> Destreza desc
+    const sorted = [
+      { label: 'C', total: 15, raciocinio: 2, destreza: 4 },
+      { label: 'A', total: 15, raciocinio: 4, destreza: 1 },
+      { label: 'B', total: 15, raciocinio: 2, destreza: 5 },
+      { label: 'D', total: 18, raciocinio: 1, destreza: 1 },
+    ].sort(BackendRules.compareInitiativeEntries)
+    expect(sorted.map((e) => e.label)).toEqual(['D', 'A', 'B', 'C'])
+  })
+
+  it('sobe de nível rolando Dado HP da classe + Vigor e preserva sobrescrita explícita de subclasse e fallback legado', async () => {
+    const knight = await upsertCharacter(playerEmail, {
+      name: 'Sir Rolagem',
+      species: 'Mortais',
+      characterClass: 'Cavaleiro',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 14, max: 14 },
+      xp: { current: 0, toNext: 50 },
+      balanceStats: { vigor: 3, forca: 3 },
+      vitals: { hpDie: '1d12', hpRoll: 11, manaDie: '1d6', manaRoll: 4, caDie: '1d10', caBaseRoll: 8, caValue: 8, locked: true },
+    })
+
+    const leveled = await applyCharacterXp(playerEmail, knight.id, 60)
+    expect(leveled?.level).toBe(2)
+    const gained = (leveled?.hp.max ?? 0) - 14
+    // 1d12 (1..12) + Vigor (3) => [4, 15]
+    expect(gained).toBeGreaterThanOrEqual(4)
+    expect(gained).toBeLessThanOrEqual(15)
+    expect(leveled?.history?.[0]?.detail).toMatch(/1d12 \+ Vigor/)
+
+    // Subclasse com sobrescrita explícita de Dado HP no catálogo
+    await upsertReference({
+      kind: 'subclass',
+      itemKey: 'sub_guardiao_ferro',
+      name: 'Guardião de Ferro',
+      className: 'Cavaleiro',
+      metadata: { hpDie: '1d20' },
+    })
+    const subKnight = await upsertCharacter(playerEmail, {
+      name: 'Sir Subclasse',
+      species: 'Mortais',
+      characterClass: 'Cavaleiro',
+      subclass: 'Guardião de Ferro',
+      level: 5,
+      isPrimary: false,
+      hp: { current: 40, max: 40 },
+      xp: { current: 0, toNext: 100 },
+      balanceStats: { vigor: 2 },
+      vitals: { hpDie: '1d12', hpRoll: 10, locked: true },
+    })
+    const leveledSub = await applyCharacterXp(playerEmail, subKnight.id, 750)
+    expect(leveledSub?.level).toBe(6)
+    expect(leveledSub?.history?.[0]?.detail).toMatch(/1d20 \+ Vigor/)
+
+    // Ficha legada sem classe oficial e sem hpRoll mantém fallback VITALS_PER_LEVEL (+5)
+    const legacy = await upsertCharacter(playerEmail, {
+      name: 'Legado Sem Classe',
+      species: 'Vampiro',
+      characterClass: null,
+      level: 1,
+      isPrimary: false,
+      hp: { current: 10, max: 10 },
+      xp: { current: 0, toNext: 50 },
+    })
+    const leveledLegacy = await applyCharacterXp(playerEmail, legacy.id, 60)
+    expect(leveledLegacy?.level).toBe(2)
+    expect(leveledLegacy?.hp.max).toBe(15)
+  })
+
+  it('recalcula vitals.caValue ao equipar/desequipar armadura com caBaseRoll e preserva fichas legadas sem caBaseRoll', async () => {
+    const modern = await upsertCharacter(playerEmail, {
+      name: 'Guerreira Moderna',
+      species: 'Mortais',
+      characterClass: 'Cavaleiro',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 12, max: 12 },
+      vitals: { hpDie: '1d12', hpRoll: 10, caDie: '1d10', caBaseRoll: 7, caValue: 7, locked: true },
+      inventory: [
+        {
+          id: 'armor-1',
+          name: 'Cota de Malha Rara',
+          category: 'armor',
+          slot: 'torso',
+          rarity: 'raro',
+          weightKg: 8,
+          equipped: false,
+          status: 'ok',
+        },
+        {
+          id: 'helm-1',
+          name: 'Elmo Comum',
+          category: 'armor',
+          slot: 'head',
+          rarity: 'comum',
+          weightKg: 2,
+          equipped: false,
+          status: 'ok',
+        },
+      ],
+    })
+
+    const eq1 = await performInventoryItemAction({
+      email: playerEmail,
+      characterId: modern.id,
+      itemId: 'armor-1',
+      action: 'equip',
+    })
+    expect(eq1.vitals?.caValue).toBe(10) // 7 + 3 (raro torso)
+
+    const eq2 = await performInventoryItemAction({
+      email: playerEmail,
+      characterId: modern.id,
+      itemId: 'helm-1',
+      action: 'equip',
+    })
+    expect(eq2.vitals?.caValue).toBe(11) // 7 + 3 + 1 (comum head)
+
+    const unq1 = await performInventoryItemAction({
+      email: playerEmail,
+      characterId: modern.id,
+      itemId: 'armor-1',
+      action: 'unequip',
+    })
+    expect(unq1.vitals?.caValue).toBe(8) // 7 + 1
+
+    // Ficha legada sem caBaseRoll preserva caValue intacto
+    const legacy = await upsertCharacter(playerEmail, {
+      name: 'Vampiro Legado',
+      species: 'Vampiro',
+      level: 3,
+      isPrimary: false,
+      hp: { current: 18, max: 18 },
+      vitals: { caDie: 'D8', caValue: 12, locked: true },
+      inventory: [
+        {
+          id: 'leg-armor',
+          name: 'Manto',
+          category: 'armor',
+          slot: 'torso',
+          rarity: 'raro',
+          weightKg: 3,
+          equipped: false,
+          status: 'ok',
+        },
+      ],
+    })
+    const legacyEq = await performInventoryItemAction({
+      email: playerEmail,
+      characterId: legacy.id,
+      itemId: 'leg-armor',
+      action: 'equip',
+    })
+    expect(legacyEq.vitals?.caValue).toBe(12)
+  })
+
+  it('entrega ferramenta inicial Comum do Ofício Principal ao criar ficha, calcula renda das 16 famílias e bônus +1', async () => {
+    // 1) Todas as 16 famílias oficiais têm faixa de renda e ferramenta inicial definida
+    for (const family of BackendRules.OFFICIAL_CRAFT_FAMILIES) {
+      const income = BackendRules.craftIncomeTierForFamily(family)
+      const tool = BackendRules.initialToolForCraft({ family })
+      expect(income).not.toBeNull()
+      expect(tool).not.toBeNull()
+      expect(tool?.rarity).toBe('comum')
+    }
+    expect(BackendRules.craftIncomeTierForFamily('Alimentação')?.label).toBe('10 a 20 Bronze')
+    expect(BackendRules.craftIncomeTierForFamily('Metalurgia e Armamento')?.label).toBe('15 a 30 Bronze')
+    expect(BackendRules.craftIncomeTierForFamily('Saúde e Herbalismo')?.label).toBe('2 a 4 Prata')
+    expect(BackendRules.initialToolForCraft({ family: 'Metalurgia e Armamento' })?.name).toBe('Ferramentas de ferreiro')
+    expect(BackendRules.initialToolForCraft({ family: 'Têxtil e Couro' })?.name).toBe('Kit de costura')
+    expect(BackendRules.initialToolForCraft({ family: 'Saúde e Herbalismo', craftName: 'Herbalista' })?.name).toBe('Kit de herbalismo')
+    expect(BackendRules.initialToolForCraft({ family: 'Saúde e Herbalismo', craftName: 'Cirurgião' })?.name).toBe('Kit de primeiros socorros')
+    expect(BackendRules.initialToolForCraft({ family: 'Erudição e Escrita' })?.name).toBe('Tinta e pena')
+
+    // 2) POST /api/v1/me/characters entrega ferramenta inicial automaticamente
+    const created = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Ferreira de Valdombra',
+        species: 'Mortais',
+        characterClass: 'Artífice',
+        hp: { current: 9, max: 9 },
+        mana: { current: 7, max: 7 },
+        balanceStats: { forca: 2, vigor: 2, inteligencia: 2 },
+        vitals: { hpDie: '1d8', hpRoll: 7, manaDie: '1d8', manaRoll: 5, caDie: '1d8', caBaseRoll: 6 },
+        identityPatch: {
+          craftFamilies: ['Metalurgia e Armamento', 'Erudição e Escrita'],
+          craftSpecializations: [
+            {
+              oficioOrigemId: 'Metalurgia e Armamento',
+              craftKey: 'ferreiro',
+              craftName: 'Ferreiro',
+              competenceKey: 'Ofícios artesanais',
+              role: 'primary',
+            },
+            {
+              oficioOrigemId: 'Erudição e Escrita',
+              craftKey: 'escriba',
+              craftName: 'Escriba',
+              competenceKey: 'Erudição',
+              role: 'secondary',
+            },
+          ],
+        },
+      })
+      .expect(201)
+
+    expect(created.body.inventory).toHaveLength(1)
+    expect(created.body.inventory[0]).toMatchObject({
+      name: 'Ferramentas de ferreiro',
+      rarity: 'comum',
+      equipped: false,
+      status: 'ok',
+    })
+
+    // 3) Mapa de bônus +1 em competências normalizadas (sem empilhar duplicado)
+    const bonuses = BackendRules.getCraftCompetenceBonuses({
+      craftSpecializations: created.body.identity.craftSpecializations,
+    })
+    expect(bonuses.oficios).toMatchObject({ bonus: 1, craftName: 'Ferreiro' })
+    expect(bonuses.academicos).toMatchObject({ bonus: 1, craftName: 'Escriba' })
+  })
+
+  it('aplica desconto de 15% no Mercado apenas em serviços/insumos compatíveis com os ofícios da ficha', async () => {
+    const herbalist = await upsertCharacter(playerEmail, {
+      name: 'Boticária Clara',
+      species: 'Mortais',
+      characterClass: 'Alquimista',
+      level: 2,
+      isPrimary: true,
+      hp: { current: 8, max: 8 },
+      identityPatch: {
+        craftFamilies: ['Saúde e Herbalismo', 'Metalurgia e Armamento'],
+        craftSpecializations: [
+          {
+            oficioOrigemId: 'Saúde e Herbalismo',
+            craftKey: 'herbalista',
+            craftName: 'Herbalista',
+            competenceKey: 'medicina',
+            role: 'primary',
+          },
+          {
+            oficioOrigemId: 'Metalurgia e Armamento',
+            craftKey: 'ferreiro',
+            craftName: 'Ferreiro',
+            competenceKey: 'oficios',
+            role: 'secondary',
+          },
+        ],
+      },
+    })
+
+    const session = await createScheduledSession({
+      title: 'Feira de Valdombra',
+      scheduledAt: '2026-12-20T20:00:00.000Z',
+    })
+    await updateScheduledSession(session.id, {
+      status: 'open',
+      seats: [
+        {
+          email: playerEmail,
+          displayName: 'Jogador Etapa 2',
+          characterId: herbalist.id,
+          characterName: herbalist.name,
+          joinedAt: '2026-12-20T20:00:00.000Z',
+        },
+      ],
+    })
+
+    const herbs = await createEntity({
+      kind: 'consumable',
+      shopCategory: 'consumables',
+      name: 'Pacote de Ervas Medicinais',
+      description: 'Insumos frescos para cataplasmas e poções.',
+      rarity: 'comum',
+      priceCopper: 20,
+      stockTotal: 5,
+    })
+    await publishEntity(herbs.id)
+
+    const unrelated = await createEntity({
+      kind: 'equipment',
+      shopCategory: 'gear',
+      name: 'Alaúde de Corte',
+      description: 'Instrumento musical nobre.',
+      rarity: 'comum',
+      priceCopper: 20,
+      stockTotal: 5,
+    })
+    await publishEntity(unrelated.id)
+
+    // Preview via /api/v1/wallets/shop-stock/:entityId
+    const stockDiscounted = await request(app)
+      .get(`/api/v1/wallets/shop-stock/${herbs.id}`)
+      .set('Authorization', `Bearer ${playerToken}`)
+      .expect(200)
+    expect(stockDiscounted.body).toMatchObject({
+      discountPercent: 15,
+      discountCraftName: 'Herbalista',
+      discountedPriceCopper: 17,
+    })
+
+    const stockFull = await request(app)
+      .get(`/api/v1/wallets/shop-stock/${unrelated.id}`)
+      .set('Authorization', `Bearer ${playerToken}`)
+      .expect(200)
+    expect(stockFull.body).toMatchObject({
+      discountPercent: 0,
+      discountedPriceCopper: 20,
+    })
+
+    // Compra efetiva debita 17 bronze (em vez de 20) no item compatível e 20 bronze no item incompatível
+    await creditCoins(playerEmail, 'copper', 40, 'Bolsa inicial')
+
+    const buyHerbs = await buyAtTable({
+      email: playerEmail,
+      entityId: herbs.id,
+      quantity: 1,
+      sessionId: session.id,
+      characterId: herbalist.id,
+      operationId: 'op-desc-15-herbs',
+    })
+    expect(buyHerbs.status).toBe(200)
+    expect(buyHerbs.body).toMatchObject({ discountPercent: 15, discountCraftName: 'Herbalista' })
+    expect(getCourtWallet(playerEmail).copper).toBe(23) // 40 - 17
+
+    const buyUnrelated = await buyAtTable({
+      email: playerEmail,
+      entityId: unrelated.id,
+      quantity: 1,
+      sessionId: session.id,
+      characterId: herbalist.id,
+      operationId: 'op-desc-0-lute',
+    })
+    expect(buyUnrelated.status).toBe(200)
+    expect(getCourtWallet(playerEmail).copper).toBe(3) // 23 - 20
+
+    // Compatibilidade de reparo/produção
+    expect(
+      BackendRules.canCharacterRepairOrCraftItem(getCharacter(playerEmail, herbalist.id), {
+        name: 'Espada Longa',
+        craftName: 'Ferreiro',
+      }).eligible,
+    ).toBe(true)
+    expect(
+      BackendRules.canCharacterRepairOrCraftItem(getCharacter(playerEmail, herbalist.id), {
+        name: 'Alaúde de Corte',
+        craftName: 'Luthier',
+      }).eligible,
+    ).toBe(false)
+  })
+})

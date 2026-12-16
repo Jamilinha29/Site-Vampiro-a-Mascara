@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AdminAchievementsPanel } from '../../components/admin/AdminAchievementsPanel'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
@@ -17,6 +18,9 @@ export default function AdminRewardsPage() {
  <div className="space-y-6 pb-8">
  <header>
  <h1 className="font-headline-lg text-2xl text-on-surface">Recompensas</h1>
+ <p className="mt-1 text-sm text-on-surface-variant">
+ Crie conquistas da crônica e acesse mesas ativas para distribuir XP e espólios.
+ </p>
  </header>
 
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-12 lg:items-stretch">
@@ -28,12 +32,17 @@ export default function AdminRewardsPage() {
  <p className="font-label-sm text-xs text-secondary uppercase">Mesas ativas para XP e espólios</p>
  {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando mesas…</p> : null}
  {!isLoading && activeMesas.length === 0 ? (
- <div className="mt-3 space-y-3">
- <p className="text-sm text-on-surface-variant">Nenhuma mesa ativa ou agendada no momento.</p>
+ <EmptyState
+ icon="event_upcoming"
+ title="Nenhuma mesa ativa ou agendada"
+ description="Agende uma sessão para distribuir XP e moedas diretamente na mesa."
+ action={
  <Link to="/admin/sessions" className="btn-secondary inline-flex text-xs">
  Agendar sessão
  </Link>
- </div>
+ }
+ className="mt-3 flex-1"
+ />
  ) : (
  <ul className="mt-3 space-y-2.5 text-sm">
  {activeMesas.map((s) => (

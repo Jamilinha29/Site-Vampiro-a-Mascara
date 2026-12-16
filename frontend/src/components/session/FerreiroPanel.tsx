@@ -126,16 +126,30 @@ export function FerreiroPanel({ sessionId, characterId, characterLevel, isLive =
  <li className="text-sm text-on-surface-variant">Nenhum equipamento publicado.</li>
  ) : null}
  {(data?.commerce ?? []).map((item) => {
- const price = priceOf(item)
+ const hasDiscount = (item.discountPercent ?? 0) > 0
+ const effGold = hasDiscount ? (item.discountedPriceGold ?? item.priceGold) : item.priceGold
+ const effSilver = hasDiscount ? (item.discountedPriceSilver ?? item.priceSilver) : item.priceSilver
+ const effCopper = hasDiscount ? (item.discountedPriceCopper ?? item.priceCopper) : item.priceCopper
+ const price = priceOf({ priceGold: effGold, priceSilver: effSilver, priceCopper: effCopper })
  const locked = level < item.requiredLevel
  const afford =
- (item.priceGold ?? 0) <= (wallet?.gold ?? 0) &&
- (item.priceSilver ?? 0) <= (wallet?.silver ?? 0) &&
- (item.priceCopper ?? 0) <= (wallet?.copper ?? 0)
+ (effGold ?? 0) <= (wallet?.gold ?? 0) &&
+ (effSilver ?? 0) <= (wallet?.silver ?? 0) &&
+ (effCopper ?? 0) <= (wallet?.copper ?? 0)
  return (
  <li key={item.id} className="flex items-center justify-between gap-2 rounded border border-outline-variant/30 px-2 py-2 text-sm">
  <div className="min-w-0">
+ <div className="flex flex-wrap items-center gap-1.5">
  <p className="truncate font-serif text-on-surface">{item.name}</p>
+ {hasDiscount ? (
+ <span
+ title={item.discountCraftName ? `Desconto do ofício ${item.discountCraftName}` : 'Desconto de ofício'}
+ className="rounded border border-success/45 bg-success/10 px-1.5 py-0 text-[10px] font-semibold text-success"
+ >
+ −{item.discountPercent}% Ofício
+ </span>
+ ) : null}
+ </div>
  <p className="text-[11px] text-on-surface-variant">
  {price.label} · nível {item.requiredLevel}
  {locked ? ' · acima do seu nível' : ''}

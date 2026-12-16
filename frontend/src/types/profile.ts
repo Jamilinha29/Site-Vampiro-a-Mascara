@@ -50,6 +50,18 @@ export type CharacterInventoryItem = {
   status?: 'ok' | 'broken' | 'cooldown' | 'drop'
   statsLabel?: string
   durability?: { current: number; max: number }
+  durabilityMax?: number
+  durabilityCurrent?: number
+  defenseBonus?: number
+  weaponType?: string | null
+  gripType?: 'light' | 'one_hand' | 'versatile' | 'two_hands' | 'ranged' | null
+  activeGrip?: 'one_hand' | 'two_hands' | null
+  damageDieOneHand?: string | null
+  damageDieTwoHands?: string | null
+  attackAttribute?: string | null
+  damageTags?: string[]
+  linkedSkillKey?: string | null
+  removesConditions?: string[]
   charges?: number
   quantity?: number
   sourceEntityId?: string
@@ -69,6 +81,27 @@ export type CreatedSkill = {
   bloodCost?: number
   /** Chave de pré-requisito no catálogo (atributo, habilidade ou ofício). */
   prerequisiteKey?: string
+  /** Origem da habilidade: 'player' entra no limite oficial; 'item' e 'gm' não consomem espaço. */
+  origin?: 'player' | 'item' | 'gm'
+  /** Tags de condições persistentes que esta habilidade pode curar/remover. */
+  removesConditions?: string[]
+  /** Tipo oficial de arma vinculado à habilidade de combate (migração Valdombra 1242). */
+  weaponType?: string | null
+  /** Quando false, indica que não é uma habilidade de dano de arma. */
+  isWeaponDamageSkill?: boolean
+}
+
+export type CraftSpecializationSelection = {
+  oficioOrigemId: string
+  craftKey: string
+  craftName: string
+  competenceKey?: string | null
+  role?: 'primary' | 'secondary'
+  specialtyLevel?: number
+  knowledgePoints?: number
+  lastMentorNpcId?: string | null
+  lastMentorName?: string | null
+  unlockedRecipes?: string[]
 }
 
 export type CharacterIdentity = {
@@ -85,7 +118,12 @@ export type CharacterIdentity = {
   sireRelation?: string | null
   craftKey?: string | null
   craftName?: string | null
+  craftFamilies?: string[]
+  craftSpecializations?: CraftSpecializationSelection[]
   socialRank?: string | null
+  vampireStage?: string | null
+  lineageCondition?: string | null
+  bloodline?: string | null
   specialties?: Record<string, string[]>
   backgroundsNote?: string | null
   patrons: string[]
@@ -101,11 +139,69 @@ export type CharacterIdentity = {
 
 export type CharacterVitalsMeta = {
   hpDie?: string | null
+  dadoHp?: string | null
+  hpRoll?: number | null
   manaDie?: string | null
+  dadoMana?: string | null
+  manaRoll?: number | null
   caDie?: string | null
+  dadoCa?: string | null
+  divisorCa?: number | null
+  iniciativa?: string | null
+  caBaseRoll?: number | null
   caValue?: number | null
-  /** Após o jogador informar HP/Mana na criação, não pode alterar (só +5/nível). */
+  /** Após o jogador informar HP/Mana na criação, não pode alterar (só ao subir de nível). */
   locked?: boolean
+}
+
+export type CharacterLevelUpEntry = {
+  level: number
+  at: string
+  hpGain: number
+  manaGain?: number
+  note?: string
+}
+
+export type CharacterWallet = {
+  gold: number
+  silver: number
+  bronze: number
+  bloodCoins: number
+  sealedContracts: number
+  faeFavors: number
+}
+
+export type CharacterWalletLedgerEntry = {
+  id: string
+  at: string
+  kind: 'credit' | 'debit' | 'migration'
+  coin: 'gold' | 'silver' | 'bronze' | 'bloodCoins' | 'sealedContracts' | 'faeFavors'
+  amount: number
+  label: string
+}
+
+export type PendingMigrationChoices = {
+  needsProfessions?: boolean
+  skillsMissingWeaponType?: string[]
+  needsSubclass?: boolean
+}
+
+export type PendingRewards = {
+  aptitudePoints: number
+  attributePoints: number
+  pendingPrimarySubclass: boolean
+  pendingSecondarySubclass: boolean
+}
+
+export type CharacterSubclasses = {
+  primary: string | null
+  secondary: string | null
+}
+
+export type CharacterTurnEconomy = {
+  action: boolean
+  reaction: boolean
+  movement: boolean
 }
 
 export type CharacterActiveEffect = {
@@ -116,10 +212,16 @@ export type CharacterActiveEffect = {
   source?: string
   effectText?: string
   removalRule?: string
-  visibility?: 'public' | 'private'
+  visibility?: 'public' | 'hidden_gm' | 'private'
+  persistent?: boolean
+  tickTrigger?: 'start_of_turn' | 'end_of_turn' | 'none'
+  rollModifier?: number | null
+  recurringDamage?: number | null
+  damageType?: string | null
   startedAt?: string
   pausedAt?: string | null
   remainingTurns: number | null
+  durationRounds?: number | null
   endsAt: string | null
 }
 
@@ -151,6 +253,10 @@ export type ProfileCharacterSummary = {
   xp?: { current: number; toNext: number }
   subclass?: string | null
   secondarySubclass?: string | null
+  subclasses?: CharacterSubclasses
+  claimedRewardLevels?: number[]
+  unlockedSpeciesTraitTiers?: number[]
+  pendingRewards?: PendingRewards
   needsRuleReview?: boolean
   ruleReviewNote?: string | null
   approval?: 'draft' | 'submitted' | 'changes' | 'approved'
@@ -165,6 +271,16 @@ export type ProfileCharacterSummary = {
   vitals?: CharacterVitalsMeta | null
   /** Atributos, habilidades, virtudes, antecedentes (bolinhas da ficha). */
   balanceStats?: Record<string, number> | null
+  schemaVersion?: number
+  levelUpHistory?: CharacterLevelUpEntry[]
+  lastRolledLevel?: number
+  wallet?: CharacterWallet
+  walletLedger?: CharacterWalletLedgerEntry[]
+  initialToolGranted?: boolean
+  pendingMigrationChoices?: PendingMigrationChoices
+  activeConditions?: CharacterActiveEffect[]
+  turnEconomy?: CharacterTurnEconomy
+  discoveredCodexIds?: string[]
   sheetRevision?: number
 }
 

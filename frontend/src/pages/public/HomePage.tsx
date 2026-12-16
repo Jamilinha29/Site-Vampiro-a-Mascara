@@ -403,7 +403,8 @@ export default function HomePage() {
       </a>
       <header
         ref={headerRef}
-        className="safe-pt sticky top-0 z-50 border-b border-outline-variant/25 bg-surface-container-lowest/90 backdrop-blur-md"
+        className="safe-pt sticky top-0 z-50 border-b border-border-subtle bg-bg-base/85 backdrop-blur-md"
+        style={{ backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
       >
         <div
           className={`${PAGE_CONTAINER} flex min-h-[5rem] items-center justify-between gap-4 py-2.5 md:grid md:grid-cols-[1fr_auto_1fr]`}
@@ -444,21 +445,30 @@ export default function HomePage() {
 
           <div className="flex shrink-0 items-center gap-2 justify-self-end">
             {activeSession ? (
-              <button
-                type="button"
-                onClick={() => logout()}
-                className="btn-secondary rounded-md tracking-wide normal-case"
-                title="Encerrar sessão atual"
+              <>
+                <Link
+                  to={activeSession.role === 'admin' || activeSession.role === 'narrator' ? '/admin' : '/user'}
+                  className="btn-primary px-3.5 py-2 text-xs sm:px-4"
+                >
+                  Ir ao painel
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => logout()}
+                  className="btn-secondary rounded-md tracking-wide normal-case"
+                  title="Encerrar sessão atual"
+                >
+                  Sair
+                </button>
+              </>
+            ) : (
+              <Link
+                to="/auth/login"
+                className="btn-auth-submit px-3.5 py-2 text-xs sm:px-4 sm:text-[13px]"
               >
-                Sair
-              </button>
-            ) : null}
-            <Link
-              to="/auth/login"
-              className="btn-auth-submit px-3.5 py-2 text-xs sm:px-4 sm:text-[13px]"
-            >
-              Entrar / Cadastrar
-            </Link>
+                Entrar / Cadastrar
+              </Link>
+            )}
           </div>
         </div>
 
@@ -506,6 +516,23 @@ export default function HomePage() {
               Forje sua ficha guiada, participe de mesas ao vivo, negocie no Ferreiro e consulte o acervo completo em As
               Crônicas de Beladona.
             </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link
+                to={activeSession ? '/user/characters/new/lineage' : '/auth/login'}
+                state={activeSession ? undefined : { from: '/user/characters/new/lineage' }}
+                className="btn-primary px-5 py-2.5 text-xs sm:text-sm"
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">auto_fix_high</span>
+                Forjar personagem
+              </Link>
+              <Link
+                to="/ajuda/codice"
+                className="btn-secondary px-5 py-2.5 text-xs sm:text-sm"
+              >
+                <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">menu_book</span>
+                Consultar o códice
+              </Link>
+            </div>
           </div>
 
           <div className="flex flex-col items-center justify-center lg:col-span-5">
@@ -536,9 +563,10 @@ export default function HomePage() {
 
       <section
         id="universo"
-        className={`${FULL_SECTION_CLASS} border-b border-outline-variant/20 bg-surface-container-low/30`}
+        className="flex items-center scroll-mt-32 border-b border-border-subtle bg-surface/35 md:scroll-mt-[5.5rem]"
+        style={{ paddingBlock: 'clamp(4.5rem, 8vw, 7rem)' }}
       >
-        <div className={`${PAGE_CONTAINER} grid w-full items-center gap-10 py-12 md:grid-cols-12 md:py-16 lg:gap-14 lg:py-20`}>
+        <div className={`${PAGE_CONTAINER} grid w-full items-center gap-10 md:grid-cols-12 lg:gap-14`}>
           <div className="md:col-span-5">
             <p className="font-label-sm text-xs font-semibold tracking-[0.2em] text-secondary uppercase">
               Além do que se vê
@@ -728,8 +756,12 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <div className="mt-8 grid gap-6 md:grid-cols-3 lg:gap-8">
-            {CHRONICLE_STEPS.map((item) => {
+          <div className="relative mt-8 grid gap-6 md:grid-cols-3 lg:gap-8">
+            <div
+              className="pointer-events-none absolute top-[2.85rem] right-[16%] left-[16%] hidden h-px bg-gradient-to-r from-border-subtle via-accent-gold/55 to-border-subtle md:block"
+              aria-hidden="true"
+            />
+            {CHRONICLE_STEPS.map((item, stepIdx) => {
               const cardKey = `step:${item.step}`
               const isTouchPinned = pinnedCardKey === cardKey
               return (
@@ -744,18 +776,23 @@ export default function HomePage() {
                   onTouchStart={(event) => handleCardTouchStart(event, cardKey)}
                   onTouchEnd={(event) => handleCardTouchEnd(event, cardKey)}
                   onTouchCancel={handleCardPointerCancel}
-                  className="home-resource-card rounded-lg border border-outline-variant/30 bg-surface-container-low/70 p-6 lg:p-8"
+                  className="home-resource-card relative z-10 rounded-lg border border-border-subtle bg-surface/85 p-6 lg:p-8"
                 >
                   <span className="home-resource-card__glow" aria-hidden />
                   <div className="relative z-10">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="home-resource-card__icon inline-flex h-11 w-11 items-center justify-center rounded-md border border-outline-variant/40 bg-surface-container text-secondary">
+                      <span className="home-resource-card__icon inline-flex h-11 w-11 items-center justify-center rounded-md border border-border-strong bg-bg-inset text-secondary">
                         <span className="material-symbols-outlined text-xl" aria-hidden>
                           {item.icon}
                         </span>
                       </span>
-                      <span className="font-label-sm text-xs font-semibold tracking-[0.2em] text-outline">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-bg-inset px-2.5 py-0.5 font-label-sm text-[11px] font-semibold tracking-[0.18em] text-secondary">
                         ATO {item.step}
+                        {stepIdx < CHRONICLE_STEPS.length - 1 ? (
+                          <span className="material-symbols-outlined hidden text-xs text-text-muted md:inline" aria-hidden="true">
+                            arrow_forward
+                          </span>
+                        ) : null}
                       </span>
                     </div>
                     <h3 className="mt-5 font-serif text-xl font-semibold text-on-surface">{item.title}</h3>
@@ -771,7 +808,7 @@ export default function HomePage() {
 
       <footer
         id="suporte"
-        className="safe-pb scroll-mt-32 border-t border-outline-variant/30 bg-[#141218] pt-12 pb-8 text-on-surface md:scroll-mt-[5.5rem] md:pt-14"
+        className="safe-pb scroll-mt-32 border-t border-border-strong bg-bg-inset pt-12 pb-8 text-on-surface md:scroll-mt-[5.5rem] md:pt-14"
       >
         <div className={PAGE_CONTAINER}>
           <div className="grid gap-10 lg:grid-cols-12">
@@ -842,8 +879,8 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/20 pt-5 text-xs text-outline">
-            <span>As Crônicas de Beladona · Desenvolvido por Jamili Gabriela</span>
+          <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-5 text-xs text-text-muted">
+            <span>© 2026 As Crônicas de Beladona · Desenvolvido por Jamili Gabriela</span>
             <span>Projeto de fã não oficial (World of Darkness Dark Pack) · Mesa ao vivo</span>
           </div>
         </div>

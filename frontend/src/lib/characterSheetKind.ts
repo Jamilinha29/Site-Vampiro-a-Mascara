@@ -13,6 +13,7 @@ export type ResourceProfile = {
 const BLOOD_WILL_KEYWORDS = [
   'vampiro',
   'cainita',
+  'licantropo',
   'garou',
   'lobisomem',
   'wraith',

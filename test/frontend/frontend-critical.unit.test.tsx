@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from '../../frontend/src/lib/queryClient'
 import { useAuthStore } from '../../frontend/src/stores/authStore'
 import { api, ApiError } from '../../frontend/src/services/api'
@@ -43,6 +43,7 @@ import AdminSessionsPage from '../../frontend/src/pages/admin/AdminSessionsPage'
 import TermsPage from '../../frontend/src/pages/public/TermsPage'
 import PrivacyPage from '../../frontend/src/pages/public/PrivacyPage'
 import SettingsPage from '../../frontend/src/pages/user/SettingsPage'
+import PlayerCharactersPage from '../../frontend/src/pages/user/PlayerCharactersPage'
 
 describe('frontend auth storage, progression, API error contract & modals (T21-T33)', () => {
   beforeEach(() => {
@@ -91,13 +92,13 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(err.details).toEqual({ revision: 4 })
   })
 
-  it('T26-T29: progression contract aligns strictly to levels 0-10 with subclasses at 5 and 7', () => {
+  it('T26-T29: progression contract aligns strictly to levels 0-20 with subclasses at 5 and 10', () => {
     expect(MIN_CHARACTER_LEVEL).toBe(0)
-    expect(MAX_CHARACTER_LEVEL).toBe(10)
+    expect(MAX_CHARACTER_LEVEL).toBe(20)
     expect(SUBCLASS_CHOICE_LEVEL).toBe(5)
-    expect(SECOND_SUBCLASS_CHOICE_LEVEL).toBe(7)
+    expect(SECOND_SUBCLASS_CHOICE_LEVEL).toBe(10)
     expect(xpRequiredToAdvance(0)).toBe(25)
-    expect(xpRequiredToAdvance(10)).toBe(0)
+    expect(xpRequiredToAdvance(20)).toBe(0)
 
     const lvl5 = normalizeProgression({
       level: 5,
@@ -109,15 +110,15 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(lvl5.needsSubclassChoice).toBe(true)
     expect(lvl5.needsSecondarySubclassChoice).toBe(false)
 
-    const lvl7 = normalizeProgression({
-      level: 7,
+    const lvl10 = normalizeProgression({
+      level: 10,
       xp: { current: 10 },
       characterClass: 'Ocultista',
       subclass: 'Taumaturgo',
       secondarySubclass: null,
     })
-    expect(lvl7.needsSubclassChoice).toBe(false)
-    expect(lvl7.needsSecondarySubclassChoice).toBe(true)
+    expect(lvl10.needsSubclassChoice).toBe(false)
+    expect(lvl10.needsSecondarySubclassChoice).toBe(true)
   })
 
   it('T31: ConfirmDialog closes on Escape key and invokes confirm/cancel actions', () => {
@@ -339,6 +340,20 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     cleanup()
 
+    // Logged-in narrator on HomePage sees "Ir ao painel" + "Sair" and NEVER "Entrar / Cadastrar"
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    )
+    const authedHeader = screen.getByRole('banner')
+    expect(within(authedHeader).getByRole('link', { name: 'Ir ao painel' })).toHaveAttribute('href', '/admin')
+    expect(within(authedHeader).getByRole('button', { name: 'Sair' })).toBeInTheDocument()
+    expect(within(authedHeader).queryByRole('link', { name: 'Entrar / Cadastrar' })).toBeNull()
+    cleanup()
+
+    // Logged-out visitor sees ONLY "Entrar / Cadastrar" and NEVER "Sair"
+    useAuthStore.setState({ session: null })
     const { container: homeContainer } = render(
       <MemoryRouter>
         <HomePage />
@@ -350,6 +365,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const homeAuthLink = within(headerBanner).getByRole('link', { name: 'Entrar / Cadastrar' })
     expect(homeAuthLink).toHaveAttribute('href', '/auth/login')
     expect(homeAuthLink.textContent?.trim()).toBe('Entrar / Cadastrar')
+    expect(within(headerBanner).queryByRole('button', { name: 'Sair' })).toBeNull()
     const desktopNav = within(headerBanner).getByRole('navigation', { name: 'Seções iniciais' })
     const navLinks = within(desktopNav).getAllByRole('link')
     expect(navLinks.map((link) => link.textContent?.trim())).toEqual([
@@ -378,12 +394,20 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(navLinks[0]).toHaveAttribute('aria-current', 'location')
     expect(navLinks[0].className).toContain('text-secondary')
 
-    for (const sectionId of ['topo', 'universo', 'jornada']) {
+    for (const sectionId of ['topo', 'jornada']) {
       const section = homeContainer.querySelector(`#${sectionId}`)
       expect(section).not.toBeNull()
       expect(section?.className).toContain('min-h-[calc(100svh-7.5rem)]')
       expect(section?.className).toContain('md:min-h-[calc(100svh-5rem)]')
     }
+
+    const heroSection = homeContainer.querySelector<HTMLElement>('#topo')!
+    expect(within(heroSection).getByRole('link', { name: /Forjar personagem/i })).toHaveAttribute('href', '/auth/login')
+    expect(within(heroSection).getByRole('link', { name: /Consultar o códice/i })).toHaveAttribute('href', '/ajuda/codice')
+
+    const universeSection = homeContainer.querySelector<HTMLElement>('#universo')
+    expect(universeSection).not.toBeNull()
+    expect(universeSection?.style.paddingBlock).toBe('clamp(4.5rem, 8vw, 7rem)')
 
     const resourcesSection = homeContainer.querySelector('#plataforma')
     expect(resourcesSection).not.toBeNull()
@@ -484,7 +508,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('heading', { name: 'Códice de Beladona' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '4. Moedas, Mercado e Ferreiro' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '6. Alianças, conquistas e suporte' })).toBeInTheDocument()
-    expect(screen.getByText('Prioridade 7 / 5 / 3')).toBeInTheDocument()
+    expect(screen.getByText('6 pontos livres')).toBeInTheDocument()
+    expect(screen.getByText(/Baixar ficha/i)).toBeInTheDocument()
     expect(screen.getByText(/6 slots · 28 kg/i)).toBeInTheDocument()
     expect(screen.getByText(/Exemplo 3 · Torpor e Condições/i)).toBeInTheDocument()
     expect(screen.getByText(/Exibindo/i)).toBeInTheDocument()
@@ -873,7 +898,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('button', { name: 'Salvar nova senha' })).toBeInTheDocument()
   })
 
-  it('AdminReferencePage renders Excluir beside Editar and keeps inline Editar working across catalog kinds', async () => {
+  it('AdminReferencePage renders 18 v13 tabs (without redundant Magia/Relíquias), supports Equipamentos category filter and inline Editar/Excluir', async () => {
     const faithRows = [
       {
         id: 'faith-1',
@@ -885,24 +910,35 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         sortOrder: 0,
       },
     ]
-    const magicRows = [
+    const equipmentRows = [
       {
-        id: 'magic-1',
-        kind: 'magic',
-        name: 'Taumaturgia',
-        description: 'Magia do sangue.',
+        id: 'eq-1',
+        kind: 'equipment_type',
+        name: 'Grimório de Sangue',
+        description: 'Foco de magia taumatúrgica.',
         className: '',
         faithPath: '' as const,
+        groupName: 'Magia',
         sortOrder: 0,
+      },
+      {
+        id: 'eq-2',
+        kind: 'equipment_type',
+        name: 'Cálice de Prata',
+        description: 'Relíquia antiga da corte.',
+        className: '',
+        faithPath: '' as const,
+        groupName: 'Relíquia',
+        sortOrder: 1,
       },
     ]
 
     vi.spyOn(api, 'adminListReference').mockImplementation(async (kind) =>
-      kind === 'faith' ? faithRows : magicRows,
+      kind === 'faith' ? faithRows : equipmentRows,
     )
     const addSpy = vi.spyOn(api, 'adminAddReference').mockResolvedValue({
-      ...magicRows[0],
-      description: 'Magia do sangue atualizada.',
+      ...equipmentRows[0],
+      description: 'Foco de magia taumatúrgica.',
     })
     const deleteSpy = vi.spyOn(api, 'adminDeleteReference').mockResolvedValue(undefined)
 
@@ -914,6 +950,15 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       </QueryClientProvider>,
     )
 
+    // Sidebar mostra as 18 abas oficiais da v13 (sem abas redundantes Magia e Relíquias)
+    expect(screen.getByRole('button', { name: 'Religiões' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Equipamentos' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aptidões' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clãs Vampíricos' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Regras de XP' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Magia' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Relíquias' })).toBeNull()
+
     expect(await screen.findByText('Catedral da Aurora')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Editar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument()
@@ -924,25 +969,33 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(await screen.findByText('Item excluído.')).toBeInTheDocument()
     expect(deleteSpy).toHaveBeenCalledWith('faith', 'faith-1')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Magia' }))
-    expect(await screen.findByText('Taumaturgia')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Equipamentos' }))
+    expect(await screen.findByText('Grimório de Sangue')).toBeInTheDocument()
+    expect(screen.getByText('Cálice de Prata')).toBeInTheDocument()
+
+    // Filtro de categoria dentro de Equipamentos inclui Magia e Relíquia
+    const categorySelect = screen.getByLabelText('Filtrar por categoria')
+    fireEvent.change(categorySelect, { target: { value: 'Magia' } })
+    expect(screen.getByText('Grimório de Sangue')).toBeInTheDocument()
+    expect(screen.queryByText('Cálice de Prata')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     expect(await screen.findByText('Item atualizado.')).toBeInTheDocument()
-    expect(addSpy).toHaveBeenCalledWith('magic', {
-      id: 'magic-1',
-      name: 'Taumaturgia',
-      description: 'Magia do sangue.',
+    expect(addSpy).toHaveBeenCalledWith('equipment_type', {
+      id: 'eq-1',
+      name: 'Grimório de Sangue',
+      description: 'Foco de magia taumatúrgica.',
       className: '',
       faithPath: '',
+      groupName: 'Magia',
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
     const dialog2 = screen.getByRole('dialog')
     fireEvent.click(within(dialog2).getByRole('button', { name: 'Excluir' }))
     expect(await screen.findByText('Item excluído.')).toBeInTheDocument()
-    expect(deleteSpy).toHaveBeenCalledWith('magic', 'magic-1')
+    expect(deleteSpy).toHaveBeenCalledWith('equipment_type', 'eq-1')
   })
 
   it('AdminSessionsPage places active and closed session blocks side by side', async () => {
@@ -1052,9 +1105,10 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
     const privateFooterLinks = [
       screen.getByRole('link', { name: 'Painel do jogador' }),
-      screen.getByRole('link', { name: 'Forjar personagem' }),
+      ...screen.getAllByRole('link', { name: /Forjar personagem/i }),
       screen.getByRole('link', { name: 'Sessões e mesas' }),
     ]
+    expect(privateFooterLinks.length).toBeGreaterThanOrEqual(4)
     for (const link of privateFooterLinks) {
       expect(link).toHaveAttribute('href', '/auth/login')
     }
@@ -1404,6 +1458,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Atributos')).toBeInTheDocument()
     expect(screen.getByText('Aptidões')).toBeInTheDocument()
     expect(screen.getByText('Consagração')).toBeInTheDocument()
+    expect(screen.getByText('Salvo automaticamente')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Salvar Rascunho/i })).toBeNull()
     expect(screen.queryByText(/Linhagem & Clã/i)).toBeNull()
     cleanup()
 
@@ -1868,18 +1924,19 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Consciência')).toBeInTheDocument()
     expect(screen.queryByText('Trilha / Humanidade')).toBeNull()
 
-    // Especialidade definida na criação da ficha é exibida em leitura (1/1)
+    // Especialidade definida na criação da ficha é exibida em leitura (1/2)
     expect(screen.getByText('Corte Real')).toBeInTheDocument()
-    expect(screen.getByText('1/1')).toBeInTheDocument()
+    expect(screen.getAllByText('1/2').length).toBeGreaterThanOrEqual(1)
 
-    // No Wizard de criação, toggleSpecialty limita a escolha a 1 especialidade
+    // No Wizard de criação, toggleSpecialty limita a escolha a 2 especialidades (máx. 1 por aptidão)
     const { useCharacterWizardStore } = await import('../../frontend/src/stores/characterWizardStore')
     useCharacterWizardStore.getState().reset()
     useCharacterWizardStore.getState().toggleSpecialty('prontidao', 'Emboscadas')
+    useCharacterWizardStore.getState().toggleSpecialty('prontidao', 'Vigília Noturna') // bloqueada pela mesma aptidão
     useCharacterWizardStore.getState().toggleSpecialty('etiqueta', 'Corte Real')
-    useCharacterWizardStore.getState().toggleSpecialty('medicina', 'Cirurgia de Campo')
+    useCharacterWizardStore.getState().toggleSpecialty('medicina', 'Cirurgia de Campo') // bloqueada pelo teto 2
     const chosenAll = Object.values(useCharacterWizardStore.getState().specialties).flat()
-    expect(chosenAll).toEqual(['Emboscadas'])
+    expect(chosenAll).toEqual(['Emboscadas', 'Corte Real'])
     useCharacterWizardStore.getState().reset()
   })
 
@@ -1967,5 +2024,518 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getAllByRole('progressbar', { name: 'XP' })).toHaveLength(2)
 
     profileSpy.mockRestore()
+  })
+
+  it('Design System 60-30-10 base components (FileDropzone, ToggleSwitch, EmptyState, CurrencyVault) and modern/naval cleanup work cleanly', async () => {
+    const { FileDropzone } = await import('../../frontend/src/components/ui/FileDropzone')
+    const { ToggleSwitch } = await import('../../frontend/src/components/ui/ToggleSwitch')
+    const { EmptyState } = await import('../../frontend/src/components/ui/EmptyState')
+    const { CurrencyVault } = await import('../../frontend/src/components/domain/CurrencyVault')
+    const { ABILITY_GROUPS, defaultAbilities } = await import('../../frontend/src/stores/characterWizardStore')
+    const AdminCampaignPage = (await import('../../frontend/src/pages/admin/AdminCampaignPage')).default
+
+    // 1) Wizard defaults have zero modern abilities
+    const allKeys = ABILITY_GROUPS.flatMap((g) => g.items.map((i) => i.key))
+    for (const forbidden of ['computadores', 'armasFogo', 'conducao']) {
+      expect(allKeys).not.toContain(forbidden)
+      expect(Object.prototype.hasOwnProperty.call(defaultAbilities, forbidden)).toBe(false)
+    }
+
+    // 2) FileDropzone, ToggleSwitch, EmptyState
+    const onFiles = vi.fn()
+    const onToggle = vi.fn()
+    render(
+      <div>
+        <FileDropzone label="Enviar pergaminho" hint="PDF até 2 MB" onFilesSelected={onFiles} />
+        <ToggleSwitch checked={false} onChange={onToggle} label="Publicar ao salvar" />
+        <EmptyState icon="history_edu" title="Nenhum registro" description="Crie o primeiro item." />
+      </div>,
+    )
+    expect(screen.getByText('Enviar pergaminho')).toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: /Publicar ao salvar/i })
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledWith(true)
+    expect(screen.getByText('Nenhum registro')).toBeInTheDocument()
+    cleanup()
+
+    // 3) CurrencyVault renders 3 uniform geometric SVG coin emblems
+    vi.spyOn(api, 'getActiveWallet').mockResolvedValue({ gold: 4, silver: 12, copper: 7 })
+    const { container: vaultContainer } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <CurrencyVault variant="header" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('12')).toBeInTheDocument()
+    expect(vaultContainer.querySelectorAll('svg')).toHaveLength(3)
+    cleanup()
+
+    // 4) AdminCampaignPage omits modern campaign option and firearms/impressor checkbox
+    useAuthStore.setState({
+      session: {
+        accessToken: 'tok-adm',
+        userId: 'a1',
+        email: 'adm@ci.local',
+        displayName: 'Admin',
+        role: 'admin',
+      },
+      rememberSession: true,
+    })
+    vi.spyOn(api, 'adminListBoard').mockResolvedValue([])
+    vi.spyOn(api, 'adminGetRules').mockResolvedValue({
+      maxLevel: 10,
+      subclassLevel: 5,
+      secondarySubclassLevel: 7,
+      startingXp: 0,
+      shopBudgetCopper: 0,
+      version: 1,
+      era: 'fantasia_medieval',
+      allowEpochDependent: false,
+      allowLevelZero: false,
+      enabledOptionalGroups: ['Social'],
+    })
+    vi.spyOn(api, 'adminListScheduledSessions').mockResolvedValue([])
+    vi.spyOn(api, 'adminListSecrets').mockResolvedValue([])
+    vi.spyOn(api, 'adminListEntities').mockResolvedValue([])
+    vi.spyOn(api, 'adminListRegisteredPlayers').mockResolvedValue([])
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AdminCampaignPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Regras da campanha')).toBeInTheDocument()
+    expect(screen.queryByText(/Armas de Fogo/i)).toBeNull()
+    expect(screen.queryByText(/Campanha moderna/i)).toBeNull()
+    expect(screen.getByRole('switch', { name: /nível 0/i })).toBeInTheDocument()
+  })
+
+  it('Stage 4 wizard: enforces 6-point attribute cap, locked class virtues, clean playable races, independent vampire conditions, 14 archetypes, collapsible custom skills and clean review', async () => {
+    const { useCharacterWizardStore, INITIAL_ATTRIBUTE_POINTS, initialVirtuesForClass } = await import(
+      '../../frontend/src/stores/characterWizardStore'
+    )
+    const LineageStepPage = (await import('../../frontend/src/pages/characters/LineageStepPage')).default
+    const IdentityStepPage = (await import('../../frontend/src/pages/characters/IdentityStepPage')).default
+    const ArchetypeStepPage = (await import('../../frontend/src/pages/characters/ArchetypeStepPage')).default
+    const { WIZARD_NATURES, WIZARD_DEMEANORS } = await import('../../frontend/src/lib/characterOptions')
+    const AttributesStepPage = (await import('../../frontend/src/pages/characters/AttributesStepPage')).default
+    const PowersStepPage = (await import('../../frontend/src/pages/characters/PowersStepPage')).default
+    const ReviewStepPage = (await import('../../frontend/src/pages/characters/ReviewStepPage')).default
+
+    // 1) Store pure rules: 6-point pool, automatic class virtues, locked setVirtue, independent lineageCondition
+    useCharacterWizardStore.getState().reset()
+    expect(INITIAL_ATTRIBUTE_POINTS).toBe(6)
+    expect(initialVirtuesForClass('Assassino')).toEqual({ conscience: 0, selfControl: 0, courage: 2 })
+    expect(initialVirtuesForClass('Caçador')).toEqual({ conscience: 0, selfControl: 0, courage: 2 })
+    expect(initialVirtuesForClass('Ladino')).toEqual({ conscience: 0, selfControl: 0, courage: 2 })
+    expect(initialVirtuesForClass('Cavaleiro')).toEqual({ conscience: 3, selfControl: 1, courage: 2 })
+    expect(initialVirtuesForClass('Bardo')).toEqual({ conscience: 0, selfControl: 0, courage: 0 })
+
+    useCharacterWizardStore.getState().setCharacterClass('Cavaleiro')
+    expect(useCharacterWizardStore.getState().virtues).toEqual({ conscience: 3, selfControl: 1, courage: 2 })
+    useCharacterWizardStore.getState().setVirtue('courage', 5)
+    expect(useCharacterWizardStore.getState().virtues).toEqual({ conscience: 3, selfControl: 1, courage: 2 })
+    useCharacterWizardStore.getState().setCharacterClass('Assassino')
+    expect(useCharacterWizardStore.getState().virtues).toEqual({ conscience: 0, selfControl: 0, courage: 2 })
+
+    useCharacterWizardStore.getState().setAttribute('forca', 4)
+    useCharacterWizardStore.getState().setAttribute('destreza', 2)
+    useCharacterWizardStore.getState().setAttribute('vigor', 1) // blocked because 4 + 2 = 6
+    expect(useCharacterWizardStore.getState().attributes.vigor).toBe(0)
+    useCharacterWizardStore.getState().setAttribute('destreza', 0)
+    useCharacterWizardStore.getState().setAttribute('forca', 6) // single attribute can reach 6
+    expect(useCharacterWizardStore.getState().attributes.forca).toBe(6)
+
+    // Independent lineage condition never clears clan
+    useCharacterWizardStore.getState().setSpecies('vampiro')
+    useCharacterWizardStore.getState().setClan('clan-ventrue', 'Ventrue')
+    useCharacterWizardStore.getState().setVampireStage('Recém-transformado')
+    useCharacterWizardStore.getState().setLineageCondition('Traído')
+    expect(useCharacterWizardStore.getState().clanName).toBe('Ventrue')
+    expect(useCharacterWizardStore.getState().lineageCondition).toBe('Traído')
+
+    // Other species social rank never defaults to "Fera de baixo escalão"
+    useCharacterWizardStore.getState().setSpecies('outros')
+    expect(useCharacterWizardStore.getState().socialRank).not.toMatch(/Fera de baixo/i)
+
+    // 2) Step 1 Lineage: playable races only (Licantropo, Feérico, Elfo, Anão), no Fantasma / Espectro
+    vi.spyOn(api, 'listReferenceCatalog').mockImplementation(async (kind: string) => {
+      if (kind === 'race') return []
+      if (kind === 'bloodline') {
+        return [
+          {
+            id: 'bl-1',
+            kind: 'bloodline',
+            name: 'Gárgulas',
+            description: 'Sentinelas de pedra',
+            className: '',
+            faithPath: '',
+            groupName: 'Tremere',
+            metadata: { parentClan: 'Tremere', disciplines: 'Potência, Fortitude, Visceratika' },
+            sortOrder: 0,
+          },
+        ]
+      }
+      if (kind === 'mortal_order') {
+        return [
+          {
+            id: 'ord-1',
+            kind: 'mortal_order',
+            name: 'Ordem do Alvorecer',
+            description: 'Caçadores de vampiros',
+            className: '',
+            faithPath: '',
+            metadata: { suggestedClass: 'Caçador', prey: 'Vampiros e Necromantes' },
+            sortOrder: 0,
+          },
+        ]
+      }
+      return []
+    })
+    vi.spyOn(api, 'getCatalogClans').mockResolvedValue([
+      {
+        id: 'c-ventrue',
+        name: 'Ventrue',
+        slug: 'ventrue',
+        groupName: 'Alto Clã',
+        description: 'Senhores da Corte',
+        metadata: { tier: 'Alto Clã', epithet: 'Os Patrícios', disciplines: 'Dominação, Fortitude, Presença', weakness: 'Paladar refinado' },
+      },
+      {
+        id: 'c-nosferatu',
+        name: 'Nosferatu',
+        slug: 'nosferatu',
+        groupName: 'Baixo Clã',
+        description: 'Sombras subterrâneas',
+        metadata: { tier: 'Baixo Clã', epithet: 'Os Ratos de Esgoto', disciplines: 'Animalismo, Ofuscação, Potência', weakness: 'Aparência 0' },
+      },
+    ])
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/lineage']}>
+          <ToastProvider>
+            <LineageStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Licantropo')).toBeInTheDocument()
+    expect(screen.getByText('Feérico')).toBeInTheDocument()
+    expect(screen.getByText('Elfo')).toBeInTheDocument()
+    expect(screen.getByText('Anão')).toBeInTheDocument()
+    expect(screen.queryByText(/Fantasma/i)).toBeNull()
+
+    // Switch to Vampiro: High/Low clan groups, clan detail card, collapsible Bloodlines, independent conditions
+    fireEvent.click(screen.getByRole('button', { name: /Vampiros/i }))
+    const ventrueBtn = await screen.findByRole('button', { name: /Ventrue/i })
+    expect(screen.getByText(/Alto Clã \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Baixo Clã \(1\)/i)).toBeInTheDocument()
+    fireEvent.click(ventrueBtn)
+    expect(screen.getByText('Dominação, Fortitude, Presença')).toBeInTheDocument()
+    expect(screen.getByText('Paladar refinado')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Expulso' }))
+    expect(useCharacterWizardStore.getState().clanName).toBe('Ventrue')
+    expect(useCharacterWizardStore.getState().lineageCondition).toBe('Expulso')
+    // Bloodlines collapsed by default, expands on click
+    expect(screen.queryByText('Gárgulas')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Bloodlines \(opcional\)/i }))
+    expect(await screen.findByText('Gárgulas')).toBeInTheDocument()
+
+    // Switch to Caçadores: displays Ordem, Classe sugerida, Presas
+    fireEvent.click(screen.getByRole('button', { name: /Caçadores/i }))
+    expect(await screen.findByText('Ordem do Alvorecer')).toBeInTheDocument()
+    expect(screen.getByText(/Vampiros e Necromantes/i)).toBeInTheDocument()
+    cleanup()
+
+    // 3) Step 2 Identity: 19 official classes, no "Conceito Primordial Sintético", no "Fera de baixo escalão"
+    useCharacterWizardStore.getState().setFaithOrientation('verdadeira')
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/identity']}>
+          <ToastProvider>
+            <IdentityStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByText(/Conceito Primordial Sintético/i)).toBeNull()
+    expect(screen.queryByText(/Fera de baixo escalão/i)).toBeNull()
+    expect(screen.getByRole('option', { name: 'Cavaleiro' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Runista' })).toBeInTheDocument()
+    cleanup()
+
+    // 4) Step 3 Archetype: 14 natures + 14 demeanors + adaptive "Vínculo e Motivação"
+    expect(WIZARD_NATURES).toHaveLength(14)
+    expect(WIZARD_DEMEANORS).toHaveLength(14)
+    useCharacterWizardStore.getState().setSpecies('mortal')
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/archetype']}>
+          <ToastProvider>
+            <ArchetypeStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Vínculo e Motivação')).toBeInTheDocument()
+    expect(screen.queryByText('Juramento de Sangue')).toBeNull()
+    expect(screen.getByText(/Juramento \/ Alvo da Caçada/i)).toBeInTheDocument()
+    cleanup()
+
+    // 5) Step 4 Attributes: "Pontos restantes: X / 6", locked virtues, no "XP Inicial" card
+    useCharacterWizardStore.getState().reset()
+    useCharacterWizardStore.getState().setSpecies('vampiro')
+    useCharacterWizardStore.getState().setCharacterClass('Cavaleiro')
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/attributes']}>
+          <ToastProvider>
+            <AttributesStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText(/Pontos restantes: 6 \/ 6/i)).toBeInTheDocument()
+    expect(screen.queryByText('XP Inicial')).toBeNull()
+    const courageDot = screen.getByRole('button', { name: 'Coragem: 5 de 5' })
+    expect(courageDot).toBeDisabled()
+    cleanup()
+
+    // 6) Step 5 Powers: custom skills collapsed behind "+ Adicionar habilidade personalizada"
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/powers']}>
+          <ToastProvider>
+            <PowersStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const openCustomBtn = screen.getByRole('button', { name: /\+ Adicionar habilidade personalizada/i })
+    expect(openCustomBtn).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Adicionar habilidade$/i })).toBeNull()
+    fireEvent.click(openCustomBtn)
+    expect(screen.getByRole('button', { name: /Recolher/i })).toBeInTheDocument()
+    cleanup()
+
+    // 7) Step 6 Review: no duplicated EDIT_LINKS bar, hides empty "—" rows, retains XP Inicial
+    useCharacterWizardStore.getState().reset()
+    useCharacterWizardStore.getState().setSpecies('vampiro')
+    useCharacterWizardStore.getState().setClan('c-ventrue', 'Ventrue')
+    useCharacterWizardStore.getState().setIdentity({ name: 'Valerius' })
+    useCharacterWizardStore.getState().setCharacterClass('Cavaleiro')
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/user/characters/new/review']}>
+          <ToastProvider>
+            <ReviewStepPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('link', { name: /Editar Linhagem/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Editar Identidade/i })).toBeNull()
+    expect(screen.queryByText('—')).toBeNull()
+    expect(screen.getByText('XP Inicial')).toBeInTheDocument()
+  })
+
+  it('Stage 5 focused subclass chooser displays focused eligible subclasses first and hides other subclasses in a collapsible section with missing requirements', async () => {
+    const { CharacterSheetPanel } = await import('../../frontend/src/components/characters/CharacterSheetPanel')
+    const onSelectSubclass = vi.fn().mockResolvedValue(undefined)
+
+    const subclassSpy = vi.spyOn(api, 'getCatalogSubclasses').mockResolvedValue([
+      {
+        name: 'Paladino Solar',
+        className: 'Cavaleiro',
+        type: 'Combate',
+        role: 'Vanguarda sagrada',
+        religion: 'Luz',
+        focusAttributes: ['forca', 'vigor'],
+        focusAttributeLabels: ['Força', 'Vigor'],
+        requirements: 'Força 3 e Vigor 2',
+        unlockLevel: 5,
+        marco: 'Voto da Aurora na Catedral',
+        specialization: 'Escudo Consagrado',
+        skills: 'Golpe Radiante, Égide de Prata',
+        description: 'Campeão sagrado da aurora.',
+        matchedScore: 7,
+        focused: true,
+        eligible: true,
+        religionEligible: true,
+        missingRequirements: [],
+      },
+      {
+        name: 'Cavaleiro da Peste',
+        className: 'Cavaleiro',
+        type: 'Combate',
+        role: 'Corrupção',
+        religion: 'Trevas',
+        focusAttributes: ['forca', 'vigor'],
+        focusAttributeLabels: ['Força', 'Vigor'],
+        requirements: 'Força 3 e Vigor 2',
+        unlockLevel: 5,
+        marco: 'Juramento Profano',
+        specialization: 'Lâmina Corrupta',
+        skills: 'Aura Necrótica',
+        description: 'Arauto profano das trevas.',
+        matchedScore: 7,
+        focused: false,
+        eligible: false,
+        religionEligible: false,
+        missingRequirements: ['Requer Religião: Trevas'],
+      },
+      {
+        name: 'Estrategista da Corte',
+        className: 'Cavaleiro',
+        type: 'Estratégia',
+        role: 'Comando',
+        religion: 'Qualquer',
+        focusAttributes: ['inteligencia', 'carisma'],
+        focusAttributeLabels: ['Inteligência', 'Carisma'],
+        requirements: 'Inteligência 3 e Carisma 2',
+        unlockLevel: 5,
+        marco: 'Conselho de Guerra',
+        specialization: 'Tática de Cerco',
+        skills: 'Ordem Coordenada',
+        description: 'Comandante tático.',
+        matchedScore: 0,
+        focused: false,
+        eligible: false,
+        religionEligible: true,
+        missingRequirements: ['Inteligência 3 (atual: 0)', 'Carisma 2 (atual: 0)'],
+      },
+    ])
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <CharacterSheetPanel
+            character={{
+              id: 'char-sub-5',
+              name: 'Sir Aldric',
+              species: 'Caçadores',
+              clan: 'Inquisidores',
+              characterClass: 'Cavaleiro',
+              level: 5,
+              hp: { current: 30, max: 30 },
+              balanceStats: { forca: 4, vigor: 3, destreza: 1 },
+              identity: {
+                faith: 'Luz · Catedral de Prata',
+                patrons: [],
+                editCounts: { house: 0, nature: 0, demeanor: 0, concept: 0, residence: 0 },
+              },
+              inventory: [],
+              createdSkills: [],
+              carryCapacityKg: 28,
+            }}
+            onSelectSubclass={onSelectSubclass}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+
+    // Focused list shown immediately with focus attributes, milestone, specialization and skills
+    expect(await screen.findByText('Paladino Solar')).toBeInTheDocument()
+    expect(screen.getByText(/Subclasses focadas para seus atributos \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Voto da Aurora na Catedral/i)).toBeInTheDocument()
+    expect(screen.getByText(/Golpe Radiante, Égide de Prata/i)).toBeInTheDocument()
+    expect(subclassSpy).toHaveBeenCalledWith('Cavaleiro', {
+      faith: 'Luz · Catedral de Prata',
+      level: 5,
+      attributes: { forca: 4, vigor: 3, destreza: 1 },
+    })
+
+    // Other subclasses are collapsed by default
+    expect(screen.queryByText('Cavaleiro da Peste')).toBeNull()
+    expect(screen.queryByText('Estrategista da Corte')).toBeNull()
+
+    // Expanding "Outras subclasses da classe" reveals religion/attribute requirements and disables selection
+    const expandBtn = screen.getByRole('button', { name: /Outras subclasses da classe \(2\)/i })
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(expandBtn)
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Cavaleiro da Peste')).toBeInTheDocument()
+    expect(screen.getByText('Requer Religião: Trevas')).toBeInTheDocument()
+    expect(screen.getByText('Inteligência 3 (atual: 0)')).toBeInTheDocument()
+
+    // Selecting eligible focused subclass invokes onSelectSubclass
+    fireEvent.click(screen.getByRole('button', { name: /Escolher para Subclasse I/i }))
+    expect(onSelectSubclass).toHaveBeenCalledWith('primary', 'Paladino Solar')
+  })
+
+  it('PlayerCharactersPage surfaces API/DB errors with retry button and keeps Criar personagem link active', async () => {
+    const noRetryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const profileSpy = vi
+      .spyOn(api, 'getMeProfile')
+      .mockRejectedValueOnce(new ApiError(503, 'Falha temporária de conexão com o banco.', 'PERSISTENCE_ERROR'))
+      .mockResolvedValueOnce({
+        userId: 'u-retry',
+        email: 'retry@ci.local',
+        publicId: '1000000001',
+        displayName: 'Jogador Teste',
+        handle: '@jogador_1001',
+        role: 'player',
+        memberSince: '2026-01-01T00:00:00.000Z',
+        avatarUrl: null,
+        bannerUrl: null,
+        badges: [],
+        preferences: {
+          fiefOrigin: null,
+          narrativePreference: null,
+          bio: null,
+          visibility: 'private',
+          notifySessions: true,
+          notifyChronicle: true,
+          courtTitle: null,
+          chronicleSlogan: null,
+          archiveFocus: null,
+          defaultRpgTitle: null,
+        },
+        accountMetrics: { characters: 1, sessions: null, chronicles: null, totalXp: 0 },
+        lineageStats: {
+          charactersCreated: 1,
+          sessionsParticipated: null,
+          hoursPlayed: null,
+          chronicleWins: null,
+          xpAccumulated: 0,
+          favoriteClass: null,
+        },
+        characters: [
+          {
+            id: 'c-recovered',
+            name: 'Valerio da Noite',
+            species: 'Vampiros',
+            clan: 'Toreador',
+            level: 1,
+            isPrimary: true,
+            hp: { current: 10, max: 10 },
+            blood: { current: 10, max: 10 },
+            will: { current: 5, max: 5 },
+          },
+        ],
+      })
+
+    render(
+      <QueryClientProvider client={noRetryClient}>
+        <MemoryRouter initialEntries={['/user/characters']}>
+          <ToastProvider>
+            <PlayerCharactersPage />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Falha temporária de conexão com o banco/i)).toBeInTheDocument()
+    const createLink = screen.getByRole('link', { name: /Criar personagem/i })
+    expect(createLink).toHaveAttribute('href', '/user/characters/new/lineage')
+
+    fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }))
+    expect(await screen.findByText('Valerio da Noite')).toBeInTheDocument()
+    expect(profileSpy).toHaveBeenCalledTimes(2)
   })
 })

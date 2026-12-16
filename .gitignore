@@ -3,11 +3,16 @@ node_modules/
 **/dist/
 **/dist-ssr/
 *.tsbuildinfo
+coverage/
+.vercel/
 
 # Environment & secrets
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+!**/.env.example
 .env.local
 *.pem
 *.key
@@ -22,6 +27,10 @@ backups/
 *.dump
 *.sql.gz
 *.enc
+*.bak
+*.db
+*.sqlite
+*.sqlite3
 
 # Logs & OS
 *.log
@@ -31,8 +40,7 @@ Thumbs.db
 
 # Editor
 .idea/
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 
 # Local / ephemeral data (dev JSON stores — use Supabase in production)
 backend/data/
@@ -42,6 +50,7 @@ backend/data/
 uploads/
 
 # Local private documentation (never push to GitHub)
+readme_local.md
 README_LOCAL.md
 readme_local2.md
 README_LOCAL2.md

@@ -11,6 +11,7 @@ import {
  isScheduledTimeReached,
 } from '../../lib/mesaSession'
 import { useAuthStore } from '../../stores/authStore'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import type { ScheduledSession } from '../../types/chronicle'
 
@@ -208,26 +209,32 @@ export default function SessionsPage() {
  <header>
  <h1 className="font-headline-lg text-2xl text-on-surface">Central de sessões</h1>
  <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
- Confirme sua participação para liberar a mesa ao vivo na data e horário marcados. Mesas privadas pedem o código de sala.
+ Confirme participação para liberar a mesa ao vivo no horário marcado.
  </p>
  </header>
 
  <section className="mesa-panel space-y-3 p-3.5 sm:p-4">
  <h2 className="font-headline-sm text-base">Procurar sessão</h2>
  <form
- className="flex flex-wrap gap-2"
+ className="flex flex-wrap items-center gap-2"
  onSubmit={(e) => {
  e.preventDefault()
  setBoardSearch(boardQuery.trim())
  }}
  >
+ <div className="relative min-w-[14rem] flex-1">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted" aria-hidden="true">
+ search
+ </span>
  <input
- className="input-feudal min-w-[14rem] flex-1 pl-4"
+ className="input-feudal input-feudal--icon w-full"
  value={boardQuery}
  onChange={(e) => setBoardQuery(e.target.value)}
  placeholder="Nome da crônica, narrador ou amigo"
  />
- <button type="submit" className="btn-secondary text-xs">
+ </div>
+ <button type="submit" className="btn-primary shrink-0 text-xs">
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">search</span>
  Procurar
  </button>
  </form>
@@ -284,16 +291,22 @@ export default function SessionsPage() {
  .finally(() => setFindingRoom(false))
  }}
  >
- <label className="text-xs uppercase text-on-surface-variant">
- Mesa privada · código
+ <label className="min-w-[14rem] flex-1 sm:max-w-xs">
+ <span className="block text-xs font-semibold uppercase text-on-surface-variant">Mesa privada · código</span>
+ <div className="relative mt-1">
+ <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted" aria-hidden="true">
+ key
+ </span>
  <input
- className="input-feudal mt-1 pl-4 uppercase tracking-widest"
+ className="input-feudal input-feudal--icon w-full uppercase tracking-widest"
  value={privateCode}
  onChange={(e) => setPrivateCode(e.target.value)}
  placeholder="Código de sala"
  />
+ </div>
  </label>
- <button type="submit" className="btn-secondary text-xs" disabled={findingRoom || !privateCode.trim()}>
+ <button type="submit" className="btn-secondary shrink-0 text-xs" disabled={findingRoom || !privateCode.trim()}>
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">vpn_key</span>
  {findingRoom ? 'Buscando…' : 'Achar sala'}
  </button>
  </form>
@@ -303,7 +316,12 @@ export default function SessionsPage() {
  Resultados para “{boardSearch.trim()}”
  </p>
  {[...(board?.publicTables ?? []), ...(board?.friendTables ?? [])].length === 0 ? (
- <p className="text-sm text-on-surface-variant">Nenhuma mesa encontrada para essa busca.</p>
+ <EmptyState
+ compact
+ icon="search_off"
+ title="Nenhuma mesa encontrada"
+ description="Tente buscar por outro nome de crônica, narrador ou aliado."
+ />
  ) : (
  <ul className="grid gap-2 md:grid-cols-2">
  {[...(board?.publicTables ?? []), ...(board?.friendTables ?? [])].map((table) => {
@@ -466,8 +484,17 @@ export default function SessionsPage() {
  </div>
  </section>
  ) : (
- <section className="mesa-panel p-6 text-sm text-on-surface-variant">
- {isLoading ? 'Carregando agenda…' : 'Nenhuma sessão agendada pelo narrador.'}
+ <section className="mesa-panel p-4">
+ {isLoading ? (
+ <p className="py-4 text-center text-sm text-on-surface-variant">Carregando agenda…</p>
+ ) : (
+ <EmptyState
+ compact
+ icon="event_busy"
+ title="Nenhuma sessão agendada"
+ description="Assim que o narrador agendar a próxima mesa, ela aparecerá aqui."
+ />
+ )}
  </section>
  )}
 
@@ -548,7 +575,14 @@ export default function SessionsPage() {
  )
  })}
  {!isLoading && history.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Participe de atos para registrar memórias da mesa.</p>
+ <div className="md:col-span-2">
+ <EmptyState
+ compact
+ icon="history_edu"
+ title="Nenhum registro de sessão ainda"
+ description="Participe de atos para registrar memórias da mesa."
+ />
+ </div>
  ) : null}
  </div>
  </section>
@@ -574,7 +608,7 @@ export default function SessionsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Código da sala privada
  <input
- className="input-feudal mt-1 pl-4 uppercase tracking-widest"
+ className="input-feudal mt-1 uppercase tracking-widest"
  value={confirmModal.code}
  onChange={(e) => setConfirmModal((prev) => (prev ? { ...prev, code: e.target.value } : null))}
  placeholder="Ex: A7K2QM"
@@ -622,7 +656,7 @@ export default function SessionsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Código / senha
  <input
- className="input-feudal mt-1 pl-4 uppercase tracking-widest"
+ className="input-feudal mt-1 uppercase tracking-widest"
  value={accessCode}
  onChange={(e) => setAccessCode(e.target.value)}
  placeholder="Ex: A7K2QM"
@@ -632,7 +666,7 @@ export default function SessionsPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Personagem na sessão
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={characterId}
  onChange={(e) => setCharacterId(e.target.value)}
  >

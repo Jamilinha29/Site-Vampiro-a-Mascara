@@ -136,6 +136,7 @@ export function AppRouter() {
             <Route path="/user/bestiary" element={<Lazy><BestiaryPage /></Lazy>} />
             <Route path="/user/settings" element={<Lazy><SettingsPage /></Lazy>} />
             <Route path="/user/notifications" element={<Navigate to="/user" replace />} />
+            <Route path="/user/characters/new" element={<Navigate to="/user/characters/new/lineage" replace />} />
             <Route path="/user/characters/new/lineage" element={<Lazy><LineageStepPage /></Lazy>} />
             <Route path="/user/characters/new/identity" element={<Lazy><IdentityStepPage /></Lazy>} />
             <Route path="/user/characters/new/archetype" element={<Lazy><ArchetypeStepPage /></Lazy>} />

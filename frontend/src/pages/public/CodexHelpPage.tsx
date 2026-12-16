@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { ViewportPageShell } from '../../components/layout/ViewportPageShell'
@@ -6,7 +6,11 @@ import { FALLBACK_COMPENDIUM } from '../../hooks/useCompendium'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { api, type CompendiumPayload } from '../../services/api'
 
-function buildCodexSections(rules: CompendiumPayload['rules']) {
+function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
+  icon: string
+  title: string
+  items: ReadonlyArray<{ id: string; content: ReactNode }>
+}> {
   const maxLevel = rules.maxLevel ?? 10
   const subclassLevel = rules.subclassLevel ?? 5
   const secondarySubclassLevel = rules.secondarySubclassLevel ?? 7
@@ -16,61 +20,215 @@ function buildCodexSections(rules: CompendiumPayload['rules']) {
       icon: 'vpn_key',
       title: '1. Acesso, conta e segurança',
       items: [
-        'Entre com seu e-mail e senha ou conecte sua conta Google; contas novas passam por confirmação de e-mail e podem redefinir a senha pela tela de recuperação ou nas Configurações.',
-        'Personalize retrato, banner, nome de usuário, biografia, feudo de origem, preferências narrativas e visibilidade do perfil (Privado por padrão, Corte ou Aberto).',
-        'Controle seus dados pessoais (LGPD) diretamente nas Configurações: exporte todas as informações da sua conta em arquivo JSON ou solicite a exclusão definitiva com confirmação.',
-        'O Portal do Narrador é restrito exclusivamente a contas com permissão de narrador ou administrador.',
+        {
+          id: 'auth',
+          content: (
+            <>
+              Entre com seu <strong>e-mail e senha</strong> ou conecte sua <strong>conta Google</strong>; contas novas passam por confirmação de e-mail e podem redefinir a senha pela tela de recuperação ou nas Configurações.
+            </>
+          ),
+        },
+        {
+          id: 'profile',
+          content: (
+            <>
+              Personalize retrato, banner, nome de usuário, biografia, feudo de origem, preferências narrativas e <strong>visibilidade do perfil</strong> (Privado por padrão, Corte ou Aberto).
+            </>
+          ),
+        },
+        {
+          id: 'lgpd',
+          content: (
+            <>
+              Controle seus dados pessoais (<strong>LGPD</strong>) diretamente nas Configurações: exporte todas as informações da sua conta em relatório legível ou solicite a exclusão definitiva com confirmação.
+            </>
+          ),
+        },
+        {
+          id: 'admin',
+          content: (
+            <>
+              O <strong>Portal do Narrador</strong> é restrito exclusivamente a contas com permissão de narrador ou administrador.
+            </>
+          ),
+        },
       ],
     },
     {
       icon: 'badge',
       title: '2. Fichas, espécies e evolução',
       items: [
-        'Forje personagens em 6 etapas guiadas (Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração) escolhendo entre Vampiros (Sangue), Mortais/Caçadores (Mana) ou Outras espécies como Feéricos (Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza).',
-        'Na criação, distribua atributos com prioridade 7 / 5 / 3 (Físico, Social e Mental, de 1 a 5) e aptidões com o teto da iniciação: 2 Talentos, 4 Perícias, 2 Conhecimentos, 1 Especialidade, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.',
-        'Os campos de identidade (Casa e legado, Conceito e Residência) permitem até 2 edições pelo jogador; Fé e Clã ficam protegidos e só podem ser alterados pelo narrador.',
-        'O inventário conta com 6 slots corporais (Cabeça, Tronco, Mãos, Pés, Anéis e Acessório), carga padrão de 28 kg, durabilidade, ações separadas (Equipar, Usar, Consumir e Descartar), habilidades próprias (com custo de mana ou sangue) e histórico auditável. A impressão da ficha pede a cor do papel (branca, bege ou dark) e sai no modelo gótico da espécie, já preenchido.',
-        `A evolução vai do nível 0 ao ${maxLevel}, liberando a Subclasse I no nível ${subclassLevel} e a Subclasse II no nível ${secondarySubclassLevel}. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.`,
+        {
+          id: 'wizard',
+          content: (
+            <>
+              Forje personagens em <strong>6 etapas guiadas</strong> (Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração) escolhendo entre <strong>Vampiros</strong> (Sangue), <strong>Mortais/Caçadores</strong> (Mana) ou <strong>Outras espécies</strong> como Feéricos (Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza).
+            </>
+          ),
+        },
+        {
+          id: 'attrs',
+          content: (
+            <>
+              Na criação, distribua até <strong>6 pontos livres entre os 9 atributos</strong> (de 0 a 6 em cada atributo), confira as virtudes automáticas da classe e escolha aptidões com o teto da iniciação: <strong>2 Talentos, 4 Perícias, 2 Conhecimentos, 1 Especialidade</strong>, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.
+            </>
+          ),
+        },
+        {
+          id: 'edits',
+          content: (
+            <>
+              Os campos de identidade (Casa e legado, Conceito e Residência) permitem até <strong>2 edições pelo jogador</strong>; <strong>Fé e Clã</strong> ficam protegidos e só podem ser alterados pelo narrador.
+            </>
+          ),
+        },
+        {
+          id: 'inv',
+          content: (
+            <>
+              O inventário conta com <strong>6 slots corporais</strong> (Cabeça, Tronco, Mãos, Pés, Anéis e Acessório), carga padrão de <strong>28 kg</strong>, durabilidade, ações separadas (Equipar, Usar, Consumir e Descartar), habilidades próprias e histórico auditável. A opção <strong>Baixar ficha</strong> gera duas folhas A4 no modelo gótico da espécie.
+            </>
+          ),
+        },
+        {
+          id: 'evo',
+          content: (
+            <>
+              A evolução vai do <strong>nível 0 ao {maxLevel}</strong>, liberando a <strong>Subclasse I no nível {subclassLevel}</strong> e a <strong>Subclasse II no nível {secondarySubclassLevel}</strong>. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.
+            </>
+          ),
+        },
       ],
     },
     {
       icon: 'casino',
       title: '3. Sessões e mesa ao vivo',
       items: [
-        'Explore mesas públicas da corte ou desbloqueie mesas privadas informando o código secreto da sala — após o primeiro desbloqueio válido, você pode sair e retornar sem redigitar até o fechamento ou troca do código pelo mestre.',
-        'Para entrar na Mesa ao Vivo, quatro condições precisam estar ativas: sessão não encerrada, participação confirmada por você, horário agendado atingido e sala aberta pelo narrador.',
-        'Durante a sessão ao vivo, use a rolagem rápida combinando Atributo + Habilidade ou Ofício (d10), acompanhe Rodada e Iniciativa sincronizadas pelo servidor, Teatro da mente (NPCs em cena), Objetivos do ato, Condições ativas, declarações na Crônica e Espólios.',
-        'Se a Vitalidade chegar a 0, vampiros entram em Torpor e demais espécies ficam Incapacitadas, travando combate, habilidades, rolagens e troca de ficha até recuperação. Quando o narrador ativa o Modo Descanso, combates, habilidades e compras da mesa ficam pausados.',
+        {
+          id: 'rooms',
+          content: (
+            <>
+              Explore <strong>mesas públicas</strong> da corte ou desbloqueie <strong>mesas privadas</strong> informando o código secreto da sala — após o primeiro desbloqueio válido, você pode sair e retornar sem redigitar até o fechamento ou troca do código pelo mestre.
+            </>
+          ),
+        },
+        {
+          id: 'gate',
+          content: (
+            <>
+              Para entrar na <strong>Mesa ao Vivo</strong>, quatro condições precisam estar ativas: sessão não encerrada, participação confirmada por você, horário agendado atingido e sala aberta pelo narrador.
+            </>
+          ),
+        },
+        {
+          id: 'live',
+          content: (
+            <>
+              Durante a sessão ao vivo, use a <strong>rolagem rápida</strong> combinando Atributo + Habilidade ou Ofício (d10), acompanhe Rodada e Iniciativa sincronizadas pelo servidor, Teatro da mente (NPCs em cena), Objetivos do ato, Condições ativas, declarações na Crônica e Espólios.
+            </>
+          ),
+        },
+        {
+          id: 'torpor',
+          content: (
+            <>
+              Se a Vitalidade chegar a 0, vampiros entram em <strong>Torpor</strong> e demais espécies ficam <strong>Incapacitadas</strong>, travando combate, habilidades, rolagens e troca de ficha até recuperação. No <strong>Modo Descanso</strong>, combates, habilidades e compras da mesa ficam pausados.
+            </>
+          ),
+        },
       ],
     },
     {
       icon: 'storefront',
       title: '4. Moedas, Mercado e Ferreiro',
       items: [
-        'Sua carteira acompanha saldos reais em ouro, prata e bronze com extrato completo de recompensas, leilões e compras; todas as moedas da plataforma são exclusivamente virtuais e sem valor financeiro real.',
-        'No Mercado, equipamentos, consumíveis e serviços de ofício validam estoque em tempo real, requisito de nível e cobrança exata por moeda; para finalizar compras é necessário estar sentado com seu personagem em uma mesa aberta (fora do Modo Descanso).',
-        'Dentro da mesa ao vivo, o Ferreiro oferece itens exclusivos da sessão e Leilões em tempo real onde você disputa relíquias em ouro, prata ou bronze e pode acionar Desistir com estorno automático do lance.',
+        {
+          id: 'wallet',
+          content: (
+            <>
+              Sua carteira acompanha saldos reais em <strong>ouro, prata e bronze</strong> com extrato completo de recompensas, leilões e compras; todas as moedas da plataforma são exclusivamente virtuais e sem valor financeiro real.
+            </>
+          ),
+        },
+        {
+          id: 'market',
+          content: (
+            <>
+              No <strong>Mercado</strong>, equipamentos, consumíveis e serviços de ofício validam estoque em tempo real, requisito de nível e cobrança exata por moeda; para finalizar compras é necessário estar sentado com seu personagem em uma mesa aberta (fora do Modo Descanso).
+            </>
+          ),
+        },
+        {
+          id: 'blacksmith',
+          content: (
+            <>
+              Dentro da mesa ao vivo, o <strong>Ferreiro</strong> oferece itens exclusivos da sessão e <strong>Leilões em tempo real</strong> onde você disputa relíquias em ouro, prata ou bronze e pode acionar Desistir com estorno automático do lance.
+            </>
+          ),
+        },
       ],
     },
     {
       icon: 'menu_book',
       title: '5. Glossário, Bestiário e Arquivos',
       items: [
-        'O Glossário reúne tomos taumatúrgicos, amuletos, relíquias e crônicas filtráveis por raridade; você pode Salvar no grimório seus favoritos e Vincular à ficha (grimórios viram habilidades próprias; amuletos e relíquias entram direto na ficha escolhida).',
-        'O Bestiário revela criaturas em três camadas de conhecimento (Conhecidas, Classificado e Rumores) com atributos, ataques e revelações liberadas para a sua mesa, mantendo em sigilo as notas internas do narrador.',
-        'Em Arquivos ficam os Acontecimentos Passados (resumo narrativo, criaturas abatidas e feitos de cada ato encerrado), Fichas oficiais imprimíveis em PDF por espécie e os livros de cada clã no Compêndio — use Renovar links caso algum download temporário expire.',
+        {
+          id: 'glossary',
+          content: (
+            <>
+              O <strong>Glossário</strong> reúne tomos taumatúrgicos, amuletos, relíquias e crônicas filtráveis por raridade; você pode <strong>Salvar no grimório</strong> seus favoritos e <strong>Vincular à ficha</strong> (grimórios viram habilidades próprias; amuletos e relíquias entram direto na ficha escolhida).
+            </>
+          ),
+        },
+        {
+          id: 'bestiary',
+          content: (
+            <>
+              O <strong>Bestiário</strong> revela criaturas em três camadas de conhecimento (<strong>Conhecidas, Classificado e Rumores</strong>) com atributos, ataques e revelações liberadas para a sua mesa, mantendo em sigilo as notas internas do narrador.
+            </>
+          ),
+        },
+        {
+          id: 'downloads',
+          content: (
+            <>
+              Em <strong>Arquivos</strong> ficam os Acontecimentos Passados, Fichas oficiais imprimíveis em PDF por espécie e os livros de cada clã no Compêndio — use <strong>Renovar links</strong> caso algum download temporário expire.
+            </>
+          ),
+        },
       ],
     },
     {
       icon: 'group',
       title: '6. Alianças, conquistas e suporte',
       items: [
-        'Na aba Alianças, busque jogadores e narradores por nome, nome de usuário ou identificador de aliado, gerencie convites recebidos e enviados e visite perfis públicos da corte conforme a privacidade escolhida por cada membro.',
-        'Acompanhe alertas pelo sino de Notificações no topo, desbloqueie conquistas no mural da crônica e visualize suas estatísticas, gráfico radar de 8 eixos e índice de equilíbrio no Perfil.',
-        'Precisa de ajuda com acesso, regras legais ou privacidade (LGPD)? Consulte a Política de Privacidade, os Termos de Uso (com Aviso Dark Pack) ou a tela de Recuperação de Senha pelos atalhos abaixo.',
+        {
+          id: 'alliances',
+          content: (
+            <>
+              Na aba <strong>Alianças</strong>, busque jogadores e narradores por nome, nome de usuário ou identificador de aliado, gerencie convites recebidos e enviados e visite perfis públicos da corte conforme a privacidade escolhida por cada membro.
+            </>
+          ),
+        },
+        {
+          id: 'badges',
+          content: (
+            <>
+              Acompanhe alertas pelo sino de <strong>Notificações</strong> no topo, desbloqueie conquistas no mural da crônica e visualize suas estatísticas, gráfico radar de 8 eixos e índice de equilíbrio no Perfil.
+            </>
+          ),
+        },
+        {
+          id: 'support',
+          content: (
+            <>
+              Precisa de ajuda com acesso, regras legais ou privacidade (LGPD)? Consulte a <strong>Política de Privacidade</strong>, os <strong>Termos de Uso</strong> (com Aviso Dark Pack) ou a tela de <strong>Recuperação de Senha</strong> pelos atalhos abaixo.
+            </>
+          ),
+        },
       ],
     },
-  ] as const
+  ]
 }
 
 const PRACTICAL_EXAMPLES = [
@@ -134,8 +292,8 @@ export default function CodexHelpPage() {
       },
       {
         label: 'Atributos iniciais',
-        value: 'Prioridade 7 / 5 / 3',
-        detail: 'Físico, Social e Mental (escala 1–5 na criação)',
+        value: '6 pontos livres',
+        detail: 'Distribuídos entre os 9 atributos (máx. 6 por atributo)',
       },
       {
         label: 'Equipamento e carga',
@@ -238,9 +396,9 @@ export default function CodexHelpPage() {
           ))}
         </section>
 
-        <div className="grid flex-1 gap-4 md:grid-cols-2">
+        <div className="grid flex-1 items-start gap-4 md:grid-cols-2">
           {codexSections.map((sec) => (
-            <section key={sec.title} className="card-surface flex h-full flex-col justify-start space-y-3 p-5 sm:p-6">
+            <section key={sec.title} className="card-surface flex flex-col justify-start space-y-3 p-5 sm:p-6">
               <div className="flex items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-secondary/40 bg-secondary/10 text-secondary">
                   <span className="material-symbols-outlined text-lg" aria-hidden="true">
@@ -251,9 +409,9 @@ export default function CodexHelpPage() {
               </div>
               <ul className="space-y-2 text-xs leading-relaxed text-on-surface-variant sm:text-sm">
                 {sec.items.map((line) => (
-                  <li key={line} className="flex items-start gap-2">
+                  <li key={line.id} className="flex items-start gap-2">
                     <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-secondary" aria-hidden="true" />
-                    <span>{line}</span>
+                    <span className="[&_strong]:font-semibold [&_strong]:text-text-primary">{line.content}</span>
                   </li>
                 ))}
               </ul>
@@ -261,7 +419,7 @@ export default function CodexHelpPage() {
           ))}
         </div>
 
-        <section id="compendio" className="card-surface space-y-4 p-5 sm:p-6">
+        <section id="compendio" className="card-surface space-y-5 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="font-label-sm text-xs tracking-[0.18em] text-secondary uppercase">
@@ -269,105 +427,115 @@ export default function CodexHelpPage() {
               </p>
               <h2 className="font-serif text-xl text-on-surface">Compêndio de Regras e Exemplos de Mesa</h2>
             </div>
-            <input
-              aria-label="Filtrar termo no compêndio"
-              className="input-feudal w-full max-w-xs pl-3 text-xs normal-case"
-              placeholder="Filtrar termo no compêndio…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <div className="relative w-full max-w-xs">
+              <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted" aria-hidden="true">
+                search
+              </span>
+              <input
+                aria-label="Filtrar termo no compêndio"
+                className="input-feudal input-feudal--icon w-full text-xs normal-case"
+                placeholder="Filtrar termo no compêndio…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2">
-            {PRACTICAL_EXAMPLES.map((ex) => (
-              <article
-                key={ex.title}
-                className="rounded-lg border border-secondary/30 bg-surface-container-lowest/50 p-3.5 text-xs leading-relaxed"
-              >
-                <h3 className="font-serif text-sm font-semibold text-secondary">{ex.title}</h3>
-                <p className="mt-1.5 text-on-surface-variant">{ex.detail}</p>
-              </article>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap gap-2">
-              {(
-                [
-                  { id: 'attributes', label: `Atributos (${compendium.attributes.length})` },
-                  { id: 'abilities', label: `Habilidades (${compendium.abilities.length})` },
-                  { id: 'crafts', label: `Ofícios (${compendium.crafts.length})` },
-                  { id: 'resources', label: `Recursos (${compendium.resources.length})` },
-                  { id: 'conditions', label: `Condições (${compendium.conditions.length})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setCat(tab.id)
-                    setShowAllEntries(false)
-                  }}
-                  className={`rounded border px-3 py-1 text-xs font-semibold uppercase transition ${
-                    cat === tab.id
-                      ? 'border-secondary bg-secondary/15 text-secondary'
-                      : 'border-outline-variant/40 text-on-surface-variant hover:border-secondary/40 hover:text-on-surface'
-                  }`}
+          <div className="space-y-2.5">
+            <p className="font-label-sm text-[11px] font-semibold tracking-[0.16em] text-text-muted uppercase">
+              Exemplos práticos de mesa
+            </p>
+            <div className="grid gap-3 md:grid-cols-2">
+              {PRACTICAL_EXAMPLES.map((ex) => (
+                <article
+                  key={ex.title}
+                  className="rounded-lg border border-border-subtle bg-bg-inset/70 p-3.5 text-xs leading-relaxed"
                 >
-                  {tab.label}
-                </button>
+                  <h3 className="font-serif text-sm font-semibold text-secondary">{ex.title}</h3>
+                  <p className="mt-1.5 text-on-surface-variant">{ex.detail}</p>
+                </article>
               ))}
             </div>
-            <span className="text-[11px] text-outline">
-              Exibindo {visibleEntries.length} de {filteredEntries.length} termo{filteredEntries.length === 1 ? '' : 's'}
-            </span>
           </div>
 
-          {visibleEntries.length === 0 ? (
-            <div className="rounded-lg border border-outline-variant/35 bg-surface-container-low/40 p-4 text-center text-xs text-on-surface-variant">
-              Nenhum termo encontrado nesta categoria para &ldquo;{search.trim()}&rdquo;. Tente outra aba ou limpe a busca.
-            </div>
-          ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleEntries.map((entry) => {
-                const example =
-                  entry.metadata && typeof entry.metadata.example === 'string' && entry.metadata.example.trim()
-                    ? entry.metadata.example.trim()
-                    : ''
-                return (
-                  <div
-                    key={entry.id}
-                    className="rounded border border-outline-variant/35 bg-surface-container-low/40 p-3 text-xs"
+          <div className="space-y-4 border-t border-border-subtle pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: 'attributes', label: `Atributos (${compendium.attributes.length})` },
+                    { id: 'abilities', label: `Habilidades (${compendium.abilities.length})` },
+                    { id: 'crafts', label: `Ofícios (${compendium.crafts.length})` },
+                    { id: 'resources', label: `Recursos (${compendium.resources.length})` },
+                    { id: 'conditions', label: `Condições (${compendium.conditions.length})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setCat(tab.id)
+                      setShowAllEntries(false)
+                    }}
+                    className={`tab-feudal py-1.5 uppercase ${
+                      cat === tab.id ? 'tab-feudal--active' : ''
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-serif text-sm text-on-surface">{entry.name}</span>
-                      <span className="shrink-0 rounded border border-secondary/30 px-1.5 py-0.5 text-[10px] uppercase text-secondary">
-                        {entry.groupName || 'geral'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-on-surface-variant">{entry.description}</p>
-                    {example ? (
-                      <p className="mt-1.5 text-[11px] text-outline italic">Ex.: {example}</p>
-                    ) : null}
-                  </div>
-                )
-              })}
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-outline">
+                Exibindo {visibleEntries.length} de {filteredEntries.length} termo{filteredEntries.length === 1 ? '' : 's'}
+              </span>
             </div>
-          )}
 
-          {hasMoreEntries ? (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={() => setShowAllEntries((prev) => !prev)}
-                className="btn-secondary text-xs"
-              >
-                {showAllEntries
-                  ? 'Mostrar menos'
-                  : `Ver todos os ${filteredEntries.length} termos desta categoria`}
-              </button>
-            </div>
-          ) : null}
+            {visibleEntries.length === 0 ? (
+              <div className="rounded-lg border border-border-subtle bg-bg-inset/50 p-4 text-center text-xs text-on-surface-variant">
+                Nenhum termo encontrado nesta categoria para &ldquo;{search.trim()}&rdquo;. Tente outra aba ou limpe a busca.
+              </div>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleEntries.map((entry) => {
+                  const example =
+                    entry.metadata && typeof entry.metadata.example === 'string' && entry.metadata.example.trim()
+                      ? entry.metadata.example.trim()
+                      : ''
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-lg border border-border-subtle bg-bg-inset/55 p-3 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-serif text-sm text-on-surface">{entry.name}</span>
+                        <span className="badge-gold shrink-0">
+                          {entry.groupName || 'geral'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-on-surface-variant">{entry.description}</p>
+                      {example ? (
+                        <p className="mt-1.5 text-[11px] text-outline">Ex.: {example}</p>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            {hasMoreEntries ? (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllEntries((prev) => !prev)}
+                  className="btn-secondary text-xs"
+                >
+                  {showAllEntries
+                    ? 'Mostrar menos'
+                    : `Ver todos os ${filteredEntries.length} termos desta categoria`}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </section>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-outline">

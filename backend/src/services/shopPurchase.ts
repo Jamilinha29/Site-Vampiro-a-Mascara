@@ -33,12 +33,15 @@ import {
   snapshotShopState,
   syncShopIfStale,
 } from './shopStore.js'
+import { applyCraftDiscountToPriceParts, matchCharacterCraftForShopItem } from './valdombraRules.js'
 
 export type PurchaseBody = {
   remaining: number | null
   ownedByYou: number
   itemName: string
   replayed?: boolean
+  discountPercent?: number
+  discountCraftName?: string | null
 }
 
 export type ErrorBody = { error: { code: string; message: string } }
@@ -127,8 +130,15 @@ async function executeAtomicBuy(input: {
     return fail(409, 'OUT_OF_STOCK', 'Estoque esgotado nesta loja')
   }
 
-  const parts = entityPriceParts(entity).map((part) => ({ ...part, amount: part.amount * quantity }))
+  const rawParts = entityPriceParts(entity).map((part) => ({ ...part, amount: part.amount * quantity }))
+  const discountMatch = matchCharacterCraftForShopItem(character, entity)
+  const parts = discountMatch
+    ? applyCraftDiscountToPriceParts(rawParts, discountMatch.discountPercent)
+    : rawParts
   const totalCopper = parts.reduce((sum, p) => sum + p.amount * COIN_TO_COPPER[p.coin], 0)
+  const purchaseLabel = discountMatch
+    ? `Compra · ${entity.name} (-${discountMatch.discountPercent}% ${discountMatch.matchedCraftName})`
+    : `Compra · ${entity.name}`
 
   const rules = readRules()
   if (rules.shopBudgetCopper > 0 && totalCopper > rules.shopBudgetCopper) {
@@ -155,7 +165,7 @@ async function executeAtomicBuy(input: {
         await syncCourtIfStale({ fresh: true })
         const courtBackup = snapshotCourtState()
         for (const part of parts) {
-          const paid = applyDebitInMemory(email, part.coin, part.amount, `Compra · ${entity.name}`)
+          const paid = applyDebitInMemory(email, part.coin, part.amount, purchaseLabel)
           if (!paid.ok) {
             restoreCourtSnapshot(courtBackup)
             return { ok: false as const, error: paid.error }
@@ -211,7 +221,9 @@ async function executeAtomicBuy(input: {
       email,
       actorEmail: email,
       kind: 'purchase',
-      summary: `Compra · ${entity.name} (x${quantity})`,
+      summary: discountMatch
+        ? `Compra · ${entity.name} (x${quantity}) [-${discountMatch.discountPercent}% ${discountMatch.matchedCraftName}]`
+        : `Compra · ${entity.name} (x${quantity})`,
       sessionId: seat.sessionId,
       characterId: seat.characterId,
       entityId: entity.id,
@@ -224,6 +236,12 @@ async function executeAtomicBuy(input: {
         remaining: result.remaining,
         ownedByYou: result.owned,
         itemName: result.entity.name,
+        ...(discountMatch
+          ? {
+              discountPercent: discountMatch.discountPercent,
+              discountCraftName: discountMatch.matchedCraftName,
+            }
+          : {}),
       },
     }
   } catch (err) {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import type { ChronicleEntity, SessionHandout } from '../../types/chronicle'
@@ -76,8 +77,7 @@ export default function DownloadsPage() {
  <div>
  <h1 className="font-headline-lg text-2xl text-on-surface">Central de downloads</h1>
  <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
- Acontecimentos passados, fichas oficiais imprimíveis por espécie e livros dos clãs no Compêndio publicados
- pelo narrador.
+ Atos encerrados, fichas oficiais imprimíveis por espécie e livros do Compêndio.
  </p>
  </div>
  <button
@@ -88,6 +88,7 @@ export default function DownloadsPage() {
  push('Links de download atualizados.', 'success')
  }}
  >
+ <span className="material-symbols-outlined text-base" aria-hidden="true">refresh</span>
  Renovar links
  </button>
  </header>
@@ -123,7 +124,14 @@ export default function DownloadsPage() {
  </article>
  ))}
  {actCards.length === 0 && handoutFiles.length === 0 ? (
- <p className="text-sm text-on-surface-variant md:col-span-3">Nenhum acontecimento passado publicado ainda.</p>
+ <div className="sm:col-span-2 lg:col-span-3">
+ <EmptyState
+ compact
+ icon="history_edu"
+ title="Nenhum acontecimento passado"
+ description="Resumos e feitos dos atos encerrados aparecerão aqui assim que o narrador publicar."
+ />
+ </div>
  ) : null}
  </div>
  {handoutFiles.length > 0 ? (
@@ -251,7 +259,12 @@ export default function DownloadsPage() {
  <section className="space-y-4">
  <h2 className="font-headline-sm text-lg text-on-surface">Compêndio</h2>
  {compendiumClanGroups.length === 0 ? (
- <p className="text-sm text-on-surface-variant">Nenhum livro ou arquivo do compêndio publicado.</p>
+ <EmptyState
+ compact
+ icon="menu_book"
+ title="Nenhum livro publicado no Compêndio"
+ description="Os tomos e livros de clã publicados pelo narrador aparecerão organizados aqui."
+ />
  ) : (
  <div className="grid gap-4 lg:grid-cols-2">
  {compendiumClanGroups.map(([clanName, files]) => (

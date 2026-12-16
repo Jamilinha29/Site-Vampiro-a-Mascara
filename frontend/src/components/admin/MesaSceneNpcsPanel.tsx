@@ -53,7 +53,7 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, layout = 'embedded' 
  <label className="min-w-0 flex-1 text-xs uppercase text-on-surface-variant">
  Acervo de NPCs
  <select
- className="input-feudal mt-1 w-full py-2 pl-3 text-sm normal-case"
+ className="input-feudal mt-1 w-full py-2 text-sm normal-case"
  value={pickId}
  onChange={(e) => setPickId(e.target.value)}
  >

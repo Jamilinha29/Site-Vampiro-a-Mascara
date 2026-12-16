@@ -1,4 +1,11 @@
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../types/profile'
+import {
+  computeArmorClassFromState,
+  computeEquipmentDefenseBonus,
+  computeItemPotentialDefenseBonus,
+} from './valdombraRules'
+
+export { computeEquipmentDefenseBonus, computeItemPotentialDefenseBonus }
 
 export type EquipmentBonuses = {
   mana: number
@@ -53,7 +60,8 @@ export function sumEquippedBonuses(inventory?: CharacterInventoryItem[] | null):
     if (!item.equipped || item.status === 'broken') continue
     const mod = parseStatsLabel(item.statsLabel)
     total.mana += mod.mana
-    total.defense += mod.defense
+    // Usa campo explícito/statsLabel quando houver; caso contrário deriva por raridade/slot para itens defensivos.
+    total.defense += computeEquipmentDefenseBonus(item)
     total.hp += mod.hp
     for (const [k, v] of Object.entries(mod.skills)) {
       total.skills[k] = (total.skills[k] ?? 0) + v
@@ -62,13 +70,24 @@ export function sumEquippedBonuses(inventory?: CharacterInventoryItem[] | null):
   return total
 }
 
-/** CA rolada na criação (dado da classe) + bônus de equipamento. Sem rolagem, usa 10 + nível. */
+/**
+ * CA = caBaseRoll (Dado CA Base da Classe) + soma dos bônus de defesa dos itens equipados
+ * (sem somar Destreza automaticamente). Em fichas legadas sem caBaseRoll, preserva caValue.
+ */
 export function computeArmorClass(character: ProfileCharacterSummary, bonuses?: EquipmentBonuses) {
-  const b = bonuses ?? sumEquippedBonuses(character.inventory)
-  const rolled = character.vitals?.caValue
-  const base =
-    typeof rolled === 'number' && rolled > 0 ? rolled : 10 + Math.max(0, (character.level ?? 1) - 1)
-  return { base, bonus: b.defense, total: base + b.defense }
+  const computed = computeArmorClassFromState({
+    caBaseRoll: character.vitals?.caBaseRoll,
+    caValue: character.vitals?.caValue,
+    level: character.level,
+    inventory: character.inventory,
+  })
+  const bonus = bonuses ? bonuses.defense : computed.bonus
+  return {
+    base: computed.base,
+    bonus,
+    total: computed.base + bonus,
+    hasBaseRoll: computed.hasBaseRoll,
+  }
 }
 
 export function formatBonus(n: number) {

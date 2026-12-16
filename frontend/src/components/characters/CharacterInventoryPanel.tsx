@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
+import { computeArmorClass, computeItemPotentialDefenseBonus } from '../../lib/equipmentMods'
+import { canCharacterRepairOrCraftItem } from '../../lib/valdombraRules'
 import { StatBar } from '../domain/StatBar'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
@@ -58,6 +60,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  }, [inspectItem])
 
  const items = useMemo(() => character.inventory ?? [], [character.inventory])
+ const ca = useMemo(() => computeArmorClass(character), [character])
  const capacity = character.carryCapacityKg ?? 28
  const load = items.reduce((s, i) => s + (i.weightKg || 0) * (i.quantity ?? 1), 0)
 
@@ -118,17 +121,42 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <div className="space-y-4">
  <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
  <section className="mesa-panel flex h-full flex-col justify-between p-4 sm:p-5">
+ <div className="flex flex-wrap items-center justify-between gap-2">
  <h3 className="font-label-sm text-xs text-secondary uppercase">Slots de equipamento corporal</h3>
+ <span
+ className="rounded border border-secondary/45 bg-secondary/10 px-2 py-0.5 text-[11px] font-semibold text-secondary"
+ title={`CA Base: ${ca.base} · Bônus defensivo equipado: +${ca.bonus} (Destreza não soma automaticamente)`}
+ >
+ CA {ca.total} (base {ca.base}{ca.bonus ? ` +${ca.bonus}` : ''})
+ </span>
+ </div>
  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
  {(Object.keys(SLOT_LABELS) as Array<keyof typeof SLOT_LABELS>).map((slot) => {
  const equipped = equippedBySlot[slot]
  return (
  <div
  key={slot}
- className="rounded border border-outline-variant/40 bg-surface-container-lowest/40 p-2 text-center"
+ className={`rounded-md border p-2.5 text-center transition ${
+ equipped
+ ? 'border-accent-primary/60 bg-accent-primary/12 shadow-[inset_0_0_0_1px_rgba(158,42,43,0.2)]'
+ : 'border-dashed border-border-subtle bg-bg-inset/70'
+ }`}
  >
- <p className="text-[10px] uppercase text-on-surface-variant">{SLOT_LABELS[slot]}</p>
- <p className="mt-1 truncate text-xs text-on-surface">{equipped?.name ?? '—'}</p>
+ <p
+ className={`text-[10px] font-semibold tracking-wider uppercase ${
+ equipped ? 'text-accent-gold' : 'text-text-muted'
+ }`}
+ >
+ {SLOT_LABELS[slot]}
+ </p>
+ <p
+ className={`mt-1 truncate text-xs ${
+ equipped ? 'font-medium text-text-primary' : 'text-text-muted/75'
+ }`}
+ title={equipped?.name}
+ >
+ {equipped?.name ?? 'Vazio'}
+ </p>
  </div>
  )
  })}
@@ -150,14 +178,14 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <div className="flex flex-wrap items-center gap-2">
  <input
  aria-label="Buscar item no inventário"
- className="input-feudal min-w-[10rem] flex-1 pl-4"
+ className="input-feudal min-w-[10rem] flex-1"
  placeholder="Buscar por item, insumo ou ferramenta…"
  value={query}
  onChange={(e) => setQuery(e.target.value)}
  />
  <select
  aria-label="Ordenar inventário"
- className="input-feudal w-auto min-w-[9rem] pl-3"
+ className="input-feudal w-auto min-w-[9rem]"
  value={sort}
  onChange={(e) => setSort(e.target.value as typeof sort)}
  >
@@ -171,10 +199,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <button
  key={c.id}
  type="button"
- className={`rounded px-2.5 py-1 text-xs font-semibold tracking-wider uppercase ${
- category === c.id
- ? 'bg-secondary/20 text-secondary'
- : 'border border-outline-variant/40 text-on-surface-variant'
+ className={`tab-feudal px-2.5 py-1 tracking-wider uppercase ${
+ category === c.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => setCategory(c.id)}
  >
@@ -205,6 +231,11 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  item.category === 'trinket' ||
  item.category === 'other' ||
  (item.charges != null && item.charges > 0)
+ const defenseBonus = computeItemPotentialDefenseBonus(item)
+ const repairCompat =
+ item.category === 'weapon' || item.category === 'armor'
+ ? canCharacterRepairOrCraftItem(character, { name: item.name, description: item.description })
+ : { eligible: false }
 
  return (
  <article key={item.id} className="mesa-panel flex h-full flex-col p-4">
@@ -221,6 +252,19 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
  <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase ${rarityClass[item.rarity]}`}>
  {item.rarity}
  </span>
+ {defenseBonus > 0 ? (
+ <span className="rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-semibold text-secondary">
+ +{defenseBonus} CA
+ </span>
+ ) : null}
+ {repairCompat.eligible ? (
+ <span
+ title={`Compatível com seu ofício (${repairCompat.matchedCraftName ?? repairCompat.matchedFamily}) para reparo/evolução`}
+ className="rounded border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success"
+ >
+ Reparo · Ofício
+ </span>
+ ) : null}
  {item.status === 'broken' ? (
  <span className="rounded bg-error-container/30 px-1.5 py-0.5 text-[10px] font-bold uppercase">Quebrado</span>
  ) : null}

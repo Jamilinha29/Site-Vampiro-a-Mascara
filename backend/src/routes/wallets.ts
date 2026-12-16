@@ -10,11 +10,21 @@ import {
   resolveCatalogScopeForViewer,
   syncSessionsIfStale,
 } from '../services/chronicleStore.js'
-import { getCourtWallet, listCourtLedger, shopLevelOf, syncCourtIfStale } from '../services/courtStore.js'
+import {
+  entityPriceParts,
+  getCourtWallet,
+  listCourtLedger,
+  shopLevelOf,
+  syncCourtIfStale,
+} from '../services/courtStore.js'
 import { errorPayload } from '../services/errors.js'
-import { getCharacter, syncProfilesIfStale } from '../services/profileStore.js'
+import { getCharacter, listCharacters, syncProfilesIfStale } from '../services/profileStore.js'
 import { buyAtTable, openSeatsFor } from '../services/shopPurchase.js'
 import { getPurchaseCount, remainingStock, syncShopIfStale } from '../services/shopStore.js'
+import {
+  applyCraftDiscountToPriceParts,
+  matchCharacterCraftForShopItem,
+} from '../services/valdombraRules.js'
 
 export const walletsRouter = Router()
 
@@ -82,6 +92,18 @@ walletsRouter.get(
       res.status(404).json(errorPayload('NOT_FOUND', 'Item não encontrado.', { requestId: req.requestId }))
       return
     }
+    const userChars = listCharacters(user.email)
+    const activeCharacterForDiscount =
+      seatedChar ?? userChars.find((c) => c.isPrimary) ?? userChars[0] ?? null
+    const discountMatch = matchCharacterCraftForShopItem(activeCharacterForDiscount, entity)
+    const rawParts = entityPriceParts(entity)
+    const discountedParts = discountMatch
+      ? applyCraftDiscountToPriceParts(rawParts, discountMatch.discountPercent)
+      : rawParts
+    const discountedGold = discountedParts.find((p) => p.coin === 'gold')?.amount ?? 0
+    const discountedSilver = discountedParts.find((p) => p.coin === 'silver')?.amount ?? 0
+    const discountedCopper = discountedParts.find((p) => p.coin === 'copper')?.amount ?? 0
+
     res.json({
       remaining: remainingStock(entityId),
       ownedByYou: getPurchaseCount(user.email, entityId),
@@ -93,6 +115,12 @@ walletsRouter.get(
       seatedCharacterName: seatedChar?.name ?? null,
       seatedCharacterLevel: seatedChar?.level ?? null,
       restMode: brief?.restMode ?? false,
+      discountPercent: discountMatch?.discountPercent ?? 0,
+      discountCraftName: discountMatch?.matchedCraftName ?? null,
+      discountFamily: discountMatch ? String(discountMatch.matchedFamily) : null,
+      discountedPriceGold: discountedGold,
+      discountedPriceSilver: discountedSilver,
+      discountedPriceCopper: discountedCopper,
     })
   }),
 )

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { CharacterSheetPanel } from '../../components/characters/CharacterSheetPanel'
 import {
@@ -8,8 +8,26 @@ import {
   CharacterPrintSheet,
   type SheetPrintTheme,
 } from '../../components/characters/CharacterPrintSheet'
+import {
+  downloadCharacterSheetFile,
+  downloadCharacterSheetPdf,
+} from '../../components/characters/downloadCharacterSheet'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
+import { GrimoireRitualsPanel } from '../../components/characters/GrimoireRitualsPanel'
+import { CraftWorkbenchPanel } from '../../components/characters/CraftWorkbenchPanel'
+import { MigrationPendingBanner } from '../../components/characters/MigrationPendingBanner'
+import { PendingRewardsBanner } from '../../components/characters/PendingRewardsBanner'
+import { SpeciesTraitsPanel } from '../../components/characters/SpeciesTraitsPanel'
+import {
+ describeConditionCurePaths,
+ evaluateVampireHunger,
+ getSpeciesPowersForCharacter,
+ isBloodReserveItem,
+ isPersistentCondition,
+ itemCanRemoveCondition,
+} from '../../lib/valdombraRules'
+import { SubclassSelectorPanel, type SubclassSlot } from '../../components/characters/SubclassSelectorPanel'
 import { mergeCharacterIntoProfileCache, useCharacterPortraitEditor } from '../../components/characters/useCharacterPortraitEditor'
 import { useCompendium } from '../../hooks/useCompendium'
 import { api } from '../../services/api'
@@ -28,6 +46,9 @@ import { useToast } from '../../components/ui/useToast'
 const TABS = [
  { id: 'inventario', label: 'Inventário' },
  { id: 'ficha', label: 'Ficha' },
+ { id: 'tracos', label: 'Traços de Espécie' },
+ { id: 'grimorio', label: 'Grimório / Ritos' },
+ { id: 'bancada', label: 'Bancada de Ofício' },
  { id: 'habilidades', label: 'Habilidades' },
  { id: 'historico', label: 'Histórico' },
 ] as const
@@ -40,6 +61,8 @@ export default function CharacterHubPage() {
  const [printStamp, setPrintStamp] = useState<string | null>(null)
  const [printOpen, setPrintOpen] = useState(false)
  const [printTheme, setPrintTheme] = useState<SheetPrintTheme>('white')
+ const [downloadingSheet, setDownloadingSheet] = useState(false)
+ const sheetContainerRef = useRef<HTMLDivElement | null>(null)
  const location = useLocation()
  const [searchParams, setSearchParams] = useSearchParams()
  const rawView = searchParams.get('view')
@@ -58,6 +81,7 @@ export default function CharacterHubPage() {
  const [deleting, setDeleting] = useState(false)
  const [inventoryBusy, setInventoryBusy] = useState(false)
  const [submitBusy, setSubmitBusy] = useState(false)
+ const [speciesBusy, setSpeciesBusy] = useState(false)
 
  useEffect(() => {
  if (!editOpen && !printOpen) return
@@ -104,6 +128,23 @@ export default function CharacterHubPage() {
  window.setTimeout(() => window.print(), 120)
  }
 
+ async function handleSheetDownload() {
+ if (!character || downloadingSheet) return
+ setDownloadingSheet(true)
+ try {
+ const filename = await downloadCharacterSheetFile(sheetContainerRef.current, {
+ characterName: character.name,
+ theme: printTheme,
+ })
+ setPrintOpen(false)
+ push(`Ficha baixada (${filename}).`, 'success')
+ } catch (err) {
+ push(err instanceof Error ? err.message : 'Não foi possível baixar a ficha.', 'error')
+ } finally {
+ setDownloadingSheet(false)
+ }
+ }
+
  const { data: profile, isLoading } = useQuery({
  queryKey: playerQueryKeys.profile,
  queryFn: () => api.getMeProfile(),
@@ -123,11 +164,6 @@ export default function CharacterHubPage() {
  const sub2Level = compendium.rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL
 
  const characterClass = character ? resolveCharacterClass(character) : null
- const { data: subclassOptions = [] } = useQuery({
- queryKey: ['catalog-subclasses', characterClass],
- queryFn: () => api.getCatalogSubclasses(characterClass!),
- enabled: editOpen && (character?.level ?? 0) >= sub1Level && Boolean(characterClass),
- })
 
  function openEdit() {
  if (!character) return
@@ -138,6 +174,24 @@ export default function CharacterHubPage() {
  secondarySubclass: character.secondarySubclass ?? '',
  })
  setEditOpen(true)
+ }
+
+ async function handleSelectSubclass(slot: SubclassSlot, subclassName: string) {
+ try {
+ await portrait.patchCharacter(
+ slot === 'primary'
+ ? { subclass: subclassName }
+ : { secondarySubclass: subclassName },
+ )
+ push(
+ slot === 'primary'
+ ? `Subclasse I definida: ${subclassName}.`
+ : `Subclasse II definida: ${subclassName}.`,
+ 'success',
+ )
+ } catch (err) {
+ push(err instanceof Error ? err.message : 'Não foi possível definir a subclasse.', 'error')
+ }
  }
 
  async function saveEdit() {
@@ -235,15 +289,13 @@ export default function CharacterHubPage() {
 
  const tabClass = (active: boolean) =>
  [
- 'inline-flex items-center border-b-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider transition',
- active
- ? 'border-primary text-primary'
- : 'border-transparent text-on-surface-variant hover:border-outline-variant hover:text-on-surface',
+ 'tab-feudal uppercase tracking-wider',
+ active ? 'tab-feudal--active' : '',
  ].join(' ')
 
  return (
  <>
- <div className="character-print-sheet">
+ <div ref={sheetContainerRef} className="character-print-sheet">
  <CharacterPrintSheet
  character={character}
  playerName={displayName}
@@ -252,6 +304,11 @@ export default function CharacterHubPage() {
  />
  </div>
  <div className="character-screen space-y-5 pb-8">
+ <MigrationPendingBanner character={character} />
+ <PendingRewardsBanner
+ character={character}
+ onOpenSkillsTab={() => setSearchParams({ view: 'habilidades' })}
+ />
  <input
  ref={portrait.inputRef}
  type="file"
@@ -269,7 +326,7 @@ export default function CharacterHubPage() {
  type="button"
  disabled={portrait.saving}
  onClick={portrait.openPicker}
- className="group relative h-36 w-28 shrink-0 overflow-hidden rounded border-2 border-primary/60 bg-surface-container-high shadow-lg transition hover:border-secondary sm:h-44 sm:w-32"
+ className="group relative h-36 w-28 shrink-0 overflow-hidden rounded-lg border border-border-strong bg-bg-inset shadow-lg transition hover:border-accent-gold/60 sm:h-44 sm:w-32"
  title="Clique para alterar o retrato"
  >
  {character.portraitUrl ? (
@@ -289,14 +346,22 @@ export default function CharacterHubPage() {
  <div className="flex flex-wrap items-center gap-2">
  <p className="font-label-sm text-[0.65rem] text-secondary uppercase">Nível {progression.level}</p>
  {progression.needsSubclassChoice ? (
- <span className="rounded border border-secondary/50 bg-secondary/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-secondary uppercase">
+ <button
+ type="button"
+ onClick={() => setSearchParams({ view: 'ficha' })}
+ className="rounded border border-secondary/50 bg-secondary/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-secondary uppercase transition hover:bg-secondary/25"
+ >
  Escolha a subclasse I
- </span>
+ </button>
  ) : null}
  {progression.needsSecondarySubclassChoice ? (
- <span className="rounded border border-secondary/50 bg-secondary/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-secondary uppercase">
+ <button
+ type="button"
+ onClick={() => setSearchParams({ view: 'ficha' })}
+ className="rounded border border-secondary/50 bg-secondary/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-secondary uppercase transition hover:bg-secondary/25"
+ >
  Escolha a subclasse II
- </span>
+ </button>
  ) : null}
  {character.needsRuleReview ? (
  <span className="rounded border border-primary/50 bg-primary/15 px-2 py-0.5 text-xs font-semibold tracking-wide text-primary uppercase">
@@ -311,28 +376,69 @@ export default function CharacterHubPage() {
  {character.effects?.length ? (
  <ul className="mt-2 flex flex-wrap gap-1.5 text-xs text-on-surface">
  {character.effects
- .filter((e) => e.visibility !== 'private')
- .map((effect) => (
+ .filter((e) => e.visibility !== 'private' && e.visibility !== 'hidden_gm')
+ .map((effect) => {
+ const persistent = isPersistentCondition(effect)
+ const cureItems = (character.inventory ?? []).filter((it) => itemCanRemoveCondition(it, effect))
+ const cureHint = describeConditionCurePaths(effect)
+ return (
  <li
  key={effect.id}
- title={effect.effectText || effect.removalRule || undefined}
- className="rounded border border-primary/40 bg-primary/10 px-2.5 py-1"
+ title={persistent ? cureHint : (effect.effectText || effect.removalRule || undefined)}
+ className="flex flex-wrap items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-2.5 py-1"
  >
  <strong className="text-primary">{effect.name}</strong>
+ {persistent ? (
+ <span className="rounded bg-primary/20 px-1 py-0.5 text-[9px] font-semibold uppercase text-primary">
+ Persistente
+ </span>
+ ) : null}
  {effect.source ? ` · ${effect.source}` : ''}
  {effect.remainingTurns != null
  ? ` · ${effect.remainingTurns} ${effect.remainingTurns === 1 ? 'turno' : 'turnos'}`
  : ''}
  {effect.endsAt ? ` · até ${new Date(effect.endsAt).toLocaleTimeString('pt-BR')}` : ''}
  {effect.pausedAt ? ' (pausado)' : ''}
+ {persistent && cureItems.length > 0 ? (
+ <button
+ type="button"
+ className="ml-1 rounded border border-secondary/60 bg-secondary/15 px-1.5 py-0.5 text-[10px] font-semibold text-secondary hover:bg-secondary/25"
+ onClick={() => {
+ void api
+ .removeCharacterCondition(character.id, {
+ conditionId: effect.id,
+ method: 'consumable',
+ itemId: cureItems[0]!.id,
+ })
+ .then((res) => {
+ mergeCharacterIntoProfileCache(qc, res.character)
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ push(
+ `Condição ${effect.name} removida com ${res.consumedItemName ?? cureItems[0]!.name}.`,
+ 'success',
+ )
+ })
+ .catch((err: Error) => push(err.message || 'Falha ao usar consumível.', 'error'))
+ }}
+ >
+ Usar Consumível ({cureItems[0]!.name})
+ </button>
+ ) : persistent ? (
+ <span className="text-[10px] text-on-surface-variant">· {cureHint}</span>
+ ) : null}
  </li>
- ))}
+ )
+ })}
  </ul>
  ) : null}
  <p className="mt-1 text-sm text-on-surface-variant">
  {character.species}
  {character.clan ? ` · ${character.clan}` : ''}
- {character.identity?.craftName ? ` · ${character.identity.craftName}` : ''}
+ {character.identity?.craftSpecializations && character.identity.craftSpecializations.length > 0
+ ? ` · ${character.identity.craftSpecializations.map((s) => `${s.craftName} (${s.oficioOrigemId})`).join(' / ')}`
+ : character.identity?.craftName
+ ? ` · ${character.identity.craftName}`
+ : ''}
  {character.identity?.faith ? ` · ${character.identity.faith}` : ''}
  {character.subclass ? ` · ${character.subclass}` : ''}
  {character.secondarySubclass ? ` / ${character.secondarySubclass}` : ''}
@@ -340,13 +446,14 @@ export default function CharacterHubPage() {
  <CharacterResourceBars character={character} />
  </div>
 
- <div className="flex shrink-0 flex-wrap gap-2 sm:flex-col">
- <button type="button" className="btn-secondary text-xs" onClick={openEdit}>
+ <div className="flex shrink-0 flex-wrap items-stretch gap-2 sm:w-44 sm:flex-col">
+ <button type="button" className="btn-secondary justify-center text-xs" onClick={openEdit}>
+ <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">edit</span>
  Editar dados
  </button>
  <button
  type="button"
- className="btn-secondary text-xs"
+ className="btn-secondary justify-center text-xs"
  disabled={submitBusy || character.approval === 'submitted' || character.approval === 'approved'}
  onClick={() => {
  if (submitBusy) return
@@ -363,6 +470,7 @@ export default function CharacterHubPage() {
  .finally(() => setSubmitBusy(false))
  }}
  >
+ <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">send</span>
  {submitBusy
  ? 'Enviando…'
  : character.approval === 'approved'
@@ -371,16 +479,97 @@ export default function CharacterHubPage() {
  ? 'Aguardando mestre'
  : 'Enviar ao mestre'}
  </button>
- <button type="button" className="btn-secondary text-xs no-print" onClick={() => setPrintOpen(true)}>
- Imprimir ficha
+ <button
+ type="button"
+ className="btn-secondary justify-center text-xs no-print"
+ onClick={() => {
+ const filename = downloadCharacterSheetPdf(character)
+ push(`Ficha PDF baixada (${filename}).`, 'success')
+ }}
+ >
+ <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">picture_as_pdf</span>
+ Baixar Ficha em PDF
  </button>
- <Link to={`/user/characters/${characterId}?view=ficha`} className="btn-primary text-xs no-print">
- Ficha
- </Link>
+ <button type="button" className="btn-secondary justify-center text-xs no-print" onClick={() => setPrintOpen(true)}>
+ <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">print</span>
+ Imprimir A4
+ </button>
  </div>
  </div>
 
  </header>
+
+ {(() => {
+ const hunger = evaluateVampireHunger({ species: character.species, blood: character.blood })
+ const hasBloodReserve = (character.inventory ?? []).some((i) => isBloodReserveItem(i))
+ const speciesPowers = getSpeciesPowersForCharacter(character.species, character.clan)
+ return (
+ <section className="mesa-panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 no-print">
+ <div className="flex flex-wrap items-center gap-2">
+ <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
+ Gatilhos de Espécie · {character.species}
+ </span>
+ {hunger.isVampire ? (
+ <button
+ type="button"
+ className={`text-xs ${hunger.hungry ? 'btn-primary' : 'btn-secondary'}`}
+ disabled={!hasBloodReserve || speciesBusy}
+ title={
+ hasBloodReserve
+ ? 'Consome 1 Reserva de Sangue do inventário direto na barra de sangue'
+ : 'Sem Reserva de Sangue no inventário'
+ }
+ onClick={() => {
+ if (speciesBusy) return
+ setSpeciesBusy(true)
+ void api
+ .performSpeciesAction(character.id, { action: 'consume_blood_reserve' })
+ .then((res) => {
+ mergeCharacterIntoProfileCache(qc, res.character)
+ push(res.summary, 'success')
+ })
+ .catch((err: Error) => push(err.message, 'error'))
+ .finally(() => setSpeciesBusy(false))
+ }}
+ >
+ Consumir Reserva de Sangue
+ </button>
+ ) : null}
+ </div>
+ <div className="flex flex-wrap gap-1.5">
+ {speciesPowers.map((power) => (
+ <button
+ key={power.id}
+ type="button"
+ className="btn-secondary px-2.5 py-1 text-[11px]"
+ disabled={speciesBusy}
+ title={power.summary}
+ onClick={() => {
+ if (speciesBusy) return
+ setSpeciesBusy(true)
+ void api
+ .performSpeciesAction(character.id, {
+ action: 'activate_power',
+ powerName: power.name,
+ resource: power.resource,
+ cost: power.cost,
+ healHp: power.id === 'vamp_regeneracao' ? 3 : 0,
+ })
+ .then((res) => {
+ mergeCharacterIntoProfileCache(qc, res.character)
+ push(res.summary, 'success')
+ })
+ .catch((err: Error) => push(err.message, 'error'))
+ .finally(() => setSpeciesBusy(false))
+ }}
+ >
+ {power.name} (-{power.cost} {power.resourceLabel})
+ </button>
+ ))}
+ </div>
+ </section>
+ )
+ })()}
 
  {portrait.error ? (
  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-4 py-2 text-sm text-primary">
@@ -398,7 +587,7 @@ export default function CharacterHubPage() {
  ) : null}
 
  <div className="space-y-4">
- <nav className="flex flex-wrap items-center justify-end gap-1" aria-label="Seções do personagem">
+ <nav className="flex flex-wrap items-center justify-start gap-2" aria-label="Seções do personagem">
  {TABS.map((tab) => (
  <NavLink
  key={tab.id}
@@ -430,7 +619,23 @@ export default function CharacterHubPage() {
  onChangeSheetStats={async (balanceStats) => {
  await portrait.patchCharacter({ balanceStats })
  }}
+ onSelectSubclass={handleSelectSubclass}
  saving={portrait.saving}
+ />
+ ) : null}
+ {view === 'tracos' ? <SpeciesTraitsPanel character={character} /> : null}
+ {view === 'grimorio' ? (
+ <section className="mesa-panel p-5">
+ <GrimoireRitualsPanel
+ character={character}
+ onCharacterUpdated={(updated) => mergeCharacterIntoProfileCache(qc, updated)}
+ />
+ </section>
+ ) : null}
+ {view === 'bancada' ? (
+ <CraftWorkbenchPanel
+ character={character}
+ onCharacterUpdated={(updated) => mergeCharacterIntoProfileCache(qc, updated)}
  />
  ) : null}
  {view === 'habilidades' ? (
@@ -445,6 +650,7 @@ export default function CharacterHubPage() {
  </h3>
  <CreatedSkillsPanel
  skills={character.createdSkills ?? []}
+ characterLevel={character.level}
  onChange={saveCreatedSkills}
  busy={portrait.saving}
  />
@@ -455,6 +661,43 @@ export default function CharacterHubPage() {
  </div>
  </div>
 
+ {/* Etapa 4.3: Barra de navegação inferior fixa em 4 abas rápidas no Modo Mobile Compacto */}
+ <nav
+ aria-label="Navegação rápida mobile da ficha"
+ className="safe-pb fixed right-0 bottom-0 left-0 z-40 grid grid-cols-4 border-t border-outline-variant/50 bg-surface/95 backdrop-blur-md md:hidden no-print"
+ >
+ {(
+ [
+ ['combate', 'swords', 'Combate', 'habilidades'],
+ ['atributos', 'assignment', 'Atributos', 'ficha'],
+ ['inventario', 'backpack', 'Inventário', 'inventario'],
+ ['magia_oficio', 'auto_awesome', 'Magia/Ofício', view === 'grimorio' ? 'bancada' : 'grimorio'],
+ ] as const
+ ).map(([key, icon, label, targetView]) => {
+ const isActive =
+ (key === 'combate' && view === 'habilidades') ||
+ (key === 'atributos' && view === 'ficha') ||
+ (key === 'inventario' && view === 'inventario') ||
+ (key === 'magia_oficio' && (view === 'grimorio' || view === 'bancada'))
+ return (
+ <button
+ key={key}
+ type="button"
+ onClick={() => {
+ setSearchParams({ view: targetView })
+ if (key === 'combate') window.scrollTo({ top: 0, behavior: 'smooth' })
+ }}
+ className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition ${
+ isActive ? 'text-secondary' : 'text-on-surface-variant'
+ }`}
+ >
+ <span className="material-symbols-outlined text-base" aria-hidden="true">{icon}</span>
+ <span>{label}</span>
+ </button>
+ )
+ })}
+ </nav>
+
  {editOpen ? (
  <div
  className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -463,12 +706,17 @@ export default function CharacterHubPage() {
  aria-label="Editar personagem"
  onClick={() => setEditOpen(false)}
  >
- <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
+ <div
+ className={`card-surface w-full space-y-4 overflow-y-auto p-6 ${
+ progression.level >= sub1Level && characterClass ? 'max-h-[88vh] max-w-2xl' : 'max-w-md'
+ }`}
+ onClick={(e) => e.stopPropagation()}
+ >
  <h2 className="font-headline-sm text-lg text-on-surface">Editar personagem</h2>
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome
  <input
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={draft.name}
  onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
  />
@@ -487,56 +735,33 @@ export default function CharacterHubPage() {
  <p className="mt-1 text-sm text-on-surface">{draft.clan || '—'}</p>
  </div>
  {progression.level >= sub1Level ? (
- <label className="block text-xs uppercase text-on-surface-variant">
- Subclasse I · nível {sub1Level}+{characterClass ? ` · ${characterClass}` : ''}
- {characterClass && subclassOptions.length > 0 ? (
- <select
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.subclass}
- onChange={(e) =>
- setDraft((d) => ({
+ characterClass ? (
+ <div className="rounded-lg border border-border-subtle bg-bg-inset/40 p-3.5">
+ <SubclassSelectorPanel
+ character={character}
+ characterClass={characterClass}
+ sub1Level={sub1Level}
+ sub2Level={sub2Level}
+ selectedPrimary={draft.subclass || null}
+ selectedSecondary={draft.secondarySubclass || null}
+ compact
+ busy={portrait.saving || deleting}
+ onSelect={(slot, subclassName) => {
+ setDraft((d) =>
+ slot === 'primary'
+ ? {
  ...d,
- subclass: e.target.value,
- secondarySubclass: d.secondarySubclass === e.target.value ? '' : d.secondarySubclass,
- }))
+ subclass: subclassName,
+ secondarySubclass: d.secondarySubclass === subclassName ? '' : d.secondarySubclass,
  }
- >
- <option value="">Selecionar…</option>
- {subclassOptions.map((name) => (
- <option key={name} value={name}>
- {name}
- </option>
- ))}
- </select>
+ : { ...d, secondarySubclass: subclassName },
+ )
+ }}
+ />
+ </div>
  ) : (
- <p className="mt-1 text-sm normal-case text-on-surface">
- {characterClass
- ? `Nenhuma subclasse importada para ${characterClass}.`
- : 'Este personagem não tem classe definida.'}
- </p>
- )}
- </label>
- ) : null}
- {progression.level >= sub2Level ? (
- <label className="block text-xs uppercase text-on-surface-variant">
- Subclasse II · nível {sub2Level}+{characterClass ? ` · ${characterClass}` : ''}
- {characterClass && subclassOptions.length > 0 ? (
- <select
- className="input-feudal mt-1 pl-4 normal-case"
- value={draft.secondarySubclass}
- onChange={(e) => setDraft((d) => ({ ...d, secondarySubclass: e.target.value }))}
- >
- <option value="">Selecionar…</option>
- {subclassOptions
- .filter((name) => name !== draft.subclass)
- .map((name) => (
- <option key={name} value={name}>
- {name}
- </option>
- ))}
- </select>
- ) : null}
- </label>
+ <p className="text-sm text-on-surface-variant">Este personagem não tem classe definida.</p>
+ )
  ) : null}
  <div className="flex justify-end gap-2">
  <button type="button" className="btn-secondary text-xs" onClick={() => setEditOpen(false)}>
@@ -549,7 +774,7 @@ export default function CharacterHubPage() {
  <div className="border-t border-outline-variant/40 pt-3">
  <button
  type="button"
- className="text-xs font-semibold tracking-wider text-error uppercase underline-offset-2 hover:underline"
+ className="btn-ghost-danger text-xs"
  onClick={() => setDeleteOpen(true)}
  >
  Excluir personagem
@@ -574,8 +799,10 @@ export default function CharacterHubPage() {
  theme={printTheme}
  character={character}
  playerName={displayName}
+ downloading={downloadingSheet}
  onTheme={setPrintTheme}
  onClose={() => setPrintOpen(false)}
+ onDownload={() => void handleSheetDownload()}
  onPrint={startSheetPrint}
  />
  </div>

@@ -15,6 +15,9 @@ import { api } from '../../services/api'
 import { useCompendium } from '../../hooks/useCompendium'
 import { useReferenceNames } from '../../hooks/useReferenceNames'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { EmptyState } from '../ui/EmptyState'
+import { FileDropzone } from '../ui/FileDropzone'
+import { ToggleSwitch } from '../ui/ToggleSwitch'
 
 type ShopTab = 'gear' | 'relic' | 'services' | 'consumables'
 
@@ -291,8 +294,7 @@ export function AdminShopEditor() {
  <button
  key={t.id}
  type="button"
- className={`rounded px-3 py-1.5 text-xs font-semibold tracking-wider uppercase ${tab === t.id ? 'bg-primary-container text-white' : 'border border-outline-variant/40 text-on-surface-variant'
- }`}
+ className={`tab-feudal uppercase tracking-wider ${tab === t.id ? 'tab-feudal--active' : ''}`}
  onClick={() => {
  setTab(t.id)
  resetForm()
@@ -320,13 +322,13 @@ export function AdminShopEditor() {
  <div className="grid gap-3 md:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome
- <input className="input-feudal mt-1 pl-4 normal-case" value={name} onChange={(e) => setName(e.target.value)} />
+ <input className="input-feudal mt-1 normal-case" value={name} onChange={(e) => setName(e.target.value)} />
  </label>
  {tab === 'gear' ? (
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de equipamento
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={equipmentType}
  onChange={(e) => setEquipmentType(e.target.value)}
  >
@@ -342,7 +344,7 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de relíquia
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={relicType}
  onChange={(e) => setRelicType(e.target.value)}
  >
@@ -358,7 +360,7 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Tipo de serviço / Ofício vinculado
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={serviceType}
  onChange={(e) => setServiceType(e.target.value)}
  >
@@ -383,7 +385,7 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Classificação
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={consumableKind}
  onChange={(e) => setConsumableKind(e.target.value as 'daily' | 'food')}
  >
@@ -402,7 +404,7 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome da Crônica
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={chronicleScope}
  onChange={(e) => setChronicleScope(e.target.value)}
  >
@@ -417,7 +419,7 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Mestres
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={narratorScope}
  onChange={(e) => setNarratorScope(e.target.value)}
  >
@@ -435,27 +437,28 @@ export function AdminShopEditor() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Descrição
  <textarea
- className="input-feudal textarea-compact mt-1 pl-4"
+ className="input-feudal textarea-compact mt-1"
  value={description}
  onChange={(e) => setDescription(e.target.value)}
  />
  </label>
 
- <label className="block text-xs uppercase text-on-surface-variant">
- Foto
- <input
- type="file"
+ <div className="space-y-2">
+ <p className="text-xs uppercase text-on-surface-variant">Foto</p>
+ <FileDropzone
+ variant="compact"
+ icon="add_photo_alternate"
+ label="Escolher foto do item"
+ hint="PNG, JPG ou WebP"
  accept="image/*"
- className="mt-2 block text-sm"
- onChange={async (e) => {
- const file = e.target.files?.[0]
+ onFilesSelected={async (files) => {
+ const file = files[0]
  if (!file) return
  try {
  setImageUrl(await readProfileImageFile(file))
  } catch (err) {
  setError(err instanceof Error ? err.message : 'Falha no upload')
  }
- e.target.value = ''
  }}
  />
  {imageUrl ? (
@@ -463,14 +466,14 @@ export function AdminShopEditor() {
  <img src={imageUrl} alt="" className="h-24 w-24 rounded border border-outline-variant/40 object-cover" />
  <button
  type="button"
- className="text-xs text-on-surface-variant underline hover:text-primary"
+ className="btn-ghost-danger"
  onClick={() => setImageUrl(undefined)}
  >
  Remover imagem
  </button>
  </div>
  ) : null}
- </label>
+ </div>
 
  {(tab === 'gear' || tab === 'relic') && (
  <div>
@@ -482,7 +485,7 @@ export function AdminShopEditor() {
  {mods.map((mod, idx) => (
  <li key={idx} className="flex flex-wrap gap-2">
  <select
- className="input-feudal w-auto pl-3 normal-case"
+ className="input-feudal w-auto normal-case"
  value={mod.attr}
  onChange={(e) =>
  setMods((prev) => prev.map((m, i) => (i === idx ? { ...m, attr: e.target.value } : m)))
@@ -496,7 +499,7 @@ export function AdminShopEditor() {
  </select>
  <input
  type="number"
- className="input-feudal w-24 pl-3"
+ className="input-feudal w-24"
  value={mod.value}
  onChange={(e) =>
  setMods((prev) =>
@@ -526,19 +529,20 @@ export function AdminShopEditor() {
  </div>
  )}
 
- <div className="grid gap-3 sm:grid-cols-2">
- <label className="block text-xs uppercase text-on-surface-variant">
- Preço
- <div className="mt-1 flex flex-wrap gap-2">
+ <div className="space-y-3">
+ <div className="block text-xs uppercase text-on-surface-variant">
+ <span>Preço e moeda</span>
+ <div className="mt-1 flex items-stretch overflow-hidden rounded-md border border-border-strong bg-bg-inset focus-within:border-accent-primary-hover focus-within:shadow-[0_0_0_3px_rgba(158,42,43,0.22)]">
  <input
  type="number"
  min={0}
- className="input-feudal min-w-[5rem] flex-1 pl-4"
+ aria-label="Preço"
+ className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-text-primary focus:outline-none"
  value={priceAmount}
  onChange={(e) => setPriceAmount(Number(e.target.value) || 0)}
  />
  <select
- className="input-feudal w-auto min-w-[6.5rem] pl-3 normal-case"
+ className="w-28 shrink-0 border-l border-border-subtle bg-surface px-3 py-2.5 text-sm text-text-primary focus:outline-none"
  value={priceCoin}
  onChange={(e) => setPriceCoin(e.target.value as 'ouro' | 'prata' | 'bronze')}
  aria-label="Tipo de moeda"
@@ -548,14 +552,15 @@ export function AdminShopEditor() {
  <option value="bronze">Bronze</option>
  </select>
  </div>
- </label>
+ </div>
+ <div className="grid gap-3 sm:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant">
  Nível mínimo para comprar
  <input
  type="number"
  min={1}
  max={10}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={requiredLevel}
  onChange={(e) => setRequiredLevel(Number(e.target.value) || 1)}
  />
@@ -565,21 +570,19 @@ export function AdminShopEditor() {
  <input
  type="number"
  min={0}
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={stockTotal}
  onChange={(e) => setStockTotal(Number(e.target.value) || 0)}
  />
  </label>
  </div>
+ </div>
 
- <label className="flex items-center gap-2 text-xs text-on-surface-variant">
- <input
- type="checkbox"
+ <ToggleSwitch
  checked={publishOnSave}
- onChange={(e) => setPublishOnSave(e.target.checked)}
+ onChange={setPublishOnSave}
+ label="Publicar na loja do jogador ao salvar"
  />
- Publicar na loja do jogador ao salvar
- </label>
 
  {error ? <p className="text-sm text-primary">{error}</p> : null}
  <div className="flex flex-wrap gap-2">
@@ -608,7 +611,7 @@ export function AdminShopEditor() {
  </span>
  <input
  aria-label="Buscar item nesta vitrine"
- className="input-feudal w-full pl-10"
+ className="input-feudal input-feudal--icon w-full"
  placeholder="Buscar item…"
  value={vitrineQuery}
  onChange={(e) => setVitrineQuery(e.target.value)}
@@ -624,7 +627,18 @@ export function AdminShopEditor() {
  >
  <div>
  <p className="font-serif text-on-surface">{item.name}</p>
- <p className="text-xs text-on-surface-variant">
+ <div className="mt-1 flex flex-wrap items-center gap-1.5">
+ <span className={item.visibility === 'published' ? 'badge-success' : 'badge-warning'}>
+ {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
+ </span>
+ <span className={item.stockTotal === 0 ? 'badge-warning' : 'badge-neutral'}>
+ estoque {item.stockTotal ?? '∞'}
+ </span>
+ {(item.equipmentType ||
+ item.relicAmuletType ||
+ item.serviceType ||
+ item.consumableKind) ? (
+ <span className="text-xs text-text-secondary">
  {item.equipmentType ||
  item.relicAmuletType ||
  item.serviceType ||
@@ -632,12 +646,12 @@ export function AdminShopEditor() {
  ? 'Uso diário'
  : item.consumableKind === 'food'
  ? 'Alimento'
- : item.consumableKind) ||
- '—'}{' '}
- · estoque {item.stockTotal ?? '∞'} · {item.visibility === 'published' ? 'Publicado' : 'Rascunho'}
- </p>
+ : item.consumableKind)}
+ </span>
+ ) : null}
  </div>
- <div className="flex gap-2">
+ </div>
+ <div className="flex items-center gap-2">
  <button type="button" className="btn-secondary text-xs" onClick={() => loadItem(item)}>
  Editar
  </button>
@@ -653,7 +667,7 @@ export function AdminShopEditor() {
  ) : null}
  <button
  type="button"
- className="text-xs underline text-on-surface-variant disabled:opacity-40"
+ className="btn-ghost-danger"
  disabled={remove.isPending}
  onClick={() => setConfirmDelete({ id: item.id, name: item.name })}
  >
@@ -662,7 +676,16 @@ export function AdminShopEditor() {
  </div>
  </li>
  ))}
- {filtered.length === 0 ? <li className="text-sm text-on-surface-variant">Nenhum item nesta vitrine.</li> : null}
+ {filtered.length === 0 ? (
+ <li>
+ <EmptyState
+ compact
+ icon="storefront"
+ title="Nenhum item nesta vitrine"
+ description="Cadastre um item acima para disponibilizar nesta categoria do mercado."
+ />
+ </li>
+ ) : null}
  </ul>
  </section>
  <ConfirmDialog

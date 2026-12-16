@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ProfileMediaSettings } from '../../components/profile/ProfileMediaSettings'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import type { UserProfile } from '../../types/profile'
@@ -80,37 +81,55 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  </Block>
 
  <Block title="Identidade da conta e do narrador">
- <div className="grid gap-2 sm:grid-cols-2">
+ <div className="grid gap-3 sm:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
  Nome de exibição no login
- <input className="input-feudal mt-1 pl-4" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+ <input className="input-feudal mt-1" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
  Nome de usuário @
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={handle}
  onChange={(e) => setHandle(e.target.value)}
  placeholder="@seu_usuario"
  />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
+ <span className="inline-flex items-center gap-1">
  E-mail de acesso
- <input className="input-feudal mt-1 pl-4 opacity-70" value={profile.email} readOnly disabled />
+ <span className="material-symbols-outlined text-xs text-text-muted" title="Somente leitura" aria-hidden="true">
+ lock
+ </span>
+ </span>
+ <div className="relative mt-1">
+ <span
+ className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted"
+ aria-hidden="true"
+ >
+ lock
+ </span>
+ <input
+ className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
+ value={profile.email}
+ readOnly
+ disabled
+ />
+ </div>
  </label>
- <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
  Título público do narrador
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={courtTitle}
  onChange={(e) => setCourtTitle(e.target.value)}
  placeholder="Ex.: Príncipe de Sombras de Beladona"
  />
  </label>
- <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
  Lema da crônica
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={chronicleSlogan}
  onChange={(e) => setChronicleSlogan(e.target.value)}
  placeholder="Ex.: O véu entre mundos exige testemunhas."
@@ -119,7 +138,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant">
  Foco do glossário e bestiário
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={archiveFocus}
  onChange={(e) => setArchiveFocus(e.target.value)}
  placeholder="Ex.: Linhagem Toreador, cultos de sangue…"
@@ -128,7 +147,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant">
  RPG padrão das mesas
  <input
- className="input-feudal mt-1 pl-4"
+ className="input-feudal mt-1"
  value={defaultRpgTitle}
  onChange={(e) => setDefaultRpgTitle(e.target.value)}
  placeholder="Ex.: Vampiro: A Máscara — Idade das Trevas"
@@ -137,7 +156,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
  Biografia do narrador
  <textarea
- className="input-feudal textarea-compact mt-1 pl-4"
+ className="input-feudal textarea-compact mt-1"
  value={bio}
  onChange={(e) => setBio(e.target.value)}
  placeholder="Estilo de condução, temas preferidos, limites da mesa…"
@@ -147,19 +166,28 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  </Block>
 
  <Block title="Operação e avisos">
- <div className="space-y-2 text-sm">
- <label className="flex items-center gap-2">
- <input type="checkbox" checked={notifySessions} onChange={(e) => setNotifySessions(e.target.checked)} />
- <span>Alertas quando uma mesa abre ou encerra</span>
- </label>
- <label className="flex items-center gap-2">
- <input type="checkbox" checked={notifyChronicle} onChange={(e) => setNotifyChronicle(e.target.checked)} />
- <span>Resumir publicações pendentes de handouts e rascunhos</span>
- </label>
+ <div className="space-y-3 text-sm">
+ <ToggleSwitch
+ checked={notifySessions}
+ onChange={setNotifySessions}
+ label="Alertas quando uma mesa abre ou encerra"
+ />
+ <ToggleSwitch
+ checked={notifyChronicle}
+ onChange={setNotifyChronicle}
+ label="Resumir publicações pendentes de handouts e rascunhos"
+ />
  </div>
  </Block>
 
- <div className="flex flex-wrap items-center gap-2">
+ <footer className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-4 py-3">
+ <div className="min-h-[1rem] text-xs">
+ {feedback ? (
+ <span className={feedback.isError ? 'text-primary' : 'text-[#7ee0b4]'}>{feedback.text}</span>
+ ) : (
+ <span className="text-text-muted">Alterações sincronizadas com seu perfil público.</span>
+ )}
+ </div>
  <button
  type="button"
  className="btn-primary text-xs"
@@ -168,10 +196,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  >
  {save.isPending ? 'Salvando…' : 'Salvar configurações'}
  </button>
- {feedback ? (
- <span className={`text-xs ${feedback.isError ? 'text-primary' : 'text-secondary'}`}>{feedback.text}</span>
- ) : null}
- </div>
+ </footer>
  </div>
  )
 }

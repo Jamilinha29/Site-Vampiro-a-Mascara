@@ -154,32 +154,36 @@ export async function primeDocumentsCache(ids: readonly string[]): Promise<void>
     }
   }
 
-  if (Date.now() < revisionColUnavailableUntil) {
-    const legacy = await sb.from(TABLE).select('id, payload, updated_at').in('id', uniqueIds)
-    if (legacy.error) {
-      if (isMissingSchemaError(legacy.error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
+  try {
+    if (Date.now() < revisionColUnavailableUntil) {
+      const legacy = await sb.from(TABLE).select('id, payload, updated_at').in('id', uniqueIds)
+      if (legacy.error) {
+        if (isMissingSchemaError(legacy.error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
+          tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        }
+        return
+      }
+      storeRows(legacy.data ?? [])
+      return
+    }
+
+    const { data, error } = await sb.from(TABLE).select('id, payload, revision, updated_at').in('id', uniqueIds)
+    if (error) {
+      if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
+        revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        const legacy = await sb.from(TABLE).select('id, payload, updated_at').in('id', uniqueIds)
+        if (!legacy.error) storeRows(legacy.data ?? [])
+        return
+      }
+      if (isMissingSchemaError(error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
         tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
       }
       return
     }
-    storeRows(legacy.data ?? [])
-    return
+    storeRows(data ?? [])
+  } catch (err) {
+    console.warn('[estado] Falha de rede ao pré-carregar documentos:', err instanceof Error ? err.message : err)
   }
-
-  const { data, error } = await sb.from(TABLE).select('id, payload, revision, updated_at').in('id', uniqueIds)
-  if (error) {
-    if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
-      revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
-      const legacy = await sb.from(TABLE).select('id, payload, updated_at').in('id', uniqueIds)
-      if (!legacy.error) storeRows(legacy.data ?? [])
-      return
-    }
-    if (isMissingSchemaError(error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
-      tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
-    }
-    return
-  }
-  storeRows(data ?? [])
 }
 
 async function defaultRemoteLoad(id: string): Promise<Envelope<unknown> | null> {
@@ -193,48 +197,53 @@ async function defaultRemoteLoad(id: string): Promise<Envelope<unknown> | null> 
   const sb = getSupabaseAdmin()
   if (!sb) return null
 
-  if (Date.now() < revisionColUnavailableUntil) {
-    const legacy = await sb.from(TABLE).select('payload, updated_at').eq('id', id).maybeSingle()
-    if (legacy.error) {
-      if (isMissingSchemaError(legacy.error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
-        tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
-      }
-      return null
-    }
-    if (!legacy.data?.payload) return null
-    if (typeof legacy.data.updated_at === 'string') loadedUpdatedAt.set(id, legacy.data.updated_at)
-    return normalizeEnvelope(legacy.data.payload, 1)
-  }
-
-  const { data, error } = await sb
-    .from(TABLE)
-    .select('payload, revision, updated_at')
-    .eq('id', id)
-    .maybeSingle()
-
-  if (error) {
-    // Fallback para tabelas pré-migração sem coluna `revision`
-    if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
-      revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+  try {
+    if (Date.now() < revisionColUnavailableUntil) {
       const legacy = await sb.from(TABLE).select('payload, updated_at').eq('id', id).maybeSingle()
-      if (!legacy.error && legacy.data?.payload) {
-        if (typeof legacy.data.updated_at === 'string') loadedUpdatedAt.set(id, legacy.data.updated_at)
-        return normalizeEnvelope(legacy.data.payload, 1)
+      if (legacy.error) {
+        if (isMissingSchemaError(legacy.error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
+          tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        }
+        return null
       }
+      if (!legacy.data?.payload) return null
+      if (typeof legacy.data.updated_at === 'string') loadedUpdatedAt.set(id, legacy.data.updated_at)
+      return normalizeEnvelope(legacy.data.payload, 1)
     }
-    if (isMissingSchemaError(error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
-      tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+
+    const { data, error } = await sb
+      .from(TABLE)
+      .select('payload, revision, updated_at')
+      .eq('id', id)
+      .maybeSingle()
+
+    if (error) {
+      // Fallback para tabelas pré-migração sem coluna `revision`
+      if (/revision/i.test(error.message) || error.code === '42703' || error.code === 'PGRST204') {
+        revisionColUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        const legacy = await sb.from(TABLE).select('payload, updated_at').eq('id', id).maybeSingle()
+        if (!legacy.error && legacy.data?.payload) {
+          if (typeof legacy.data.updated_at === 'string') loadedUpdatedAt.set(id, legacy.data.updated_at)
+          return normalizeEnvelope(legacy.data.payload, 1)
+        }
+      }
+      if (isMissingSchemaError(error, /DocumentosCampanha|campaign_documents|schema cache|does not exist/i)) {
+        tableUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
+        return null
+      }
+      console.warn('[estado] Falha ao ler', id, error.message)
       return null
     }
-    console.warn('[estado] Falha ao ler', id, error.message)
-    throw new PersistenceError('Não foi possível ler o estado da campanha no banco.', error)
+    if (!data?.payload) return null
+    if (typeof data.updated_at === 'string') loadedUpdatedAt.set(id, data.updated_at)
+    const dbRev = typeof (data as { revision?: unknown }).revision === 'number' ? Number((data as { revision: number }).revision) : 1
+    const norm = normalizeEnvelope(data.payload, dbRev)
+    if (norm) norm.revision = Math.max(norm.revision, dbRev)
+    return norm
+  } catch (err) {
+    console.warn('[estado] Falha de rede ao ler', id, err instanceof Error ? err.message : err)
+    return null
   }
-  if (!data?.payload) return null
-  if (typeof data.updated_at === 'string') loadedUpdatedAt.set(id, data.updated_at)
-  const dbRev = typeof (data as { revision?: unknown }).revision === 'number' ? Number((data as { revision: number }).revision) : 1
-  const norm = normalizeEnvelope(data.payload, dbRev)
-  if (norm) norm.revision = Math.max(norm.revision, dbRev)
-  return norm
 }
 
 async function flushRevisionBatch() {
@@ -374,81 +383,90 @@ async function defaultRemoteSave(
     return envelope
   }
 
-  if (Date.now() >= casRpcUnavailableUntil) {
-    const rpc = await sb.rpc('beladona_upsert_campaign_document', {
-      p_id: id,
-      p_payload: envelope,
-      p_expected_revision: expectedRevision,
-    })
+  try {
+    if (Date.now() >= casRpcUnavailableUntil) {
+      const rpc = await sb.rpc('beladona_upsert_campaign_document', {
+        p_id: id,
+        p_payload: envelope,
+        p_expected_revision: expectedRevision,
+      })
 
-    if (!rpc.error && Array.isArray(rpc.data) && rpc.data[0]) {
-      const rev = Number((rpc.data[0] as { revision: number }).revision)
-      return { ...envelope, revision: rev }
-    }
-
-    if (rpc.error) {
-      if (
-        /DOCUMENT_CONFLICT|40001|PT409/i.test(rpc.error.message) ||
-        rpc.error.code === '40001' ||
-        rpc.error.code === 'PT409'
-      ) {
-        revisionCache.delete(id)
-        throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
+      if (!rpc.error && Array.isArray(rpc.data) && rpc.data[0]) {
+        const rev = Number((rpc.data[0] as { revision: number }).revision)
+        return { ...envelope, revision: rev }
       }
-      const rpcMissing =
-        /beladona_upsert_campaign_document|schema cache|PGRST202|could not find the function/i.test(
-          rpc.error.message,
-        ) || rpc.error.code === 'PGRST202'
-      if (!rpcMissing) {
-        throw new PersistenceError(`Falha ao gravar estado ${id} no banco.`, rpc.error)
-      }
-      casRpcUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
-    }
-  }
 
-  // Fallback seguro quando a RPC da nova migração ainda não foi aplicada no remoto
-  if (expectedRevision && expectedRevision > 0) {
-    const { data, error } = await sb
-      .from(TABLE)
-      .update({ payload: envelope, updated_at: envelope.updatedAt })
-      .eq('id', id)
-      .select('id')
-    if (error) {
-      const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
-      if (missing) {
-        if (!warnedMissing) {
-          console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
-          warnedMissing = true
+      if (rpc.error) {
+        if (
+          /DOCUMENT_CONFLICT|40001|PT409/i.test(rpc.error.message) ||
+          rpc.error.code === '40001' ||
+          rpc.error.code === 'PT409'
+        ) {
+          revisionCache.delete(id)
+          throw new ConflictError(`Estado concorrente detectado ao salvar ${id}.`)
         }
-        if (isSharedDeploymentEnvironment()) {
-          throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+        const rpcMissing =
+          /beladona_upsert_campaign_document|schema cache|PGRST202|could not find the function/i.test(
+            rpc.error.message,
+          ) || rpc.error.code === 'PGRST202'
+        if (!rpcMissing) {
+          throw new PersistenceError(`Falha ao gravar estado ${id} no banco.`, rpc.error)
         }
-        return envelope
+        casRpcUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS
       }
-      throw new PersistenceError('Não foi possível gravar o estado da campanha no banco.', error)
     }
-    if (data && data.length > 0) return envelope
-  }
 
-  const { error } = await sb.from(TABLE).upsert(
-    { id, payload: envelope, updated_at: envelope.updatedAt },
-    { onConflict: 'id' },
-  )
-  if (!error) return envelope
+    // Fallback seguro quando a RPC da nova migração ainda não foi aplicada no remoto
+    if (expectedRevision && expectedRevision > 0) {
+      const { data, error } = await sb
+        .from(TABLE)
+        .update({ payload: envelope, updated_at: envelope.updatedAt })
+        .eq('id', id)
+        .select('id')
+      if (error) {
+        const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
+        if (missing) {
+          if (!warnedMissing) {
+            console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
+            warnedMissing = true
+          }
+          if (isSharedDeploymentEnvironment()) {
+            throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+          }
+          return envelope
+        }
+        throw new PersistenceError('Não foi possível gravar o estado da campanha no banco.', error)
+      }
+      if (data && data.length > 0) return envelope
+    }
 
-  const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
-  if (missing) {
-    if (!warnedMissing) {
-      console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
-      warnedMissing = true
+    const { error } = await sb.from(TABLE).upsert(
+      { id, payload: envelope, updated_at: envelope.updatedAt },
+      { onConflict: 'id' },
+    )
+    if (!error) return envelope
+
+    const missing = /DocumentosCampanha|campaign_documents|schema cache|does not exist/i.test(error.message)
+    if (missing) {
+      if (!warnedMissing) {
+        console.warn('[estado] Tabela DocumentosCampanha ainda não existe. Aplique as migrações do Supabase.')
+        warnedMissing = true
+      }
+      if (isSharedDeploymentEnvironment()) {
+        throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
+      }
+      return envelope
     }
-    if (isSharedDeploymentEnvironment()) {
-      throw new PersistenceError('Tabela DocumentosCampanha não aplicada no Supabase.', error)
-    }
-    return envelope
+    console.warn('[estado] Falha ao gravar', id, error.message)
+    throw new PersistenceError('Não foi possível gravar o estado da campanha no banco. A versão anterior continua valendo.', error)
+  } catch (err) {
+    if (err instanceof ConflictError || err instanceof PersistenceError) throw err
+    console.warn('[estado] Falha de rede ao gravar', id, err instanceof Error ? err.message : err)
+    throw new PersistenceError(
+      'Não foi possível conectar ao banco de dados para salvar. Tente novamente em instantes.',
+      err,
+    )
   }
-  console.warn('[estado] Falha ao gravar', id, error.message)
-  throw new PersistenceError('Não foi possível gravar o estado da campanha no banco. A versão anterior continua valendo.', error)
 }
 
 function remoteBackend(): RemoteDocumentBackend {
@@ -478,6 +496,9 @@ export async function commitDocument<T>(id: string, body: T): Promise<Envelope<T
     } catch (err) {
       if (err instanceof ConflictError) {
         revisionCache.delete(id)
+        const baseDetails =
+          err.details && !Array.isArray(err.details) ? err.details : {}
+        throw new ConflictError(err.message, { ...baseDetails, documentId: id })
       }
       throw err
     }

@@ -31,6 +31,7 @@ import { hydrateRolls } from './services/sessionRolls.js'
 import { hydrateShop } from './services/shopStore.js'
 import {
   getSupabaseAdmin,
+  isSharedDeploymentEnvironment,
   isSupabasePersistenceEnabled,
   validateStartupEnvironment,
 } from './services/supabaseClient.js'
@@ -39,13 +40,50 @@ const app = express()
 app.set('trust proxy', 1)
 const port = Number(process.env.PORT ?? 4000)
 
+const LOCAL_DEV_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+] as const
+
+function normalizeOriginEntry(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (!trimmed) return null
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmed)) return `http://${trimmed}`
+  return `https://${trimmed}`
+}
+
+export function resolveCorsOrigins(
+  rawCorsOrigin = process.env.CORS_ORIGIN,
+  rawPublicAppUrl = process.env.PUBLIC_APP_URL,
+  sharedEnv = isSharedDeploymentEnvironment(),
+): string[] {
+  const seen = new Set<string>()
+  const add = (value?: string) => {
+    if (!value) return
+    for (const part of value.split(',')) {
+      const normalized = normalizeOriginEntry(part)
+      if (normalized) seen.add(normalized)
+    }
+  }
+  add(rawCorsOrigin)
+  add(rawPublicAppUrl)
+  if (!sharedEnv) {
+    for (const localOrigin of LOCAL_DEV_ORIGINS) seen.add(localOrigin)
+  }
+  if (seen.size === 0) seen.add('http://localhost:5173')
+  return [...seen]
+}
+
+const allowedCorsOrigins = resolveCorsOrigins()
+
 app.use(helmet())
 app.use(requestLogger)
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN?.split(',').map((s) => s.trim()).filter(Boolean) ?? [
-      'http://localhost:5173',
-    ],
+    origin: allowedCorsOrigins,
     credentials: true,
   }),
 )
@@ -106,6 +144,8 @@ const STARTUP_DOCUMENT_IDS = [
   'player-filters',
   'campaign-rules',
   'backup-metadata',
+  'visual-restore-points',
+  'reference-deleted-seeds',
 ] as const
 
 async function initializeBackend() {
@@ -119,21 +159,32 @@ async function initializeBackend() {
   if (process.env.NODE_ENV === 'test') {
     return
   }
-  await primeDocumentsCache(STARTUP_DOCUMENT_IDS)
-  await Promise.all([
-    hydrateEntitiesFromDatabase(),
-    hydrateReferenceCatalog(),
-    ensureMediaBuckets(),
-    hydrateProfiles(),
-    hydrateSessions(),
-    hydrateCourt(),
-    hydrateShop(),
-    hydrateIdempotencyStore(),
-    hydrateNotices(),
-    hydrateOperations(),
-    hydrateRolls(),
-    hydrateCampaignExtras(),
-  ])
+  await primeDocumentsCache(STARTUP_DOCUMENT_IDS).catch((err) => {
+    console.warn('[startup] falha transitória ao pré-carregar documentos:', err instanceof Error ? err.message : err)
+  })
+  const hydrationTasks: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+    ['entities', hydrateEntitiesFromDatabase],
+    ['referenceCatalog', hydrateReferenceCatalog],
+    ['mediaBuckets', ensureMediaBuckets],
+    ['profiles', hydrateProfiles],
+    ['sessions', hydrateSessions],
+    ['court', hydrateCourt],
+    ['shop', hydrateShop],
+    ['idempotency', hydrateIdempotencyStore],
+    ['notices', hydrateNotices],
+    ['operations', hydrateOperations],
+    ['rolls', hydrateRolls],
+    ['campaignExtras', hydrateCampaignExtras],
+  ]
+  const results = await Promise.allSettled(hydrationTasks.map(([, task]) => task()))
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]
+    if (result.status === 'rejected') {
+      const label = hydrationTasks[i][0]
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
+      console.warn(`[startup] hidratação parcial (${label}) falhou, mantendo fallback local:`, reason)
+    }
+  }
 }
 
 export async function ensureReady(): Promise<void> {

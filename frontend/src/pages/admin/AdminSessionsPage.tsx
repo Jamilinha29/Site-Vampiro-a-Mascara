@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { AdminHandoutSummaryEditor } from '../../components/admin/AdminHandoutSummaryEditor'
 import { SessionTableMetaForm } from '../../components/session/SessionTableInfoPanel'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
@@ -205,27 +206,22 @@ export default function AdminSessionsPage() {
 
  <section className="admin-form-panel">
  <p className="font-label-sm text-xs text-secondary uppercase">Criar outra mesa</p>
- <p className="text-xs text-on-surface-variant sm:text-sm">
- Defina a data, o horário e a ficha da mesa — os jogadores veem a mesma tabela na sala ao vivo.
- </p>
  <SessionTableMetaForm columns="row" value={tableMeta} onChange={setTableMeta} />
  <div className="mt-2 grid gap-2 sm:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant">
  Data e horário
  <input
  type="datetime-local"
- className="input-feudal mt-1 pl-3 normal-case"
+ style={{ colorScheme: 'dark' }}
+ className="input-feudal mt-1 normal-case"
  value={scheduledLocal}
  onChange={(e) => setScheduledLocal(e.target.value)}
  />
- <span className="mt-1 block text-[11px] normal-case text-on-surface-variant/80">
- A mesa só abre ao vivo para jogadores que confirmaram participação a partir deste horário.
- </span>
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
  Acesso
  <select
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={listing}
  onChange={(e) => setListing(e.target.value as 'public' | 'private')}
  >
@@ -234,14 +230,17 @@ export default function AdminSessionsPage() {
  </select>
  </label>
  </div>
+ <div className="pt-2">
  <button
  type="button"
- className="btn-primary mt-3 text-xs"
+ className="btn-primary text-xs"
  disabled={createTable.isPending || !tableMeta.campaignName.trim()}
  onClick={() => createTable.mutate()}
  >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">add_circle</span>
  {createTable.isPending ? 'Criando…' : 'Criar mesa'}
  </button>
+ </div>
  {createTable.isError ? (
  <p className="mt-2 text-xs text-primary">{(createTable.error as Error).message}</p>
  ) : null}
@@ -337,7 +336,14 @@ export default function AdminSessionsPage() {
  </li>
  ))}
  {activeSessions.length === 0 ? (
- <li className="text-on-surface-variant">Nenhuma mesa em andamento — use Criar outra mesa acima.</li>
+ <li>
+ <EmptyState
+ compact
+ icon="table_restaurant"
+ title="Nenhuma mesa em andamento"
+ description="Use o formulário acima para agendar ou abrir a próxima mesa."
+ />
+ </li>
  ) : null}
  </ul>
  </section>
@@ -375,7 +381,14 @@ export default function AdminSessionsPage() {
  </li>
  ))}
  {closedSessions.length === 0 ? (
- <li className="text-on-surface-variant">Nenhuma mesa encerrada.</li>
+ <li>
+ <EmptyState
+ compact
+ icon="history"
+ title="Nenhuma mesa encerrada"
+ description="As sessões concluídas aparecerão aqui para consulta ou reagendamento."
+ />
+ </li>
  ) : null}
  </ul>
  </section>
@@ -430,7 +443,14 @@ export default function AdminSessionsPage() {
  )
  })}
  {sortedHandouts.length === 0 ? (
- <li className="text-sm text-on-surface-variant">Nenhum ato registrado.</li>
+ <li>
+ <EmptyState
+ compact
+ icon="menu_book"
+ title="Nenhum ato registrado"
+ description="Os resumos narrativos das sessões concluídas aparecerão aqui."
+ />
+ </li>
  ) : null}
  </ul>
  </section>

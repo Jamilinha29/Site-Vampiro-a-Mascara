@@ -24,6 +24,7 @@ const forbidden = [
   '.env.production',
   '.env.staging',
   'beladona-backup.json',
+  'readme_local.md',
   'README_LOCAL.md',
   'readme_local2.md',
   'README_LOCAL2.md',
@@ -36,9 +37,13 @@ for (const name of forbidden) {
   }
 }
 
-const all = execSync('git ls-files', { cwd: root, encoding: 'utf8' })
-  .split(/\r?\n/)
+const trackedFiles = execSync('git ls-files -z', { cwd: root, encoding: 'utf8' })
+  .split('\0')
   .filter(Boolean)
+const untrackedFiles = execSync('git ls-files --others --exclude-standard -z', { cwd: root, encoding: 'utf8' })
+  .split('\0')
+  .filter(Boolean)
+const all = [...new Set([...trackedFiles, ...untrackedFiles])]
 
 const secretPatterns = [
   { name: 'Supabase service/secret key', regex: /\bsb_secret_(?!test|exemplo|fake|dummy|placeholder)[A-Za-z0-9_-]{10,}\b/ },
@@ -66,11 +71,11 @@ for (const rel of all) {
     console.error(`[verify:git] Arquivo de ambiente sensível rastreado: ${rel}`)
     process.exit(1)
   }
-  if (/\.(sql\.gz|dump|enc|pem|key|p12|pfx)$/i.test(rel) || /(^|\/)(backup|dump)[^/]*\.sql$/i.test(rel)) {
+  if (/\.(sql\.gz|dump|enc|pem|key|p12|pfx|bak|sqlite|sqlite3|db)$/i.test(rel) || /(^|\/)(backup|dump)[^/]*\.sql$/i.test(rel)) {
     console.error(`[verify:git] Arquivo sensível ou dump de banco rastreado: ${rel}`)
     process.exit(1)
   }
-  if (rel === '.env.example') continue
+  if (rel === '.env.example' || rel === 'scripts/verify-git-clean.js') continue
   const abs = path.join(root, rel)
   if (!fs.existsSync(abs) || fs.statSync(abs).size > 512_000) continue
   const text = fs.readFileSync(abs, 'utf8')

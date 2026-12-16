@@ -24,9 +24,16 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if (res.headersSent) return
 
   if (err instanceof ZodError) {
+    const details = zodDetails(err)
+    const first = details[0]
+    const message = first
+      ? first.field
+        ? `Dados inválidos (${first.field}: ${first.message}).`
+        : `Dados inválidos: ${first.message}`
+      : 'Dados inválidos.'
     res.status(400).json(
-      errorPayload('VALIDATION_ERROR', 'Dados inválidos.', {
-        details: zodDetails(err),
+      errorPayload('VALIDATION_ERROR', message, {
+        details,
         requestId,
       }),
     )

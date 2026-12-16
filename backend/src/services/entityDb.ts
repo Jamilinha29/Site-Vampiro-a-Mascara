@@ -146,20 +146,25 @@ export async function dbLoadEntities(): Promise<ChronicleEntity[] | null> {
   if (!sb) return null
   const PAGE = 1000
   const allRows: Record<string, unknown>[] = []
-  for (let offset = 0; offset < 50_000; offset += PAGE) {
-    const { data, error } = await sb
-      .from(TABLE)
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .order('id', { ascending: true })
-      .range(offset, offset + PAGE - 1)
-    if (error) {
-      console.warn('[supabase] Falha ao carregar entidades:', error.message)
-      return null
+  try {
+    for (let offset = 0; offset < 50_000; offset += PAGE) {
+      const { data, error } = await sb
+        .from(TABLE)
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(offset, offset + PAGE - 1)
+      if (error) {
+        console.warn('[supabase] Falha ao carregar entidades:', error.message)
+        return null
+      }
+      const chunk = (data ?? []) as Record<string, unknown>[]
+      allRows.push(...chunk)
+      if (chunk.length < PAGE) break
     }
-    const chunk = (data ?? []) as Record<string, unknown>[]
-    allRows.push(...chunk)
-    if (chunk.length < PAGE) break
+  } catch (err) {
+    console.warn('[supabase] Falha de rede ao carregar entidades:', err instanceof Error ? err.message : err)
+    return null
   }
   return allRows.flatMap((row) => {
     const entity = entityFromDbRow(row)
@@ -172,8 +177,15 @@ export async function dbLoadGrimoireSpells(): Promise<ChronicleEntity[]> {
   if (process.env.NODE_ENV === 'test' && process.env.BELADONA_TEST_USE_ENV !== 'true') return []
   const sb = getSupabaseAdmin()
   if (!sb) return []
-  const { data, error } = await sb.from('CatalogoReferencia').select('id, name, description').eq('kind', 'grimoire_spell')
-  if (error || !data?.length) return []
+  let data: Array<{ id?: unknown; name?: unknown; description?: unknown }> | null = null
+  try {
+    const res = await sb.from('CatalogoReferencia').select('id, name, description').eq('kind', 'grimoire_spell')
+    if (res.error || !res.data?.length) return []
+    data = res.data as Array<{ id?: unknown; name?: unknown; description?: unknown }>
+  } catch (err) {
+    console.warn('[supabase] Falha de rede ao carregar grimório:', err instanceof Error ? err.message : err)
+    return []
+  }
   const now = new Date().toISOString()
   return data.flatMap((row) => {
     const name = text(row.name)
@@ -215,12 +227,18 @@ export async function dbUpsertEntity(row: ChronicleEntity): Promise<{ ok: true }
     created_at: row.createdAt,
     updated_at: row.updatedAt,
   }
-  const { error } = await sb.from(TABLE).upsert(record, { onConflict: 'id' })
-  if (error) {
-    console.warn('[supabase] Falha ao salvar entidade:', row.id, error.message)
-    throw new PersistenceError(`Não foi possível gravar “${row.name}” no banco. A versão anterior continua valendo.`, error)
+  try {
+    const { error } = await sb.from(TABLE).upsert(record, { onConflict: 'id' })
+    if (error) {
+      console.warn('[supabase] Falha ao salvar entidade:', row.id, error.message)
+      throw new PersistenceError(`Não foi possível gravar “${row.name}” no banco. A versão anterior continua valendo.`, error)
+    }
+    return { ok: true }
+  } catch (err) {
+    if (err instanceof PersistenceError) throw err
+    console.warn('[supabase] Falha de rede ao salvar entidade:', row.id, err instanceof Error ? err.message : err)
+    throw new PersistenceError(`Não foi possível conectar ao banco para gravar “${row.name}”. Tente novamente.`, err)
   }
-  return { ok: true }
 }
 
 export async function dbDeleteEntity(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -234,10 +252,16 @@ export async function dbDeleteEntity(id: string): Promise<{ ok: true } | { ok: f
     }
     return { ok: true }
   }
-  const { error } = await sb.from(TABLE).delete().eq('id', id)
-  if (error) {
-    console.warn('[supabase] Falha ao excluir entidade:', id, error.message)
-    throw new PersistenceError('Não foi possível excluir no banco. O registro continua na mesa.', error)
+  try {
+    const { error } = await sb.from(TABLE).delete().eq('id', id)
+    if (error) {
+      console.warn('[supabase] Falha ao excluir entidade:', id, error.message)
+      throw new PersistenceError('Não foi possível excluir no banco. O registro continua na mesa.', error)
+    }
+    return { ok: true }
+  } catch (err) {
+    if (err instanceof PersistenceError) throw err
+    console.warn('[supabase] Falha de rede ao excluir entidade:', id, err instanceof Error ? err.message : err)
+    throw new PersistenceError('Não foi possível conectar ao banco para excluir o registro. Tente novamente.', err)
   }
-  return { ok: true }
 }

@@ -5,8 +5,9 @@ import { ABILITY_GROUPS, ATTRIBUTE_GROUPS } from '../../stores/characterWizardSt
 import { SHEET_VIRTUES } from '../../lib/characterSheetStats'
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import './characterPrint.css'
+import type { SheetPrintTheme } from './downloadCharacterSheet'
 
-export type SheetPrintTheme = 'white' | 'beige' | 'dark'
+export type { SheetPrintTheme }
 
 const THEMES: { id: SheetPrintTheme; label: string; hint: string; paper: string; ink: string }[] = [
   { id: 'white', label: 'Branca', hint: 'Letras pretas', paper: '#fbfbf8', ink: '#161616' },
@@ -383,7 +384,9 @@ export function CharacterPrintDialog({
   playerName,
   onTheme,
   onClose,
+  onDownload,
   onPrint,
+  downloading = false,
 }: {
   open: boolean
   theme: SheetPrintTheme
@@ -391,16 +394,19 @@ export function CharacterPrintDialog({
   playerName?: string
   onTheme: (theme: SheetPrintTheme) => void
   onClose: () => void
-  onPrint: () => void
+  onDownload?: () => void
+  onPrint?: () => void
+  downloading?: boolean
 }) {
   if (!open) return null
   const kind = resolveSheetKind(character.species)
+  const handlePrimaryDownload = onDownload ?? onPrint
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="print-sheet-title"
+      aria-labelledby="download-sheet-title"
       onClick={onClose}
     >
       <div
@@ -408,14 +414,13 @@ export function CharacterPrintDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div>
-          <h2 id="print-sheet-title" className="font-headline-sm text-lg text-on-surface">
-            Imprimir ficha
+          <h2 id="download-sheet-title" className="font-headline-sm text-lg text-on-surface">
+            Baixar ficha
           </h2>
           <p className="mt-1 text-sm text-on-surface-variant">
-            Escolha a cor do papel. A impressão esconde a tela do sistema e monta duas folhas no modelo{' '}
-            {BANNER[kind].toLowerCase()}. Só a identificação e o retrato saem preenchidos; o restante fica em branco
-            para a mesa. No diálogo do navegador, desmarque cabeçalhos e rodapés para a folha sair sem o endereço do
-            site.
+            Escolha a cor do papel para baixar duas folhas A4 no modelo {BANNER[kind].toLowerCase()}. Só a
+            identificação e o retrato saem preenchidos; o restante fica em branco para anotar na mesa. Você também pode
+            salvar direto em PDF pelo navegador.
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cor da ficha">
@@ -429,7 +434,7 @@ export function CharacterPrintDialog({
                 aria-checked={selected}
                 onClick={() => onTheme(item.id)}
                 className={`rounded border px-3 py-3 text-left transition ${
-                  selected ? 'border-secondary ring-1 ring-secondary' : 'border-outline-variant/50 hover:border-secondary/50'
+                  selected ? 'border-accent-primary ring-1 ring-accent-primary' : 'border-outline-variant/50 hover:border-border-strong'
                 }`}
               >
                 <span
@@ -451,12 +456,24 @@ export function CharacterPrintDialog({
             </div>
           </div>
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn-secondary text-xs" onClick={onClose}>
             Cancelar
           </button>
-          <button type="button" className="btn-primary text-xs" onClick={onPrint}>
-            Imprimir nesta cor
+          {onPrint && onDownload ? (
+            <button type="button" className="btn-secondary text-xs" disabled={downloading} onClick={onPrint}>
+              <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">picture_as_pdf</span>
+              Salvar em PDF
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn-primary text-xs"
+            disabled={downloading}
+            onClick={handlePrimaryDownload}
+          >
+            <span className="material-symbols-outlined text-sm" aria-hidden="true">download</span>
+            {downloading ? 'Gerando ficha…' : 'Baixar ficha'}
           </button>
         </div>
       </div>

@@ -5,349 +5,414 @@ import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import { STARTING_CHARACTER_XP } from '../../lib/characterAbilityRules'
 import {
- classArmorDie,
- formatMortalFaithValue,
- MORTAL_FAITH_PATHS,
- OTHER_SPECIES_OPTIONS,
+  ATTRIBUTE_KEYS,
+  formatMortalFaithValue,
+  INITIAL_ATTRIBUTE_POINTS,
+  initialVirtuesForClass,
+  MORTAL_FAITH_PATHS,
+  OTHER_SPECIES_OPTIONS,
 } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import {
+  computeMaxHp,
+  computeMaxMana,
+  dieSidesFromNotation,
+  getOfficialClassProfile,
+} from '../../lib/valdombraRules'
 import { useCharacterWizardStore, wizardHasFaith, type WizardStepId } from '../../stores/characterWizardStore'
 
 const steps: {
- path: string
- short: string
- title: string
- stepId: WizardStepId
- subtitle: string
+  path: string
+  short: string
+  title: string
+  stepId: WizardStepId
+  subtitle: string
 }[] = [
- {
- path: '/user/characters/new/lineage',
- short: 'Etapa 01',
- title: 'Linhagem',
- stepId: 'lineage',
- subtitle: 'Dê vida a um cainita ou mortal no coração da Idade das Trevas.',
- },
- {
- path: '/user/characters/new/identity',
- short: 'Etapa 02',
- title: 'Identidade',
- stepId: 'identity',
- subtitle: 'Registre o nome, o senhor e a orientação espiritual do personagem.',
- },
- {
- path: '/user/characters/new/archetype',
- short: 'Etapa 03',
- title: 'Arquétipo',
- stepId: 'archetype',
- subtitle: 'Defina a essência da alma, a máscara social perante a corte e a força motriz.',
- },
- {
- path: '/user/characters/new/attributes',
- short: 'Etapa 04',
- title: 'Atributos',
- stepId: 'attributes',
- subtitle: 'Distribua o poder do sangue entre atributos fundamentais e virtudes da alma.',
- },
- {
- path: '/user/characters/new/powers',
- short: 'Etapa 05',
- title: 'Aptidões',
- stepId: 'powers',
- subtitle: 'Defina aptidões, escolha 1 especialidade e crie habilidades para a ficha.',
- },
- {
- path: '/user/characters/new/review',
- short: 'Etapa 06',
- title: 'Consagração',
- stepId: 'review',
- subtitle: 'Revise a ficha completa e corrija o que estiver errado antes de concluir.',
- },
+  {
+    path: '/user/characters/new/lineage',
+    short: 'Etapa 01',
+    title: 'Linhagem',
+    stepId: 'lineage',
+    subtitle: 'Dê vida a um cainita ou mortal no coração da Idade das Trevas.',
+  },
+  {
+    path: '/user/characters/new/identity',
+    short: 'Etapa 02',
+    title: 'Identidade',
+    stepId: 'identity',
+    subtitle: 'Registre o nome, o senhor e a orientação espiritual do personagem.',
+  },
+  {
+    path: '/user/characters/new/archetype',
+    short: 'Etapa 03',
+    title: 'Arquétipo',
+    stepId: 'archetype',
+    subtitle: 'Defina a essência da alma, a máscara social perante a corte e a força motriz.',
+  },
+  {
+    path: '/user/characters/new/attributes',
+    short: 'Etapa 04',
+    title: 'Atributos',
+    stepId: 'attributes',
+    subtitle: 'Distribua os 6 pontos iniciais entre os 9 atributos fundamentais e confira as virtudes da classe.',
+  },
+  {
+    path: '/user/characters/new/powers',
+    short: 'Etapa 05',
+    title: 'Aptidões',
+    stepId: 'powers',
+    subtitle: 'Defina aptidões, escolha até 2 especialidades (1 por aptidão) e adicione habilidades personalizadas se desejar.',
+  },
+  {
+    path: '/user/characters/new/review',
+    short: 'Etapa 06',
+    title: 'Consagração',
+    stepId: 'review',
+    subtitle: 'Revise a ficha completa e corrija o que estiver errado antes de concluir.',
+  },
 ]
 
 export function CharacterWizardLayout({ children }: { title?: string; children: ReactNode }) {
- const location = useLocation()
- const idx = Math.max(
- 0,
- steps.findIndex((s) => location.pathname.startsWith(s.path)),
- )
- const current = steps[idx]!
- const { push } = useToast()
+  const location = useLocation()
+  const idx = Math.max(
+    0,
+    steps.findIndex((s) => location.pathname.startsWith(s.path)),
+  )
 
- return (
- <div className="min-w-0 space-y-4">
- <header className="flex flex-col gap-3 border-b border-outline-variant/30 pb-3 lg:flex-row lg:items-start lg:justify-between">
- <div>
- <p className="flex items-center gap-2 font-label-sm text-[10px] tracking-[0.18em] text-secondary uppercase">
- <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">menu_book</span>
- Grimório de criação de personagem
- </p>
- <h1 className="mt-1 font-headline-lg text-2xl text-on-surface md:text-3xl">Forjar Novo Personagem</h1>
- <p className="mt-1 max-w-xl text-sm italic text-primary/90">{current.subtitle}</p>
- </div>
- <div className="flex flex-wrap items-center gap-2 lg:justify-end">
- <Link to="/user/characters" className="btn-secondary px-4 py-2 text-xs">
- Cancelar
- </Link>
- <button
- type="button"
- className="inline-flex items-center gap-2 rounded border border-secondary/70 bg-surface-container px-4 py-2 text-xs font-medium text-on-surface transition hover:bg-surface-container-high"
- onClick={() => push('Rascunho salvo neste dispositivo.', 'success')}
- >
- <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">bookmark</span>
- Salvar Rascunho
- </button>
- </div>
- </header>
+  return (
+    <div className="min-w-0 space-y-5">
+      <header className="flex flex-col gap-3 border-b border-border-subtle pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <p className="flex items-center gap-2 font-label-sm text-[10px] tracking-[0.18em] text-secondary uppercase">
+            <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">menu_book</span>
+            Grimório de criação de personagem
+          </p>
+          <h1 className="mt-1 font-headline-lg text-2xl text-on-surface md:text-3xl">Forjar Novo Personagem</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-bg-inset px-3 py-1.5 text-[11px] font-medium text-text-muted"
+            role="status"
+          >
+            <span className="material-symbols-outlined text-sm text-success" aria-hidden="true">cloud_done</span>
+            Salvo automaticamente
+          </span>
+          <Link to="/user/characters" className="btn-secondary px-4 py-2 text-xs">
+            Cancelar
+          </Link>
+        </div>
+      </header>
 
- <ol className="grid auto-rows-fr gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
- {steps.map((step, i) => {
- const active = i === idx
- const done = i < idx
- return (
- <li key={step.path} className="h-full">
- <Link
- to={step.path}
- className={`block h-full rounded border px-2 py-2 transition ${
- active
- ? 'border-primary-container bg-primary-container/15 shadow-[inset_0_0_0_1px_rgba(158,27,45,0.35)]'
- : done
- ? 'border-secondary/50 bg-secondary/5 hover:bg-secondary/10'
- : 'border-outline-variant/30 bg-surface-container-lowest/40 text-on-surface-variant hover:border-outline-variant'
- }`}
- >
- <span
- className={`block text-[10px] font-semibold tracking-wider uppercase ${
- active ? 'text-primary' : done ? 'text-secondary' : 'text-on-surface-variant'
- }`}
- >
- {step.short}
- {done ? ' · Concluído' : active ? ' · Em edição' : ''}
- </span>
- <span className={`mt-1 block text-[11px] font-semibold leading-snug ${active ? 'text-on-surface' : ''}`}>
- {step.title}
- </span>
- </Link>
- </li>
- )
- })}
- </ol>
+      <ol className="grid auto-rows-fr gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {steps.map((step, i) => {
+          const active = i === idx
+          const done = i < idx
+          return (
+            <li key={step.path} className="h-full">
+              <Link
+                to={step.path}
+                aria-current={active ? 'step' : undefined}
+                className={`flex h-full flex-col justify-between rounded-lg border px-3 py-2.5 transition ${
+                  active
+                    ? 'border-accent-primary-hover bg-accent-primary text-white shadow-[0_8px_18px_-12px_rgba(158,42,43,0.85)]'
+                    : done
+                      ? 'border-success/35 bg-success/10 text-text-primary hover:border-success/55 hover:bg-success/15'
+                      : 'border-border-subtle bg-bg-inset text-text-muted hover:border-border-strong hover:bg-surface-elevated hover:text-text-secondary'
+                }`}
+              >
+                <span
+                  className={`flex items-center justify-between gap-1 text-[10px] font-semibold tracking-wider uppercase ${
+                    active ? 'text-white/90' : done ? 'text-success' : 'text-text-muted'
+                  }`}
+                >
+                  <span>{step.short}</span>
+                  {done ? (
+                    <span className="material-symbols-outlined text-sm text-success" aria-hidden="true">check_circle</span>
+                  ) : active ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
+                  ) : null}
+                </span>
+                <span
+                  className={`mt-1.5 block text-xs font-semibold leading-snug ${
+                    active ? 'text-white' : done ? 'text-text-primary' : 'text-text-secondary'
+                  }`}
+                >
+                  {step.title}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ol>
 
- <div className="card-surface p-4 md:p-5">{children}</div>
- <WizardNav stepIndex={idx} />
- </div>
- )
+      <div className="card-surface p-4 md:p-6">{children}</div>
+      <WizardNav stepIndex={idx} />
+    </div>
+  )
 }
 
 function WizardNav({ stepIndex }: { stepIndex: number }) {
- const prev = steps[stepIndex - 1]
- const next = steps[stepIndex + 1]
- const current = steps[stepIndex]
- const navigate = useNavigate()
- const queryClient = useQueryClient()
- const { push } = useToast()
- const oathAccepted = useCharacterWizardStore((s) => s.oathAccepted)
- const species = useCharacterWizardStore((s) => s.species)
- const name = useCharacterWizardStore((s) => s.name)
- const reset = useCharacterWizardStore((s) => s.reset)
- const [pending, setPending] = useState(false)
- const [error, setError] = useState<string | null>(null)
- const createdIdRef = useRef<string | null>(null)
+  const prev = steps[stepIndex - 1]
+  const next = steps[stepIndex + 1]
+  const current = steps[stepIndex]
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { push } = useToast()
+  const oathAccepted = useCharacterWizardStore((s) => s.oathAccepted)
+  const species = useCharacterWizardStore((s) => s.species)
+  const name = useCharacterWizardStore((s) => s.name)
+  const reset = useCharacterWizardStore((s) => s.reset)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const createdIdRef = useRef<string | null>(null)
 
- const speciesLabels: Record<string, string> = {
- vampiro: 'Vampiros',
- mortal: 'Caçadores',
- outros: 'Outras espécies',
- }
+  const speciesLabels: Record<string, string> = {
+    vampiro: 'Vampiros',
+    mortal: 'Caçadores',
+    outros: 'Outras espécies',
+  }
 
- const { compendium } = useCompendium()
- const clanName = useCharacterWizardStore((s) => s.clanName)
- const hpValue = useCharacterWizardStore((s) => s.hpValue)
- const manaValue = useCharacterWizardStore((s) => s.manaValue)
- const caValue = useCharacterWizardStore((s) => s.caValue)
- const characterClass = useCharacterWizardStore((s) => s.characterClass)
- const socialRank = useCharacterWizardStore((s) => s.socialRank)
- const sire = useCharacterWizardStore((s) => s.sire)
- const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
- const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const { compendium } = useCompendium()
+  const clanName = useCharacterWizardStore((s) => s.clanName)
+  const lineageCondition = useCharacterWizardStore((s) => s.lineageCondition)
+  const attributes = useCharacterWizardStore((s) => s.attributes)
+  const hpValue = useCharacterWizardStore((s) => s.hpRoll ?? s.hpValue)
+  const manaValue = useCharacterWizardStore((s) => s.manaRoll ?? s.manaValue)
+  const caValue = useCharacterWizardStore((s) => s.caBaseRoll ?? s.caValue)
+  const characterClass = useCharacterWizardStore((s) => s.characterClass)
+  const socialRank = useCharacterWizardStore((s) => s.socialRank)
+  const sire = useCharacterWizardStore((s) => s.sire)
+  const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
+  const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
 
- const otherLabelForProfile = OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label
- const previewSpeciesFinal =
- species === 'vampiro'
- ? 'Vampiro'
- : species === 'mortal'
- ? 'Mortal'
- : otherLabelForProfile
- ? `Outras espécies · ${otherLabelForProfile}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
- : 'Outras espécies'
+  const otherLabelForProfile =
+    OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label ?? otherSpeciesKind ?? undefined
+  const previewSpeciesFinal =
+    species === 'vampiro'
+      ? 'Vampiro'
+      : species === 'mortal'
+        ? 'Mortal'
+        : otherLabelForProfile
+          ? `Outras espécies · ${otherLabelForProfile}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
+          : 'Outras espécies'
 
- const resources = resolveResourceProfile(previewSpeciesFinal)
+  const resources = resolveResourceProfile(previewSpeciesFinal)
+  const totalAttributePoints = ATTRIBUTE_KEYS.reduce((sum, key) => sum + (attributes[key] ?? 0), 0)
 
- const missing: string[] = []
- if (!species) missing.push('escolha a espécie na etapa 01')
- else if ((species === 'vampiro' || species === 'mortal') && !clanName?.trim()) {
- missing.push(
- species === 'vampiro'
- ? 'escolha o clã ou condição de linhagem na etapa 01'
- : 'escolha a ordem mortal na etapa 01',
- )
- } else if (species === 'outros' && !otherSpeciesKind) {
- missing.push('escolha o subtipo de espécie na etapa 01')
- }
- if (!name.trim()) missing.push('informe o nome na etapa 02')
- if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor na etapa 02')
- if (hpValue == null || hpValue < 1) missing.push('informe o HP rolado na etapa 04')
- if (resources.showMana && (manaValue == null || manaValue < 1)) {
- missing.push(`informe o valor rolado de ${resources.manaLabel} na etapa 04`)
- }
- if (!characterClass) missing.push('escolha a classe na etapa 02')
- else if (caValue == null || caValue < 1) missing.push('informe a CA rolada na etapa 04')
- if (!oathAccepted) missing.push('aceite as Seis Tradições')
+  const missing: string[] = []
+  if (!species) missing.push('escolha a espécie na etapa 01')
+  else if (species === 'vampiro' && !clanName?.trim() && lineageCondition !== 'Caitiff / Sem Clã') {
+    missing.push('escolha o clã na etapa 01 (ou marque Caitiff / Sem Clã)')
+  } else if (species === 'mortal' && !clanName?.trim()) {
+    missing.push('escolha a ordem mortal na etapa 01')
+  } else if (species === 'outros' && !otherSpeciesKind) {
+    missing.push('escolha a raça jogável na etapa 01')
+  }
+  if (!name.trim()) missing.push('informe o nome na etapa 02')
+  if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor na etapa 02')
+  if (totalAttributePoints > INITIAL_ATTRIBUTE_POINTS) {
+    missing.push(`reduza os atributos para no máximo ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`)
+  }
+  if (hpValue == null || hpValue < 1) missing.push('informe o HP rolado na etapa 04')
+  if (resources.showMana && (manaValue == null || manaValue < 1)) {
+    missing.push(`informe o valor rolado de ${resources.manaLabel} na etapa 04`)
+  }
+  if (!characterClass) missing.push('escolha a classe na etapa 02')
+  else if (caValue == null || caValue < 1) missing.push('informe a CA rolada na etapa 04')
+  if (!oathAccepted) missing.push('aceite as Seis Tradições')
 
- const displayedError = missing.length === 0 ? null : error
+  const displayedError = missing.length === 0 ? null : error
 
- const onFinish = async () => {
- if (missing.length) {
- const message = `Para criar o personagem, ${missing.join(', ')}.`
- setError(message)
- push(message, 'error')
- return
- }
- const state = useCharacterWizardStore.getState()
- const speciesLabel = speciesLabels[species!] ?? species!
- setPending(true)
- setError(null)
- try {
- const { api } = await import('../../services/api')
- const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === state.otherSpeciesKind)?.label
- const speciesFinal =
- species === 'outros' && otherLabel
- ? `${speciesLabel} · ${otherLabel}${state.otherSpeciesType ? ` · ${state.otherSpeciesType}` : ''}`
- : speciesLabel
- const finalResources = resolveResourceProfile(speciesFinal)
+  const onFinish = async () => {
+    if (missing.length) {
+      const message = `Para criar o personagem, ${missing.join(', ')}.`
+      setError(message)
+      push(message, 'error')
+      return
+    }
+    const state = useCharacterWizardStore.getState()
+    const speciesLabel = speciesLabels[species!] ?? species!
+    setPending(true)
+    setError(null)
+    try {
+      const { api } = await import('../../services/api')
+      const otherLabel =
+        OTHER_SPECIES_OPTIONS.find((o) => o.id === state.otherSpeciesKind)?.label ?? state.otherSpeciesKind ?? undefined
+      const speciesFinal =
+        species === 'outros' && otherLabel
+          ? `${speciesLabel} · ${otherLabel}${state.otherSpeciesType ? ` · ${state.otherSpeciesType}` : ''}`
+          : speciesLabel
+      const finalResources = resolveResourceProfile(speciesFinal)
 
- const willValue = Math.max(0, state.virtues.courage)
- const hp = Math.max(1, state.hpValue ?? 1)
- const mana = Math.max(1, state.manaValue ?? 1)
- let faith: string | null = null
- if (wizardHasFaith(state) && (state.faithPath === 'luz' || state.faithPath === 'trevas')) {
- const path = MORTAL_FAITH_PATHS.find((p) => p.id === state.faithPath)
- if (path && state.cathedralName) {
- faith = formatMortalFaithValue(path.label, state.cathedralName, '')
- } else if (path) {
- faith = path.label
- }
- }
+      const computedVirtues = initialVirtuesForClass(state.characterClass)
+      const willValue = Math.max(0, computedVirtues.courage)
+      const classProfile = getOfficialClassProfile(state.characterClass)
+      const hpDieResolved = classProfile?.hpDie ?? state.hpDie
+      const manaDieResolved = classProfile?.manaDie ?? state.manaDie
+      const caDieResolved = classProfile?.caDie ?? state.caDie
+      const hpMaxAllowed = dieSidesFromNotation(hpDieResolved) ?? 12
+      const manaMaxAllowed = dieSidesFromNotation(manaDieResolved) ?? 12
+      const caMaxAllowed = caDieResolved ? (dieSidesFromNotation(caDieResolved) ?? 10) : 20
+      const rawHpRoll = state.hpRoll ?? state.hpValue ?? 1
+      const rawManaRoll = state.manaRoll ?? state.manaValue ?? 1
+      const rawCaRoll = state.caBaseRoll ?? state.caValue
+      const hpRoll = Math.max(1, Math.min(hpMaxAllowed, Math.floor(rawHpRoll)))
+      const manaRoll = Math.max(1, Math.min(manaMaxAllowed, Math.floor(rawManaRoll)))
+      const caBaseRoll =
+        rawCaRoll != null ? Math.max(1, Math.min(caMaxAllowed, Math.floor(rawCaRoll))) : undefined
+      const totalHp = computeMaxHp(hpRoll, state.attributes)
+      const totalMana = computeMaxMana(manaRoll, state.characterClass, state.attributes)
 
- const identityPatch = {
- concept: state.concept.trim() || null,
- nature: state.archetype,
- demeanor: state.demeanor,
- house: [state.title, state.socialRank, state.characterClass].filter(Boolean).join(' · ') || null,
- residence: state.origin.trim() || null,
- extraLanguage: state.extraLanguage.trim() || null,
- sire: state.sire.trim() || null,
- ambition: state.ambition.trim() || null,
- secretWeakness: state.secretWeakness.trim() || null,
- sireRelation: state.sireRelation.trim() || null,
- craftKey: state.craftKey,
- craftName: state.craftName,
- socialRank: state.socialRank,
- specialties: state.specialties,
- }
+      const sanitizedBalanceStats: Record<string, number> = {}
+      for (const [k, raw] of Object.entries({ ...state.attributes, ...state.abilities })) {
+        const num = Number(raw)
+        if (!k.trim() || !Number.isFinite(num)) continue
+        sanitizedBalanceStats[k] = Math.max(0, Math.min(10, Math.floor(num)))
+      }
+      sanitizedBalanceStats.consciencia = computedVirtues.conscience
+      sanitizedBalanceStats.autocontrole = computedVirtues.selfControl
+      sanitizedBalanceStats.coragem = computedVirtues.courage
+      sanitizedBalanceStats.nobreza = computedVirtues.conscience
+      sanitizedBalanceStats.esperteza = computedVirtues.selfControl
+      sanitizedBalanceStats.humanidade = computedVirtues.conscience + computedVirtues.selfControl
 
- const startLevel = compendium.rules.allowLevelZero ? state.startLevel : 1
- const startingXp = compendium.rules.startingXp ?? STARTING_CHARACTER_XP
+      const sanitizedSkills = (state.createdSkills ?? [])
+        .filter((s) => Boolean(s?.name?.trim()))
+        .slice(0, 20)
+        .map((s) => ({
+          id: s.id || crypto.randomUUID(),
+          name: s.name.trim().slice(0, 120),
+          die: (s.die || 'D10').trim().slice(0, 40),
+          attribute: (s.attribute || 'Força').trim().slice(0, 80),
+          attributeMod: Math.max(-10, Math.min(10, Math.floor(Number(s.attributeMod) || 0))),
+          howItWorks: (s.howItWorks ?? '').slice(0, 2000),
+          ...(s.manaCost !== undefined ? { manaCost: Math.max(0, Math.min(100, Math.floor(Number(s.manaCost) || 0))) } : {}),
+          ...(s.bloodCost !== undefined ? { bloodCost: Math.max(0, Math.min(10, Math.floor(Number(s.bloodCost) || 0))) } : {}),
+          ...(s.prerequisiteKey?.trim() ? { prerequisiteKey: s.prerequisiteKey.trim().slice(0, 120) } : {}),
+        }))
+      let faith: string | null = null
+      if (wizardHasFaith(state) && (state.faithPath === 'luz' || state.faithPath === 'trevas')) {
+        const path = MORTAL_FAITH_PATHS.find((p) => p.id === state.faithPath)
+        if (path && state.cathedralName) {
+          faith = formatMortalFaithValue(path.label, state.cathedralName, '')
+        } else if (path) {
+          faith = path.label
+        }
+      }
 
- const createdId =
- createdIdRef.current ??
- (
- await api.createCharacter({
- name: name.trim(),
- species: speciesFinal,
- clan: state.clanName ?? undefined,
- faith,
- level: startLevel,
- isPrimary: true,
- hp: { current: hp, max: hp },
- blood: finalResources.showBlood ? { current: 10, max: 10 } : undefined,
- mana: finalResources.showMana ? { current: mana, max: mana } : undefined,
- will:
- finalResources.showWill
- ? { current: willValue || 0, max: Math.max(5, willValue || 5) }
- : undefined,
- dreamEssence: finalResources.showDreamEssence ? { current: 10, max: 10 } : undefined,
- startingXp,
- characterClass: state.characterClass,
- vitals: {
- hpDie: state.hpDie,
- manaDie: finalResources.showMana ? state.manaDie : undefined,
- caDie: classArmorDie(state.characterClass) ?? undefined,
- caValue: state.caValue ?? undefined,
- locked: true,
- },
- balanceStats: {
- ...state.attributes,
- ...state.abilities,
- consciencia: state.virtues.conscience,
- autocontrole: state.virtues.selfControl,
- coragem: state.virtues.courage,
- nobreza: state.virtues.conscience,
- esperteza: state.virtues.selfControl,
- humanidade: state.virtues.conscience + state.virtues.selfControl,
- },
- identityPatch,
- createdSkills: state.createdSkills,
- })
- ).id
+      const identityPatch = {
+        concept: state.concept.trim().slice(0, 240) || null,
+        nature: state.archetype ? state.archetype.slice(0, 120) : null,
+        demeanor: state.demeanor ? state.demeanor.slice(0, 120) : null,
+        house: [state.title, state.socialRank, state.characterClass].filter(Boolean).join(' · ').slice(0, 160) || null,
+        residence: state.origin.trim().slice(0, 160) || null,
+        extraLanguage: state.extraLanguage.trim().slice(0, 80) || null,
+        sire: state.sire.trim().slice(0, 160) || null,
+        ambition: state.ambition.trim().slice(0, 240) || null,
+        secretWeakness: state.secretWeakness.trim().slice(0, 240) || null,
+        sireRelation: state.sireRelation.trim().slice(0, 240) || null,
+        craftKey: state.craftKey ? state.craftKey.slice(0, 120) : null,
+        craftName: state.craftName ? state.craftName.slice(0, 160) : null,
+        craftFamilies: state.craftFamilies.length > 0 ? state.craftFamilies : undefined,
+        craftSpecializations:
+          state.craftSpecializations.length > 0 ? state.craftSpecializations : undefined,
+        socialRank: state.socialRank ? state.socialRank.slice(0, 120) : null,
+        vampireStage: species === 'vampiro' ? (state.vampireStage?.slice(0, 80) || null) : null,
+        lineageCondition:
+          species === 'vampiro' && state.lineageCondition && state.lineageCondition !== 'Nenhuma'
+            ? state.lineageCondition.slice(0, 120)
+            : null,
+        bloodline: species === 'vampiro' ? (state.bloodlineName?.slice(0, 120) || null) : null,
+        specialties: state.specialties,
+      }
 
- createdIdRef.current = null
- reset()
- void queryClient.invalidateQueries({ queryKey: ['me-profile'] })
- void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
- push('Personagem forjado com sucesso.', 'success')
- navigate(`/user/characters/${createdId}`)
- } catch (e) {
- const message = e instanceof Error ? e.message : 'Não foi possível criar o personagem.'
- setError(message)
- push(message, 'error')
- } finally {
- setPending(false)
- }
- }
+      const startLevel = compendium.rules.allowLevelZero ? state.startLevel : 1
+      const startingXp = compendium.rules.startingXp ?? STARTING_CHARACTER_XP
 
- return (
- <div className="space-y-2">
- <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
- {prev ? (
- <Link to={prev.path} className="btn-secondary text-xs">
- <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
- Voltar para {prev.title}
- </Link>
- ) : (
- <Link to="/user/characters" className="btn-secondary text-xs">
- <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
- Voltar ao Painel
- </Link>
- )}
+      const createdId =
+        createdIdRef.current ??
+        (
+          await api.createCharacter({
+            name: name.trim(),
+            species: speciesFinal,
+            clan: state.clanName ?? (species === 'vampiro' && state.lineageCondition === 'Caitiff / Sem Clã' ? 'Caitiff / Sem Clã' : undefined),
+            faith,
+            level: startLevel,
+            isPrimary: true,
+            hp: { current: totalHp, max: totalHp },
+            blood: finalResources.showBlood ? { current: 10, max: 10 } : undefined,
+            mana: finalResources.showMana ? { current: totalMana, max: totalMana } : undefined,
+            will:
+              finalResources.showWill
+                ? { current: willValue || 0, max: Math.max(5, willValue || 5) }
+                : undefined,
+            dreamEssence: finalResources.showDreamEssence ? { current: 10, max: 10 } : undefined,
+            startingXp,
+            characterClass: state.characterClass,
+            vitals: {
+              hpDie: hpDieResolved,
+              hpRoll,
+              manaDie: finalResources.showMana ? manaDieResolved : undefined,
+              manaRoll: finalResources.showMana ? manaRoll : undefined,
+              caDie: caDieResolved ?? undefined,
+              caBaseRoll,
+              caValue: caBaseRoll,
+              locked: true,
+            },
+            balanceStats: sanitizedBalanceStats,
+            identityPatch,
+            createdSkills: sanitizedSkills,
+          })
+        ).id
 
- {next ? (
- <Link to={next.path} className="btn-primary text-xs">
- Avançar para {next.title}
- <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span>
- </Link>
- ) : (
- <button type="button" className="btn-primary text-xs" disabled={pending} onClick={() => void onFinish()}>
- {pending ? 'Criando…' : 'Concluir Personagem'}
- <span className="material-symbols-outlined text-base" aria-hidden="true">check</span>
- </button>
- )}
- </div>
- {current?.stepId === 'review' && (displayedError || error) ? (
- <p className="text-right text-sm text-primary">{displayedError ?? error}</p>
- ) : null}
- {current?.stepId === 'review' && !displayedError && !error && missing.length ? (
- <p className="text-right text-xs text-on-surface-variant">Para criar: {missing.join('; ')}.</p>
- ) : null}
- </div>
- )
+      createdIdRef.current = null
+      reset()
+      void queryClient.invalidateQueries({ queryKey: ['me-profile'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      push('Personagem forjado com sucesso.', 'success')
+      navigate(`/user/characters/${createdId}`)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Não foi possível criar o personagem.'
+      setError(message)
+      push(message, 'error')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border-subtle bg-surface px-4 py-3.5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {prev ? (
+          <Link to={prev.path} className="btn-secondary text-xs">
+            <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
+            Voltar para {prev.title}
+          </Link>
+        ) : (
+          <Link to="/user/characters" className="btn-secondary text-xs">
+            <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
+            Voltar ao Painel
+          </Link>
+        )}
+
+        {next ? (
+          <Link to={next.path} className="btn-primary text-xs">
+            Avançar para {next.title}
+            <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span>
+          </Link>
+        ) : (
+          <button type="button" className="btn-primary text-xs" disabled={pending} onClick={() => void onFinish()}>
+            {pending ? 'Criando…' : 'Concluir Personagem'}
+            <span className="material-symbols-outlined text-base" aria-hidden="true">check</span>
+          </button>
+        )}
+      </div>
+      {current?.stepId === 'review' && (displayedError || error) ? (
+        <p className="border-t border-border-subtle pt-2 text-right text-sm text-danger">{displayedError ?? error}</p>
+      ) : null}
+      {current?.stepId === 'review' && !displayedError && !error && missing.length ? (
+        <p className="border-t border-border-subtle pt-2 text-right text-xs text-text-muted">Para criar: {missing.join('; ')}.</p>
+      ) : null}
+    </div>
+  )
 }

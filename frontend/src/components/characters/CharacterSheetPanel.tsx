@@ -1,12 +1,15 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { DotRating } from '../domain/DotRating'
+import { SubclassSelectorPanel, type SubclassSlot } from './SubclassSelectorPanel'
 import { useToast } from '../ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
+import { api } from '../../services/api'
 import type { CharacterIdentity, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
 import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
 import { SECOND_SUBCLASS_CHOICE_LEVEL, SUBCLASS_CHOICE_LEVEL } from '../../lib/characterProgression'
 import { MAX_CREATION_SPECIALTIES } from '../../stores/characterWizardStore'
-import { IDENTITY_EDIT_LIMIT, MAX_PATRONS, type IdentityFieldKey } from '../../lib/characterOptions'
+import { ATTRIBUTE_KEYS, IDENTITY_EDIT_LIMIT, resolveCharacterClass, type IdentityFieldKey } from '../../lib/characterOptions'
 import {
  abilitySlotLimits,
  canRaiseAbility,
@@ -20,6 +23,16 @@ import {
  SHEET_ATTR_GROUPS,
  SHEET_VIRTUES,
 } from '../../lib/characterSheetStats'
+import {
+ computeInitiativeSpec,
+ craftIncomeTierForFamily,
+ getCraftCompetenceBonuses,
+ getSpecialtyMasteryTier,
+ isConditionHidden,
+ normalizeCraftCompetenceKey,
+ resolvePrimaryCraftFamily,
+ sumConditionRollModifiers,
+} from '../../lib/valdombraRules'
 import type { AbilityCategory } from '../../stores/characterWizardStore'
 
 const ANTECEDENT_GROUPS = [
@@ -57,15 +70,39 @@ type Props = {
  playerName?: string
  onPatchIdentity?: (patch: ExtendedIdentityPatch) => Promise<void>
  onChangeSheetStats?: (stats: Record<string, number>) => Promise<void>
+ onSelectSubclass?: (slot: SubclassSlot, subclassName: string) => Promise<void>
  saving?: boolean
 }
 
-function Field({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Field({
+ label,
+ value,
+ locked,
+ tooltip,
+}: {
+ label: string
+ value: string
+ locked?: boolean
+ tooltip?: string
+}) {
  return (
- <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 px-3 py-2">
- <p className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">{label}</p>
- <p className="mt-0.5 text-sm text-on-surface">{value || '—'}</p>
- {hint ? <p className="mt-1 text-[10px] text-on-surface-variant">{hint}</p> : null}
+ <div
+ className="rounded-md border border-border-subtle bg-bg-inset/70 px-3 py-2"
+ title={tooltip}
+ >
+ <div className="flex items-center justify-between gap-1.5">
+ <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">{label}</p>
+ {locked ? (
+ <span
+ className="material-symbols-outlined text-[13px] text-text-muted/75"
+ title={tooltip ?? 'Definido na criação'}
+ aria-hidden="true"
+ >
+ lock
+ </span>
+ ) : null}
+ </div>
+ <p className="mt-0.5 text-sm text-text-primary">{value}</p>
  </div>
  )
 }
@@ -95,28 +132,36 @@ function EditableIdentityField({
  <button
  type="button"
  disabled={locked}
+ title={
+ locked
+ ? 'Edições esgotadas (máx. 2)'
+ : `Clique para editar (${remaining} ${remaining === 1 ? 'edição restante' : 'edições restantes'})`
+ }
  onClick={() => {
  setDraft(value)
  setEditing(true)
  }}
- className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 px-3 py-2 text-left transition hover:border-secondary/40 disabled:cursor-default disabled:hover:border-outline-variant/30"
+ className="rounded-md border border-border-subtle bg-bg-inset/70 px-3 py-2 text-left transition hover:border-accent-gold/45 hover:bg-surface-elevated disabled:cursor-default disabled:hover:border-border-subtle disabled:hover:bg-bg-inset/70"
  >
- <p className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">{label}</p>
- <p className="mt-0.5 text-sm text-on-surface">{value || '—'}</p>
- <p className="mt-1 text-[10px] text-on-surface-variant">
- {locked
- ? 'Edições esgotadas · máx. 2'
- : `${remaining} ${remaining === 1 ? 'edição restante' : 'edições restantes'}`}
- </p>
+ <div className="flex items-center justify-between gap-1.5">
+ <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">{label}</p>
+ <span
+ className={`material-symbols-outlined text-[13px] ${locked ? 'text-text-muted/70' : 'text-accent-gold/80'}`}
+ aria-hidden="true"
+ >
+ {locked ? 'lock' : 'edit'}
+ </span>
+ </div>
+ <p className="mt-0.5 text-sm text-text-primary">{value || 'Definir'}</p>
  </button>
  )
  }
 
  return (
- <div className="rounded border border-secondary/40 bg-secondary/5 px-3 py-2">
- <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">{label}</p>
+ <div className="rounded-md border border-accent-primary/60 bg-accent-primary/10 px-3 py-2">
+ <p className="text-[10px] font-semibold tracking-wider text-accent-gold uppercase">{label}</p>
  <input
- className="input-feudal mt-1 pl-3 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={draft}
  onChange={(e) => setDraft(e.target.value)}
  autoFocus
@@ -145,7 +190,7 @@ function EditableIdentityField({
  )
 }
 
-function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props) {
+function IdentityGrid({ character, onPatchIdentity, saving }: Props) {
  const { compendium } = useCompendium()
  const idn = character.identity
  const patrons = idn?.patrons ?? []
@@ -156,42 +201,58 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  await onPatchIdentity?.({ [field]: next || null })
  }
 
+ const houseVal = idn?.house?.trim() ?? ''
+ const sireVal = idn?.sire?.trim() ?? ''
+ const extraLangVal = idn?.extraLanguage?.trim() ?? ''
+ const socialRankVal = idn?.socialRank?.trim() ?? ''
+ const craftSpecs = idn?.craftSpecializations ?? []
+ const craftSpecsLabel =
+ craftSpecs.length > 0
+ ? craftSpecs.map((s) => `${s.craftName} (${s.oficioOrigemId})`).join(' · ')
+ : ''
+ const craftVal = craftSpecsLabel || idn?.craftName?.trim() || ''
+ const faithVal = idn?.faith?.trim() ?? ''
+ const clanVal = character.clan?.trim() ?? ''
+ const natureVal = idn?.nature?.trim() ?? ''
+ const demeanorVal = idn?.demeanor?.trim() ?? ''
+ const resolvedClass = resolveCharacterClass(character)
+ const initSpec = computeInitiativeSpec({
+ mode: compendium.rules.initiativeRule ?? 'by_class',
+ characterClass: resolvedClass,
+ attributes: character.balanceStats ?? null,
+ })
+
  return (
  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
  <Field label="Nome" value={character.name} />
- <Field label="Jogador" value={playerName ?? '—'} hint="Não editável" />
+ <Field label="Crônica" value={idn?.chronicleName || 'Beladona'} />
+ <Field label="Raça" value={character.species} locked tooltip="Definida na criação" />
+ {clanVal ? <Field label="Linhagem" value={clanVal} locked tooltip="Definida na criação" /> : null}
+ {socialRankVal ? <Field label="Condição social" value={socialRankVal} /> : null}
+ {craftVal ? (
  <Field
- label="Crônica"
- value={idn?.chronicleName || 'Beladona'}
- hint="Atualiza conforme as sessões do personagem"
+ label={craftSpecs.length > 0 ? 'Ofícios & Especializações' : 'Profissão'}
+ value={craftVal}
  />
- <Field label="Raça" value={character.species} hint="Definida na criação" />
+ ) : null}
  <Field
- label="Condição social"
- value={idn?.socialRank || '—'}
- hint="Identidade social na crônica"
+ label={`Iniciativa (${initSpec.mode === 'uniform' ? 'Regra Única' : 'Por Classe'})`}
+ value={`${initSpec.formula} (+${initSpec.modifier})`}
  />
- <Field
- label="Profissão"
- value={idn?.craftName || '—'}
- hint="Ocupação ou profissão"
- />
+ {houseVal ? (
  <EditableIdentityField
  label="Facção"
  field="house"
- value={idn?.house ?? ''}
+ value={houseVal}
  editsUsed={idn?.editCounts.house ?? 0}
  onSave={onPatchIdentity ? saveField : undefined}
  saving={saving}
  />
- <Field
- label="Patrono"
- value={patrons.length ? patrons.join(' · ') : '—'}
- hint={`Definido na sessão · máx. ${MAX_PATRONS}`}
- />
- <Field label="Senhor" value={idn?.sire || '—'} hint="Definido na criação" />
- <Field label="Natureza" value={idn?.nature ?? ''} hint="Definida na criação" />
- <Field label="Comportamento" value={idn?.demeanor ?? ''} hint="Definida na criação" />
+ ) : null}
+ {patrons.length > 0 ? <Field label="Patrono" value={patrons.join(' · ')} locked tooltip="Definido na sessão" /> : null}
+ {sireVal ? <Field label="Senhor" value={sireVal} locked tooltip="Definido na criação" /> : null}
+ {natureVal ? <Field label="Natureza" value={natureVal} locked tooltip="Definida na criação" /> : null}
+ {demeanorVal ? <Field label="Comportamento" value={demeanorVal} locked tooltip="Definida na criação" /> : null}
  <EditableIdentityField
  label="Conceito"
  field="concept"
@@ -226,9 +287,8 @@ function IdentityGrid({ character, playerName, onPatchIdentity, saving }: Props)
  : `Disponível no nível ${sub2Level}`)
  }
  />
- <Field label="Religião" value={idn?.faith ?? '—'} />
- <Field label="Idioma adicional" value={idn?.extraLanguage ?? '—'} />
- <Field label="Linhagem" value={character.clan ?? '—'} />
+ {faithVal ? <Field label="Religião" value={faithVal} /> : null}
+ {extraLangVal ? <Field label="Idioma adicional" value={extraLangVal} /> : null}
  </div>
  )
 }
@@ -273,14 +333,72 @@ const EMPTY_SPECIALTIES: Record<string, string[]> = {}
 
 function AttributesAndAbilities(props: Props) {
  const { compendium } = useCompendium()
+ const { push } = useToast()
  const { stats, editable, setStat, saving } = useSheetStats(props)
  const level = props.character.level ?? 1
  const limits = abilitySlotLimits(level)
  const specialtiesMap = props.character.identity?.specialties ?? EMPTY_SPECIALTIES
 
+ const craftFallbackMap = useMemo(() => {
+ const map: Record<string, { competenceKey?: string | null; family?: string | null; name?: string | null }> = {}
+ for (const c of compendium.crafts) {
+ const k = c.itemKey ?? c.name
+ const comp =
+ typeof c.metadata?.competenceKey === 'string' && c.metadata.competenceKey
+ ? c.metadata.competenceKey
+ : c.parentKey
+ map[k] = { competenceKey: comp, family: c.groupName, name: c.name }
+ }
+ return map
+ }, [compendium.crafts])
+
+ const craftBonuses = useMemo(
+ () =>
+ getCraftCompetenceBonuses({
+ craftSpecializations: props.character.identity?.craftSpecializations,
+ craftKey: props.character.identity?.craftKey,
+ craftName: props.character.identity?.craftName,
+ craftFamilies: props.character.identity?.craftFamilies,
+ fallbackCompetenceByCraftKey: craftFallbackMap,
+ }),
+ [
+ props.character.identity?.craftSpecializations,
+ props.character.identity?.craftKey,
+ props.character.identity?.craftName,
+ props.character.identity?.craftFamilies,
+ craftFallbackMap,
+ ],
+ )
+
+ function findCraftBonus(key: string, label: string) {
+ for (const candidate of [key, normalizeCraftCompetenceKey(key), normalizeCraftCompetenceKey(label)]) {
+ if (candidate && craftBonuses[candidate]) return craftBonuses[candidate]
+ }
+ return null
+ }
+
+ const publicEffects = useMemo(
+ () => (props.character.effects ?? []).filter((eff) => !isConditionHidden(eff.visibility)),
+ [props.character.effects],
+ )
+ const conditionRollMod = useMemo(() => sumConditionRollModifiers(publicEffects), [publicEffects])
+
+ function rollCompetenceTest(label: string, dots: number, craftBonus: number, hasSpecialty: boolean) {
+ const diceCount = Math.max(1, dots)
+ const rolls = Array.from({ length: diceCount }, () => Math.floor(Math.random() * 10) + 1)
+ const specBonus = hasSpecialty ? 2 : 0
+ const modTotal = craftBonus + specBonus + conditionRollMod
+ const sum = rolls.reduce((acc, n) => acc + n, 0) + modTotal
+ const parts = [`${diceCount}d10 [${rolls.join(', ')}]`]
+ if (craftBonus > 0) parts.push(`+${craftBonus} Ofício`)
+ if (specBonus > 0) parts.push(`+${specBonus} Especialidade`)
+ if (conditionRollMod !== 0) {
+ parts.push(`${conditionRollMod > 0 ? `+${conditionRollMod}` : conditionRollMod} Condição`)
+ }
+ push(`${label}: ${parts.join(' ')} = ${sum}`, 'success')
+ }
+
  const resolvedAbilityGroups = useMemo(() => {
- const era = compendium.rules.era ?? 'fantasia_medieval'
- const allowEpoch = Boolean(compendium.rules.allowEpochDependent)
  const singularByCat: Record<string, string> = {
  Talentos: 'Talento',
  Perícias: 'Perícia',
@@ -292,14 +410,7 @@ function AttributesAndAbilities(props: Props) {
  .filter((r) => (r.groupName === singular || r.groupName === g.category) && (r.status ?? 'approved') === 'approved' && !r.parentKey)
  .map((r) => ({ key: r.itemKey ?? r.name, label: r.name }))
 
- const baseItems = fromCatalog.length
- ? fromCatalog
- : g.items.filter((item) => {
- if ((stats[item.key] ?? 0) > 0) return true
- if (item.key === 'computadores' && era !== 'moderna' && era !== 'todas') return false
- if (item.key === 'armasFogo' && !allowEpoch && era !== 'moderna' && era !== 'todas') return false
- return true
- })
+ const baseItems = fromCatalog.length ? fromCatalog : g.items
 
  // Preserva na ficha qualquer chave legada que já tenha ponto > 0
  const presentKeys = new Set(baseItems.map((i) => i.key))
@@ -309,7 +420,7 @@ function AttributesAndAbilities(props: Props) {
  items: [...baseItems, ...extras],
  }
  })
- }, [compendium.abilities, compendium.rules.era, compendium.rules.allowEpochDependent, stats])
+ }, [compendium.abilities, stats])
 
  const chosenSpecialtyItems = useMemo(() => {
  const entries: Array<{
@@ -420,15 +531,35 @@ function AttributesAndAbilities(props: Props) {
  <ul className="space-y-2">
  {skillItems.map((item) => {
  const value = readSheetStat(stats, item.key, 0)
+ const craftBonus = findCraftBonus(item.key, item.label)
+ const itemSpecs = specialtiesMap[item.key] ?? []
+ const hasSpecialty = itemSpecs.length > 0
  return (
  <li
  key={item.key}
  className="min-w-0 border-b border-outline-variant/15 pb-1.5 text-xs last:border-b-0 last:pb-0"
  >
- <div className="flex min-w-0 items-center justify-between gap-2">
- <span className="min-w-0 truncate leading-snug text-on-surface-variant" title={item.label}>
- {item.label}
+ <div className="flex min-w-0 items-center justify-between gap-1.5">
+ <span className="flex min-w-0 flex-wrap items-center gap-1 leading-snug text-on-surface-variant" title={item.label}>
+ <span className="truncate">{item.label}</span>
+ {craftBonus ? (
+ <span
+ title={`Bônus do ofício ${craftBonus.craftName} (${craftBonus.family})`}
+ className="shrink-0 rounded border border-secondary/50 bg-secondary/15 px-1 py-0 text-[9px] font-semibold text-secondary"
+ >
+ +{craftBonus.bonus} Ofício
  </span>
+ ) : null}
+ {hasSpecialty ? (
+ <span
+ title={`Especialidade: ${itemSpecs.join(', ')}`}
+ className="shrink-0 rounded border border-primary/45 bg-primary/15 px-1 py-0 text-[9px] font-semibold text-primary"
+ >
+ +2 Especialidade
+ </span>
+ ) : null}
+ </span>
+ <div className="flex shrink-0 items-center gap-1">
  <DotRating
  label={item.label}
  value={value}
@@ -456,6 +587,16 @@ function AttributesAndAbilities(props: Props) {
  : undefined
  }
  />
+ <button
+ type="button"
+ aria-label={`Rolar ${item.label}`}
+ title={`Rolar teste de ${item.label}${craftBonus ? ` (+${craftBonus.bonus} Ofício)` : ''}${hasSpecialty ? ' (+2 Especialidade)' : ''}`}
+ onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
+ className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
+ >
+ <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
+ </button>
+ </div>
  </div>
  </li>
  )
@@ -491,17 +632,68 @@ function AttributesAndAbilities(props: Props) {
  )
  })}
  <SectionCard title="Ofícios" className="order-2">
- <p className="text-[11px] text-on-surface-variant">Ferreiro, alquimista, curandeiro, caçador e outros.</p>
+ <p className="text-[11px] text-on-surface-variant">Ofícios e especializações escolhidos (máx. 2, 1 por ofício).</p>
+ {(props.character.identity?.craftSpecializations?.length ?? 0) > 0 ? (
+ <ul className="space-y-2 text-xs">
+ {props.character.identity!.craftSpecializations!.map((spec) => {
+ const mTier = getSpecialtyMasteryTier(spec.specialtyLevel)
+ const kPts = Math.floor(spec.knowledgePoints ?? 0)
+ const kCap = Math.max(5, (mTier.level + 1) * 5)
+ const kPct = Math.min(100, Math.floor((kPts * 100) / kCap))
+ return (
+ <li
+ key={spec.craftKey}
+ className="rounded border border-outline-variant/25 bg-surface-container-lowest/40 px-2.5 py-2"
+ >
+ <div className="flex flex-wrap items-center justify-between gap-1.5">
+ <span className="font-medium text-on-surface">{spec.craftName}</span>
+ <span className="rounded border border-secondary/45 bg-secondary/10 px-1.5 py-0.5 text-[10px] font-semibold text-secondary">
+ Nv. {mTier.level} · {mTier.title} (+{mTier.bonus})
+ </span>
+ </div>
+ <p className="mt-0.5 text-[10px] text-on-surface-variant">
+ {spec.oficioOrigemId} · {spec.role === 'secondary' ? 'Secundário' : 'Principal'}
+ {spec.competenceKey ? ` · +${mTier.bonus} ${spec.competenceKey}` : ''}
+ </p>
+ <div className="mt-1.5 space-y-0.5">
+ <div className="flex items-center justify-between text-[10px] text-on-surface-variant">
+ <span>Conhecimento: {kPts} pts</span>
+ {spec.lastMentorName ? (
+ <span className="text-secondary">Mentor: {spec.lastMentorName}</span>
+ ) : (
+ <span>Sem mentor</span>
+ )}
+ </div>
+ <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-container-high">
+ <div className="h-full rounded-full bg-secondary" style={{ width: `${kPct}%` }} />
+ </div>
+ </div>
+ </li>
+ )
+ })}
+ </ul>
+ ) : (
  <p className="text-sm text-on-surface">{props.character.identity?.craftName || 'Nenhum ofício escolhido.'}</p>
+ )}
  <ul className="space-y-2">
  {(resolvedAbilityGroups.find((g) => g.category === 'Perícias')?.items ?? [])
  .filter((item) => item.key === 'oficios')
  .map((item) => {
  const value = readSheetStat(stats, item.key, 0)
  const pericias = resolvedAbilityGroups.find((g) => g.category === 'Perícias')
+ const craftBonus = findCraftBonus(item.key, item.label)
+ const hasSpecialty = (specialtiesMap[item.key]?.length ?? 0) > 0
  return (
- <li key={item.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
- <span className="text-on-surface-variant">{item.label}</span>
+ <li key={item.key} className="flex min-w-0 items-center justify-between gap-1.5 text-xs">
+ <span className="flex min-w-0 items-center gap-1 text-on-surface-variant">
+ <span>{item.label}</span>
+ {craftBonus ? (
+ <span className="rounded border border-secondary/50 bg-secondary/15 px-1 text-[9px] font-semibold text-secondary">
+ +{craftBonus.bonus} Ofício
+ </span>
+ ) : null}
+ </span>
+ <div className="flex shrink-0 items-center gap-1">
  <DotRating
  label={item.label}
  value={value}
@@ -529,6 +721,16 @@ function AttributesAndAbilities(props: Props) {
  : undefined
  }
  />
+ <button
+ type="button"
+ aria-label={`Rolar ${item.label}`}
+ title={`Rolar teste de ${item.label}${craftBonus ? ` (+${craftBonus.bonus} Ofício)` : ''}`}
+ onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
+ className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
+ >
+ <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
+ </button>
+ </div>
  </li>
  )
  })}
@@ -634,15 +836,72 @@ function PathAndVirtues(
 }
 
 function BackgroundsAndResources(props: Props) {
+ const { compendium } = useCompendium()
  const { stats, editable, setStat, saving } = useSheetStats(props)
+ const totalPoints = ANTECEDENT_GROUPS.reduce(
+ (sum, g) => sum + g.items.reduce((acc, item) => acc + readSheetStat(stats, item.key, 0), 0),
+ 0,
+ )
+ const craftFamilyByKey = useMemo(() => {
+ const map: Record<string, string | null | undefined> = {}
+ for (const c of compendium.crafts) {
+ if (c.itemKey) map[c.itemKey] = c.groupName
+ map[c.id] = c.groupName
+ }
+ return map
+ }, [compendium.crafts])
+ const primaryCraftFamily = resolvePrimaryCraftFamily(props.character.identity, craftFamilyByKey)
+ const craftIncome = craftIncomeTierForFamily(primaryCraftFamily)
+ const [expanded, setExpanded] = useState(totalPoints > 0 || Boolean(craftIncome))
 
  return (
- <SectionCard title="Antecedentes">
+ <section className="mesa-panel flex min-w-0 flex-col overflow-hidden p-4 sm:p-5">
+ <button
+ type="button"
+ aria-expanded={expanded}
+ onClick={() => setExpanded((v) => !v)}
+ className="flex w-full items-center justify-between gap-3 text-left"
+ >
+ <div className="flex flex-wrap items-center gap-2">
+ <h3 className="font-label-sm text-xs text-secondary uppercase">Antecedentes</h3>
+ <span className={totalPoints > 0 ? 'badge-gold' : 'badge-neutral'}>
+ {totalPoints > 0 ? `${totalPoints} pts` : 'Zerado'}
+ </span>
+ {craftIncome ? (
+ <span className="rounded border border-secondary/45 bg-secondary/10 px-2 py-0.5 text-[10px] font-semibold text-secondary">
+ Renda de Ofício: {craftIncome.label}
+ </span>
+ ) : null}
+ </div>
+ <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+ <span>{expanded ? 'Recolher' : 'Expandir'}</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">
+ {expanded ? 'expand_less' : 'expand_more'}
+ </span>
+ </span>
+ </button>
+ {expanded ? (
+ <div className="mt-3.5 space-y-3">
  <p className="text-[11px] text-on-surface-variant">Vínculos, recursos e influência na crônica.</p>
+ {craftIncome ? (
+ <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-secondary/35 bg-secondary/8 px-3.5 py-2.5 text-xs">
+ <div>
+ <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ Renda de Ofício (entre sessões)
+ </p>
+ <p className="mt-0.5 text-on-surface">
+ <strong>{craftIncome.label}</strong> · Ofício Principal: {craftIncome.family}
+ </p>
+ </div>
+ <span className="text-[11px] text-on-surface-variant">
+ −15% em serviços/insumos compatíveis no Mercado
+ </span>
+ </div>
+ ) : null}
  <div className="grid gap-3 md:grid-cols-3">
  {ANTECEDENT_GROUPS.map((group) => (
- <div key={group.title} className="min-w-0 rounded-md border border-outline-variant/25 bg-surface-container-lowest/35 p-3.5">
- <h4 className="mb-2.5 border-b border-outline-variant/20 pb-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
+ <div key={group.title} className="min-w-0 rounded-md border border-border-subtle bg-bg-inset/60 p-3.5">
+ <h4 className="mb-2.5 border-b border-border-subtle pb-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
  {group.title}
  </h4>
  <ul className="space-y-2.5">
@@ -662,28 +921,52 @@ function BackgroundsAndResources(props: Props) {
  </div>
  ))}
  </div>
- </SectionCard>
+ </div>
+ ) : null}
+ </section>
  )
 }
 
 function Patrimony(props: Props) {
  const { saving } = useSheetStats(props)
- const [noteDraft, setNoteDraft] = useState(props.character.identity?.backgroundsNote ?? '')
+ const currentNote = props.character.identity?.backgroundsNote?.trim() ?? ''
+ const [noteDraft, setNoteDraft] = useState(currentNote)
  const [editingNote, setEditingNote] = useState(false)
+ const [expanded, setExpanded] = useState(currentNote.length > 0)
 
  return (
- <SectionCard title="Patrimônio">
+ <section className="mesa-panel flex h-full min-w-0 flex-col overflow-hidden p-4 sm:p-5">
+ <button
+ type="button"
+ aria-expanded={expanded}
+ onClick={() => setExpanded((v) => !v)}
+ className="flex w-full items-center justify-between gap-3 text-left"
+ >
+ <div className="flex flex-wrap items-center gap-2">
+ <h3 className="font-label-sm text-xs text-secondary uppercase">Patrimônio</h3>
+ {!currentNote ? <span className="badge-neutral">Sem registro</span> : null}
+ </div>
+ <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+ <span>{expanded ? 'Recolher' : 'Expandir'}</span>
+ <span className="material-symbols-outlined text-base" aria-hidden="true">
+ {expanded ? 'expand_less' : 'expand_more'}
+ </span>
+ </span>
+ </button>
+ {expanded ? (
+ <div className="mt-3.5 space-y-3">
  <div className="flex items-center justify-between gap-2">
- <p className="text-[11px] text-on-surface-variant">Posses, propriedades, oficinas, acordos, favores e bens.</p>
+ <p className="text-[11px] text-on-surface-variant">Posses, propriedades, oficinas, acordos e favores.</p>
  {props.onPatchIdentity && !editingNote ? (
  <button
  type="button"
- className="shrink-0 text-[11px] text-secondary underline"
+ className="btn-ghost shrink-0 py-1 text-[11px]"
  onClick={() => {
  setNoteDraft(props.character.identity?.backgroundsNote ?? '')
  setEditingNote(true)
  }}
  >
+ <span className="material-symbols-outlined text-xs text-accent-gold" aria-hidden="true">edit</span>
  Editar registro
  </button>
  ) : null}
@@ -691,7 +974,7 @@ function Patrimony(props: Props) {
  {editingNote ? (
  <div className="space-y-2">
  <textarea
- className="input-feudal min-h-20 w-full pl-3 text-xs normal-case"
+ className="input-feudal min-h-20 w-full text-xs normal-case"
  value={noteDraft}
  onChange={(e) => setNoteDraft(e.target.value)}
  placeholder="Ex.: Oficina de ferraria no burgo sul · Favor a cobrar de Lorde Vencel · Montaria baia…"
@@ -715,10 +998,12 @@ function Patrimony(props: Props) {
  </div>
  ) : (
  <p className="text-sm text-on-surface">
- {props.character.identity?.backgroundsNote || 'Nenhuma posse ou vínculo detalhado ainda.'}
+ {currentNote || 'Nenhuma posse ou vínculo detalhado ainda.'}
  </p>
  )}
- </SectionCard>
+ </div>
+ ) : null}
+ </section>
  )
 }
 
@@ -756,12 +1041,138 @@ function CreatedSkillsSection({ character }: Props) {
  )
 }
 
+function SubclassProgressSection({ character, onSelectSubclass, saving }: Props) {
+ const { compendium } = useCompendium()
+ const sub1Level = compendium.rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL
+ const sub2Level = compendium.rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL
+ const characterClass = resolveCharacterClass(character)
+ const canChoosePrimary = character.level >= sub1Level
+ const canChooseSecondary = character.level >= sub2Level
+ const hasPendingChoice =
+ (canChoosePrimary && !character.subclass) || (canChooseSecondary && !character.secondarySubclass)
+ const [pickerOpen, setPickerOpen] = useState(hasPendingChoice)
+
+ const sheetAttributes = useMemo(() => {
+ const out: Record<string, number> = {}
+ for (const key of ATTRIBUTE_KEYS) {
+ const val = character.balanceStats?.[key]
+ if (typeof val === 'number' && Number.isFinite(val) && val > 0) out[key] = Math.floor(val)
+ }
+ return out
+ }, [character.balanceStats])
+ const faith = character.identity?.faith?.trim() || null
+
+ const { data: catalogSubclasses = [] } = useQuery({
+ queryKey: ['catalog-subclasses', characterClass, faith ?? '', character.level, JSON.stringify(sheetAttributes)],
+ queryFn: () =>
+ api.getCatalogSubclasses(characterClass!, {
+ faith,
+ level: character.level,
+ attributes: sheetAttributes,
+ }),
+ enabled: Boolean(characterClass) && canChoosePrimary,
+ })
+
+ if (!canChoosePrimary || !characterClass) return null
+
+ const chosenCards = [
+ character.subclass
+ ? { slotLabel: `Subclasse I · nível ${sub1Level}+`, name: character.subclass }
+ : null,
+ character.secondarySubclass
+ ? { slotLabel: `Subclasse II · nível ${sub2Level}+`, name: character.secondarySubclass }
+ : null,
+ ].filter((entry): entry is { slotLabel: string; name: string } => Boolean(entry))
+
+ const showSelector = Boolean(onSelectSubclass) && (hasPendingChoice || pickerOpen)
+
+ return (
+ <SectionCard title={`Subclasses · ${characterClass}`}>
+ <div className="flex flex-wrap items-center justify-between gap-2">
+ <p className="text-xs text-on-surface-variant">
+ {hasPendingChoice
+ ? 'Escolha direcionada pelos atributos investidos e pela religião da ficha.'
+ : 'Subclasses ativas da ficha — consulte o foco, marco narrativo e habilidades.'}
+ </p>
+ {onSelectSubclass && !hasPendingChoice ? (
+ <button
+ type="button"
+ className="btn-secondary px-3 py-1.5 text-xs"
+ onClick={() => setPickerOpen((v) => !v)}
+ >
+ {pickerOpen ? 'Ocultar seletor' : 'Alterar subclasse'}
+ </button>
+ ) : null}
+ </div>
+
+ {chosenCards.length > 0 ? (
+ <div className="grid gap-3 md:grid-cols-2">
+ {chosenCards.map((entry) => {
+ const meta = catalogSubclasses.find((item) => item.name === entry.name)
+ return (
+ <div
+ key={entry.slotLabel}
+ className="rounded-lg border border-accent-primary/40 bg-accent-primary/8 p-3.5 text-xs"
+ >
+ <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">{entry.slotLabel}</p>
+ <p className="mt-0.5 font-serif text-base text-on-surface">{entry.name}</p>
+ {meta?.focusAttributeLabels.length ? (
+ <p className="mt-1 text-on-surface-variant">
+ <strong className="text-secondary">Foco:</strong> {meta.focusAttributeLabels.join(' · ')}
+ </p>
+ ) : null}
+ {meta?.marco ? (
+ <p className="mt-1 text-on-surface-variant">
+ <strong className="text-secondary">Marco:</strong> {meta.marco}
+ </p>
+ ) : null}
+ {meta?.specialization ? (
+ <p className="mt-1 text-on-surface-variant">
+ <strong className="text-secondary">Especialização:</strong> {meta.specialization}
+ </p>
+ ) : null}
+ {meta?.skills ? (
+ <p className="mt-1 text-on-surface-variant">
+ <strong className="text-secondary">Habilidades:</strong> {meta.skills}
+ </p>
+ ) : null}
+ </div>
+ )
+ })}
+ </div>
+ ) : null}
+
+ {showSelector && onSelectSubclass ? (
+ <SubclassSelectorPanel
+ character={character}
+ characterClass={characterClass}
+ sub1Level={sub1Level}
+ sub2Level={sub2Level}
+ selectedPrimary={character.subclass ?? null}
+ selectedSecondary={character.secondarySubclass ?? null}
+ busy={saving}
+ onSelect={async (slot, subclassName) => {
+ await onSelectSubclass(slot, subclassName)
+ if (slot === 'primary' && (!canChooseSecondary || character.secondarySubclass)) {
+ setPickerOpen(false)
+ }
+ if (slot === 'secondary') {
+ setPickerOpen(false)
+ }
+ }}
+ />
+ ) : null}
+ </SectionCard>
+ )
+}
+
 function MortalSheet(props: Props) {
  return (
  <div className="space-y-4">
  <SectionCard title="Identidade & vínculos">
  <IdentityGrid {...props} />
  </SectionCard>
+ <SubclassProgressSection {...props} />
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
@@ -779,6 +1190,7 @@ function VampireSheet(props: Props) {
  <SectionCard title="Identidade & linhagem">
  <IdentityGrid {...props} />
  </SectionCard>
+ <SubclassProgressSection {...props} />
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
@@ -799,6 +1211,7 @@ function OtherSpeciesSheet(props: Props) {
  <SectionCard title="Identidade & linhagem">
  <IdentityGrid {...props} />
  </SectionCard>
+ <SubclassProgressSection {...props} />
  <AttributesAndAbilities {...props} />
  <CreatedSkillsSection {...props} />
  <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">

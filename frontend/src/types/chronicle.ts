@@ -57,6 +57,23 @@ export type ChronicleEntity = {
   secondaryAttackDesc?: string
   sceneTrigger?: string
   narratorNotes?: string
+  phasesCount?: number
+  phase2Name?: string
+  phase2TriggerText?: string
+  phase2Abilities?: string[]
+  phase2Resistances?: string
+  phase2HpBonus?: number
+  lootTable?: string[]
+  baseXp?: number
+  signs?: string
+  weaknesses?: string
+  resistances?: string
+  isCraftMentor?: boolean
+  mentorSpecialties?: string[]
+  secretNote?: string
+  hiddenAffiliation?: string
+  revealedFields?: string[]
+  unlockedFields?: string[]
   chronicleScope?: string | null
   narratorScope?: string | null
   revealed?: string[]
@@ -64,6 +81,127 @@ export type ChronicleEntity = {
   passiveTraits?: string[]
   createdAt: string
   updatedAt: string
+}
+
+export type TurnEconomySlot = {
+  acao: boolean
+  reacao: boolean
+  movimento: boolean
+}
+
+export type PartyTreasuryItem = {
+  id: string
+  label: string
+  quantity: number
+  category?: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
+  rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
+  source?: string
+  addedAt: string
+}
+
+export type PartyTreasuryState = {
+  gold: number
+  silver: number
+  copper: number
+  bloodCoins: number
+  sealedContracts: number
+  items: PartyTreasuryItem[]
+}
+
+export type GroupJournalEntry = {
+  id: string
+  category: 'pessoas' | 'criaturas' | 'locais' | 'pistas'
+  entityId?: string
+  title: string
+  fieldKey?: string
+  fieldLabel?: string
+  content: string
+  revealedAt: string
+  revealedBy: string
+}
+
+export type PendingAttackReaction = {
+  id: string
+  round: number
+  attackerCharacterId: string
+  attackerEmail: string
+  attackerName: string
+  targetThreatId: string
+  targetThreatName: string
+  weaponName: string
+  weaponType?: string | null
+  hitRoll: number
+  hitAttribute: string
+  hitBonus: number
+  hitTotal: number
+  targetCa: number
+  status: 'awaiting_reaction' | 'ready_for_damage' | 'negated' | 'resolved'
+  reactionDecision?: 'accept' | 'dodge' | 'defend' | 'counter' | null
+  reactionRoll?: number | null
+  reactionBonus?: number | null
+  reactionTotal?: number | null
+  reactionSucceeded?: boolean | null
+  damageHalf?: boolean
+  counterAttack?: {
+    roll: number
+    bonus: number
+    total: number
+    targetCa: number
+    hit: boolean
+    damage: number
+    summary: string
+  } | null
+  damageRolled?: number | null
+  finalDamageApplied?: number | null
+  summary?: string
+  createdAt: string
+}
+
+export type ThreatAttackBatchLog = {
+  id: string
+  round: number
+  at: string
+  threatId: string
+  threatName: string
+  mode: 'single' | 'area'
+  attackLabel: string
+  attackRoll: number
+  attackTotal: number
+  damageBase: number
+  targets: Array<{
+    characterId: string
+    characterName: string
+    targetCa: number
+    hit: boolean
+    damage: number
+    reactionAvailable: boolean
+  }>
+}
+
+export type PhasedCombatState = {
+  active: boolean
+  round: number
+  phase: 'threat_phase' | 'players_phase'
+  playerOrder: Array<{
+    characterId: string
+    email: string
+    characterName: string
+    displayName: string
+    done: boolean
+  }>
+  activePlayerIndex: number
+  threatReactions: Record<string, { current: number; max: number; tier: 'common' | 'elite' | 'mini_boss' | 'boss' }>
+  pendingAttack: PendingAttackReaction | null
+  threatAttackLogs: ThreatAttackBatchLog[]
+  updatedAt: string
+}
+
+export type PartyConditionSeat = {
+  characterId: string
+  characterName: string
+  displayName: string
+  isMe: boolean
+  effects: import('./profile').ActiveEffect[]
 }
 
 export type SessionHandout = {
@@ -96,6 +234,12 @@ export type SessionHandout = {
   round?: number
   activeTurnIndex?: number
   initiativeOrder?: string[]
+  turnEconomy?: Record<string, TurnEconomySlot>
+  partyTreasury?: PartyTreasuryState
+  allowPlayerTreasuryTransfer?: boolean
+  revealedFields?: Record<string, string[]>
+  groupJournal?: GroupJournalEntry[]
+  phasedCombat?: PhasedCombatState | null
   publishedToPlayers: boolean
   createdAt: string
   closedAt?: string
@@ -108,7 +252,12 @@ export type SceneCondition = {
   effectText?: string
   removalRule?: string
   remainingTurns: number | null
-  visibility?: 'public' | 'private'
+  durationRounds?: number | null
+  visibility?: 'public' | 'hidden_gm' | 'private'
+  tickTrigger?: 'start_of_turn' | 'end_of_turn' | 'none'
+  rollModifier?: number | null
+  recurringDamage?: number | null
+  damageType?: string | null
   startedAt: string
 }
 
@@ -212,6 +361,16 @@ export type SceneThreat = {
   hpMax: number
   manaCurrent: number
   manaMax: number
+  threatLevel?: ChronicleEntity['threatLevel']
+  baseXp?: number
+  lootItems?: string[]
+  hasPhase2?: boolean
+  activePhase?: 1 | 2
+  phase2Name?: string
+  phase2TriggerText?: string
+  phase2Abilities?: string[]
+  phase2Resistances?: string
+  phase2HpBonus?: number
   conditions?: SceneCondition[]
 }
 
@@ -288,6 +447,23 @@ export type CreateEntityPayload = {
   secondaryAttackDesc?: string
   sceneTrigger?: string
   narratorNotes?: string
+  phasesCount?: number
+  phase2Name?: string
+  phase2TriggerText?: string
+  phase2Abilities?: string[]
+  phase2Resistances?: string
+  phase2HpBonus?: number
+  lootTable?: string[]
+  baseXp?: number
+  signs?: string
+  weaknesses?: string
+  resistances?: string
+  isCraftMentor?: boolean
+  mentorSpecialties?: string[]
+  secretNote?: string
+  hiddenAffiliation?: string
+  revealedFields?: string[]
+  unlockedFields?: string[]
   chronicleScope?: string | null
   narratorScope?: string | null
   creatureStats?: ChronicleEntity['creatureStats']

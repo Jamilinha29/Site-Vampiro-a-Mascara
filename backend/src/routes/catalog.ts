@@ -20,8 +20,13 @@ import {
 } from '../services/referenceCatalog.js'
 import { syncRulesIfStale } from '../services/campaignExtras.js'
 import { readRules } from '../services/rulesState.js'
-import { listSubclassesForClass } from '../services/subclassCatalog.js'
+import {
+  evaluateSubclassesForCharacter,
+  type AttributeKey,
+} from '../services/subclassCatalog.js'
+import { ATTRIBUTE_KEYS } from '../services/characterCreationRules.js'
 import { getSupabaseAdmin } from '../services/supabaseClient.js'
+import { OFFICIAL_CLASS_PROFILES } from '../services/valdombraRules.js'
 
 const CLANS = [
   'Banu Haqim',
@@ -60,6 +65,7 @@ catalogRouter.get('/progression', async (_req, res, next) => {
       startingXp: rules.startingXp ?? STARTING_CHARACTER_XP,
       vitalsPerLevel: VITALS_PER_LEVEL,
       rules,
+      classProfiles: OFFICIAL_CLASS_PROFILES,
     })
   } catch (e) {
     next(e)
@@ -88,6 +94,7 @@ catalogRouter.get('/compendium', async (req, res, next) => {
     res.json({
       rules,
       attributes: listEffectiveReference('attribute', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      aptitudes: listReference('aptitude'),
       abilities: filterOptionalByCampaign(
         listEffectiveReference('ability', { era: eraFilter, allowEpochDependent, includeProposed: true }),
       ),
@@ -98,6 +105,7 @@ catalogRouter.get('/compendium', async (req, res, next) => {
       conditions: filterOptionalByCampaign(
         listEffectiveReference('condition', { era: eraFilter, allowEpochDependent, includeProposed: true }),
       ),
+      classProfiles: OFFICIAL_CLASS_PROFILES,
       screens: listCompendiumScreens(),
     })
   } catch (e) {
@@ -127,11 +135,59 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
       )
       return
     }
-    res.json(listReference(kind.data))
+    // Compatibilidade para leituras legadas de 'magic' e 'relic': mescla categorias correspondentes de 'equipment_type'
+    if (kind.data === 'magic' || kind.data === 'relic') {
+      const legacy = listReference(kind.data)
+      const categoryToken = kind.data === 'magic' ? 'magia' : 'reliquia'
+      const fromEquipment = listReference('equipment_type').filter((row) => {
+        const cat = `${row.groupName ?? ''} ${String(row.metadata?.category ?? '')}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+        return cat.includes(categoryToken)
+      })
+      const seen = new Set(fromEquipment.map((r) => r.name.trim().toLowerCase()))
+      res.json([...fromEquipment, ...legacy.filter((r) => !seen.has(r.name.trim().toLowerCase()))])
+      return
+    }
+    const rows = listReference(kind.data)
+    const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim().toLowerCase() : ''
+    res.json(group ? rows.filter((r) => (r.groupName ?? '').trim().toLowerCase() === group) : rows)
   } catch (e) {
     next(e)
   }
 })
+
+function parseAttributesQuery(query: Record<string, unknown>): Record<string, number> | null {
+  const attrs: Record<string, number> = {}
+  let found = false
+  if (typeof query.attributes === 'string' && query.attributes.trim()) {
+    try {
+      const parsed = JSON.parse(query.attributes) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          const num = Number(v)
+          if (Number.isFinite(num) && num >= 0 && num <= 20) {
+            attrs[k] = Math.floor(num)
+            found = true
+          }
+        }
+      }
+    } catch {
+      // ignora JSON malformado e tenta chaves diretas
+    }
+  }
+  for (const key of ATTRIBUTE_KEYS as readonly AttributeKey[]) {
+    const raw = query[key]
+    if (raw === undefined) continue
+    const num = Number(raw)
+    if (Number.isFinite(num) && num >= 0 && num <= 20) {
+      attrs[key] = Math.floor(num)
+      found = true
+    }
+  }
+  return found ? attrs : null
+}
 
 catalogRouter.get('/subclasses', async (req, res, next) => {
   try {
@@ -140,7 +196,19 @@ catalogRouter.get('/subclasses', async (req, res, next) => {
       res.json([])
       return
     }
-    res.json(await listSubclassesForClass(className))
+    const faith = typeof req.query.faith === 'string' && req.query.faith.trim() ? req.query.faith.trim() : null
+    const rawLevel = req.query.level !== undefined ? Number(req.query.level) : null
+    const level = rawLevel !== null && Number.isFinite(rawLevel) ? Math.floor(rawLevel) : null
+    const attributes = parseAttributesQuery(req.query as Record<string, unknown>)
+
+    res.json(
+      await evaluateSubclassesForCharacter({
+        className,
+        attributes,
+        faith,
+        level,
+      }),
+    )
   } catch (e) {
     next(e)
   }
@@ -148,6 +216,26 @@ catalogRouter.get('/subclasses', async (req, res, next) => {
 
 catalogRouter.get('/clans', async (_req, res, next) => {
   try {
+    await refreshReferenceFromDatabase()
+    const importedClans = listReference('vampire_clan')
+    if (importedClans.length > 0) {
+      res.json(
+        importedClans.map((row) => ({
+          id: row.id,
+          name: row.name,
+          slug: row.name
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, ''),
+          groupName: row.groupName ?? '',
+          description: row.description,
+          metadata: row.metadata ?? {},
+        })),
+      )
+      return
+    }
     const sb = getSupabaseAdmin()
     if (sb) {
       const { data, error } = await sb
@@ -166,7 +254,7 @@ catalogRouter.get('/clans', async (_req, res, next) => {
   }
 })
 
-/** Catedrais do catálogo de fé (ADM), filtradas por Luz ou Trevas. */
+/** Catedrais / Religiões do catálogo de fé (ADM), filtradas por Luz ou Trevas. */
 catalogRouter.get('/cathedrals', async (req, res, next) => {
   try {
     await refreshReferenceFromDatabase()
@@ -182,6 +270,7 @@ catalogRouter.get('/cathedrals', async (req, res, next) => {
         id: row.id,
         name: row.name,
         faithPath: row.faithPath,
+        metadata: row.metadata ?? {},
         precepts: (row.description ?? '')
           .split(/[·|;]/)
           .map((s) => s.trim())

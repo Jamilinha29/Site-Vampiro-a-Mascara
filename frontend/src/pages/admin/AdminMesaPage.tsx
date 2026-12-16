@@ -298,7 +298,7 @@ export default function AdminMesaPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Código da mesa
  <input
- className="input-feudal mt-1 pl-4 uppercase tracking-widest"
+ className="input-feudal mt-1 uppercase tracking-widest"
  value={accessCode}
  onChange={(e) => setAccessCode(e.target.value)}
  placeholder="Ex: A7K2QM"
@@ -310,7 +310,7 @@ export default function AdminMesaPage() {
  <label className="block text-xs uppercase text-on-surface-variant">
  Personagem na sessão
  <select
- className="input-feudal mt-1 pl-4 normal-case"
+ className="input-feudal mt-1 normal-case"
  value={characterId}
  onChange={(e) => setCharacterId(e.target.value)}
  >

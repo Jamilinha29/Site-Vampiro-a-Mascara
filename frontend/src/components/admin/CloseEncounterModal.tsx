@@ -1,0 +1,321 @@
+import { useMemo, useRef, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { SceneThreat, ScheduledSession, SessionHandout } from '../../types/chronicle'
+import {
+  ENCOUNTER_XP_MULTIPLIERS,
+  computeEncounterXp,
+  defaultBaseXpForThreatLevel,
+  type EncounterMultiplierKey,
+} from '../../lib/valdombraRules'
+import { api } from '../../services/api'
+import { adminQueryKeys } from '../../lib/queryKeys'
+import { useToast } from '../ui/useToast'
+
+type Props = {
+  open: boolean
+  session: ScheduledSession
+  threats: SceneThreat[]
+  onClose: () => void
+  onClosed?: (summary: string) => void
+}
+
+export function CloseEncounterModal(props: Props) {
+  if (!props.open) return null
+  return <CloseEncounterModalBody {...props} />
+}
+
+function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props) {
+  const qc = useQueryClient()
+  const { push } = useToast()
+  const opRef = useRef<string | null>(null)
+
+  const openSeats = useMemo(
+    () => (session.seats ?? []).filter((s) => !s.leftAt),
+    [session.seats],
+  )
+
+  const [selectedThreats, setSelectedThreats] = useState<string[]>(() => {
+    const defeated = threats.filter((t) => t.hpCurrent <= 0).map((t) => t.id)
+    return defeated.length > 0 ? defeated : threats.map((t) => t.id)
+  })
+  const [selectedPlayers, setSelectedPlayers] = useState<string[]>(() =>
+    openSeats.map((s) => s.characterId),
+  )
+  const [multiplierKey, setMultiplierKey] = useState<EncounterMultiplierKey>('padrao')
+  const [lootTargets, setLootTargets] = useState<Record<string, string>>(() => {
+    const defaults: Record<string, string> = {}
+    for (const t of threats) {
+      for (const item of t.lootItems ?? []) {
+        defaults[`${t.id}::${item}`] = 'party_treasury'
+      }
+    }
+    return defaults
+  })
+  const [clearDefeated, setClearDefeated] = useState(true)
+
+  const chosenThreats = useMemo(
+    () => threats.filter((t) => selectedThreats.includes(t.id)),
+    [threats, selectedThreats],
+  )
+
+  const xpPreview = useMemo(
+    () =>
+      computeEncounterXp({
+        threats: chosenThreats.map((t) => ({ baseXp: t.baseXp, threatLevel: t.threatLevel })),
+        multiplierKey,
+        playerCount: selectedPlayers.length,
+      }),
+    [chosenThreats, multiplierKey, selectedPlayers.length],
+  )
+
+  const lootRows = useMemo(
+    () =>
+      chosenThreats.flatMap((t) =>
+        (t.lootItems ?? []).map((label, idx) => ({
+          key: `${t.id}::${label}::${idx}`,
+          defaultKey: `${t.id}::${label}`,
+          label,
+          source: t.name,
+        })),
+      ),
+    [chosenThreats],
+  )
+
+  const closeMutation = useMutation({
+    mutationFn: () => {
+      opRef.current ??= crypto.randomUUID()
+      const lootAssignments = lootRows.map((row) => ({
+        label: row.label,
+        target: lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? 'party_treasury',
+      }))
+      return api.adminCloseEncounter(session.id, {
+        threatIds: selectedThreats,
+        multiplierKey,
+        playerCharacterIds: selectedPlayers,
+        lootAssignments,
+        clearDefeatedThreats: clearDefeated,
+        operationId: opRef.current,
+      })
+    },
+    onSuccess: (res) => {
+      opRef.current = null
+      qc.setQueryData<SessionHandout>(adminQueryKeys.mesaHandout(session.id), res.handout)
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.sceneThreats(session.id) })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.playerCharacters })
+      void qc.invalidateQueries({ queryKey: ['admin-session-actions', session.id] })
+      void qc.invalidateQueries({ queryKey: ['session-live-state', session.id] })
+      void qc.invalidateQueries({ queryKey: ['me-profile'] })
+      const levelUps = res.awardedPlayers.filter((p) => p.leveledUp)
+      const levelMsg =
+        levelUps.length > 0
+          ? ` · Subiram de nível: ${levelUps.map((p) => `${p.characterName} (Nv. ${p.newLevel})`).join(', ')}`
+          : ''
+      const summary = `Encontro encerrado: ${res.xp.xpTotal} XP (${res.xp.xpPerPlayer} XP/jogador)${levelMsg}`
+      push(summary, 'success')
+      onClosed?.(summary)
+      onClose()
+    },
+    onError: (err: Error) => {
+      opRef.current = null
+      push(err.message || 'Falha ao encerrar encontro.', 'error')
+    },
+  })
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="close-encounter-title"
+    >
+      <div className="mesa-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-secondary">Fechamento automático de encontro</p>
+            <h2 id="close-encounter-title" className="font-serif text-xl text-on-surface">
+              Encerrar Encontro · XP e Ganhos
+            </h2>
+          </div>
+          <button type="button" className="btn-secondary text-xs" onClick={onClose}>
+            Fechar
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase text-on-surface-variant">Inimigos derrotados</p>
+          {threats.length === 0 ? (
+            <p className="text-xs text-on-surface-variant">Nenhuma ameaça em cena.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {threats.map((t) => {
+                const checked = selectedThreats.includes(t.id)
+                const baseXp = t.baseXp ?? defaultBaseXpForThreatLevel(t.threatLevel)
+                return (
+                  <label
+                    key={t.id}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded border border-outline-variant/35 bg-surface-container-low/40 px-3 py-2 text-xs"
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedThreats((prev) =>
+                            prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id],
+                          )
+                        }
+                      />
+                      <span className="font-serif text-sm text-on-surface">{t.name}</span>
+                      {t.hpCurrent <= 0 ? (
+                        <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">0 HP</span>
+                      ) : (
+                        <span className="text-[10px] text-on-surface-variant">
+                          HP {t.hpCurrent}/{t.hpMax}
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-semibold text-secondary">+{baseXp} XP base</span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs uppercase text-on-surface-variant">
+            Multiplicador oficial do encontro
+            <select
+              className="input-feudal mt-1 w-full text-xs normal-case"
+              value={multiplierKey}
+              onChange={(e) => setMultiplierKey(e.target.value as EncounterMultiplierKey)}
+            >
+              {ENCOUNTER_XP_MULTIPLIERS.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="rounded border border-secondary/35 bg-secondary/5 p-3 text-xs">
+            <p className="text-[10px] uppercase text-secondary">Cálculo estritamente inteiro</p>
+            <p className="mt-1 text-on-surface">
+              XP base: <strong>{xpPreview.xpBase}</strong> · Bônus:{' '}
+              <strong>+{xpPreview.bonusPercent}%</strong>
+            </p>
+            <p className="text-on-surface">
+              XP total: <strong>{xpPreview.xpTotal}</strong> ÷ {selectedPlayers.length || 1} jogador(es) ={' '}
+              <strong className="text-secondary">{xpPreview.xpPerPlayer} XP / jogador</strong>
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase text-on-surface-variant">
+            Jogadores que recebem XP ({selectedPlayers.length})
+          </p>
+          {openSeats.length === 0 ? (
+            <p className="text-xs text-on-surface-variant">Nenhum jogador sentado nesta mesa.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {openSeats.map((s) => {
+                const checked = selectedPlayers.includes(s.characterId)
+                return (
+                  <label
+                    key={s.characterId}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs ${
+                      checked
+                        ? 'border-secondary/60 bg-secondary/10 text-on-surface'
+                        : 'border-outline-variant/40 text-on-surface-variant'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedPlayers((prev) =>
+                          prev.includes(s.characterId)
+                            ? prev.filter((id) => id !== s.characterId)
+                            : [...prev, s.characterId],
+                        )
+                      }
+                    />
+                    <span>
+                      {s.characterName} ({s.displayName})
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {lootRows.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase text-on-surface-variant">
+              Ganhos e espólios dos monstros derrotados ({lootRows.length})
+            </p>
+            <ul className="space-y-1.5">
+              {lootRows.map((row) => (
+                <li
+                  key={row.key}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-outline-variant/35 bg-surface-container-low/40 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-medium text-on-surface">{row.label}</span>
+                    <span className="ml-2 text-[10px] text-on-surface-variant">({row.source})</span>
+                  </div>
+                  <select
+                    aria-label={`Destino do espólio ${row.label}`}
+                    className="input-feudal w-48 py-1 pl-2 text-xs normal-case"
+                    value={lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? 'party_treasury'}
+                    onChange={(e) =>
+                      setLootTargets((prev) => ({
+                        ...prev,
+                        [row.key]: e.target.value,
+                      }))
+                    }
+                  >
+                    <option value="party_treasury">Tesouro do Grupo</option>
+                    {openSeats.map((s) => (
+                      <option key={s.characterId} value={s.characterId}>
+                        Inventário · {s.characterName}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+          <input
+            type="checkbox"
+            checked={clearDefeated}
+            onChange={(e) => setClearDefeated(e.target.checked)}
+          />
+          Remover inimigos derrotados da cena ao encerrar encontro
+        </label>
+
+        <div className="flex flex-wrap justify-end gap-2 border-t border-outline-variant/30 pt-3">
+          <button type="button" className="btn-secondary text-xs" onClick={onClose}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn-primary text-xs"
+            disabled={chosenThreats.length === 0 || closeMutation.isPending}
+            onClick={() => closeMutation.mutate()}
+          >
+            {closeMutation.isPending
+              ? 'Distribuindo XP e espólios…'
+              : `Confirmar fechamento (${xpPreview.xpPerPlayer} XP/jogador)`}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

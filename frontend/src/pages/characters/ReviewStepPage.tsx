@@ -1,9 +1,24 @@
 import { useMemo, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { DotRating } from '../../components/domain/DotRating'
 import { useCompendium } from '../../hooks/useCompendium'
-import { classArmorDie, OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
+import {
+  initialVirtuesForClass,
+  MAX_INITIAL_ATTRIBUTE,
+  OTHER_SPECIES_OPTIONS,
+} from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import { normalizeKeySlug } from '../../lib/spreadsheetImport'
+import {
+  computeInitiativeSpec,
+  computeMaxHp,
+  computeMaxMana,
+  craftIncomeTierForFamily,
+  getManaAttributeForClass,
+  getOfficialClassProfile,
+  initialToolForCraft,
+  OFFICIAL_ATTRIBUTE_LABELS,
+  resolveCanonicalCraftFamily,
+} from '../../lib/valdombraRules'
 import {
   ABILITY_GROUPS,
   ATTRIBUTE_GROUPS,
@@ -17,19 +32,31 @@ const SPECIES_LABELS: Record<string, string> = {
   outros: 'Outras espécies',
 }
 
-const EDIT_LINKS = [
-  { label: 'Linhagem', path: '/user/characters/new/lineage' },
-  { label: 'Identidade', path: '/user/characters/new/identity' },
-  { label: 'Arquétipo', path: '/user/characters/new/archetype' },
-  { label: 'Atributos', path: '/user/characters/new/attributes' },
-  { label: 'Aptidões', path: '/user/characters/new/powers' },
-]
+function bondLabelForSpecies(species: string | null): string {
+  if (species === 'mortal') return 'Juramento / Alvo da Caçada'
+  if (species === 'outros') return 'Pacto ou Código de Origem'
+  return 'Vínculo com o Criador (Sire)'
+}
+
+function normalizeGroupTitle(raw: string | null | undefined): string | null {
+  const s = (raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+  if (s.startsWith('talent')) return 'Talentos'
+  if (s.startsWith('peric')) return 'Perícias'
+  if (s.startsWith('conhec')) return 'Conhecimentos'
+  return null
+}
 
 export default function ReviewStepPage() {
   const { compendium } = useCompendium()
   const store = useCharacterWizardStore()
   const setOathAccepted = useCharacterWizardStore((s) => s.setOathAccepted)
-  const humanity = store.virtues.conscience + store.virtues.selfControl
+
+  const virtues = useMemo(() => initialVirtuesForClass(store.characterClass), [store.characterClass])
+  const humanity = virtues.conscience + virtues.selfControl
 
   const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === store.otherSpeciesKind)?.label
   const speciesResolved =
@@ -48,18 +75,17 @@ export default function ReviewStepPage() {
     for (const g of ABILITY_GROUPS) {
       for (const it of g.items) map.set(it.key, it.label)
     }
+    for (const row of compendium.aptitudes ?? []) {
+      const k = row.itemKey || normalizeKeySlug(row.name)
+      if (k) map.set(k, row.name)
+    }
     for (const row of compendium.abilities) {
       if (row.itemKey) map.set(row.itemKey, row.name)
     }
     return map
-  }, [compendium.abilities])
+  }, [compendium.aptitudes, compendium.abilities])
 
   const activeAbilitiesByGroup = useMemo(() => {
-    const singularToTitle: Record<string, string> = {
-      Talento: 'Talentos',
-      Perícia: 'Perícias',
-      Conhecimento: 'Conhecimentos',
-    }
     const groups: Record<string, Array<{ key: string; label: string; value: number; specs: string[] }>> = {
       Talentos: [],
       Perícias: [],
@@ -69,9 +95,15 @@ export default function ReviewStepPage() {
     for (const g of ABILITY_GROUPS) {
       for (const it of g.items) knownGroupForKey.set(it.key, g.category)
     }
+    for (const row of compendium.aptitudes ?? []) {
+      const k = row.itemKey || normalizeKeySlug(row.name)
+      const grp = normalizeGroupTitle(row.groupName)
+      if (k && grp) knownGroupForKey.set(k, grp)
+    }
     for (const row of compendium.abilities) {
-      if (row.itemKey && row.groupName) {
-        knownGroupForKey.set(row.itemKey, singularToTitle[row.groupName] ?? row.groupName)
+      const grp = normalizeGroupTitle(row.groupName)
+      if (row.itemKey && grp) {
+        knownGroupForKey.set(row.itemKey, grp)
       }
     }
     for (const [key, val] of Object.entries(store.abilities)) {
@@ -86,12 +118,133 @@ export default function ReviewStepPage() {
       })
     }
     return groups
-  }, [store.abilities, store.specialties, abilityLabelMap, compendium.abilities])
+  }, [store.abilities, store.specialties, abilityLabelMap, compendium.aptitudes, compendium.abilities])
+
+  const maskRows = [
+    { label: 'Natureza', value: store.archetype },
+    { label: 'Comportamento', value: store.demeanor },
+    { label: 'Conceito', value: store.concept },
+    { label: 'Ambição', value: store.ambition },
+    { label: 'Fraqueza pessoal', value: store.secretWeakness },
+    { label: bondLabelForSpecies(store.species), value: store.sireRelation },
+  ].filter((row) => Boolean(row.value?.trim()))
+
+  const devotionRows = [
+    { label: 'Orientação da fé', value: faithOrientationLabel(store.faithOrientation) },
+    { label: 'Caminho', value: faithPathLabel(store.faithPath) },
+    { label: 'Catedral', value: store.cathedralName },
+    ...(store.species === 'vampiro'
+      ? [
+          { label: 'Estágio vampírico', value: store.vampireStage },
+          {
+            label: 'Condição de linhagem',
+            value: store.lineageCondition && store.lineageCondition !== 'Nenhuma' ? store.lineageCondition : null,
+          },
+          { label: 'Bloodline', value: store.bloodlineName },
+        ]
+      : []),
+    { label: 'Condição social', value: store.socialRank },
+    { label: 'Classe', value: store.characterClass },
+    {
+      label: 'Ofícios escolhidos',
+      value: store.craftFamilies.length > 0 ? store.craftFamilies.join(' · ') : null,
+    },
+    {
+      label: 'Especializações de ofício (máx. 2)',
+      value:
+        store.craftSpecializations.length > 0
+          ? store.craftSpecializations
+              .map((s) => `${s.craftName} (${s.oficioOrigemId}${s.competenceKey ? ` · +1 ${s.competenceKey}` : ''})`)
+              .join(' · ')
+          : store.craftName,
+    },
+    { label: 'Idioma adicional', value: store.extraLanguage },
+    { label: 'Apelido ou alcunha', value: store.title },
+    { label: 'Origem', value: store.origin },
+  ].filter((row) => Boolean(row.value?.trim()))
+
+  const classProfile = getOfficialClassProfile(store.characterClass)
+  const hpRollVal = store.hpRoll ?? store.hpValue
+  const manaRollVal = store.manaRoll ?? store.manaValue
+  const caRollVal = store.caBaseRoll ?? store.caValue
+  const vigorMod = Math.max(0, Math.floor(store.attributes.vigor ?? 0))
+  const manaAttrKey = getManaAttributeForClass(store.characterClass)
+  const manaAttrLabel = OFFICIAL_ATTRIBUTE_LABELS[manaAttrKey]
+  const manaAttrMod = Math.max(0, Math.floor(store.attributes[manaAttrKey] ?? 0))
+  const finalHp = hpRollVal != null ? computeMaxHp(hpRollVal, store.attributes) : null
+  const finalMana = manaRollVal != null ? computeMaxMana(manaRollVal, store.characterClass, store.attributes) : null
+  const hpDieLabel = classProfile?.hpDie ?? store.hpDie
+  const manaDieLabel = classProfile?.manaDie ?? store.manaDie
+  const caDieLabel = classProfile?.caDie ?? store.caDie
+  const initiativeMode = compendium.rules.initiativeRule ?? 'by_class'
+  const initSpec = computeInitiativeSpec({
+    mode: initiativeMode,
+    characterClass: store.characterClass,
+    attributes: store.attributes,
+  })
+  const primarySpec = store.craftSpecializations[0] ?? null
+  const primaryFamily =
+    resolveCanonicalCraftFamily(primarySpec?.oficioOrigemId) ??
+    resolveCanonicalCraftFamily(store.craftFamilies[0]) ??
+    null
+  const starterTool = primaryFamily
+    ? initialToolForCraft({
+        family: primaryFamily,
+        craftKey: primarySpec?.craftKey ?? store.craftKey,
+        craftName: primarySpec?.craftName ?? store.craftName,
+      })
+    : null
+  const craftIncome = craftIncomeTierForFamily(primaryFamily)
+
+  const reserveRows = [
+    {
+      label: 'HP',
+      value:
+        finalHp != null && hpRollVal != null
+          ? `${finalHp} (${hpRollVal} + ${vigorMod} Vigor) · ${hpDieLabel}`
+          : null,
+    },
+    ...(resources.showMana
+      ? [
+          {
+            label: resources.manaLabel,
+            value:
+              finalMana != null && manaRollVal != null
+                ? `${finalMana} (${manaRollVal} + ${manaAttrMod} ${manaAttrLabel}) · ${manaDieLabel}`
+                : null,
+          },
+        ]
+      : []),
+    ...(resources.showBlood ? [{ label: 'Pontos de Sangue', value: '10 / 10' }] : []),
+    ...(resources.showWill
+      ? [
+          {
+            label: 'Força de Vontade',
+            value: `${virtues.courage} / ${Math.max(5, virtues.courage || 5)}`,
+          },
+        ]
+      : []),
+    ...(resources.showDreamEssence ? [{ label: 'Essência dos Sonhos', value: '10 / 10' }] : []),
+    {
+      label: 'CA Base',
+      value: caRollVal != null ? `${caRollVal}${caDieLabel ? ` · ${caDieLabel}` : ''}` : null,
+    },
+    {
+      label: `Iniciativa (${initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'})`,
+      value: `${initSpec.formula} (mod +${initSpec.modifier})`,
+    },
+    ...(starterTool
+      ? [{ label: 'Ferramenta inicial (Comum)', value: starterTool.name }]
+      : []),
+    ...(craftIncome
+      ? [{ label: 'Renda de ofício', value: `${craftIncome.label} (${craftIncome.family})` }]
+      : []),
+  ].filter((row) => Boolean(row.value?.trim()))
 
   return (
     <CharacterWizardLayout>
-      <div className="mb-6 flex flex-col gap-4 rounded-lg border border-secondary/35 bg-secondary/5 p-5 sm:flex-row sm:items-center">
-        <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded border border-outline-variant/40 bg-surface-container-lowest">
+      <div className="mb-6 flex flex-col gap-4 rounded-lg border border-border-subtle bg-bg-inset/70 p-5 sm:flex-row sm:items-center">
+        <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface">
           <span className="material-symbols-outlined text-4xl text-secondary" aria-hidden="true">person</span>
         </div>
         <div className="min-w-0 flex-1">
@@ -99,7 +252,7 @@ export default function ReviewStepPage() {
             <h2 className="font-serif text-2xl text-on-surface md:text-3xl">
               {store.name.trim() || 'Personagem sem nome'}
             </h2>
-            <span className="rounded border border-secondary/50 bg-secondary/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-secondary uppercase">
+            <span className="badge-gold">
               Nível {compendium.rules.allowLevelZero ? store.startLevel : 1}
             </span>
           </div>
@@ -110,41 +263,33 @@ export default function ReviewStepPage() {
               : ''}
             {store.otherSpeciesType ? ` · ${store.otherSpeciesType}` : ''}
             {store.clanName ? ` · ${store.clanName}` : ''}
+            {store.bloodlineName ? ` (${store.bloodlineName})` : ''}
             {store.title ? ` · ${store.title}` : ''}
           </p>
           <p className="mt-1 text-xs text-on-surface-variant">
-            {store.socialRank ? `Condição: ${store.socialRank}` : 'Condição social indefinida'}
-            {store.characterClass ? ` · Classe: ${store.characterClass}` : ''}
-            {store.craftName ? ` · Ofício: ${store.craftName}` : ''}
-            {store.sire ? ` · Senhor / Sire: ${store.sire}` : ''}
-            {store.concept ? ` · Conceito: ${store.concept}` : ''}
+            {[
+              store.socialRank ? `Condição: ${store.socialRank}` : null,
+              store.characterClass ? `Classe: ${store.characterClass}` : null,
+              store.craftName ? `Ofício: ${store.craftName}` : null,
+              store.sire ? `Senhor / Sire: ${store.sire}` : null,
+              store.concept ? `Conceito: ${store.concept}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Complete os dados nas etapas superiores.'}
           </p>
         </div>
-      </div>
-
-      <div className="mb-6 flex flex-wrap gap-2">
-        {EDIT_LINKS.map((link) => (
-          <Link
-            key={link.path}
-            to={link.path}
-            className="inline-flex items-center gap-1 rounded border border-outline-variant/40 bg-surface-container-low px-3 py-1.5 text-[11px] text-on-surface transition hover:border-secondary hover:text-secondary"
-          >
-            <span className="material-symbols-outlined text-sm" aria-hidden="true">edit</span>
-            Editar {link.label}
-          </Link>
-        ))}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2 lg:items-stretch">
         <div className="flex h-full flex-col gap-5">
           <Panel title="Atributos em destaque">
-            <div className="grid gap-3 xl:grid-cols-3">
+            <div className="grid gap-3 xl:grid-cols-3 xl:items-stretch">
               {ATTRIBUTE_GROUPS.map((group) => (
                 <div
                   key={group.category}
-                  className="min-w-0 rounded border border-outline-variant/25 bg-surface-container-lowest/35 p-2.5"
+                  className="flex h-full min-w-0 flex-col rounded-lg border border-border-subtle bg-surface p-2.5"
                 >
-                  <p className="mb-2 border-b border-outline-variant/20 pb-1 text-[10px] font-bold tracking-wider text-secondary uppercase">
+                  <p className="mb-2 border-b border-border-subtle pb-1 text-[10px] font-bold tracking-wider text-secondary uppercase">
                     {group.category}
                   </p>
                   <ul className="space-y-1.5">
@@ -153,7 +298,14 @@ export default function ReviewStepPage() {
                         <span className="min-w-0 truncate text-on-surface-variant" title={a.label}>
                           {a.label}
                         </span>
-                        <DotRating value={store.attributes[a.key] ?? 0} min={0} readOnly size="sm" label={a.label} />
+                        <DotRating
+                          value={store.attributes[a.key] ?? 0}
+                          min={0}
+                          max={MAX_INITIAL_ATTRIBUTE}
+                          readOnly
+                          size="sm"
+                          label={a.label}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -196,10 +348,8 @@ export default function ReviewStepPage() {
             </div>
           </Panel>
 
-          <Panel title="Habilidades">
-            {store.createdSkills.length === 0 ? (
-              <p className="text-sm text-on-surface-variant">Nenhuma habilidade criada.</p>
-            ) : (
+          {store.createdSkills.length > 0 ? (
+            <Panel title="Habilidades personalizadas">
               <ul className="space-y-3">
                 {store.createdSkills.map((skill) => (
                   <li key={skill.id} className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-3">
@@ -216,88 +366,67 @@ export default function ReviewStepPage() {
                   </li>
                 ))}
               </ul>
-            )}
-          </Panel>
+            </Panel>
+          ) : null}
 
           <Panel title="Virtudes">
             <ul className="space-y-2">
               <li className="flex items-center justify-between gap-2 text-sm">
                 <span>Consciência</span>
-                <DotRating value={store.virtues.conscience} min={0} readOnly tone="gold" />
+                <DotRating value={virtues.conscience} min={0} readOnly tone="gold" label="Consciência" />
               </li>
               <li className="flex items-center justify-between gap-2 text-sm">
                 <span>Autocontrole</span>
-                <DotRating value={store.virtues.selfControl} min={0} readOnly tone="gold" />
+                <DotRating value={virtues.selfControl} min={0} readOnly tone="gold" label="Autocontrole" />
               </li>
               <li className="flex items-center justify-between gap-2 text-sm">
                 <span>Coragem</span>
-                <DotRating value={store.virtues.courage} min={0} readOnly tone="gold" />
+                <DotRating value={virtues.courage} min={0} readOnly tone="gold" label="Coragem" />
               </li>
             </ul>
             <div className="mt-4 grid grid-cols-3 gap-2 text-center">
               <MiniStat label="Humanidade" value={humanity} />
-              <MiniStat label="Vontade" value={store.virtues.courage} />
+              <MiniStat label="Vontade" value={virtues.courage} />
               <MiniStat label="XP Inicial" value={startingXp} />
             </div>
           </Panel>
 
           <Panel title="Reservas e defesa · travadas após criar" className="flex-1">
-            <dl className="space-y-2 text-sm">
-              <Row label="HP" value={store.hpValue != null ? `${store.hpValue} · ${store.hpDie}` : '—'} />
-              {resources.showMana ? (
-                <Row
-                  label={resources.manaLabel}
-                  value={store.manaValue != null ? `${store.manaValue} · ${store.manaDie}` : '—'}
-                />
-              ) : null}
-              {resources.showBlood ? <Row label="Pontos de Sangue" value="10 / 10" /> : null}
-              {resources.showWill ? (
-                <Row
-                  label="Força de Vontade"
-                  value={`${store.virtues.courage} / ${Math.max(5, store.virtues.courage || 5)}`}
-                />
-              ) : null}
-              {resources.showDreamEssence ? <Row label="Essência dos Sonhos" value="10 / 10" /> : null}
-              <Row
-                label="CA"
-                value={
-                  store.caValue != null
-                    ? `${store.caValue} · ${classArmorDie(store.characterClass) ?? '—'}`
-                    : '—'
-                }
-              />
-            </dl>
+            {reserveRows.length > 0 ? (
+              <dl className="space-y-2 text-sm">
+                {reserveRows.map((r) => (
+                  <Row key={r.label} label={r.label} value={r.value} />
+                ))}
+              </dl>
+            ) : (
+              <p className="text-xs text-on-surface-variant">Informe os dados rolados na Etapa 04 (Atributos).</p>
+            )}
             <p className="mt-2 text-[11px] text-on-surface-variant">
-              Após concluir, HP e {resources.manaLabel} base ficam travados; sobem +5 a cada nível alcançado.
+              Após concluir, as rolagens base ficam travadas. Ao subir de nível, o HP rola novamente o Dado HP da classe + Vigor; armaduras e escudos equipados somam à CA Base no inventário.
             </p>
           </Panel>
         </div>
 
         <div className="flex h-full flex-col gap-5">
-          <Panel title="Máscara">
-            <dl className="space-y-2 text-sm">
-              <Row label="Natureza" value={store.archetype} />
-              <Row label="Comportamento" value={store.demeanor} />
-              <Row label="Conceito" value={store.concept} />
-              <Row label="Ambição" value={store.ambition} />
-              <Row label="Fraqueza secreta" value={store.secretWeakness} />
-              <Row label="Relação com o sire" value={store.sireRelation} />
-            </dl>
-          </Panel>
+          {maskRows.length > 0 ? (
+            <Panel title="Máscara">
+              <dl className="space-y-2 text-sm">
+                {maskRows.map((r) => (
+                  <Row key={r.label} label={r.label} value={r.value} />
+                ))}
+              </dl>
+            </Panel>
+          ) : null}
 
-          <Panel title="Identidade & Devoção">
-            <dl className="space-y-2 text-sm">
-              <Row label="Orientação da fé" value={faithOrientationLabel(store.faithOrientation)} />
-              <Row label="Caminho" value={faithPathLabel(store.faithPath)} />
-              <Row label="Catedral" value={store.cathedralName} />
-              <Row label="Condição social" value={store.socialRank} />
-              <Row label="Classe" value={store.characterClass} />
-              <Row label="Profissão" value={store.craftName} />
-              <Row label="Idioma adicional" value={store.extraLanguage} />
-              <Row label="Apelido ou alcunha" value={store.title} />
-              <Row label="Origem" value={store.origin} />
-            </dl>
-          </Panel>
+          {devotionRows.length > 0 ? (
+            <Panel title="Identidade & Devoção">
+              <dl className="space-y-2 text-sm">
+                {devotionRows.map((r) => (
+                  <Row key={r.label} label={r.label} value={r.value} />
+                ))}
+              </dl>
+            </Panel>
+          ) : null}
 
           <Panel title="Juramento de lealdade" className="flex-1">
             <p className="mb-3 text-xs text-on-surface-variant">
@@ -305,14 +434,14 @@ export default function ReviewStepPage() {
               (nível 0–{compendium.rules.maxLevel ?? 10}, Subclasse I no {compendium.rules.subclassLevel ?? 5} e II no{' '}
               {compendium.rules.secondarySubclassLevel ?? 7}).
             </p>
-            <label className="flex items-start gap-3 text-sm">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-subtle bg-surface p-3.5 text-sm transition hover:border-border-strong">
               <input
                 type="checkbox"
-                className="mt-1"
+                className="checkbox-feudal mt-0.5"
                 checked={store.oathAccepted}
                 onChange={(e) => setOathAccepted(e.target.checked)}
               />
-              <span>
+              <span className="text-text-primary">
                 Concordo com as Seis Tradições configuradas para esta mesa e juro lealdade à crônica.
               </span>
             </label>
@@ -325,7 +454,7 @@ export default function ReviewStepPage() {
 
 function Panel({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-outline-variant/35 bg-surface-container-low/60 p-4 ${className}`}>
+    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-border-subtle bg-bg-inset/50 p-4 ${className}`}>
       <h3 className="mb-3 font-serif text-lg text-on-surface">{title}</h3>
       {children}
     </section>
@@ -333,32 +462,34 @@ function Panel({ title, children, className = '' }: { title: string; children: R
 }
 
 function Row({ label, value }: { label: string; value: string | null | undefined }) {
+  const clean = value?.trim()
+  if (!clean || clean === '—') return null
   return (
     <div className="flex justify-between gap-4">
       <dt className="text-on-surface-variant">{label}</dt>
-      <dd className="text-right text-on-surface">{value?.trim() || '—'}</dd>
+      <dd className="text-right text-on-surface">{clean}</dd>
     </div>
   )
 }
 
 function MiniStat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/50 px-2 py-2">
+    <div className="rounded-lg border border-border-subtle bg-surface px-2 py-2">
       <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">{label}</p>
       <p className="font-serif text-xl text-on-surface">{value}</p>
     </div>
   )
 }
 
-function faithOrientationLabel(v: string | null) {
+function faithOrientationLabel(v: string | null): string | null {
   if (v === 'depois') return 'Decidir depois'
   if (v === 'verdadeira') return 'Luz'
   if (v === 'paganismo') return 'Trevas'
-  return '—'
+  return null
 }
 
-function faithPathLabel(v: string | null) {
+function faithPathLabel(v: string | null): string | null {
   if (v === 'luz') return 'Caminho Iluminado'
   if (v === 'trevas') return 'Caminho Negro'
-  return '—'
+  return null
 }

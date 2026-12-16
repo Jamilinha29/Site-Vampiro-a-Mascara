@@ -284,7 +284,7 @@ function LoginColumn({
  type="checkbox"
  checked={remember}
  onChange={(e) => setRemember(e.target.checked)}
- className="h-4 w-4 rounded border-outline-variant text-primary-container focus:ring-primary-container"
+ className="checkbox-feudal"
  />
  Lembrar sessão
  </label>
@@ -543,7 +543,7 @@ function RegisterColumn({
  </div>
  <div className="space-y-2">
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
- <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
+ <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required className="checkbox-feudal mt-0.5" />
  <span>
  Li e aceito os{' '}
  <Link to="/termos" target="_blank" rel="noreferrer" className="text-secondary underline hover:opacity-90">
@@ -557,7 +557,7 @@ function RegisterColumn({
  </span>
  </label>
  <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-on-surface-variant sm:text-[13px]">
- <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container" />
+ <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="checkbox-feudal mt-0.5" />
  Desejo receber avisos da crônica por e-mail (opcional).
  </label>
  </div>

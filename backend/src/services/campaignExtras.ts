@@ -93,17 +93,37 @@ const secrets: TableSecret[] = []
 const filters = new Map<string, SavedFilter>()
 const backupMetadata: BackupMetadataEntry[] = []
 
+export type VisualRestorePointSummary = {
+  id: string
+  name: string
+  createdAt: string
+  operatorEmail: string
+  counts: {
+    profiles: number
+    characters: number
+    sessions: number
+    wallets: number
+  }
+}
+
+type StoredVisualRestorePoint = VisualRestorePointSummary & {
+  snapshot: BackupFile
+}
+
+const restorePoints: StoredVisualRestorePoint[] = []
+
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
 export async function hydrateCampaignExtras() {
-  const [boardDoc, secretDoc, filterDoc, rulesDoc, backupMetaDoc] = await Promise.all([
+  const [boardDoc, secretDoc, filterDoc, rulesDoc, backupMetaDoc, restorePointsDoc] = await Promise.all([
     loadDocument<BoardCard[]>('campaign-board'),
     loadDocument<TableSecret[]>('mesa-secrets'),
     loadDocument<Record<string, SavedFilter>>('player-filters'),
     loadDocument<CampaignRules>('campaign-rules'),
     loadDocument<BackupMetadataEntry[]>('backup-metadata'),
+    loadDocument<StoredVisualRestorePoint[]>('visual-restore-points'),
   ])
   if (boardDoc && documentWeight(boardDoc.body) > 0) {
     board.splice(0, board.length, ...boardDoc.body)
@@ -132,6 +152,9 @@ export async function hydrateCampaignExtras() {
   if (backupMetaDoc && documentWeight(backupMetaDoc.body) > 0) {
     backupMetadata.splice(0, backupMetadata.length, ...backupMetaDoc.body.slice(-100))
   }
+  if (restorePointsDoc && Array.isArray(restorePointsDoc.body)) {
+    restorePoints.splice(0, restorePoints.length, ...restorePointsDoc.body.slice(0, 15))
+  }
 }
 
 export function resetCampaignExtrasForTests() {
@@ -139,6 +162,7 @@ export function resetCampaignExtrasForTests() {
   secrets.length = 0
   filters.clear()
   backupMetadata.length = 0
+  restorePoints.length = 0
 }
 
 export function listBoard() {
@@ -242,6 +266,7 @@ export async function proposeRules(
     era?: CampaignRules['era']
     allowEpochDependent?: boolean
     allowLevelZero?: boolean
+    initiativeRule?: CampaignRules['initiativeRule']
     enabledOptionalGroups?: string[]
   },
   decision: 'keep-existing' | 'mark-review',
@@ -266,6 +291,7 @@ export async function proposeRules(
       era: next.era ?? prevRules.era ?? 'fantasia_medieval',
       allowEpochDependent: next.allowEpochDependent ?? prevRules.allowEpochDependent ?? false,
       allowLevelZero: next.allowLevelZero ?? prevRules.allowLevelZero ?? false,
+      initiativeRule: next.initiativeRule ?? prevRules.initiativeRule ?? 'by_class',
       enabledOptionalGroups: next.enabledOptionalGroups ?? prevRules.enabledOptionalGroups ?? [],
       updatedAt: new Date().toISOString(),
     }
@@ -717,4 +743,104 @@ export function campaignSnapshot(user?: { email: string; role: string }) {
       .filter((session) => session.status === 'open')
       .map((session) => ({ id: session.id, title: session.title, seats: openSeats(session.id).length })),
   }
+}
+
+export async function syncVisualRestorePointsIfStale() {
+  const remoteRev = await checkRemoteDocumentRevision('visual-restore-points')
+  if (remoteRev > getLoadedDocumentRevision('visual-restore-points')) {
+    const doc = await loadDocument<StoredVisualRestorePoint[]>('visual-restore-points')
+    if (doc && Array.isArray(doc.body)) {
+      restorePoints.splice(0, restorePoints.length, ...doc.body.slice(0, 15))
+    }
+  }
+}
+
+/** Lista apenas metadados visuais (sem jamais expor código JSON bruto ao usuário). */
+export function listVisualRestorePoints(): VisualRestorePointSummary[] {
+  return restorePoints.map(({ snapshot: _snap, ...summary }) => ({ ...summary }))
+}
+
+export async function createVisualRestorePoint(
+  name: string,
+  operatorEmail: string,
+): Promise<VisualRestorePointSummary> {
+  const cleanName = name.trim().slice(0, 140)
+  if (!cleanName) throw new ValidationError('Informe um nome para o ponto de restauração.')
+  return runExclusive('store:restore-points', async () => {
+    await syncVisualRestorePointsIfStale()
+    const snap = campaignSnapshot()
+    const profiles = clone(snap.profiles)
+    const characters = profiles.reduce((acc, p) => acc + (p.characters?.length ?? 0), 0)
+    const entry: StoredVisualRestorePoint = {
+      id: randomUUID(),
+      name: cleanName,
+      createdAt: new Date().toISOString(),
+      operatorEmail,
+      counts: {
+        profiles: profiles.length,
+        characters,
+        sessions: snap.sessions.length,
+        wallets: Object.keys(snap.wallets ?? {}).length,
+      },
+      snapshot: {
+        schemaVersion: SCHEMA_VERSION,
+        exportedAt: snap.exportedAt,
+        profiles,
+        sessions: clone(snap.sessions),
+        handouts: clone(snap.handouts),
+        wallets: clone(snap.wallets),
+        rules: clone(snap.rules),
+        board: clone(snap.board),
+      },
+    }
+    const backup = [...restorePoints]
+    restorePoints.unshift(entry)
+    if (restorePoints.length > 15) restorePoints.length = 15
+    try {
+      await commitDocument('visual-restore-points', restorePoints)
+      await recordOperation({
+        email: operatorEmail,
+        actorEmail: operatorEmail,
+        kind: 'backup',
+        summary: `Ponto de restauração criado: ${cleanName}`,
+      })
+      const { snapshot: _s, ...summary } = entry
+      return summary
+    } catch (err) {
+      restorePoints.splice(0, restorePoints.length, ...backup)
+      throw err
+    }
+  })
+}
+
+export async function restoreVisualRestorePoint(id: string, operatorEmail: string) {
+  await syncVisualRestorePointsIfStale()
+  const target = restorePoints.find((rp) => rp.id === id)
+  if (!target) throw new ValidationError('Ponto de restauração não encontrado.')
+  const report = await restoreBackup(target.snapshot, operatorEmail)
+  return {
+    id: target.id,
+    name: target.name,
+    profiles: report.profiles,
+    characters: report.characters,
+    sessions: report.sessions,
+    wallets: report.wallets,
+  }
+}
+
+export async function deleteVisualRestorePoint(id: string): Promise<boolean> {
+  return runExclusive('store:restore-points', async () => {
+    await syncVisualRestorePointsIfStale()
+    const idx = restorePoints.findIndex((rp) => rp.id === id)
+    if (idx < 0) return false
+    const backup = [...restorePoints]
+    restorePoints.splice(idx, 1)
+    try {
+      await commitDocument('visual-restore-points', restorePoints)
+      return true
+    } catch (err) {
+      restorePoints.splice(0, restorePoints.length, ...backup)
+      throw err
+    }
+  })
 }

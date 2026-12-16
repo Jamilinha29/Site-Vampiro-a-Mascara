@@ -32,7 +32,6 @@ const AXIS_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
     'briga',
     'esquiva',
     'armasBrancas',
-    'armasFogo',
     'intimidacao',
     'prontidao',
     'esportes',
@@ -52,7 +51,7 @@ const AXIS_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
   investigacao: ['percepcao', 'inteligencia', 'raciocinio', 'investigacao', 'seguranca', 'linguistica'],
   ocultismo: ['ocultismo', 'academicos', 'ciencia', 'medicina', 'humanidade'],
   estrategia: ['raciocinio', 'politica', 'financas', 'direito', 'lideranca', 'manha', 'inteligencia'],
-  exploracao: ['furtividade', 'conducao', 'sobrevivencia', 'prontidao', 'percepcao', 'oficios'],
+  exploracao: ['furtividade', 'sobrevivencia', 'prontidao', 'percepcao', 'oficios'],
   sobrevivencia: ['vigor', 'sobrevivencia', 'oficios', 'empatiaAnimais', 'esportes', 'destreza'],
   interpretacao: ['expressao', 'performance', 'empatia', 'aparencia', 'labia', 'carisma'],
 }
@@ -73,8 +72,8 @@ const CANDIDATE_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
   investigacao: ['prestidigitacao'],
   ocultismo: [],
   estrategia: ['estrategia', 'improviso'],
-  exploracao: ['navegacao', 'prestidigitacao'],
-  sobrevivencia: ['arqueiria', 'navegacao'],
+  exploracao: ['prestidigitacao'],
+  sobrevivencia: ['arqueiria'],
   interpretacao: ['improviso'],
 }
 

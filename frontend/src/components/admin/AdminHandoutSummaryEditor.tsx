@@ -53,7 +53,7 @@ export function AdminHandoutSummaryEditor({ handout }: Props) {
  <label className="block text-xs uppercase text-on-surface-variant">
  Resumo narrativo
  <textarea
- className="input-feudal mt-1 min-h-32 w-full pl-4 font-serif text-sm normal-case"
+ className="input-feudal mt-1 min-h-32 w-full font-serif text-sm normal-case"
  value={text}
  onChange={(e) => {
  setDraft({ id: handout.id, text: e.target.value })
