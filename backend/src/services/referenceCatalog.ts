@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { commitDocument, loadDocument } from './campaignDocuments.js'
 import { COMPENDIUM_SCREENS, COMPENDIUM_SEED_ENTRIES } from './compendiumSeed.js'
+import { READY_SKILL_SEED_ENTRIES } from './readySkillSeed.js'
 import { PersistenceError } from './errors.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
@@ -33,6 +34,8 @@ export const EXTENDED_V13_KINDS = [
   'bloodline',
   'myth',
   'xp_rule',
+  'ready_skill',
+  'grimoire',
 ] as const
 
 export const REFERENCE_KINDS = [
@@ -45,7 +48,7 @@ export type CompendiumKind = (typeof COMPENDIUM_KINDS)[number]
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number]
 export type ReferenceStatus = 'approved' | 'specialty' | 'candidate' | 'partial' | 'proposed'
 export type ReferenceEra = 'medieval' | 'fantasia' | 'moderna' | 'depende_epoca'
-export type ReferenceSyncMode = 'merge' | 'sync'
+export type ReferenceSyncMode = 'merge' | 'sync' | 'complement'
 
 export type ReferenceRemovedItem = {
   id: string
@@ -137,6 +140,10 @@ const KIND_FROM_SHEET: Record<string, ReferenceKind> = {
   habilidade: 'ability',
   habilidades: 'ability',
   'habilidades e especialidades': 'ability',
+  'habilidades prontas': 'ready_skill',
+  'habilidade pronta': 'ready_skill',
+  grimorio: 'grimoire',
+  grimorios: 'grimoire',
   especialidades: 'ability',
   abilities: 'ability',
   oficio: 'craft',
@@ -378,7 +385,20 @@ export function listEffectiveReference(
 ): ReferenceEntry[] {
   const saved = listReference(kind)
   let base: ReferenceEntry[]
-  if (!isCompendiumKind(kind)) {
+  if (kind === 'ready_skill') {
+    const byKey = new Map<string, ReferenceEntry>()
+    for (const seedRow of READY_SKILL_SEED_ENTRIES) {
+      const k = `${seedRow.kind}:${(seedRow.itemKey || seedRow.name).toLowerCase()}`
+      byKey.set(k, seedRow)
+    }
+    for (const row of saved) {
+      const k = `${row.kind}:${(row.itemKey || row.name).toLowerCase()}`
+      byKey.set(k, row)
+    }
+    base = [...byKey.values()].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'),
+    )
+  } else if (!isCompendiumKind(kind)) {
     base = saved
   } else {
     const byKey = new Map<string, ReferenceEntry>()
@@ -521,7 +541,7 @@ function prepareMergePlan(
     }
     const className = kind === 'subclass' ? row.className?.trim() ?? '' : ''
     if (kind === 'subclass' && !className) {
-      rejections.push({ line, name, message: 'Subclasse exige class_name / Classe.' })
+      rejections.push({ line, name, message: 'Subclasse exige class_name ou Classe.' })
       return
     }
     const faithPath =
@@ -603,18 +623,45 @@ function prepareMergePlan(
       if (existingInDb) {
         matchedEntryIds.add(existingInDb.id)
       }
-      const effectiveItemKey = itemKey || existing.itemKey || ''
-      const mergedMetadata =
-        metadata || existing.metadata
-          ? { ...(existing.metadata ?? {}), ...(metadata ?? {}) }
-          : undefined
-      const effectiveName = name || existing.name
-      const effectiveDescription = description || existing.description
-      const effectiveFaithPath = faithPath || existing.faithPath
-      const effectiveGroupName = groupName || existing.groupName || ''
-      const effectiveStatus = status ?? existing.status ?? 'approved'
-      const effectiveParentKey = parentKey || existing.parentKey || ''
-      const effectiveEra = era ?? existing.era ?? 'medieval'
+      const isComplement = syncMode === 'complement'
+      const preferExistingStr = (curr: string | undefined, inc: string | undefined) =>
+        isComplement ? ((curr ?? '').trim() || (inc ?? '').trim()) : ((inc ?? '').trim() || (curr ?? '').trim())
+
+      const effectiveItemKey = preferExistingStr(existing.itemKey, itemKey)
+      const mergeMeta = (
+        currMeta: Record<string, unknown> | undefined,
+        incMeta: Record<string, unknown> | undefined,
+      ): Record<string, unknown> | undefined => {
+        if (!currMeta && !incMeta) return undefined
+        if (!isComplement) return { ...(currMeta ?? {}), ...(incMeta ?? {}) }
+        const out: Record<string, unknown> = { ...(currMeta ?? {}) }
+        for (const [k, v] of Object.entries(incMeta ?? {})) {
+          if (v === undefined || v === null) continue
+          if (typeof v === 'string' && !v.trim()) continue
+          const cur = out[k]
+          if (
+            cur === undefined ||
+            cur === null ||
+            (typeof cur === 'string' && !cur.trim()) ||
+            (Array.isArray(cur) && cur.length === 0)
+          ) {
+            out[k] = v
+          }
+        }
+        return Object.keys(out).length ? out : undefined
+      }
+      const mergedMetadata = mergeMeta(existing.metadata, metadata)
+      const effectiveName = preferExistingStr(existing.name, name)
+      const effectiveDescription = preferExistingStr(existing.description, description)
+      const effectiveFaithPath = (
+        isComplement ? existing.faithPath || faithPath : faithPath || existing.faithPath
+      ) as ReferenceEntry['faithPath']
+      const effectiveGroupName = preferExistingStr(existing.groupName, groupName)
+      const effectiveStatus = isComplement
+        ? (existing.status ?? status ?? 'approved')
+        : (status ?? existing.status ?? 'approved')
+      const effectiveParentKey = preferExistingStr(existing.parentKey, parentKey)
+      const effectiveEra = isComplement ? (existing.era ?? era ?? 'medieval') : (era ?? existing.era ?? 'medieval')
 
       const unchanged =
         sameText(existing.name, effectiveName) &&
@@ -733,6 +780,7 @@ function prepareMergePlan(
 
   return {
     added,
+    completed: updated.length,
     updated,
     skipped,
     removed: removedItems.length,
@@ -755,6 +803,7 @@ export function previewReferenceKind(
     kind,
     syncMode,
     added: plan.added.length,
+    completed: plan.completed,
     updated: plan.updated.length,
     skipped: plan.skipped,
     removed: plan.removed,
@@ -817,13 +866,17 @@ export async function mergeReferenceKind(
   return {
     syncMode,
     added: added.length,
+    completed: updated.length,
     updated: updated.length,
     skipped,
     removed,
     removedItems,
     rejected: rejections.length,
     rejections,
-    items: isCompendiumKind(kind) ? listEffectiveReference(kind) : listReference(kind),
+    items:
+      kind === 'ready_skill' || isCompendiumKind(kind)
+        ? listEffectiveReference(kind)
+        : listReference(kind),
   }
 }
 

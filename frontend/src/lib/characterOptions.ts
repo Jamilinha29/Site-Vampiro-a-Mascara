@@ -14,7 +14,7 @@ export const FAITH_OPTIONS = [
   'Judaísmo',
   'Paganismo',
   'Heregia',
-  'Ateísmo / ceticismo',
+  'Ateísmo e ceticismo',
   'Culto ancestral',
   'Sem fé declarada',
 ] as const
@@ -47,7 +47,7 @@ export type VampireStageOption = (typeof VAMPIRE_STAGE_OPTIONS)[number]
 /** Condições especiais de linhagem (nunca apagam o clã selecionado). */
 export const VAMPIRE_LINEAGE_CONDITIONS = [
   'Nenhuma',
-  'Caitiff / Sem Clã',
+  'Caitiff ou Sem Clã',
   'Traído',
   'Expulso',
   'Em Dívida de Sangue',
@@ -326,7 +326,7 @@ export const NPC_CREATURE_TYPES = [
 export const MONSTER_CREATURE_TYPES = [
   'Vampiro',
   'Lobisomem',
-  'Ghost / Espectro',
+  'Espectro',
   'Demônio',
   'Colosso',
   'Bestas da noite',

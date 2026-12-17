@@ -151,18 +151,20 @@ export async function transferTreasuryOrPlayer(
         throw new ValidationError(`${coinLabel} é gerenciado apenas pelo Tesouro do Grupo ou itens de bolsa.`)
       }
       const coinKey = input.coin as Coin
-      const debitLabel = `Transferência para ${toSeat.characterName}: -${amount} ${coinLabel}${input.note ? ` (${input.note})` : ''}`
+      const debitLabel = `Transferência para ${toSeat.characterName}: -${amount} ${coinLabel}${input.note ? ` — ${input.note}` : ''}`
       const debitRes = await debitCoins(fromSeat.email, coinKey, amount, debitLabel, {
         actorEmail: user.email,
         sessionId,
+        characterId: fromSeat.characterId,
       })
       if (!debitRes.ok) {
         throw new ValidationError(debitRes.error || `Saldo insuficiente de ${coinLabel}.`)
       }
-      const creditLabel = `Recebido de ${fromSeat.characterName}: +${amount} ${coinLabel}${input.note ? ` (${input.note})` : ''}`
+      const creditLabel = `Recebido de ${fromSeat.characterName}: +${amount} ${coinLabel}${input.note ? ` — ${input.note}` : ''}`
       await creditCoins(toSeat.email, coinKey, amount, creditLabel, {
         actorEmail: user.email,
         sessionId,
+        characterId: toSeat.characterId,
       })
       const summary = `${fromSeat.characterName} transferiu ${amount} ${coinLabel} para ${toSeat.characterName}`
       await recordSessionAction({
@@ -184,7 +186,7 @@ export async function transferTreasuryOrPlayer(
           coinKey,
           amount,
           `Depósito no Tesouro do Grupo: -${amount} ${coinLabel}`,
-          { actorEmail: user.email, sessionId },
+          { actorEmail: user.email, sessionId, characterId: fromSeat.characterId },
         )
         if (!debitRes.ok) {
           throw new ValidationError(debitRes.error || `Saldo insuficiente de ${coinLabel}.`)
@@ -210,7 +212,7 @@ export async function transferTreasuryOrPlayer(
     const { treasury } = await updateSessionPartyTreasury(sessionId, (cur) => {
       const avail = Math.floor(cur[input.coin!] ?? 0)
       if (avail < amount) {
-        throw new ValidationError(`Tesouro do Grupo não possui ${amount} ${coinLabel} (disponível: ${avail}).`)
+        throw new ValidationError(`Tesouro do Grupo não possui ${amount} ${coinLabel} — disponível: ${avail}.`)
       }
       return { ...cur, [input.coin!]: avail - amount }
     })
@@ -220,14 +222,14 @@ export async function transferTreasuryOrPlayer(
         input.coin as Coin,
         amount,
         `Retirada do Tesouro do Grupo: +${amount} ${coinLabel}`,
-        { actorEmail: user.email, sessionId },
+        { actorEmail: user.email, sessionId, characterId: toSeat.characterId },
       )
     } else {
       await addItemToCharacterInventory({
         email: toSeat.email,
         characterId: toSeat.characterId,
         item: {
-          name: `${coinLabel} (×${amount})`,
+          name: `${coinLabel} × ${amount}`,
           description: 'Recurso especial retirado do Tesouro do Grupo.',
           category: 'trinket',
           rarity: 'raro',

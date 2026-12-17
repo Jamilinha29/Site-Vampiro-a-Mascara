@@ -634,7 +634,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  onClick={() => setNpcCareOpen(true)}
  >
  <span className="material-symbols-outlined text-sm" aria-hidden="true">healing</span>
- Atendimento / Purificação por NPC
+ Atendimento e Purificação por NPC
  </button>
  <button
  type="button"
@@ -825,7 +825,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <section className="mesa-panel space-y-3 p-3.5 sm:p-4">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <div>
- <h2 className="font-label-sm text-xs text-secondary uppercase">Condições em cena (Compêndio)</h2>
+ <h2 className="font-label-sm text-xs text-secondary uppercase">Condições em cena — Compêndio</h2>
  <p className="mt-0.5 text-xs text-on-surface-variant">
  Aplique ou encerre estados de combate, físicos, mentais, sociais, sobrenaturais ou ambientais em PJs, ameaças e NPCs.
  </p>
@@ -847,7 +847,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <option value="">Selecionar alvo…</option>
  {(seatedConditions.data ?? []).map((s) => (
  <option key={`character:${s.characterId}`} value={`character:${s.characterId}`}>
- PJ · {s.characterName} ({s.displayName})
+ PJ · {s.characterName} — {s.displayName}
  </option>
  ))}
  {threats.map((t) => (
@@ -889,7 +889,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <input
  aria-label="Buscar condição"
  className="input-feudal mt-1 mb-1.5 w-full py-1 pl-2 text-xs normal-case"
- placeholder="Filtrar entre 116 condições (ex: Sangrando, Envenenado…)"
+ placeholder="Filtrar entre 116 condições · ex: Sangrando, Envenenado…"
  value={condSearch}
  onChange={(e) => setCondSearch(e.target.value)}
  />
@@ -954,7 +954,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  onChange={(e) => setCondVisibility(e.target.value as 'public' | 'hidden_gm')}
  >
  <option value="public">Pública</option>
- <option value="hidden_gm">Secreta (Narrador)</option>
+ <option value="hidden_gm">Secreta · Narrador</option>
  </select>
  </label>
  </div>
@@ -964,19 +964,19 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  {live ? (
  <div className="grid gap-2.5 sm:grid-cols-3">
  <label className="text-[0.65rem] uppercase text-on-surface-variant">
- Disparo automático (tick)
+ Disparo automático — tick
  <select
  className="input-feudal mt-1 w-full text-xs normal-case"
  value={condTrigger}
  onChange={(e) => setCondTrigger(e.target.value as ConditionTickTrigger)}
  >
- <option value="none">Fim da rodada (padrão)</option>
+ <option value="none">Fim da rodada · padrão</option>
  <option value="start_of_turn">Início do turno do alvo</option>
  <option value="end_of_turn">Fim do turno do alvo</option>
  </select>
  </label>
  <label className="text-[0.65rem] uppercase text-on-surface-variant">
- Modificador de rolagem (inteiro)
+ Modificador de rolagem inteiro
  <input
  type="number"
  step={1}
@@ -989,13 +989,13 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  />
  </label>
  <label className="text-[0.65rem] uppercase text-on-surface-variant">
- Dano recorrente / turno (inteiro)
+ Dano recorrente por turno inteiro
  <input
  type="number"
  step={1}
  min={0}
  max={200}
- placeholder="Ex: 2 (Sangrando)"
+ placeholder="Ex: 2 · Sangrando"
  className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
  value={condRecurringDmg}
  onChange={(e) => setCondRecurringDmg(e.target.value)}
@@ -1009,7 +1009,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <div className="flex flex-wrap items-center gap-2">
  {condTarget.startsWith('character:') ? (
  <label className="flex items-center gap-1.5 text-[11px] text-on-surface-variant">
- <span>Minutos reais (opcional, pausa fora de sessão):</span>
+ <span>Minutos reais opcionais · pausa fora de sessão:</span>
  <input
  type="number"
  min={1}
@@ -1044,7 +1044,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  .map((s) => (
  <div key={s.characterId} className="rounded border border-outline-variant/35 bg-surface-container-low/40 p-2.5 text-xs">
  <p className="font-serif text-sm text-on-surface">
- {s.characterName} <span className="text-[11px] text-on-surface-variant">({s.displayName})</span>
+ {s.characterName} <span className="text-[11px] text-on-surface-variant">· {s.displayName}</span>
  </p>
  <div className="mt-1.5 flex flex-wrap gap-1.5">
  {s.effects.map((eff) => (
@@ -1055,9 +1055,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  >
  <span>
  {eff.name}
- {eff.remainingTurns != null ? ` (${eff.remainingTurns}t)` : ''}
+ {eff.remainingTurns != null ? ` · ${eff.remainingTurns}t` : ''}
  {eff.rollModifier ? ` · ${eff.rollModifier > 0 ? `+${eff.rollModifier}` : eff.rollModifier}` : ''}
- {eff.recurringDamage ? ` · ${eff.recurringDamage} dano/t` : ''}
+ {eff.recurringDamage ? ` · ${eff.recurringDamage} dano por turno` : ''}
  {isConditionHidden(eff.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
@@ -1087,7 +1087,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  .map((t) => (
  <div key={t.id} className="rounded border border-outline-variant/35 bg-surface-container-low/40 p-2.5 text-xs">
  <p className="font-serif text-sm text-on-surface">
- {t.name} <span className="text-[11px] text-secondary">(Ameaça)</span>
+ {t.name} <span className="text-[11px] text-secondary">· Ameaça</span>
  </p>
  <div className="mt-1.5 flex flex-wrap gap-1.5">
  {(t.conditions ?? []).map((cond) => (
@@ -1098,9 +1098,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  >
  <span>
  {cond.name}
- {cond.remainingTurns != null ? ` (${cond.remainingTurns}t)` : ''}
+ {cond.remainingTurns != null ? ` · ${cond.remainingTurns}t` : ''}
  {cond.rollModifier ? ` · ${cond.rollModifier > 0 ? `+${cond.rollModifier}` : cond.rollModifier}` : ''}
- {cond.recurringDamage ? ` · ${cond.recurringDamage} dano/t` : ''}
+ {cond.recurringDamage ? ` · ${cond.recurringDamage} dano por turno` : ''}
  {isConditionHidden(cond.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
@@ -1130,7 +1130,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  .map((n) => (
  <div key={n.id} className="rounded border border-outline-variant/35 bg-surface-container-low/40 p-2.5 text-xs">
  <p className="font-serif text-sm text-on-surface">
- {n.name} <span className="text-[11px] text-secondary">(NPC)</span>
+ {n.name} <span className="text-[11px] text-secondary">· NPC</span>
  </p>
  <div className="mt-1.5 flex flex-wrap gap-1.5">
  {(n.conditions ?? []).map((cond) => (
@@ -1141,9 +1141,9 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  >
  <span>
  {cond.name}
- {cond.remainingTurns != null ? ` (${cond.remainingTurns}t)` : ''}
+ {cond.remainingTurns != null ? ` · ${cond.remainingTurns}t` : ''}
  {cond.rollModifier ? ` · ${cond.rollModifier > 0 ? `+${cond.rollModifier}` : cond.rollModifier}` : ''}
- {cond.recurringDamage ? ` · ${cond.recurringDamage} dano/t` : ''}
+ {cond.recurringDamage ? ` · ${cond.recurringDamage} dano por turno` : ''}
  {isConditionHidden(cond.visibility) ? ' · secreta' : ''}
  </span>
  {live ? (
@@ -1207,7 +1207,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  type="button"
  className="btn-secondary px-2.5 py-1 text-xs"
  disabled={!live || rollInitiativeMutation.isPending}
- title="Rola 1d20 para participantes e ameaças e ordena do maior para o menor (desempate: Raciocínio, depois Destreza)"
+ title="Rola 1d20 para participantes e ameaças e ordena do maior para o menor — desempate: Raciocínio, depois Destreza"
  onClick={() => rollInitiativeMutation.mutate()}
  >
  <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">casino</span>

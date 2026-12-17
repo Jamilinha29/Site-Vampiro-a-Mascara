@@ -28,7 +28,7 @@ const fallback: CampaignRules = {
   shopBudgetCopper: 0,
   era: 'fantasia_medieval',
   allowEpochDependent: false,
-  allowLevelZero: false,
+  allowLevelZero: true,
   initiativeRule: 'by_class',
   enabledOptionalGroups: ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
   updatedAt: '',

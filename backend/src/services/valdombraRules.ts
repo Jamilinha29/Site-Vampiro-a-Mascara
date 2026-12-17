@@ -46,6 +46,56 @@ export const MAX_SPECIALIZATIONS_PER_ORIGIN = 1
 export const MAX_CRAFT_FAMILIES = 2
 export const CRAFT_COMPETENCE_BONUS = 1
 export const CRAFT_SHOP_DISCOUNT_PERCENT = 15
+export const INITIAL_APTITUDE_POINTS = 6
+export const MAX_APTITUDE_DOTS = 5
+
+export const OFFICIAL_APTITUDE_KEYS = [
+  'prontidao',
+  'esportes',
+  'briga',
+  'esquiva',
+  'empatia',
+  'expressao',
+  'intimidacao',
+  'lideranca',
+  'manha',
+  'labia',
+  'improviso',
+  'empatiaAnimais',
+  'oficios',
+  'etiqueta',
+  'armasBrancas',
+  'performance',
+  'seguranca',
+  'furtividade',
+  'sobrevivencia',
+  'arremesso',
+  'prestidigitacao',
+  'arqueiria',
+  'academicos',
+  'financas',
+  'investigacao',
+  'direito',
+  'linguistica',
+  'medicina',
+  'ocultismo',
+  'politica',
+  'ciencia',
+  'estrategia',
+] as const
+
+export type OfficialAptitudeKey = (typeof OFFICIAL_APTITUDE_KEYS)[number]
+
+export const OFFICIAL_VIRTUE_AND_PATH_KEYS = [
+  'consciencia',
+  'autocontrole',
+  'coragem',
+  'nobreza',
+  'esperteza',
+  'humanidade',
+] as const
+
+export const OFFICIAL_BACKGROUND_KEYS = ['recursos', 'aliados', 'contatos'] as const
 
 export const OFFICIAL_ATTRIBUTE_KEYS: readonly OfficialAttributeKey[] = [
   'forca',
@@ -712,21 +762,28 @@ export function sumEquippedDefenseBonus(inventory?: DefensiveItemLike[] | null):
  * Nunca soma `Destreza` automaticamente.
  * Para fichas legadas sem `caBaseRoll`, preserva `caValue` como base (ou `10 + (nível - 1)`).
  */
+export function computeCaBaseFromRoll(caBaseRoll?: number | null): number {
+  if (typeof caBaseRoll !== 'number' || !Number.isFinite(caBaseRoll) || caBaseRoll <= 0) return 1
+  return Math.max(1, Math.floor(Math.floor(caBaseRoll) / 2))
+}
+
 export function computeArmorClassFromState(params: {
   caBaseRoll?: number | null
   caValue?: number | null
+  caBaseBonus?: number | null
   level?: number | null
   inventory?: DefensiveItemLike[] | null
 }): { base: number; bonus: number; total: number; hasBaseRoll: boolean } {
   const bonus = sumEquippedDefenseBonus(params.inventory)
+  const extraBase = Math.max(0, Math.floor(params.caBaseBonus ?? 0))
   if (typeof params.caBaseRoll === 'number' && Number.isFinite(params.caBaseRoll) && params.caBaseRoll > 0) {
-    const base = Math.floor(params.caBaseRoll)
+    const base = computeCaBaseFromRoll(params.caBaseRoll) + extraBase
     return { base, bonus, total: base + bonus, hasBaseRoll: true }
   }
   const fallbackBase =
     typeof params.caValue === 'number' && Number.isFinite(params.caValue) && params.caValue > 0
-      ? Math.floor(params.caValue)
-      : 10 + Math.max(0, (params.level ?? 1) - 1)
+      ? Math.floor(params.caValue) + extraBase
+      : 10 + Math.max(0, (params.level ?? 1) - 1) + extraBase
   return { base: fallbackBase, bonus, total: fallbackBase + bonus, hasBaseRoll: false }
 }
 
@@ -1474,14 +1531,14 @@ export type EncounterMultiplierOption = {
 }
 
 export const ENCOUNTER_XP_MULTIPLIERS: readonly EncounterMultiplierOption[] = [
-  { key: 'padrao', label: 'Encontro padrão (+0%)', bonusPercent: 0 },
-  { key: 'grupo_pequeno', label: 'Grupo pequeno (+10%)', bonusPercent: 10 },
-  { key: 'grupo_organizado', label: 'Grupo organizado (+20%)', bonusPercent: 20 },
-  { key: 'horda', label: 'Horda (+25%)', bonusPercent: 25 },
-  { key: 'comandante', label: 'Comandante (+25%)', bonusPercent: 25 },
-  { key: 'mini_boss', label: 'Mini Boss (+40%)', bonusPercent: 40 },
-  { key: 'boss', label: 'Boss (+50%)', bonusPercent: 50 },
-  { key: 'calamidade', label: 'Boss / Calamidade (+75%)', bonusPercent: 75 },
+  { key: 'padrao', label: 'Encontro padrão — +0%', bonusPercent: 0 },
+  { key: 'grupo_pequeno', label: 'Grupo pequeno — +10%', bonusPercent: 10 },
+  { key: 'grupo_organizado', label: 'Grupo organizado — +20%', bonusPercent: 20 },
+  { key: 'horda', label: 'Horda — +25%', bonusPercent: 25 },
+  { key: 'comandante', label: 'Comandante — +25%', bonusPercent: 25 },
+  { key: 'mini_boss', label: 'Mini Boss — +40%', bonusPercent: 40 },
+  { key: 'boss', label: 'Boss — +50%', bonusPercent: 50 },
+  { key: 'calamidade', label: 'Boss Calamidade — +75%', bonusPercent: 75 },
 ] as const
 
 export function defaultBaseXpForThreatLevel(threatLevel?: string | null): number {
@@ -1618,14 +1675,14 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     minCharacterLevel: 0,
     bonus: 1,
     maxRarityRank: 0,
-    maxRarityLabel: 'Comum (simples)',
+    maxRarityLabel: 'Comum simples',
     canCraftFullGear: false,
     canEvolve: false,
     maxEvolveRarityRank: -1,
     canUsePoison: false,
     maxRepairGain: 1,
     howToAdvance: 'Padrão inicial na criação do personagem.',
-    allowedSummary: 'Afiar lâmina, remendar tecido/couro, pequeno reparo (+1 durabilidade em Comum), chás com Planta Comum e munição simples.',
+    allowedSummary: 'Afiar lâmina, remendar tecido ou couro, pequeno reparo com +1 de durabilidade em item Comum, chás com Planta Comum e munição simples.',
   },
   {
     level: 1,
@@ -1639,7 +1696,7 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     maxEvolveRarityRank: -1,
     canUsePoison: false,
     maxRepairGain: null,
-    howToAdvance: 'Nível 1+ + prática ou 1ª instrução com NPC Mentor.',
+    howToAdvance: 'Nível 1 ou acima com prática ou 1ª instrução de NPC Mentor.',
     allowedSummary: 'Fabrica e repara equipamentos Comum completos, remédios com Planta Medicinal e receitas básicas.',
   },
   {
@@ -1654,8 +1711,8 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     maxEvolveRarityRank: 1,
     canUsePoison: true,
     maxRepairGain: null,
-    howToAdvance: 'Nível 3+ + treino com NPC Mentor da especialidade.',
-    allowedSummary: 'Criação, reparo completo e evolução para Incomum, venenos/poções intermediárias e Licença de guilda / Oficina.',
+    howToAdvance: 'Nível 3 ou acima com treino de NPC Mentor da especialidade.',
+    allowedSummary: 'Criação, reparo completo e evolução para Incomum, venenos e poções intermediárias, Licença de guilda e Oficina.',
   },
   {
     level: 3,
@@ -1669,7 +1726,7 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     maxEvolveRarityRank: 2,
     canUsePoison: true,
     maxRepairGain: null,
-    howToAdvance: 'Nível 5+ + Mentor intermediário/avançado.',
+    howToAdvance: 'Nível 5 ou acima com Mentor intermediário ou avançado.',
     allowedSummary: 'Receitas e evoluções Raro, manipulação segura de Planta Venenosa e Alucinógena e itens ligados a subclasses.',
   },
   {
@@ -1678,14 +1735,14 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     minCharacterLevel: 8,
     bonus: 3,
     maxRarityRank: 3,
-    maxRarityLabel: 'Ritualístico / Ancestral',
+    maxRarityLabel: 'Ritualístico ou Ancestral',
     canCraftFullGear: true,
     canEvolve: true,
     maxEvolveRarityRank: 3,
     canUsePoison: true,
     maxRepairGain: null,
-    howToAdvance: 'Nível 8+ + Mentor Mestre + prova prática.',
-    allowedSummary: 'Itens Ritualístico/Ancestral, uso de Planta Mística, receitas secretas e melhorias superiores.',
+    howToAdvance: 'Nível 8 ou acima com Mentor Mestre e prova prática.',
+    allowedSummary: 'Itens Ritualístico e Ancestral, uso de Planta Mística, receitas secretas e melhorias superiores.',
   },
   {
     level: 5,
@@ -1693,14 +1750,14 @@ export const SPECIALTY_MASTERY_TIERS: readonly SpecialtyMasteryTier[] = [
     minCharacterLevel: 11,
     bonus: 4,
     maxRarityRank: 4,
-    maxRarityLabel: 'Épico / Proibido',
+    maxRarityLabel: 'Épico ou Proibido',
     canCraftFullGear: true,
     canEvolve: true,
     maxEvolveRarityRank: 4,
     canUsePoison: true,
     maxRepairGain: null,
-    howToAdvance: 'Nível 11+ + Mentor Lendário + missão de maestria.',
-    allowedSummary: 'Forja, preparo e evolução de itens Épico/Proibido e obras-primas exclusivas.',
+    howToAdvance: 'Nível 11 ou acima com Mentor Lendário e missão de maestria.',
+    allowedSummary: 'Forja, preparo e evolução de itens Épico e Proibido e obras-primas exclusivas.',
   },
 ] as const
 
@@ -1729,7 +1786,7 @@ export function canAdvanceSpecialtyLevel(params: {
       nextLevel: 5,
       requiredCharLevel: cur.minCharacterLevel,
       nextTitle: cur.title,
-      reason: 'Especialidade já atingiu o nível máximo (Nível 5 — Grão-Mestre).',
+      reason: 'Especialidade já atingiu o nível máximo — Nível 5 — Grão-Mestre.',
     }
   }
   const next = SPECIALTY_MASTERY_TIERS[cur.level + 1]!
@@ -1740,7 +1797,7 @@ export function canAdvanceSpecialtyLevel(params: {
       nextLevel: next.level,
       requiredCharLevel: next.minCharacterLevel,
       nextTitle: next.title,
-      reason: `Requer personagem Nível ${next.minCharacterLevel}+ para alcançar Especialidade Nível ${next.level} (${next.title}).`,
+      reason: `Requer personagem Nível ${next.minCharacterLevel} ou acima para alcançar Especialidade Nível ${next.level} — ${next.title}.`,
     }
   }
   return {
@@ -1782,23 +1839,23 @@ export type FieldCraftRecipe = {
 export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
   {
     key: 'reparo_simples_comum',
-    name: 'Pequeno Reparo (+1 durabilidade em Comum)',
-    description: 'Ajuste emergencial de lâmina, couro ou tecido em equipamento Comum (+1 durabilidade).',
+    name: 'Pequeno Reparo em Item Comum',
+    description: 'Ajuste emergencial de lâmina, couro ou tecido restaurando 1 de durabilidade em equipamento Comum.',
     actionKind: 'repair_minor',
     requiredLevel: 0,
     rarity: 'comum',
     outputCategory: 'other',
     families: ['Metalurgia e Armamento', 'Construção e Artesanato', 'Têxtil e Couro', 'Militar e Segurança'],
-    materialLabel: 'Equipamento Comum danificado (sem gasto extra)',
-    materialKeywords: [],
+    materialLabel: '1 Barra de Ferro, Couro, Tecido ou Madeira',
+    materialKeywords: ['ferro', 'aco', 'couro', 'madeira', 'tecido', 'linha', 'lingote', 'metal', 'material'],
     attributeKey: 'destreza',
-    difficulty: 2,
+    difficulty: 8,
     repairAmount: 1,
   },
   {
     key: 'cha_planta_comum',
-    name: 'Chá / Cataplasma de Planta Comum',
-    description: 'Infusão simples com Planta Comum que restaura +2 HP fora de combate.',
+    name: 'Chá ou Cataplasma de Planta Comum',
+    description: 'Infusão simples com Planta Comum que restaura 2 de HP fora de combate.',
     actionKind: 'brew_basic',
     requiredLevel: 0,
     rarity: 'comum',
@@ -1807,11 +1864,11 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Planta Comum ou Erva',
     materialKeywords: ['planta comum', 'erva', 'camomila', 'hortela', 'planta'],
     attributeKey: 'inteligencia',
-    difficulty: 2,
+    difficulty: 8,
   },
   {
     key: 'municao_simples',
-    name: 'Munição Simples / Afiar Lâmina',
+    name: 'Munição Simples e Afiação',
     description: 'Produz um conjunto de flechas simples ou afiação rápida de campo.',
     actionKind: 'simple_task',
     requiredLevel: 0,
@@ -1821,12 +1878,12 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Madeira, Ferro ou Pena',
     materialKeywords: ['madeira', 'ferro', 'pedra', 'pena', 'couro', 'material'],
     attributeKey: 'destreza',
-    difficulty: 2,
+    difficulty: 8,
   },
   {
     key: 'remedio_planta_medicinal',
     name: 'Remédio de Planta Medicinal',
-    description: 'Unguento restaurador preparado com Planta Medicinal (+5 HP).',
+    description: 'Unguento restaurador preparado com Planta Medicinal que restaura 5 de HP.',
     actionKind: 'brew_medicinal',
     requiredLevel: 1,
     rarity: 'comum',
@@ -1835,11 +1892,11 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Planta Medicinal',
     materialKeywords: ['planta medicinal', 'medicinal', 'raiz', 'erva'],
     attributeKey: 'inteligencia',
-    difficulty: 6,
+    difficulty: 10,
   },
   {
     key: 'forja_arma_comum',
-    name: 'Fabricar Arma ou Armadura Completa (Comum)',
+    name: 'Fabricar Arma ou Armadura Completa Comum',
     description: 'Forja ou confecção integral de equipamento Comum.',
     actionKind: 'craft_full_gear',
     requiredLevel: 1,
@@ -1849,25 +1906,25 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Lingote de Ferro, Aço ou Couro',
     materialKeywords: ['ferro', 'aco', 'lingote', 'couro', 'madeira', 'metal'],
     attributeKey: 'forca',
-    difficulty: 6,
+    difficulty: 10,
   },
   {
     key: 'reparo_completo_comum',
-    name: 'Reparo Completo de Equipamento (Comum)',
+    name: 'Reparo Completo de Equipamento Comum',
     description: 'Restaura integralmente a durabilidade de um equipamento Comum.',
     actionKind: 'repair_full',
     requiredLevel: 1,
     rarity: 'comum',
     outputCategory: 'other',
     families: ['Metalurgia e Armamento', 'Têxtil e Couro', 'Construção e Artesanato'],
-    materialLabel: 'Equipamento Comum danificado',
-    materialKeywords: [],
+    materialLabel: '1 Material Estrutural Compatível — Ferro, Aço, Couro ou Madeira',
+    materialKeywords: ['ferro', 'aco', 'couro', 'madeira', 'tecido', 'lingote', 'metal', 'material'],
     attributeKey: 'destreza',
-    difficulty: 6,
+    difficulty: 10,
   },
   {
     key: 'veneno_intermediario',
-    name: 'Veneno / Poção Intermediária',
+    name: 'Veneno ou Poção Intermediária',
     description: 'Preparo alquímico de veneno de lâmina ou elixir Incomum.',
     actionKind: 'brew_poison',
     requiredLevel: 2,
@@ -1878,7 +1935,7 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Reagente, Beladona ou Planta Venenosa',
     materialKeywords: ['veneno', 'beladona', 'reagente', 'venenosa', 'erva', 'planta'],
     attributeKey: 'inteligencia',
-    difficulty: 8,
+    difficulty: 12,
   },
   {
     key: 'evoluir_incomum',
@@ -1889,14 +1946,14 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     rarity: 'incomum',
     outputCategory: 'weapon',
     families: ['Metalurgia e Armamento', 'Têxtil e Couro', 'Construção e Artesanato', 'Magia, Rituais e Runas'],
-    materialLabel: '1 Material de Reforço + Equipamento Comum',
+    materialLabel: '1 Material de Reforço e Equipamento Comum',
     materialKeywords: ['aco', 'prata', 'couro', 'runa', 'ferro', 'material'],
     attributeKey: 'inteligencia',
-    difficulty: 8,
+    difficulty: 12,
   },
   {
     key: 'extrato_venenoso_raro',
-    name: 'Extrato de Planta Venenosa / Alucinógena (Raro)',
+    name: 'Extrato de Planta Venenosa ou Alucinógena Raro',
     description: 'Manipulação segura de toxinas raras e alucinógenos potentes.',
     actionKind: 'brew_poison',
     requiredLevel: 3,
@@ -1907,7 +1964,7 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Planta Venenosa ou Alucinógena',
     materialKeywords: ['venenosa', 'alucinogena', 'beladona', 'cogumelo', 'toxina'],
     attributeKey: 'inteligencia',
-    difficulty: 10,
+    difficulty: 14,
   },
   {
     key: 'evoluir_raro',
@@ -1921,11 +1978,11 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Liga Rara, Prata Pura ou Cristal',
     materialKeywords: ['prata', 'cristal', 'runa', 'aco', 'raro', 'material'],
     attributeKey: 'inteligencia',
-    difficulty: 10,
+    difficulty: 14,
   },
   {
     key: 'selo_ritualistico',
-    name: 'Selo ou Elixir Ritualístico (Planta Mística)',
+    name: 'Selo ou Elixir Ritualístico de Planta Mística',
     description: 'Infusão ritualística de alta maestria com Planta Mística ou Runas antigas.',
     actionKind: 'craft_full_gear',
     requiredLevel: 4,
@@ -1935,7 +1992,7 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     materialLabel: '1 Planta Mística, Cristal ou Runa Antiga',
     materialKeywords: ['mistica', 'cristal', 'runa', 'reliquia', 'essencia'],
     attributeKey: 'inteligencia',
-    difficulty: 12,
+    difficulty: 16,
   },
   {
     key: 'obra_prima_epica',
@@ -1946,12 +2003,56 @@ export const FIELD_CRAFT_RECIPES: readonly FieldCraftRecipe[] = [
     rarity: 'proibido',
     outputCategory: 'weapon',
     families: ['Metalurgia e Armamento', 'Magia, Rituais e Runas', 'Construção e Artesanato'],
-    materialLabel: '1 Material Lendário / Relíquia',
+    materialLabel: '1 Material Lendário ou Relíquia',
     materialKeywords: ['mitril', 'obsidiana', 'essencia', 'coracao', 'reliquia'],
     attributeKey: 'forca',
-    difficulty: 14,
+    difficulty: 18,
   },
 ] as const
+
+export function filterCraftRecipesForCharacter(
+  characterFamilies: readonly string[] | null | undefined,
+): readonly FieldCraftRecipe[] {
+  const familyTokens = (characterFamilies ?? [])
+    .map((f) => foldLookup(resolveCanonicalCraftFamily(f) ?? f))
+    .filter(Boolean)
+  if (familyTokens.length === 0) return []
+  return FIELD_CRAFT_RECIPES.filter((recipe) =>
+    recipe.families.some((rf) => {
+      const rfToken = foldLookup(rf)
+      return familyTokens.some(
+        (cf) => rfToken === cf || rfToken.includes(cf) || cf.includes(rfToken),
+      )
+    }),
+  )
+}
+
+export function isItemCompatibleMaterialForRecipe<
+  T extends { category?: string | null; name?: string | null; description?: string | null; quantity?: number | null },
+>(item: T, recipe: FieldCraftRecipe): boolean {
+  const qty = typeof item.quantity === 'number' ? item.quantity : 1
+  if (qty < 1) return false
+  const cat = foldLookup(item.category)
+  // Nunca permitir que armas, armaduras ou ferramentas de ofício sejam consumidas como insumo de reparo/forja
+  if (cat === 'weapon' || cat === 'armor' || cat === 'tool' || cat === 'ferramenta' || cat === 'ferramentas') {
+    return false
+  }
+  const text = foldLookup(`${item.name ?? ''} ${item.description ?? ''}`)
+  if (/^(ferramenta|ferramentas|malho|tenazes|estojo de engren|gazuas)\b/.test(text)) {
+    return false
+  }
+  const isMaterialOrConsumableHerb =
+    cat === 'material' ||
+    cat === 'materiais' ||
+    cat === 'elixir' ||
+    cat === 'reagente' ||
+    /(planta|erva|lingote|barra|ferro|aco|couro|madeira|cristal|runa|reagente|beladona|sangue|prata|mitril|obsidiana|essencia|tecido)/.test(
+      text,
+    )
+  if (!isMaterialOrConsumableHerb) return false
+  if (recipe.materialKeywords.length === 0) return cat === 'material' || cat === 'materiais'
+  return recipe.materialKeywords.some((kw) => text.includes(foldLookup(kw)))
+}
 
 export function evaluateCraftActionPermission(params: {
   specialtyLevel?: number | null
@@ -1993,7 +2094,7 @@ export function evaluateCraftActionPermission(params: {
       allowed: false,
       requiredLevel,
       requiredTitle: requiredTier.title,
-      reason: `Requer Especialidade Nível ${requiredLevel} (${requiredTier.title}) — aprenda com um Mentor${famText}.`,
+      reason: `Requer Especialidade Nível ${requiredLevel} — ${requiredTier.title} — aprenda com um Mentor${famText}.`,
     }
   }
   if (
@@ -2073,7 +2174,7 @@ export const SPECIES_POWER_PRESETS: readonly SpeciesPowerPreset[] = [
   {
     id: 'vamp_despertar_sangue',
     speciesTag: 'vampiro',
-    name: 'Despertar do Sangue (Disciplina)',
+    name: 'Despertar do Sangue',
     resource: 'blood',
     resourceLabel: 'Sangue',
     cost: 1,
@@ -2086,12 +2187,12 @@ export const SPECIES_POWER_PRESETS: readonly SpeciesPowerPreset[] = [
     resource: 'blood',
     resourceLabel: 'Sangue',
     cost: 2,
-    summary: 'Converte vitae em regeneração física imediata (+3 HP inteiros).',
+    summary: 'Converte vitae em regeneração física imediata com ganho de 3 de HP inteiros.',
   },
   {
     id: 'feerico_encanto',
     speciesTag: 'feerico',
-    name: 'Tecer Encanto (Glamour)',
+    name: 'Tecer Encanto',
     resource: 'glamour',
     resourceLabel: 'Glamour',
     cost: 2,
@@ -2100,7 +2201,7 @@ export const SPECIES_POWER_PRESETS: readonly SpeciesPowerPreset[] = [
   {
     id: 'licantropo_furia',
     speciesTag: 'licantropo',
-    name: 'Impulso da Fúria (Metamorfose)',
+    name: 'Impulso da Fúria',
     resource: 'will',
     resourceLabel: 'Força de Vontade',
     cost: 1,
@@ -2109,7 +2210,7 @@ export const SPECIES_POWER_PRESETS: readonly SpeciesPowerPreset[] = [
   {
     id: 'arcano_canalizar',
     speciesTag: 'mago',
-    name: 'Canalizar Éter (Mana)',
+    name: 'Canalizar Éter',
     resource: 'mana',
     resourceLabel: 'Mana',
     cost: 2,
@@ -2210,7 +2311,7 @@ export function analyzeSpellRitual(entry: {
     resourceLabel = 'Sangue'
   } else if (/(fe ritual|milagre|oracao|bencao|clerigo|sagrado|exorc)/.test(combined)) {
     resourceType = 'will'
-    resourceLabel = 'Fé Ritual / Vontade'
+    resourceLabel = 'Força de Vontade'
   }
 
   const parsedCost =
@@ -2226,7 +2327,7 @@ export function analyzeSpellRitual(entry: {
   return {
     id: entry.itemKey || entry.id || foldLookup(entry.name),
     name: entry.name,
-    school: entry.groupName || 'Magia / Rito',
+    school: entry.groupName || 'Magia',
     description: desc,
     requiresComponents,
     consumesComponent,
@@ -2328,77 +2429,77 @@ export const NAMED_CRAFT_MENTORS: readonly NamedCraftMentor[] = [
   {
     id: 'mentor-borin',
     name: 'Mestre Borin',
-    specialtyHint: 'Ferreiro / Metalurgia',
+    specialtyHint: 'Ferreiro e Metalurgia',
     family: 'Metalurgia e Armamento',
     suggestedSecrets: ['Têmpera de Aço Negro', 'Forja de Lâmina Equilibrada'],
   },
   {
     id: 'mentor-helena',
     name: 'Arquivista Helena',
-    specialtyHint: 'Escriba / Erudita',
+    specialtyHint: 'Escriba e Erudita',
     family: 'Erudição e Escrita',
     suggestedSecrets: ['Decifração de Códices Proibidos', 'Tinta Simpática Arcana'],
   },
   {
     id: 'mentor-beatrix',
     name: 'Irmã Beatrix',
-    specialtyHint: 'Curandeira / Clero',
+    specialtyHint: 'Curandeira e Clero',
     family: 'Religião e Ritos',
     suggestedSecrets: ['Unguento Consagrado', 'Selo de Proteção contra Pragas'],
   },
   {
     id: 'mentor-ronan',
     name: 'Caçador Ronan',
-    specialtyHint: 'Rastreador / Caça',
+    specialtyHint: 'Rastreador e Caça',
     family: 'Campo, Caça e Extração',
     suggestedSecrets: ['Armadilha de Prata', 'Extração de Glândulas de Monstro'],
   },
   {
     id: 'mentor-soraya',
     name: 'Astróloga Soraya',
-    specialtyHint: 'Astróloga / Ocultismo',
+    specialtyHint: 'Astróloga e Ocultismo',
     family: 'Sobrenatural e Oculto',
     suggestedSecrets: ['Mapa Estelar de Presságios', 'Alinhamento de Lua Nova'],
   },
   {
     id: 'mentor-corvus',
     name: 'Mestre Alquimista Corvus',
-    specialtyHint: 'Alquimista / Venenos',
+    specialtyHint: 'Alquimista e Venenos',
     family: 'Saúde e Herbalismo',
     suggestedSecrets: ['Destilação de Beladona Pura', 'Elixir da Fênix Cinzenta'],
   },
   {
     id: 'mentor-morrigan',
     name: 'Bruxa Morrigan do Brejo',
-    specialtyHint: 'Herbalista / Plantas Místicas',
+    specialtyHint: 'Herbalista e Plantas Místicas',
     family: 'Saúde e Herbalismo',
     suggestedSecrets: ['Infusão de Raiz Sombria', 'Antídoto Universal do Pântano'],
   },
   {
     id: 'mentor-thalion',
     name: 'Arquidruida Thalion',
-    specialtyHint: 'Botânica / Ritos Naturais',
+    specialtyHint: 'Botânica e Ritos Naturais',
     family: 'Saúde e Herbalismo',
     suggestedSecrets: ['Seiva de Carvalho Ancestral', 'Essência da Névoa Verde'],
   },
   {
     id: 'mentor-orin',
     name: 'Runista Orin',
-    specialtyHint: 'Runista / Gravação',
+    specialtyHint: 'Runista e Gravação',
     family: 'Sobrenatural e Oculto',
     suggestedSecrets: ['Runa de Guarda Férrea', 'Glifo de Chama Eterna'],
   },
   {
     id: 'mentor-ulfrik',
     name: 'Xamã Ulfrik',
-    specialtyHint: 'Xamã / Totens e Ritos',
+    specialtyHint: 'Xamã de Totens e Ritos',
     family: 'Sobrenatural e Oculto',
     suggestedSecrets: ['Totem de Sangue Gelado', 'Incenso dos Espíritos'],
   },
   {
     id: 'mentor-durin',
     name: 'Mestre Ferreiro Durin',
-    specialtyHint: 'Armeiro / Obras-Primas',
+    specialtyHint: 'Armeiro de Obras-Primas',
     family: 'Metalurgia e Armamento',
     suggestedSecrets: ['Liga de Prata Lunar', 'Armadura de Placas Reforçadas'],
   },
@@ -2462,18 +2563,18 @@ export const WEAPON_TYPE_OPTIONS = [
   'Espada Longa',
   'Espada Curta',
   'Montante',
-  'Sabre / Florete',
-  'Adaga / Punhal',
+  'Sabre ou Florete',
+  'Adaga ou Punhal',
   'Machado',
   'Machado de Guerra',
-  'Maça / Martelo',
-  'Lança / Alabarda',
+  'Maça ou Martelo',
+  'Lança ou Alabarda',
   'Arco',
   'Besta',
-  'Funda / Arremesso',
-  'Cajado / Bastão',
-  'Foice / Mangual',
-  'Arma Improvisada / Desarmado',
+  'Funda ou Arremesso',
+  'Cajado ou Bastão',
+  'Foice ou Mangual',
+  'Arma Improvisada ou Desarmado',
 ] as const
 
 export type WeaponTypeOption = (typeof WEAPON_TYPE_OPTIONS)[number]
@@ -2534,7 +2635,7 @@ export function inferWeaponMetadata(
     damageTags = ['cortante', 'pesada']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(alabarda|glaive|pique|partazana|lanca longa)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Lança / Alabarda'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Lança ou Alabarda'
     gripType = 'two_hands'
     damageDieOneHand = null
     damageDieTwoHands = '1d10'
@@ -2566,7 +2667,7 @@ export function inferWeaponMetadata(
     damageTags = ['perfurante', 'distancia']
     linkedSkillKey = 'arquearia'
   } else if (/\b(funda|azagaia|dardo|faca de arremesso|machadinha de arremesso)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Funda / Arremesso'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Funda ou Arremesso'
     gripType = 'light'
     damageDieOneHand = '1d4'
     damageDieTwoHands = null
@@ -2574,7 +2675,7 @@ export function inferWeaponMetadata(
     damageTags = ['arremesso']
     linkedSkillKey = 'arquearia'
   } else if (/\b(adaga|punhal|estilete|faca|kriss|misericordia)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Adaga / Punhal'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Adaga ou Punhal'
     gripType = 'light'
     damageDieOneHand = '1d4'
     damageDieTwoHands = null
@@ -2582,7 +2683,7 @@ export function inferWeaponMetadata(
     damageTags = ['perfurante', 'leve']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(florete|rapieira|sabre|estoque|cimitarra)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Sabre / Florete'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Sabre ou Florete'
     gripType = 'one_hand'
     damageDieOneHand = '1d8'
     damageDieTwoHands = null
@@ -2622,7 +2723,7 @@ export function inferWeaponMetadata(
     damageTags = ['cortante']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(maca|martelo|clava|porrete|mangual|estrela da manha)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Maça / Martelo'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Maça ou Martelo'
     gripType = /\b(guerra|pesado|duas maos)\b/.test(folded) ? 'two_hands' : 'one_hand'
     damageDieOneHand = gripType === 'two_hands' ? null : '1d8'
     damageDieTwoHands = gripType === 'two_hands' ? '1d12' : null
@@ -2630,7 +2731,7 @@ export function inferWeaponMetadata(
     damageTags = ['contundente']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(lanca|tridente|chu[cç]o)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Lança / Alabarda'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Lança ou Alabarda'
     gripType = 'versatile'
     damageDieOneHand = '1d6'
     damageDieTwoHands = '1d8'
@@ -2638,7 +2739,7 @@ export function inferWeaponMetadata(
     damageTags = ['perfurante', 'versatil']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(cajado|bastao|bordao)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Cajado / Bastão'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Cajado ou Bastão'
     gripType = 'versatile'
     damageDieOneHand = '1d6'
     damageDieTwoHands = '1d8'
@@ -2646,7 +2747,7 @@ export function inferWeaponMetadata(
     damageTags = ['contundente', 'versatil']
     linkedSkillKey = 'armas_brancas'
   } else if (/\b(foice)\b/.test(folded)) {
-    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Foice / Mangual'
+    weaponType = strMeta(['weaponType', 'tipo_arma']) ?? 'Foice ou Mangual'
     gripType = 'one_hand'
     damageDieOneHand = '1d6'
     damageDieTwoHands = '1d8'
@@ -2786,7 +2887,7 @@ export function evaluatePlayerSkillLimit(
     remaining,
     isLegacyOverCap,
     canAddPlayerSkill: used < max,
-    label: isLegacyOverCap ? `${used} / ${max} (legado)` : `${used} / ${max}`,
+    label: isLegacyOverCap ? `${used} de ${max} — legado` : `${used} de ${max}`,
   }
 }
 
@@ -2810,27 +2911,27 @@ export type LevelProgressionEntry = {
  * 3) Máximo de 2 recompensas por nível e nunca dois níveis seguidos com 2 recompensas.
  */
 export const LEVEL_PROGRESSION_TABLE: readonly LevelProgressionEntry[] = Object.freeze([
-  { level: 0, aptitudePoints: 0, skillSlots: 2, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 0, reward1Label: '2 Habilidades iniciais (Base de criação)', reward2Label: 'Ofício Nv. 0 (Iniciante) + Ferramenta inicial' },
+  { level: 0, aptitudePoints: 0, skillSlots: 2, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 0, reward1Label: '2 Habilidades iniciais — Base de criação', reward2Label: 'Ofício Nível 0 — Iniciante com Ferramenta inicial' },
   { level: 1, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: 1, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Ponto de Aptidão', reward2Label: 'Traço de Espécie — Grau 1' },
-  { level: 2, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade (total 3)', reward2Label: null },
+  { level: 2, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade — total 3', reward2Label: null },
   { level: 3, aptitudePoints: 1, skillSlots: 0, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Ponto de Aptidão', reward2Label: '+1 Ponto de Atributo' },
-  { level: 4, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade (total 4)', reward2Label: null },
+  { level: 4, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade — total 4', reward2Label: null },
   { level: 5, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: true, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Ponto de Aptidão', reward2Label: 'Desbloqueio da 1ª Subclasse' },
-  { level: 6, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade (total 5)', reward2Label: null },
+  { level: 6, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade — total 5', reward2Label: null },
   { level: 7, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: 2, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Ponto de Aptidão', reward2Label: 'Traço de Espécie — Grau 2' },
-  { level: 8, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade (total 6)', reward2Label: null },
+  { level: 8, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Espaço de Habilidade — total 6', reward2Label: null },
   { level: 9, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 10, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: true, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 7)', reward2Label: 'Desbloqueio da 2ª Subclasse' },
+  { level: 10, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: true, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 7', reward2Label: 'Desbloqueio da 2ª Subclasse' },
   { level: 11, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 12, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 8)', reward2Label: '+1 Ponto de Atributo' },
+  { level: 12, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 8', reward2Label: '+1 Ponto de Atributo' },
   { level: 13, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 14, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: 3, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 9)', reward2Label: 'Traço de Espécie — Grau 3' },
+  { level: 14, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: 3, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 9', reward2Label: 'Traço de Espécie — Grau 3' },
   { level: 15, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 16, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 10)', reward2Label: '+1 Ponto de Atributo' },
+  { level: 16, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 10', reward2Label: '+1 Ponto de Atributo' },
   { level: 17, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 18, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: 4, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 11)', reward2Label: 'Traço de Espécie — Grau 4' },
+  { level: 18, aptitudePoints: 0, skillSlots: 1, attributePoints: 0, speciesTraitTier: 4, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 11', reward2Label: 'Traço de Espécie — Grau 4' },
   { level: 19, aptitudePoints: 1, skillSlots: 0, attributePoints: 0, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 1, reward1Label: '+1 Ponto de Aptidão', reward2Label: null },
-  { level: 20, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade (total 12)', reward2Label: '+1 Ponto de Atributo' },
+  { level: 20, aptitudePoints: 0, skillSlots: 1, attributePoints: 1, speciesTraitTier: null, unlocksPrimarySubclass: false, unlocksSecondarySubclass: false, rewardCount: 2, reward1Label: '+1 Espaço de Habilidade — total 12', reward2Label: '+1 Ponto de Atributo' },
 ])
 
 export type SpeciesTraitRaceKey = 'humano' | 'vampiro' | 'licantropo' | 'feerico' | 'elfo' | 'anao'
@@ -2840,8 +2941,15 @@ export type SpeciesTraitPassiveBonus = {
   bloodMax?: number
   manaMax?: number
   caBaseRoll?: number
+  caBaseBonus?: number
   mentorKnowledgeBonus?: number
 }
+
+export type ClassAffinityGroup =
+  | 'marcial'
+  | 'exploracao_furtividade'
+  | 'magia_fe_natureza'
+  | 'oficio_conhecimento_politica'
 
 export type SpeciesTraitTierEntry = {
   raceKey: SpeciesTraitRaceKey
@@ -2850,6 +2958,12 @@ export type SpeciesTraitTierEntry = {
   unlockLevel: 1 | 7 | 14 | 18
   name: string
   summary: string
+  baseEffect?: string
+  weaknessNote?: string
+  affinityGroup?: ClassAffinityGroup
+  affinityLabel?: string
+  classSynergyTitle?: string
+  classSynergyEffect?: string
   passiveBonus?: SpeciesTraitPassiveBonus
 }
 
@@ -2857,213 +2971,458 @@ export const SPECIES_TRAIT_CATALOG: Readonly<Record<SpeciesTraitRaceKey, readonl
   humano: [
     {
       raceKey: 'humano',
-      raceLabel: 'Humano (Urbano, Rural ou Nobre)',
+      raceLabel: 'Humano — Urbano, Rural ou Nobre',
       tier: 1,
       unlockLevel: 1,
       name: 'Determinação Mortal',
-      summary: '+1 em 1 Aptidão ligada à variação (Urbano: Lábia/Manha; Rural: Sobrevivência/Ofícios; Nobre: Etiqueta/Liderança) e +1 em Força de Vontade máxima.',
+      summary: '+1 em 1 Aptidão ligada à origem e +1 em Força de Vontade máxima.',
+      baseEffect: '+1 em 1 Aptidão ligada à variação e +1 em Força de Vontade máxima.',
+      weaknessNote: 'Sem imunidades sobrenaturais inatas.',
       passiveBonus: { willMax: 1 },
     },
     {
       raceKey: 'humano',
-      raceLabel: 'Humano (Urbano, Rural ou Nobre)',
+      raceLabel: 'Humano — Urbano, Rural ou Nobre',
       tier: 2,
       unlockLevel: 7,
       name: 'Sangue Frio',
-      summary: '1x por cena, permite rerrolar 1 teste de atributo/aptidão falho mantendo o novo resultado.',
+      summary: '1 vez por cena, permite rerrolar 1 teste de atributo ou aptidão falho mantendo o novo resultado.',
+      baseEffect: '1 vez por cena, rerrola 1 teste falho de atributo ou aptidão mantendo o segundo resultado.',
     },
     {
       raceKey: 'humano',
-      raceLabel: 'Humano (Urbano, Rural ou Nobre)',
+      raceLabel: 'Humano — Urbano, Rural ou Nobre',
       tier: 3,
       unlockLevel: 14,
       name: 'Adaptação de Veterano',
-      summary: 'Reduz em 1 (mínimo 1) o custo de Força de Vontade ou Mana em testes sob pressão e concede +1 ponto extra de Conhecimento de Ofício ao treinar com Mentores.',
+      summary: 'Reduz em 1 — mínimo 1 — o custo de Força de Vontade em testes sob pressão e concede +1 ponto de Conhecimento de Ofício ao treinar com Mentores.',
+      baseEffect: 'Reduz em 1 — mínimo 1 — o custo de Força de Vontade sob pressão e concede +1 de Conhecimento de Ofício com Mentores.',
       passiveBonus: { mentorKnowledgeBonus: 1 },
     },
     {
       raceKey: 'humano',
-      raceLabel: 'Humano (Urbano, Rural ou Nobre)',
+      raceLabel: 'Humano — Urbano, Rural ou Nobre',
       tier: 4,
       unlockLevel: 18,
       name: 'Legado Indomável',
-      summary: '1x por sessão, converte uma falha crítica (1 natural) em falha comum ou ignora penalidades de ferimento até o fim do combate atual.',
+      summary: '1 vez por sessão, converte uma falha crítica em falha comum ou ignora penalidades de ferimento até o fim do combate.',
+      baseEffect: '1 vez por sessão, converte falha crítica 1 natural em falha comum ou ignora penalidades de ferimento no combate.',
     },
   ],
   vampiro: [
     {
       raceKey: 'vampiro',
-      raceLabel: 'Vampiro (Clã / Linhagem)',
+      raceLabel: 'Vampiro — Clã e Linhagem',
       tier: 1,
       unlockLevel: 1,
       name: 'Despertar do Sangue',
-      summary: 'Desbloqueia o 1º poder de Disciplina do Clã/Linhagem e permite gastar 1 Ponto de Sangue para curar 2 HP fora de dano solar/fogo.',
+      summary: 'Desbloqueia o 1º poder de Disciplina de Linhagem e permite gastar 1 Ponto de Sangue para curar 2 de HP fora de dano solar ou fogo.',
+      baseEffect: 'Desbloqueia o 1º poder de Disciplina e cura 2 de HP ao gastar 1 Ponto de Sangue.',
+      weaknessNote: 'Vulnerável à luz solar, fogo e privação de sangue.',
     },
     {
       raceKey: 'vampiro',
-      raceLabel: 'Vampiro (Clã / Linhagem)',
+      raceLabel: 'Vampiro — Clã e Linhagem',
       tier: 2,
       unlockLevel: 7,
       name: 'Domínio da Besta',
-      summary: '+2 em testes contra Frenesi e Compulsões do Clã; desbloqueia o 2º poder de Disciplina de Clã.',
+      summary: '+2 em testes contra Frenesi e Compulsões do Clã e desbloqueia o 2º poder de Disciplina.',
+      baseEffect: '+2 contra Frenesi e Compulsões do Clã; libera o 2º poder de Disciplina.',
     },
     {
       raceKey: 'vampiro',
-      raceLabel: 'Vampiro (Clã / Linhagem)',
+      raceLabel: 'Vampiro — Clã e Linhagem',
       tier: 3,
       unlockLevel: 14,
       name: 'Sangue Espesso',
-      summary: 'Aumenta Pontos de Sangue máximos em +2 e permite gastar 1 Ponto de Sangue para receber +2 em Força, Destreza ou Vigor até o fim da cena.',
+      summary: 'Aumenta Pontos de Sangue máximos em +2 e permite gastar 1 Ponto de Sangue para ganhar +2 em Força, Destreza ou Vigor na cena.',
+      baseEffect: '+2 Pontos de Sangue máximos e +2 temporário em atributo físico por 1 Ponto de Sangue.',
       passiveBonus: { bloodMax: 2 },
     },
     {
       raceKey: 'vampiro',
-      raceLabel: 'Vampiro (Clã / Linhagem)',
+      raceLabel: 'Vampiro — Clã e Linhagem',
       tier: 4,
       unlockLevel: 18,
       name: 'Presença Anciã',
-      summary: 'Desbloqueia o 3º poder de Disciplina de Clã/Linhagem e impõe -2 em testes mentais de inimigos comuns contra sua autoridade/intimidação.',
+      summary: 'Desbloqueia o 3º poder de Disciplina e impõe -2 em testes mentais de inimigos comuns contra sua autoridade.',
+      baseEffect: 'Libera o 3º poder de Disciplina e impõe -2 na resistência mental de oponentes comuns.',
     },
   ],
   licantropo: [
     {
       raceKey: 'licantropo',
-      raceLabel: 'Licantropo (vulnerabilidade a Prata)',
+      raceLabel: 'Licantropo — Vulnerável a Prata',
       tier: 1,
       unlockLevel: 1,
       name: 'Instinto Predador',
-      summary: 'Visão noturna natural, +2 em Percepção para rastrear cheiros/sons e garras naturais (1d6 + Força, dano cortante).',
+      summary: 'Visão noturna natural, +2 em Percepção para rastrear e garras naturais com 1d6 + Força de dano cortante.',
+      baseEffect: 'Visão noturna natural, +2 para rastrear e garras naturais de 1d6 + Força.',
+      weaknessNote: 'Dano de armas de Prata dobra a gravidade e bloqueia regeneração.',
     },
     {
       raceKey: 'licantropo',
-      raceLabel: 'Licantropo (vulnerabilidade a Prata)',
+      raceLabel: 'Licantropo — Vulnerável a Prata',
       tier: 2,
       unlockLevel: 7,
       name: 'Sangue Regenerativo',
-      summary: 'Recupera +2 HP automaticamente no início do turno em combate (desativado se sofreu dano de Prata na rodada anterior).',
+      summary: 'Recupera 2 de HP no início do turno em combate, desativado se sofreu dano de Prata na rodada anterior.',
+      baseEffect: 'Regenera +2 HP no início do turno salvo ferimento por Prata na rodada anterior.',
     },
     {
       raceKey: 'licantropo',
-      raceLabel: 'Licantropo (vulnerabilidade a Prata)',
+      raceLabel: 'Licantropo — Vulnerável a Prata',
       tier: 3,
       unlockLevel: 14,
       name: 'Forma de Guerra',
-      summary: '1x por cena, assume postura bestial completa ganhando +2 em Força, +2 em Vigor e +2 de CA natural por 3 rodadas.',
+      summary: '1 vez por cena, assume postura bestial ganhando +2 em Força, +2 em Vigor e +2 de CA natural por 3 rodadas.',
+      baseEffect: 'Postura bestial 1 vez por cena concedendo +2 em Força, Vigor e CA natural por 3 rodadas.',
     },
     {
       raceKey: 'licantropo',
-      raceLabel: 'Licantropo (vulnerabilidade a Prata)',
+      raceLabel: 'Licantropo — Vulnerável a Prata',
       tier: 4,
       unlockLevel: 18,
       name: 'Alfa da Matilha',
-      summary: 'Aliados próximos recebem +1 em Iniciativa e resistência a Medo; regeneração sobe para +4 HP por turno (ainda bloqueada por Prata).',
+      summary: 'Aliados próximos recebem +1 em Iniciativa e resistência a Medo; regeneração sobe para 4 de HP por turno, bloqueada por Prata.',
+      baseEffect: 'Aliados recebem +1 de Iniciativa; regeneração aumenta para +4 HP por turno.',
     },
   ],
   feerico: [
     {
       raceKey: 'feerico',
-      raceLabel: 'Feérico (vulnerabilidade a Ferro Frio)',
+      raceLabel: 'Feérico — Vulnerável a Ferro Frio',
       tier: 1,
       unlockLevel: 1,
       name: 'Centelha do Outro Lado',
-      summary: 'Enxerga através de névoas sobrenaturais/auras ocultas; +2 em testes sociais ou ilusórios gastando 1 Glamour.',
+      summary: 'Enxerga através de névoas sobrenaturais e auras ocultas; +2 em testes sociais ou ilusórios gastando 1 Glamour.',
+      baseEffect: 'Visão de auras ocultas e +2 em testes sociais ou ilusórios por 1 Glamour.',
+      weaknessNote: 'Armas e grilhões de Ferro Frio ignoram proteções feéricas.',
     },
     {
       raceKey: 'feerico',
-      raceLabel: 'Feérico (vulnerabilidade a Ferro Frio)',
+      raceLabel: 'Feérico — Vulnerável a Ferro Frio',
       tier: 2,
       unlockLevel: 7,
       name: 'Passo do Véu',
-      summary: '1x por cena, desloca-se entre sombras/folhagens sem provocar reação inimiga e recebe +1 contra encantamentos mentais.',
+      summary: '1 vez por cena, desloca-se entre sombras ou folhagens sem provocar reação inimiga e recebe +1 contra encantamentos.',
+      baseEffect: 'Deslocamento entre véus sem provocar reação e +1 contra encantamentos mentais.',
     },
     {
       raceKey: 'feerico',
-      raceLabel: 'Feérico (vulnerabilidade a Ferro Frio)',
+      raceLabel: 'Feérico — Vulnerável a Ferro Frio',
       tier: 3,
       unlockLevel: 14,
       name: 'Palavra Vinculante',
-      summary: 'Juramentos firmados livremente geram marca feérica e aumentam Glamour (mana.max) em +3.',
+      summary: 'Juramentos firmados livremente geram marca feérica e aumentam Glamour máximo em +3.',
+      baseEffect: 'Pactos firmados geram selo feérico e aumentam o Glamour máximo em +3 inteiros.',
       passiveBonus: { manaMax: 3 },
     },
     {
       raceKey: 'feerico',
-      raceLabel: 'Feérico (vulnerabilidade a Ferro Frio)',
+      raceLabel: 'Feérico — Vulnerável a Ferro Frio',
       tier: 4,
       unlockLevel: 18,
       name: 'Soberania do Crepúsculo',
-      summary: '1x por sessão, distorce a cena criando ilusão de área ou anulando 1 magia/efeito mental (sem efeito contra Ferro Frio).',
+      summary: '1 vez por sessão, distorce a cena criando ilusão de área ou anulando 1 efeito mental, sem efeito contra Ferro Frio.',
+      baseEffect: '1 vez por sessão, cria ilusão de área ou anula 1 efeito mental fora de Ferro Frio.',
     },
   ],
   elfo: [
     {
       raceKey: 'elfo',
-      raceLabel: 'Elfo (Silvestre, Sombrio ou Lunar)',
+      raceLabel: 'Elfo — Silvestre, Sombrio ou Lunar',
       tier: 1,
       unlockLevel: 1,
       name: 'Sentidos Ancestrais',
-      summary: 'Visão na penumbra, +1 em Percepção e +1 na aptidão da variação (Silvestre: Sobrevivência; Sombrio: Furtividade; Lunar: Ocultismo).',
+      summary: 'Visão na penumbra, +1 em Percepção e +1 na aptidão da variação — Silvestre em Sobrevivência, Sombrio em Furtividade e Lunar em Ocultismo.',
+      baseEffect: 'Visão na penumbra, +1 em Percepção e +1 na aptidão da variação élfica.',
+      weaknessNote: 'Corpo esguio sente maior impacto em combate físico prolongado.',
     },
     {
       raceKey: 'elfo',
-      raceLabel: 'Elfo (Silvestre, Sombrio ou Lunar)',
+      raceLabel: 'Elfo — Silvestre, Sombrio ou Lunar',
       tier: 2,
       unlockLevel: 7,
       name: 'Passo Silencioso',
-      summary: 'Move-se em terreno difícil natural sem penalidade e reduz em 1 o custo de Mana em magias naturais, lunares ou de sombra.',
+      summary: 'Move-se em terreno difícil natural sem penalidade de deslocamento e com vantagem de posicionamento tático.',
+      baseEffect: 'Atravessa terreno difícil natural sem penalidade de movimento.',
     },
     {
       raceKey: 'elfo',
-      raceLabel: 'Elfo (Silvestre, Sombrio ou Lunar)',
+      raceLabel: 'Elfo — Silvestre, Sombrio ou Lunar',
       tier: 3,
       unlockLevel: 14,
       name: 'Precisão Secular',
-      summary: '+1 permanente em acerto com armas de precisão (Arcos, Adagas, Sabres ou focos arcanos) e imunidade a sono mágico.',
+      summary: '+1 permanente em acerto com armas de precisão — Arcos, Adagas e Sabres — e imunidade a sono mágico.',
+      baseEffect: '+1 em acerto com armas de precisão e imunidade a sono mágico.',
     },
     {
       raceKey: 'elfo',
-      raceLabel: 'Elfo (Silvestre, Sombrio ou Lunar)',
+      raceLabel: 'Elfo — Silvestre, Sombrio ou Lunar',
       tier: 4,
       unlockLevel: 18,
       name: 'Eco das Eras',
-      summary: '1x por sessão, entra em clareza absoluta durante 1 cena: ignora penalidades de distância/escuridão e soma +2 em Iniciativa.',
+      summary: '1 vez por sessão, entra em clareza absoluta durante 1 cena: ignora penalidades de distância ou escuridão e soma +2 em Iniciativa.',
+      baseEffect: '1 vez por sessão, ignora penalidades de distância ou escuridão e soma +2 em Iniciativa.',
     },
   ],
   anao: [
     {
       raceKey: 'anao',
-      raceLabel: 'Anão (Montanhês, Profundo ou Rúnico)',
+      raceLabel: 'Anão — Montanhês, Profundo ou Rúnico',
       tier: 1,
       unlockLevel: 1,
       name: 'Sangue de Pedra',
-      summary: '+2 em resistência contra venenos, toxinas e derrubada/empurrão; visão no escuro subterrâneo.',
+      summary: '+2 em resistência contra venenos, toxinas e derrubada; visão no escuro subterrâneo.',
+      baseEffect: '+2 contra venenos, toxinas e derrubada, mais visão subterrânea.',
+      weaknessNote: 'Deslocamento reduzido em terreno aberto.',
     },
     {
       raceKey: 'anao',
-      raceLabel: 'Anão (Montanhês, Profundo ou Rúnico)',
+      raceLabel: 'Anão — Montanhês, Profundo ou Rúnico',
       tier: 2,
       unlockLevel: 7,
       name: 'Mãos da Forja',
-      summary: '+1 permanente em reparo, mineração e avaliação de metais/pedras; armaduras pesadas não reduzem sua Iniciativa.',
+      summary: '+1 permanente em reparo, mineração e avaliação de metais ou pedras; armaduras pesadas não reduzem sua Iniciativa.',
+      baseEffect: '+1 em reparo, mineração e avaliação mineral; armadura pesada não reduz Iniciativa.',
     },
     {
       raceKey: 'anao',
-      raceLabel: 'Anão (Montanhês, Profundo ou Rúnico)',
+      raceLabel: 'Anão — Montanhês, Profundo ou Rúnico',
       tier: 3,
       unlockLevel: 14,
       name: 'Muralha Viva',
-      summary: '+1 permanente na CA Base e reduz todo dano contundente ou de veneno recebido em 2 (mínimo 1).',
-      passiveBonus: { caBaseRoll: 1 },
+      summary: '+1 permanente na CA Base e reduz todo dano contundente ou de veneno recebido em 2, mínimo 1.',
+      baseEffect: '+1 permanente na CA Base e redução de 2 pontos em dano contundente ou veneno.',
+      passiveBonus: { caBaseBonus: 1 },
     },
     {
       raceKey: 'anao',
-      raceLabel: 'Anão (Montanhês, Profundo ou Rúnico)',
+      raceLabel: 'Anão — Montanhês, Profundo ou Rúnico',
       tier: 4,
       unlockLevel: 18,
       name: 'Coração de Adamante',
-      summary: '1x por sessão, ao cair a 0 HP, permanece de pé com 1 HP e ignora atordoamento até o fim da próxima rodada.',
+      summary: '1 vez por sessão, ao cair a 0 de HP, permanece de pé com 1 de HP e ignora atordoamento até o fim da próxima rodada.',
+      baseEffect: '1 vez por sessão, resiste com 1 de HP ao atingir 0 e ignora atordoamento por 1 rodada.',
     },
   ],
 })
+
+export function isMagicClassProfile(
+  className?: string | null,
+  subclass?: string | null,
+  secondarySubclass?: string | null,
+): boolean {
+  const profile = getOfficialClassProfile(className)
+  if (profile) {
+    if (profile.type === 'Magia' || profile.type === 'Fé e Ritos' || profile.type === 'Natureza') {
+      return true
+    }
+  }
+  const combined = foldLookup(`${className ?? ''} ${subclass ?? ''} ${secondarySubclass ?? ''}`)
+  if (!combined) return false
+  return /\b(elementalista|necromante|runista|clerigo|exorcista|druida|xama|mago|arcanista|bruxo|feiticeiro|ocultista|sacerdote|teurg|inquisidor sacro)\b/.test(
+    combined,
+  )
+}
+
+export function resolveClassAffinityGroup(className?: string | null): {
+  group: ClassAffinityGroup
+  label: string
+} {
+  const profile = getOfficialClassProfile(className)
+  if (profile) {
+    if (profile.type === 'Marcial') {
+      return { group: 'marcial', label: 'Afinidade Marcial' }
+    }
+    if (profile.type === 'Exploração' || profile.type === 'Furtividade') {
+      return { group: 'exploracao_furtividade', label: 'Afinidade Exploração e Furtividade' }
+    }
+    if (profile.type === 'Magia' || profile.type === 'Fé e Ritos' || profile.type === 'Natureza') {
+      return { group: 'magia_fe_natureza', label: 'Afinidade Arcana e Espiritual' }
+    }
+    return { group: 'oficio_conhecimento_politica', label: 'Afinidade Ofício e Erudição' }
+  }
+  const f = foldLookup(className)
+  if (/(cavaleir|berserk|duelist|combat|espadach|bastiao)/.test(f)) {
+    return { group: 'marcial', label: 'Afinidade Marcial' }
+  }
+  if (/(cacador|rastreador|assass|ladin|sombr)/.test(f)) {
+    return { group: 'exploracao_furtividade', label: 'Afinidade Exploração e Furtividade' }
+  }
+  if (isMagicClassProfile(className)) {
+    return { group: 'magia_fe_natureza', label: 'Afinidade Arcana e Espiritual' }
+  }
+  return { group: 'oficio_conhecimento_politica', label: 'Afinidade Ofício e Erudição' }
+}
+
+const SPECIES_AFFINITY_SYNERGY_MATRIX: Readonly<
+  Record<
+    SpeciesTraitRaceKey,
+    Record<
+      ClassAffinityGroup,
+      Record<1 | 2 | 3 | 4, { title: string; effect: string }>
+    >
+  >
+> = {
+  humano: {
+    marcial: {
+      1: { title: 'Postura de Escudeiro', effect: '+1 em bloqueio ou resistência contra derrubada na primeira troca de golpes.' },
+      2: { title: 'Firmeza na Vanguarda', effect: 'Ao rerrolar um teste marcial pelo Sangue Frio, recebe +1 inteiro no acerto.' },
+      3: { title: 'Ofício de Armeiro', effect: '+1 em testes de manutenção de armaduras e redução de desgaste em escudo.' },
+      4: { title: 'Última Muralha', effect: 'Ao sustentar o Legado Indomável, aliados a até 3 metros recebem +1 em Defesa até o fim da cena.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Olhar de Batedor', effect: '+1 em iniciativa e percepção de emboscadas em trilhas ou becos.' },
+      2: { title: 'Evasão Precisa', effect: 'Rerrolar Esquiva ou Furtividade pelo Sangue Frio não gera ruído denunciador.' },
+      3: { title: 'Roteiro de Sobrevivente', effect: '+1 em testes de orientação, armadilhas e leitura de rastros.' },
+      4: { title: 'Passo Fantasma Mortal', effect: 'Durante o Legado Indomável, ignora penalidade de terreno e cobertura parcial inimiga.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Vontade Canalizadora', effect: 'Aumenta o foco ritual em +1 em testes de conjuração ou fé sob pressão.' },
+      2: { title: 'Clareza Ritual', effect: 'Permite usar Sangue Frio para repetir teste falho de conjuração ou exorcismo.' },
+      3: { title: 'Economia Arcana', effect: 'Reduz em 1 o custo de Força de Vontade ou Mana em 1 ritual por cena.' },
+      4: { title: 'Vontade Soberana', effect: 'Durante o Legado Indomável, magias e preces não são interrompidas por ferimentos.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Engenho da Cidade', effect: '+1 em negociações de guilda, ofícios manuais ou etiqueta de corte.' },
+      2: { title: 'Leitura de Corte', effect: 'Ao usar Sangue Frio em teste social ou analítico, identifica 1 intenção oculta.' },
+      3: { title: 'Selo de Mestre Artesão', effect: '+1 adicional inteiro ao produzir itens comuns ou negociar contratos.' },
+      4: { title: 'Autoridade Histórica', effect: 'Ao ativar o Legado Indomável fora de combate, impõe respeito absoluto a mortais por 1 cena.' },
+    },
+  },
+  vampiro: {
+    marcial: {
+      1: { title: 'Fúria de Vitae', effect: 'Ao despertar o sangue, golpes corpo a corpo causam +1 de dano físico na cena.' },
+      2: { title: 'Brutalidade Contida', effect: 'Mantém precisão tática em combate mesmo após resistir ao Frenesi.' },
+      3: { title: 'Carapaça Imortal', effect: 'O gasto de Sangue Espesso em Vigor concede também +1 em absorção de impacto físico.' },
+      4: { title: 'Terror do Senhor da Guerra', effect: 'Inimigos engajados em duelo sofrem -1 adicional para atacar aliados próximos.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Predador das Ruas', effect: '+1 em Furtividade noturna e emboscadas em ambientes urbanos ou subterrâneos.' },
+      2: { title: 'Olhos da Caçada', effect: 'Ao dominar a Besta, percebe batimentos cardíacos escondidos a média distância.' },
+      3: { title: 'Agilidade Noturna', effect: 'O reforço em Destreza pelo Sangue Espesso dobra o alcance de salto silencioso.' },
+      4: { title: 'Sombra Soberana', effect: 'Sob Presença Anciã, alvos assustados não conseguem gritar por reforços na 1ª rodada.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Taumaturgia Inata', effect: '+1 em testes de hemomancia, rituais de sangue ou ocultismo vampírico.' },
+      2: { title: 'Cálculo da Noite', effect: 'Reduz em 1 Ponto de Sangue o custo do primeiro ritual noturno longo da cena.' },
+      3: { title: 'Reservas Profundas', effect: 'Ao gastar Sangue Espesso, fortalece também Raciocínio e Inteligência em +1 para ritos.' },
+      4: { title: 'Decreto Carmesim', effect: 'Aumenta a dificuldade para que conjuradores inimigos resistam às suas maldições.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Cortesia Sombria', effect: '+1 em Manipulação ou Etiqueta diante de neófitos e mortais da corte.' },
+      2: { title: 'Domínio de Salão', effect: 'Detecta tentativas de mentira ou dominação política em reuniões de clã.' },
+      3: { title: 'Patrimônio Secular', effect: 'Consegue conduzir projetos de longo prazo sem sofrer fadiga mortal.' },
+      4: { title: 'Voz da Primigênie', effect: 'Autoridade antiga força súditos menores a hesitarem antes de quebrar juramentos.' },
+    },
+  },
+  licantropo: {
+    marcial: {
+      1: { title: 'Mandíbula e Aço', effect: 'Alterna entre garras naturais e armas pesadas sem perder a ação de ataque.' },
+      2: { title: 'Ímpeto Implacável', effect: 'Regeneração em combate acrescenta +1 de dano na investida seguinte.' },
+      3: { title: 'Colosso Bestial', effect: 'Na Forma de Guerra, ignora penalidade de empurrão e derruba alvos médios ao acertar.' },
+      4: { title: 'Fúria do Alfa', effect: 'Aliados inspirados ganham +1 inteiro de dano no primeiro turno de ataque.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Rastreador das Matas', effect: 'Identifica idade e número exato de presas em rastros recentes.' },
+      2: { title: 'Passo Silvestre', effect: 'Mantém deslocamento completo mesmo rastreando em mata fechada.' },
+      3: { title: 'Emboscada Feral', effect: 'O primeiro ataque após surgir da cobertura na Forma de Guerra recebe +2 no acerto.' },
+      4: { title: 'Chamado da Caçada', effect: 'Coordena flanqueamentos concedendo +2 de percepção tática ao grupo.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Espírito da Terra', effect: '+1 em rituais naturais, leitura de presságios e contato com totens.' },
+      2: { title: 'Equilíbrio Lunar', effect: 'Regeneração natural ajuda a estabilizar canalizações xamânicas ou druídicas.' },
+      3: { title: 'Forma Totêmica', effect: 'Permite manter foco em rituais naturais mesmo em Forma de Guerra.' },
+      4: { title: 'Voz dos Ancestrais', effect: 'Totens e espíritos aliados ampliam em +1 o alcance de proteção do grupo.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Sentido de Matilha', effect: '+1 em leitura de intenção e identificação de venenos pelo olfato.' },
+      2: { title: 'Forja Selvagem', effect: 'Apoia ofícios de campo e preparo de peles ou antídotos sem penalidade noturna.' },
+      3: { title: 'Presença Imponente', effect: 'Usa imponência lupina para intimidar bandos ou pacificar disputas territoriais.' },
+      4: { title: 'Lei do Território', effect: 'Decisões de liderança ganham autoridade imediata sobre clãs fronteiriços.' },
+    },
+  },
+  feerico: {
+    marcial: {
+      1: { title: 'Esgrima Ilusória', effect: 'Ao gastar 1 Glamour, ganha +1 em fintas e manobras acrobáticas em duelo.' },
+      2: { title: 'Corte do Véu', effect: 'Ao cruzar o Passo do Véu, o próximo golpe corpo a corpo ignora cobertura leve.' },
+      3: { title: 'Lâmina Juramentada', effect: 'Juramentos de proteção dão +1 em Defesa contra o alvo desafiado.' },
+      4: { title: 'Dança Crepuscular', effect: 'Ilusão em cena confunde inimigos impondo -1 em ataques contra o feérico.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Sombra Brincalhona', effect: '+1 em Furtividade em bosques, feiras noturnas e neblinas.' },
+      2: { title: 'Rastro Apagado', effect: 'Passo do Véu apaga pegadas comuns por 1 cena inteira.' },
+      3: { title: 'Selo de Passagem', effect: 'Atravessa trilhas ocultas reconhecendo armadilhas mundanas e feéricas.' },
+      4: { title: 'Desaparecimento no Crepúsculo', effect: 'Pode ocultar a si e a 1 aliado imediato em neblina ilusória por 1 rodada.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Brilho Arcano Feérico', effect: '+1 em encantamentos de ilusão, sonhos ou manipulação da natureza.' },
+      2: { title: 'Eco Onírico', effect: 'Passo do Véu permite conjurar magia leve logo após o reposicionamento.' },
+      3: { title: 'Reserva do Outro Lado', effect: 'Palavra Vinculante eleva o Glamour máximo em +3 e fortalece magias feéricas.' },
+      4: { title: 'Corte das Estações', effect: 'Amplia efeitos ilusórios de área sem consumir Essência dos Sonhos adicional.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Etiqueta dos Sonhos', effect: '+1 em Lábia, Performance e barganhas formais sob juramento.' },
+      2: { title: 'Língua de Veludo', effect: 'Identifica segundas intenções em contratos e mentiras mortais.' },
+      3: { title: 'Artesanato Encantado', effect: 'Peças e músicas criadas carregam fascínio sutil para a audiência.' },
+      4: { title: 'Audiência Crepuscular', effect: 'Impõe clima teatral que torna interrupções hostis difíceis em conselhos.' },
+    },
+  },
+  elfo: {
+    marcial: {
+      1: { title: 'Lâmina Fluida', effect: '+1 em esquiva contra o primeiro ataque à distância na cena.' },
+      2: { title: 'Dança de Terreno', effect: 'Ao ignorar terreno difícil com Passo Silencioso, recebe +1 em Esquiva na rodada.' },
+      3: { title: 'Tiro ou Estocada Mortal', effect: 'A Precisão Secular soma +1 no acerto de sabres, adagas e arcos.' },
+      4: { title: 'Elegância Implacável', effect: 'Durante Eco das Eras, acertos críticos com armas de precisão causam +2 de dano.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Olhos da Copa', effect: 'Enxerga sinais sutis em trilhas antigas mesmo sob chuva ou neblina.' },
+      2: { title: 'Vulto das Árvores', effect: 'Movimento em terreno difícil natural ocorre sem penalidade de Furtividade.' },
+      3: { title: 'Flecha do Horizonte', effect: 'Precisão Secular elimina penalidades de vento leve em disparos longos.' },
+      4: { title: 'Vigilante Imemorial', effect: 'Durante Eco das Eras, nunca é surpreendido em emboscadas.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Afinidade Lunar e Silvestre', effect: '+1 em leitura de runas antigas e rituais lunares ou naturais.' },
+      2: { title: 'Fluxo do Véu', effect: 'Passo Silencioso reduz em 1 o custo de Mana em magias lunares ou naturais.' },
+      3: { title: 'Canalização Precisa', effect: 'Precisão Secular soma +1 em testes de acerto com focos arcanos.' },
+      4: { title: 'Memória Arcana', effect: 'Durante Eco das Eras, reduz em 1 a penalidade de concentração sob ataque.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Memória dos Séculos', effect: '+1 em Erudição, Linguística e história das eras antigas.' },
+      2: { title: 'Ofício Paciente', effect: 'Trabalhos detalhistas em madeira, joalheria ou escrita não sofrem pressa.' },
+      3: { title: 'Obra Equilibrada', effect: 'Precisão Secular beneficia entalhes finos, mapas e armas sob medida.' },
+      4: { title: 'Conselho das Gerações', effect: 'Durante Eco das Eras, recorda precedentes históricos raros com clareza.' },
+    },
+  },
+  anao: {
+    marcial: {
+      1: { title: 'Base de Rocha', effect: '+1 contra empurrões, quebras de guarda e ataques de investida.' },
+      2: { title: 'Passo Inabalável', effect: 'Armaduras pesadas não penalizam sua Iniciativa nem seu equilíbrio tático.' },
+      3: { title: 'Escudo da Montanha', effect: 'Muralha Viva concede +1 permanente na CA Base em linha de frente.' },
+      4: { title: 'Juramento de Ferro', effect: 'Ao permanecer de pé pelo Coração de Adamante, contra-ataca com +2 de bônus.' },
+    },
+    exploracao_furtividade: {
+      1: { title: 'Sentido Subterrâneo', effect: 'Detecta correntes de ar, cavernas instáveis e armadilhas de pedra.' },
+      2: { title: 'Marcha das Minas', effect: 'Carrega provisões e ferramentas pesadas sem perder ritmo em marchas longas.' },
+      3: { title: 'Pele Curtida', effect: 'Muralha Viva protege contra venenos ambientais e desmoronamentos.' },
+      4: { title: 'Último Guia do Abismo', effect: 'Coração de Adamante protege contra nocaute em desabamentos ou venenos letais.' },
+    },
+    magia_fe_natureza: {
+      1: { title: 'Gravura de Pedra', effect: '+1 em resistência a rituais hostis e leitura de runas anãs.' },
+      2: { title: 'Forja Rúnica', effect: 'Mãos da Forja facilita gravação de selos em metal e pedra sem perda de precisão.' },
+      3: { title: 'Bastião Rúnico', effect: 'Muralha Viva soma +1 permanente na CA Base mesmo usando vestes rúnicas.' },
+      4: { title: 'Runa da Eternidade', effect: 'Coração de Adamante preserva concentração em runas ativas ao cair a 1 de HP.' },
+    },
+    oficio_conhecimento_politica: {
+      1: { title: 'Avaliador da Guilda', effect: '+1 ao avaliar pureza de metais, pedras preciosas e armamentos.' },
+      2: { title: 'Selo de Mestre Forjador', effect: '+1 permanente em testes de reparo e forja na bancada.' },
+      3: { title: 'Tesouro Protegido', effect: 'Muralha Viva e ofício garantem durabilidade extra às próprias ferramentas.' },
+      4: { title: 'Palavra da Bigorna', effect: 'Contratos comerciais anões firmados pelo personagem carregam peso de honra inquestionável.' },
+    },
+  },
+}
 
 export function resolveSpeciesTraitRaceKey(species?: string | null): SpeciesTraitRaceKey {
   const s = foldLookup(species)
@@ -3075,8 +3434,515 @@ export function resolveSpeciesTraitRaceKey(species?: string | null): SpeciesTrai
   return 'humano'
 }
 
-export function getSpeciesTraitsForCharacter(species?: string | null): readonly SpeciesTraitTierEntry[] {
-  return SPECIES_TRAIT_CATALOG[resolveSpeciesTraitRaceKey(species)]
+export type SpeciesTraitContextInput = {
+  species?: string | null
+  characterClass?: string | null
+  subclass?: string | null
+  secondarySubclass?: string | null
+  clan?: string | null
+  otherSpeciesType?: string | null
+}
+
+export function getSpeciesTraitsForCharacter(
+  input?: string | SpeciesTraitContextInput | null,
+): readonly SpeciesTraitTierEntry[] {
+  const ctx: SpeciesTraitContextInput =
+    typeof input === 'string' || input == null ? { species: input ?? undefined } : input
+  const raceKey = resolveSpeciesTraitRaceKey(ctx.species)
+  const baseCatalog = SPECIES_TRAIT_CATALOG[raceKey]
+  const usesMagic =
+    raceKey === 'feerico' ||
+    isMagicClassProfile(ctx.characterClass, ctx.subclass, ctx.secondarySubclass)
+  const { group, label } = resolveClassAffinityGroup(ctx.characterClass)
+  const classSynergies = SPECIES_AFFINITY_SYNERGY_MATRIX[raceKey][group]
+
+  return baseCatalog.map((entry) => {
+    const synergy = classSynergies[entry.tier]
+    const safePassiveBonus =
+      entry.passiveBonus && !usesMagic && entry.passiveBonus.manaMax
+        ? { ...entry.passiveBonus, manaMax: undefined }
+        : entry.passiveBonus
+    // Para Elfo Grau 2 em classes não mágicas, não mencionar bônus de Mana
+    let summary = entry.summary
+    if (raceKey === 'elfo' && entry.tier === 2 && usesMagic) {
+      summary = 'Move-se em terreno difícil natural sem penalidade e reduz em 1 o custo de Mana em magias naturais, lunares ou de sombra.'
+    }
+    return {
+      ...entry,
+      summary,
+      passiveBonus: safePassiveBonus,
+      affinityGroup: group,
+      affinityLabel: label,
+      classSynergyTitle: synergy.title,
+      classSynergyEffect: synergy.effect,
+    }
+  })
+}
+
+/* ============================================================================
+ * MOEDAS (100 BRONZE = 1 PRATA | 500 PRATA = 1 OURO = 50.000 BRONZE)
+ * E REGRAS DE COMPATIBILIDADE (CLASSE, ESPÉCIE, RELIGIÃO, GRIMÓRIO, ORÇAMENTO)
+ * ============================================================================ */
+
+export const COIN_CONVERSION = Object.freeze({
+  bronzePerSilver: 100,
+  silverPerGold: 500,
+  bronzePerGold: 50000,
+})
+
+export type CoinPurseLike = {
+  gold?: number | null
+  silver?: number | null
+  bronze?: number | null
+  copper?: number | null
+}
+
+export function totalBronzeFromCoins(purse?: CoinPurseLike | null): number {
+  if (!purse) return 0
+  const gold = Math.max(0, Math.floor(purse.gold ?? 0))
+  const silver = Math.max(0, Math.floor(purse.silver ?? 0))
+  const bronze = Math.max(0, Math.floor((purse.bronze ?? 0) + (purse.copper ?? 0)))
+  return gold * COIN_CONVERSION.bronzePerGold + silver * COIN_CONVERSION.bronzePerSilver + bronze
+}
+
+export function normalizeCoinsFromTotalBronze(totalBronze: number): {
+  gold: number
+  silver: number
+  bronze: number
+} {
+  const safe = Math.max(0, Math.floor(totalBronze))
+  const gold = Math.floor(safe / COIN_CONVERSION.bronzePerGold)
+  const remAfterGold = safe % COIN_CONVERSION.bronzePerGold
+  const silver = Math.floor(remAfterGold / COIN_CONVERSION.bronzePerSilver)
+  const bronze = remAfterGold % COIN_CONVERSION.bronzePerSilver
+  return { gold, silver, bronze }
+}
+
+export function canAffordCoinPrice(
+  purse: CoinPurseLike | null | undefined,
+  cost: CoinPurseLike,
+): boolean {
+  return totalBronzeFromCoins(purse) >= totalBronzeFromCoins(cost)
+}
+
+export function subtractCoinsWithChange(
+  purse: CoinPurseLike,
+  cost: CoinPurseLike,
+):
+  | { ok: true; gold: number; silver: number; bronze: number; totalAfterBronze: number }
+  | { ok: false } {
+  const currentGold = Math.max(0, Math.floor(purse.gold ?? 0))
+  const currentSilver = Math.max(0, Math.floor(purse.silver ?? 0))
+  const currentBronze = Math.max(0, Math.floor((purse.bronze ?? 0) + (purse.copper ?? 0)))
+  const costGold = Math.max(0, Math.floor(cost.gold ?? 0))
+  const costSilver = Math.max(0, Math.floor(cost.silver ?? 0))
+  const costBronze = Math.max(0, Math.floor((cost.bronze ?? 0) + (cost.copper ?? 0)))
+  const totalCurrent =
+    currentGold * COIN_CONVERSION.bronzePerGold +
+    currentSilver * COIN_CONVERSION.bronzePerSilver +
+    currentBronze
+  const totalCost =
+    costGold * COIN_CONVERSION.bronzePerGold +
+    costSilver * COIN_CONVERSION.bronzePerSilver +
+    costBronze
+  if (totalCurrent < totalCost) return { ok: false }
+  const totalAfterBronze = totalCurrent - totalCost
+  if (currentGold >= costGold && currentSilver >= costSilver && currentBronze >= costBronze) {
+    return {
+      ok: true,
+      gold: currentGold - costGold,
+      silver: currentSilver - costSilver,
+      bronze: currentBronze - costBronze,
+      totalAfterBronze,
+    }
+  }
+  const normalized = normalizeCoinsFromTotalBronze(totalAfterBronze)
+  return { ok: true, ...normalized, totalAfterBronze }
+}
+
+const LIGHT_FAITH_KEYWORDS = [
+  'luz',
+  'branca',
+  'solar',
+  'lunar',
+  'santo',
+  'igreja imperial',
+  'veu branco',
+  'aurora',
+  'misericordia',
+  'juramento',
+  'equilibrio',
+  'circulo da vida',
+  'irmandade da luz',
+  'estrelas',
+  'cristian',
+]
+
+const DARK_FAITH_KEYWORDS = [
+  'trevas',
+  'negra',
+  'abismo',
+  'morte',
+  'demon',
+  'vazio',
+  'serpente',
+  'sangue',
+  'deus morto',
+  'sombras',
+  'corrupcao',
+  'caos',
+  'irmandade da noite',
+  'culto vampirico',
+]
+
+export function inferReligionAlignment(faith?: string | null): 'luz' | 'trevas' | null {
+  const f = foldLookup(faith)
+  if (!f) return null
+  if (DARK_FAITH_KEYWORDS.some((k) => f.includes(k))) return 'trevas'
+  if (LIGHT_FAITH_KEYWORDS.some((k) => f.includes(k))) return 'luz'
+  return null
+}
+
+function expandCharacterClassTokens(params: {
+  characterClass?: string | null
+  subclass?: string | null
+  secondarySubclass?: string | null
+  species?: string | null
+}): Set<string> {
+  const tokens = new Set<string>()
+  const cls = foldLookup(params.characterClass)
+  const sub1 = foldLookup(params.subclass)
+  const sub2 = foldLookup(params.secondarySubclass)
+  const raceKey = resolveSpeciesTraitRaceKey(params.species)
+  const profile = getOfficialClassProfile(params.characterClass)
+
+  for (const raw of [cls, sub1, sub2]) {
+    if (!raw) continue
+    tokens.add(raw)
+  }
+  if (profile) {
+    tokens.add(foldLookup(profile.className))
+    tokens.add(foldLookup(profile.type))
+  }
+  if (cls === 'cavaleiro' || cls === 'berserker' || cls === 'duelista') {
+    tokens.add('combatente')
+    if (cls === 'cavaleiro') tokens.add('guardiao')
+  }
+  if (cls === 'elementalista' || cls === 'necromante' || cls === 'runista') {
+    tokens.add('arcanista')
+    tokens.add('mago')
+    tokens.add('bruxo')
+    tokens.add('ocultista')
+  }
+  if (cls === 'clerigo' || cls === 'exorcista') {
+    tokens.add('devoto')
+    tokens.add('luminar')
+    tokens.add('sacerdote')
+    if (cls === 'exorcista') {
+      tokens.add('ocultista')
+      tokens.add('cacador')
+    }
+  }
+  if (cls === 'druida' || cls === 'xama') {
+    tokens.add('guardiao')
+    tokens.add('natureza')
+    tokens.add('curandeiro')
+  }
+  if (cls === 'assassino' || cls === 'ladino') {
+    tokens.add('sombra')
+    tokens.add('espiao')
+    tokens.add('ladrao')
+  }
+  if (cls === 'cacador' || cls === 'rastreador') {
+    tokens.add('cacador')
+    tokens.add('explorador')
+    tokens.add('viajante')
+    if (cls === 'cacador') tokens.add('ocultista')
+  }
+  if (cls === 'alquimista' || cls === 'artifice') {
+    tokens.add('artifice')
+    if (cls === 'alquimista') tokens.add('curandeiro')
+  }
+  if (cls === 'erudito') {
+    tokens.add('erudito')
+    tokens.add('investigador')
+    tokens.add('ocultista')
+  }
+  if (cls === 'bardo' || cls === 'diplomata') {
+    tokens.add('diplomata')
+    tokens.add('regente')
+  }
+  if (raceKey === 'vampiro') tokens.add('vampiro')
+  if (raceKey === 'feerico') tokens.add('feerico')
+  if (raceKey === 'licantropo') tokens.add('licantropo')
+  if (raceKey === 'elfo') tokens.add('elfo')
+  if (raceKey === 'anao') tokens.add('anao')
+  return tokens
+}
+
+export function canAccessGrimoireTab(params: {
+  species?: string | null
+  clan?: string | null
+  otherSpeciesType?: string | null
+  characterClass?: string | null
+  subclass?: string | null
+  secondarySubclass?: string | null
+}): boolean {
+  if (isMagicClassProfile(params.characterClass, params.subclass, params.secondarySubclass)) {
+    return true
+  }
+  const raceKey = resolveSpeciesTraitRaceKey(params.species)
+  if (raceKey === 'vampiro' || raceKey === 'feerico') {
+    return true
+  }
+  const variation = foldLookup(`${params.species ?? ''} ${params.otherSpeciesType ?? ''} ${params.clan ?? ''}`)
+  if (raceKey === 'elfo' && variation.includes('lunar')) return true
+  if (raceKey === 'anao' && variation.includes('runic')) return true
+  return false
+}
+
+export function isSpecialtyCompatibleWithCharacter(params: {
+  specialtyName?: string | null
+  aptitudeKey?: string | null
+  species?: string | null
+  clan?: string | null
+  characterClass?: string | null
+  subclass?: string | null
+  secondarySubclass?: string | null
+  religion?: string | null
+}): boolean {
+  const spec = foldLookup(params.specialtyName)
+  if (!spec) return true
+
+  const raceKey = resolveSpeciesTraitRaceKey(params.species)
+  const cls = foldLookup(params.characterClass)
+  const sub = foldLookup(`${params.subclass ?? ''} ${params.secondarySubclass ?? ''}`)
+  const religion = foldLookup(params.religion)
+  const religionAlign = inferReligionAlignment(params.religion)
+  const classProfile = getOfficialClassProfile(params.characterClass)
+  const isHunter =
+    cls.includes('cacador') ||
+    cls.includes('rastreador') ||
+    sub.includes('cacador') ||
+    sub.includes('inquisid') ||
+    cls === 'exorcista'
+  const isOccultist =
+    cls === 'necromante' ||
+    cls === 'elementalista' ||
+    cls === 'runista' ||
+    cls === 'exorcista' ||
+    cls === 'erudito' ||
+    sub.includes('ocultist')
+  const isFaithClass = classProfile?.type === 'Fé e Ritos' || cls === 'clerigo' || cls === 'exorcista'
+  const isArcaneOrCraft =
+    isMagicClassProfile(params.characterClass, params.subclass, params.secondarySubclass) ||
+    cls === 'alquimista' ||
+    cls === 'artifice'
+
+  // Especialidades vampíricas exclusivas de sangue, vitae e clãs -> apenas Vampiro, Caçador ou Ocultista
+  if (/(vitae|disciplin|hemomanc|vampir|cainit|linhagens vamp|tradicoes cain|mascara|diablerie)/.test(spec)) {
+    return raceKey === 'vampiro' || isHunter || isOccultist
+  }
+
+  // Saber feérico / lupino restrito a espécies afins, Caçador, Druida/Xamã ou Ocultista
+  if (/(saber feeric|elarien)/.test(spec)) {
+    return raceKey === 'feerico' || raceKey === 'elfo' || isHunter || isOccultist || cls === 'druida' || cls === 'xama'
+  }
+  if (/(saber lupin|lua de ferro|licantrop)/.test(spec)) {
+    return raceKey === 'licantropo' || isHunter || isOccultist || cls === 'druida' || cls === 'xama'
+  }
+
+  // Especialidades ligadas a ordens religiosas, angelologia e exorcismo -> religião compatível ou Fé e Ritos
+  if (/(exorcism|angelolog|ordem|dogma|liturgia|clero|santa|sagrado|veu branco|cruzad)/.test(spec)) {
+    if (!religion && !isFaithClass && !isHunter) return false
+    if (religionAlign === 'trevas' && !spec.includes('sombr') && !spec.includes('abismo')) return false
+    return isFaithClass || isHunter || Boolean(religion)
+  }
+  if (/(demonolog|abismo|pacto sobrenatural|sacerdote sombrio)/.test(spec)) {
+    if (religionAlign === 'luz' && !isHunter && !isOccultist) return false
+    return isOccultist || religionAlign === 'trevas' || raceKey === 'vampiro'
+  }
+
+  // Especialidades estritamente arcanas ou alquímicas -> classes mágicas, Alquimista, Artífice ou Fé e Ritos
+  if (/(alquimia|transmutac|runolog|alfabeto de pedra|necromanc|astrolog|grimorio|cosmologia)/.test(spec)) {
+    return isArcaneOrCraft || raceKey === 'anao' || raceKey === 'elfo' || cls === 'erudito'
+  }
+
+  // Bestiário e folclore de caçador -> acessível a Caçador, Mortal/Humano, Erudito ou exploradores
+  if (/(bestiario|folclore|presa|trofeu de caca)/.test(spec)) {
+    return isHunter || raceKey === 'humano' || cls === 'erudito' || cls === 'druida' || cls === 'alquimista'
+  }
+
+  return true
+}
+
+export function rarityUnlockLevelForGrimoire(rarity?: string | null): number {
+  const f = foldLookup(rarity)
+  if (f.includes('epico') || f.includes('proibid') || f.includes('lendari')) return 10
+  if (f.includes('ritual') || f.includes('ancestral')) return 6
+  if (f.includes('raro')) return 5
+  if (f.includes('incomum')) return 2
+  return 0
+}
+
+export function isGrimoireEntryAllowedForCharacter(
+  entry: {
+    name?: string | null
+    description?: string | null
+    groupName?: string | null
+    category?: string | null
+    kind?: string | null
+    metadata?: Record<string, unknown> | null
+  },
+  character: {
+    species?: string | null
+    clan?: string | null
+    otherSpeciesType?: string | null
+    characterClass?: string | null
+    subclass?: string | null
+    secondarySubclass?: string | null
+    religion?: string | null
+    level?: number | null
+  },
+): { visible: boolean; lockedByLevel: boolean; requiredLevel: number; reason?: string } {
+  if (!canAccessGrimoireTab(character)) {
+    return {
+      visible: false,
+      lockedByLevel: true,
+      requiredLevel: 0,
+      reason: 'Grimório indisponível para esta classe e espécie.',
+    }
+  }
+
+  const meta = entry.metadata ?? {}
+  const metaClasse = foldLookup(String(meta.Classe ?? meta.classe ?? meta.allowedClasses ?? ''))
+  const metaTipoMagia = foldLookup(String(meta['Tipo de Magia'] ?? meta.magicType ?? meta.school ?? ''))
+  const metaRestricao = foldLookup(String(meta['Restrição'] ?? meta.restricao ?? meta.restriction ?? ''))
+  const fullText = foldLookup(
+    `${entry.name ?? ''} ${entry.groupName ?? ''} ${entry.category ?? ''} ${metaClasse} ${metaTipoMagia} ${metaRestricao} ${entry.description ?? ''}`,
+  )
+
+  const raceKey = resolveSpeciesTraitRaceKey(character.species)
+  const charTokens = expandCharacterClassTokens(character)
+  const faithAlign = inferReligionAlignment(character.religion)
+  const charFaith = foldLookup(character.religion)
+
+  // Filtragem estrita de magia específica de espécie ou religião oposta
+  if (/(hemomanc|taumaturg|disciplina vampirica|sede de sangue)/.test(fullText) && raceKey !== 'vampiro') {
+    if (!charTokens.has('necromante')) {
+      return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Exclusivo de linhagem vampírica.' }
+    }
+  }
+  if (/(magia feerica|encanto das fadas|corte feerica)/.test(fullText) && raceKey !== 'feerico') {
+    const varFold = foldLookup(`${character.otherSpeciesType ?? ''} ${character.species ?? ''}`)
+    if (!(raceKey === 'elfo' && varFold.includes('lunar')) && !charTokens.has('druida') && !charTokens.has('bardo')) {
+      return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Exclusivo de linhagem feérica.' }
+    }
+  }
+  if (/(dialeto runico|runa anã|runa ana)/.test(fullText) && raceKey !== 'anao' && !charTokens.has('runista') && !charTokens.has('artifice')) {
+    return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Exclusivo de anões rúnicos ou runistas.' }
+  }
+
+  // Oposição estrita de religião Luz vs Trevas
+  if (faithAlign === 'luz' && /(culto do abismo|culto demoniaco|sacerdote sombrio|magia negra proibida|sacrificio maligno)/.test(fullText)) {
+    return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Incompatível com a fé de Luz do personagem.' }
+  }
+  if (faithAlign === 'trevas' && /(luz sagrada|bencao da igreja imperial|exorcismo da luz branca|paladino solar)/.test(fullText)) {
+    return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Incompatível com a doutrina do personagem.' }
+  }
+  if (charFaith && /(restricao de ordem|exclusivo da ordem|somente clero)/.test(metaRestricao)) {
+    if (!metaRestricao.includes(charFaith) && !charTokens.has('devoto')) {
+      return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Ordem religiosa distinta.' }
+    }
+  }
+
+  // Verificação da coluna Classe / Tipo quando preenchida e não "Todas"
+  if (metaClasse && !metaClasse.includes('todas') && !metaClasse.includes('qualquer')) {
+    const hasMatch = Array.from(charTokens).some(
+      (tk) => tk.length >= 3 && metaClasse.includes(tk),
+    )
+    if (!hasMatch) {
+      return {
+        visible: false,
+        lockedByLevel: true,
+        requiredLevel: 0,
+        reason: 'Não pertence à classe ou trilha do personagem.',
+      }
+    }
+  }
+
+  const reqRarity = String(meta.Raridade ?? meta.raridade ?? meta.rarity ?? '')
+  const requiredLevel = Math.max(
+    rarityUnlockLevelForGrimoire(reqRarity),
+    Math.max(0, Math.floor(Number(meta.minLevel ?? meta.unlockLevel ?? 0) || 0)),
+  )
+  const charLevel = Math.max(0, Math.floor(character.level ?? 0))
+  const lockedByLevel = charLevel < requiredLevel
+
+  return {
+    visible: true,
+    lockedByLevel,
+    requiredLevel,
+    ...(lockedByLevel ? { reason: `Desbloqueia no Nível ${requiredLevel}.` } : {}),
+  }
+}
+
+export function rebalanceStatsToBudget(
+  stats: Record<string, number>,
+  keys: readonly string[],
+  maxTotalBudget: number,
+  priorityTieBreakerKeys?: readonly string[],
+): {
+  nextStats: Record<string, number>
+  removedPoints: number
+  adjustments: Array<{ key: string; from: number; to: number }>
+} {
+  const nextStats: Record<string, number> = { ...stats }
+  const budget = Math.max(0, Math.floor(maxTotalBudget))
+  const normalizedKeys = keys.filter((k) => Object.prototype.hasOwnProperty.call(nextStats, k))
+  let currentTotal = normalizedKeys.reduce(
+    (sum, k) => sum + Math.max(0, Math.floor(nextStats[k] ?? 0)),
+    0,
+  )
+  if (currentTotal <= budget) {
+    return { nextStats, removedPoints: 0, adjustments: [] }
+  }
+
+  const original = { ...nextStats }
+  let removedPoints = 0
+  const changedKeys = new Set<string>()
+
+  while (currentTotal > budget) {
+    // Escolhe a chave com MAIOR pontuação atual (em empate, prioriza chave não prioritária ou última)
+    let targetKey: string | null = null
+    let highestVal = 0
+    for (const k of normalizedKeys) {
+      const val = Math.max(0, Math.floor(nextStats[k] ?? 0))
+      if (val > highestVal) {
+        highestVal = val
+        targetKey = k
+      } else if (val === highestVal && targetKey && priorityTieBreakerKeys) {
+        const kPriority = priorityTieBreakerKeys.includes(k)
+        const targetPriority = priorityTieBreakerKeys.includes(targetKey)
+        if (!kPriority && targetPriority) {
+          targetKey = k
+        }
+      }
+    }
+    if (!targetKey || highestVal <= 0) break
+    nextStats[targetKey] = highestVal - 1
+    currentTotal -= 1
+    removedPoints += 1
+    changedKeys.add(targetKey)
+  }
+
+  const adjustments = Array.from(changedKeys).map((k) => ({
+    key: k,
+    from: Math.max(0, Math.floor(original[k] ?? 0)),
+    to: Math.max(0, Math.floor(nextStats[k] ?? 0)),
+  }))
+
+  return { nextStats, removedPoints, adjustments }
 }
 
 /* ============================================================================
@@ -3146,12 +4012,12 @@ export function isPersistentCondition(condition: {
 export type ConditionRemovalMethod = 'ally_skill' | 'consumable' | 'npc_care' | 'scene_physical'
 
 export const SPECIALIST_NPC_CARERS = [
-  { id: 'irma_celina', name: 'Irmã Celina', specialty: 'Curandeira / Santa', cures: ['sangrando', 'envenenado', 'infectado', 'queimadura', 'doente', 'trauma'] },
-  { id: 'irma_beatrix', name: 'Irmã Beatrix', specialty: 'Exorcista / Sacerdotisa', cures: ['amaldicoado', 'possuido', 'corrompido', 'trauma', 'paralisado', 'cego'] },
-  { id: 'arquidruida_thalion', name: 'Arquidruida Thalion', specialty: 'Druida / Herbalista', cures: ['envenenado', 'infectado', 'paralisado', 'cego', 'sangrando', 'corrompido'] },
-  { id: 'bruxa_morrigan', name: 'Bruxa Morrigan', specialty: 'Herbalista / Ocultista', cures: ['amaldicoado', 'envenenado', 'possuido', 'corrompido', 'queimadura', 'trauma'] },
-  { id: 'medico_da_corte', name: 'Médico / Cirurgião da Corte', specialty: 'Médico / Curandeiro', cures: ['sangrando', 'queimadura', 'infectado', 'fraturado', 'envenenado', 'cego'] },
-  { id: 'sacerdote_exorcista', name: 'Sacerdote / Exorcista', specialty: 'Sacerdote / Exorcista', cures: ['amaldicoado', 'possuido', 'corrompido', 'trauma'] },
+  { id: 'irma_celina', name: 'Irmã Celina', specialty: 'Curandeira e Santa', cures: ['sangrando', 'envenenado', 'infectado', 'queimadura', 'doente', 'trauma'] },
+  { id: 'irma_beatrix', name: 'Irmã Beatrix', specialty: 'Exorcista e Sacerdotisa', cures: ['amaldicoado', 'possuido', 'corrompido', 'trauma', 'paralisado', 'cego'] },
+  { id: 'arquidruida_thalion', name: 'Arquidruida Thalion', specialty: 'Druida e Herbalista', cures: ['envenenado', 'infectado', 'paralisado', 'cego', 'sangrando', 'corrompido'] },
+  { id: 'bruxa_morrigan', name: 'Bruxa Morrigan', specialty: 'Herbalista e Ocultista', cures: ['amaldicoado', 'envenenado', 'possuido', 'corrompido', 'queimadura', 'trauma'] },
+  { id: 'medico_da_corte', name: 'Médico e Cirurgião da Corte', specialty: 'Médico e Curandeiro', cures: ['sangrando', 'queimadura', 'infectado', 'fraturado', 'envenenado', 'cego'] },
+  { id: 'sacerdote_exorcista', name: 'Sacerdote Exorcista', specialty: 'Sacerdote Exorcista', cures: ['amaldicoado', 'possuido', 'corrompido', 'trauma'] },
 ] as const
 
 const CONSUMABLE_CURE_PATTERNS: ReadonlyArray<{ itemRegex: RegExp; conditionPatterns: RegExp[] }> = [
@@ -3231,13 +4097,13 @@ export function skillCanRemoveCondition(
 export function describeConditionCurePaths(condition: { conditionKey?: string | null; name?: string | null }): string {
   const condText = foldLookup(`${condition.conditionKey ?? ''} ${condition.name ?? ''}`)
   if (/envenen|toxi|infect/.test(condText)) {
-    return 'Removível por: Antídoto / Elixir Contra-Beladona / Teriaga, habilidade de cura/purga de aliado ou atendimento de Curandeiro/Druida/Herbalista.'
+    return 'Removível por: Antídoto, Elixir Contra-Beladona ou Teriaga, habilidade de cura de aliado ou atendimento de Curandeiro, Druida ou Herbalista.'
   }
   if (/amaldic|possui|corromp/.test(condText)) {
-    return 'Removível por: Água Solar de Santa Eulália / Sal Purificado, habilidade de exorcismo/purificação de aliado ou atendimento de Sacerdote/Exorcista/Santa.'
+    return 'Removível por: Água Solar de Santa Eulália ou Sal Purificado, habilidade de exorcismo de aliado ou atendimento de Sacerdote, Exorcista ou Santa.'
   }
   if (/sangr|queimad|fratur/.test(condText)) {
-    return 'Removível por: Bolsa de Curativos / Unguento, habilidade de estancar/cura de aliado ou atendimento de Médico/Curandeiro.'
+    return 'Removível por: Bolsa de Curativos ou Unguento, habilidade curativa de aliado ou atendimento de Médico ou Curandeiro.'
   }
-  return 'Removível por: Habilidade compatível de aliado, consumível curativo/purificador ou atendimento de NPC especialista.'
+  return 'Removível por: Habilidade compatível de aliado, consumível purificador ou atendimento de NPC especialista.'
 }

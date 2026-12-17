@@ -102,7 +102,7 @@ function NpcCareModalBody({
           <div>
             <p className="font-label-sm text-[10px] text-secondary uppercase">Condições Persistentes</p>
             <h2 id="npc-care-title" className="font-serif text-lg text-on-surface">
-              Atendimento / Purificação por NPC
+              Atendimento e Purificação por NPC
             </h2>
           </div>
           <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={onClose}>

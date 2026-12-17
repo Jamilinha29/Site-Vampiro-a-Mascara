@@ -8,11 +8,15 @@ import {
   abilitySlotLimits,
   canRaiseAbility,
   countActiveAbilities,
+  countTotalAbilityPoints,
+  INITIAL_APTITUDE_POINTS,
 } from '../../lib/characterAbilityRules'
+import { OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
 import { normalizeKeySlug } from '../../lib/spreadsheetImport'
 import {
   evaluatePlayerSkillLimit,
   getCraftCompetenceBonuses,
+  isSpecialtyCompatibleWithCharacter,
   normalizeCraftCompetenceKey,
 } from '../../lib/valdombraRules'
 import {
@@ -23,9 +27,6 @@ import {
   type AbilityCategory,
 } from '../../stores/characterWizardStore'
 import { CharacterWizardLayout } from './CharacterWizardLayout'
-
-/** Criação = nível 1 (faixa 1–3). */
-const CREATION_LEVEL = 1
 
 function normalizeAbilityCategory(raw: string | null | undefined): AbilityCategory | null {
   const s = (raw ?? '')
@@ -42,6 +43,13 @@ function normalizeAbilityCategory(raw: string | null | undefined): AbilityCatego
 export default function PowersStepPage() {
   const { compendium } = useCompendium()
   const { push } = useToast()
+  const creationLevel = useCharacterWizardStore((s) => s.startLevel)
+  const species = useCharacterWizardStore((s) => s.species)
+  const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
+  const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const characterClass = useCharacterWizardStore((s) => s.characterClass)
+  const faithPath = useCharacterWizardStore((s) => s.faithPath)
+  const cathedralName = useCharacterWizardStore((s) => s.cathedralName)
   const abilities = useCharacterWizardStore((s) => s.abilities)
   const specialties = useCharacterWizardStore((s) => s.specialties)
   const craftName = useCharacterWizardStore((s) => s.craftName)
@@ -56,10 +64,19 @@ export default function PowersStepPage() {
   const [showCustomSkills, setShowCustomSkills] = useState(() => createdSkills.length > 0)
   const [specialtyWarning, setSpecialtyWarning] = useState<string | null>(null)
 
-  const limits = abilitySlotLimits(CREATION_LEVEL)
-  const band = abilityBandAllotment(CREATION_LEVEL)
+  const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label
+  const speciesFinal =
+    species === 'vampiro'
+      ? 'Vampiro'
+      : species === 'mortal'
+        ? 'Mortal'
+        : otherLabel
+          ? `Outras espécies · ${otherLabel}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
+          : 'Outras espécies'
 
-  // Prioriza as 30 Aptidões base da aba `Aptidões`; se ausentes, usa base de `abilities` e fallback medieval.
+  const limits = abilitySlotLimits(creationLevel)
+  const band = abilityBandAllotment(creationLevel)
+
   const resolvedGroups = useMemo(() => {
     const aptitudeRows = compendium.aptitudes ?? []
     if (aptitudeRows.length > 0) {
@@ -112,6 +129,16 @@ export default function PowersStepPage() {
     }))
   }, [compendium.aptitudes, compendium.abilities])
 
+  const allAbilityKeys = useMemo(
+    () => resolvedGroups.flatMap((g) => g.items),
+    [resolvedGroups],
+  )
+  const totalAptitudePoints = useMemo(
+    () => countTotalAbilityPoints(abilities, allAbilityKeys),
+    [abilities, allAbilityKeys],
+  )
+  const remainingAptitudePoints = Math.max(0, INITIAL_APTITUDE_POINTS - totalAptitudePoints)
+
   const craftFallbackMap = useMemo(() => {
     const map: Record<string, { competenceKey?: string | null; family?: string | null; name?: string | null }> = {}
     for (const c of compendium.crafts) {
@@ -152,6 +179,14 @@ export default function PowersStepPage() {
 
     for (const row of compendium.abilities) {
       if (!row.parentKey) continue
+      const compatible = isSpecialtyCompatibleWithCharacter({
+        specialtyName: row.name,
+        aptitudeKey: row.parentKey,
+        species: speciesFinal,
+        characterClass,
+        religion: cathedralName || faithPath || null,
+      })
+      if (!compatible) continue
       const entry = { key: row.itemKey ?? row.name, name: row.name, description: row.description }
       pushTo(row.parentKey, entry)
       pushTo(normalizeKeySlug(row.parentKey), entry)
@@ -159,7 +194,7 @@ export default function PowersStepPage() {
       if (aptitudeName) pushTo(normalizeKeySlug(aptitudeName), entry)
     }
     return map
-  }, [compendium.abilities])
+  }, [compendium.abilities, speciesFinal, characterClass, faithPath, cathedralName])
 
   const selectedCraft = useMemo(
     () => compendium.crafts.find((c) => (c.itemKey ?? c.name) === craftKey || c.name === craftName) ?? null,
@@ -231,7 +266,8 @@ export default function PowersStepPage() {
       <Section
         number="01"
         title="Aptidões"
-        hint={`Na iniciação: até ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimentos, com 1 ponto cada. Especialidades: até ${MAX_CREATION_SPECIALTIES} (máx. ${MAX_SPECIALTIES_PER_ORIGIN} por aptidão).`}
+        hint={`Distribua até ${INITIAL_APTITUDE_POINTS} pontos totais — limites de slots por grupo: ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimentos. Especialidades — até ${MAX_CREATION_SPECIALTIES}, sendo ${MAX_SPECIALTIES_PER_ORIGIN} por aptidão.`}
+        tracker={`Pontos restantes: ${remainingAptitudePoints} de ${INITIAL_APTITUDE_POINTS}`}
       >
         <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
           {resolvedGroups.map((group) => {
@@ -249,10 +285,10 @@ export default function PowersStepPage() {
               >
                 <span>{group.category}:</span>
                 <span>
-                  {used}/{cap}
+                  {used} de {cap}
                 </span>
                 <span className="text-[10px] font-normal opacity-85">
-                  ({remaining === 0 ? 'completo' : `${remaining} rest.`})
+                  · {remaining === 0 ? 'completo' : `${remaining} rest.`}
                 </span>
               </span>
             )
@@ -264,7 +300,7 @@ export default function PowersStepPage() {
                 : 'border-border-subtle bg-bg-inset text-text-secondary'
             }`}
           >
-            Especialidades: {totalChosenSpecs}/{MAX_CREATION_SPECIALTIES}
+            Especialidades: {totalChosenSpecs} de {MAX_CREATION_SPECIALTIES}
           </span>
         </div>
 
@@ -278,7 +314,7 @@ export default function PowersStepPage() {
               >
                 <strong className="text-secondary">+{info.bonus} Ofício</strong>
                 <span>em {compKey}</span>
-                <span className="text-on-surface-variant">({info.craftName})</span>
+                <span className="text-on-surface-variant">— {info.craftName}</span>
               </span>
             ))}
           </div>
@@ -296,7 +332,7 @@ export default function PowersStepPage() {
                     {group.category}
                   </h3>
                   <span className="badge-neutral">
-                    {used}/{cap} · máx. {limits.maxDotsAtPick} pt
+                    {used} de {cap} · até {limits.maxDotsAtPick} pt
                   </span>
                 </div>
                 <ul className="space-y-2">
@@ -321,7 +357,7 @@ export default function PowersStepPage() {
                             className="flex min-w-0 items-center gap-1.5 truncate text-sm text-on-surface"
                             title={
                               craftBonus
-                                ? `${a.label} · +${craftBonus.bonus} Ofício (${craftBonus.craftName})`
+                                ? `${a.label} · +${craftBonus.bonus} Ofício — ${craftBonus.craftName}`
                                 : craftBadge
                                   ? `${a.label} · ${craftBadge}`
                                   : a.label
@@ -344,13 +380,14 @@ export default function PowersStepPage() {
                             onChange={(next) => {
                               if (
                                 !canRaiseAbility({
-                                  level: CREATION_LEVEL,
+                                  level: creationLevel,
                                   category,
                                   abilities,
                                   categoryKeys: group.items,
                                   abilityKey: a.key,
                                   nextValue: next,
                                   creationMode: true,
+                                  allAbilityKeys,
                                 })
                               ) {
                                 return
@@ -377,14 +414,14 @@ export default function PowersStepPage() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
             <div>
               <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">
-                Especialidades (máx. {MAX_CREATION_SPECIALTIES} — {MAX_SPECIALTIES_PER_ORIGIN} por aptidão)
+                Especialidades — até {MAX_CREATION_SPECIALTIES}, sendo {MAX_SPECIALTIES_PER_ORIGIN} por aptidão
               </h3>
               <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                Escolha até {MAX_CREATION_SPECIALTIES} especialidades de aptidões distintas pontuadas acima. Ao escolher 1 especialidade em uma aptidão, as demais da mesma aptidão ficam bloqueadas.
+                Escolha até {MAX_CREATION_SPECIALTIES} especialidades de aptidões distintas pontuadas acima. Opções incompatíveis com sua Classe, Espécie e Religião ficam ocultas.
               </p>
             </div>
             <span className="rounded-full border border-border-subtle bg-surface px-3 py-0.5 text-[11px] font-semibold text-secondary">
-              {totalChosenSpecs}/{MAX_CREATION_SPECIALTIES} escolhidas
+              {totalChosenSpecs} de {MAX_CREATION_SPECIALTIES} escolhidas
             </span>
           </div>
 
@@ -400,23 +437,33 @@ export default function PowersStepPage() {
 
           {eligibleSpecialtyEntries.length === 0 ? (
             <p className="text-xs text-on-surface-variant">
-              Pontue uma aptidão acima para escolher até {MAX_CREATION_SPECIALTIES} especialidades ({MAX_SPECIALTIES_PER_ORIGIN} por aptidão).
+              Pontue uma aptidão acima para escolher até {MAX_CREATION_SPECIALTIES} especialidades · {MAX_SPECIALTIES_PER_ORIGIN} por aptidão.
             </p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {eligibleSpecialtyEntries.map((entry) => {
                 const originLocked = entry.chosen.length >= MAX_SPECIALTIES_PER_ORIGIN
+                const spanClass =
+                  entry.available.length >= 9
+                    ? 'col-span-full'
+                    : entry.available.length >= 5
+                      ? 'sm:col-span-2'
+                      : 'col-span-1'
+                const chipsLayoutClass =
+                  entry.available.length >= 9
+                    ? 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+                    : 'flex flex-wrap gap-1.5'
                 return (
                   <div
                     key={entry.key}
-                    className="min-w-0 rounded-lg border border-border-subtle bg-surface p-3"
+                    className={`min-w-0 rounded-lg border border-border-subtle bg-surface p-3 ${spanClass}`}
                   >
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-on-surface" title={entry.label}>
                         {entry.label}
                       </span>
                       <span className="shrink-0 text-[10px] tracking-wider text-outline uppercase">
-                        {entry.category} · {entry.chosen.length}/{MAX_SPECIALTIES_PER_ORIGIN}
+                        {entry.category} · {entry.chosen.length} de {MAX_SPECIALTIES_PER_ORIGIN}
                       </span>
                     </div>
                     {originLocked ? (
@@ -424,7 +471,7 @@ export default function PowersStepPage() {
                         Limite de 1 especialidade nesta aptidão atingido — escolha a 2ª em outra aptidão.
                       </p>
                     ) : null}
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className={chipsLayoutClass}>
                       {entry.available.map((spec) => {
                         const active = entry.chosen.includes(spec.name)
                         const blockedByOrigin = !active && originLocked
@@ -447,7 +494,7 @@ export default function PowersStepPage() {
                               setSpecialtyWarning(null)
                               toggleSpecialty(entry.key, spec.name)
                             }}
-                            className={`inline-flex min-h-[26px] items-center gap-1 rounded-md border px-2.5 py-0.5 text-[11px] transition ${
+                            className={`inline-flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition ${
                               active
                                 ? 'cursor-pointer border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_0_10px_-4px_rgba(158,42,43,0.65)]'
                                 : disabled
@@ -458,7 +505,7 @@ export default function PowersStepPage() {
                             {disabled ? (
                               <span className="material-symbols-outlined text-[12px]" aria-hidden="true">lock</span>
                             ) : null}
-                            <span>{spec.name}</span>
+                            <span className="truncate">{spec.name}</span>
                           </button>
                         )
                       })}
@@ -473,22 +520,23 @@ export default function PowersStepPage() {
 
       <Section
         number="02"
-        title="Habilidades Personalizadas"
-        hint="Opcional — crie técnicas autorais com dado, atributo, modificador e custo (máx. 2 habilidades iniciais na criação)."
-        tracker={`Habilidades: ${evaluatePlayerSkillLimit(0, createdSkills).label}`}
+        title="Habilidades da Ficha"
+        hint="Opcional — escolha modelos prontos da Classe ou crie técnicas autorais com dado, atributo, cargas e custo."
+        tracker={`Habilidades: ${evaluatePlayerSkillLimit(creationLevel, createdSkills).label}`}
       >
         {!isCustomSkillsOpen ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-bg-inset/50 px-4 py-3.5">
             <p className="text-xs text-on-surface-variant">
-              Deseja registrar uma habilidade autoral ou disciplina personalizada agora? ({`Habilidades: ${evaluatePlayerSkillLimit(0, createdSkills).label}`})
+              Deseja adicionar habilidades prontas compatíveis com {characterClass || 'sua classe'} ou criar técnicas agora? ·{' '}
+              {evaluatePlayerSkillLimit(creationLevel, createdSkills).label}
             </p>
             <button
               type="button"
-              disabled={!evaluatePlayerSkillLimit(0, createdSkills).canAddPlayerSkill}
+              disabled={!evaluatePlayerSkillLimit(creationLevel, createdSkills).canAddPlayerSkill}
               onClick={() => setShowCustomSkills(true)}
               className="btn-secondary text-xs disabled:opacity-50"
             >
-              + Adicionar habilidade personalizada
+              Escolher ou criar habilidade
             </button>
           </div>
         ) : (
@@ -506,7 +554,11 @@ export default function PowersStepPage() {
             ) : null}
             <CreatedSkillsPanel
               skills={createdSkills}
-              characterLevel={0}
+              characterLevel={creationLevel}
+              species={speciesFinal}
+              characterClass={characterClass}
+              abilities={abilities}
+              craftSpecializations={craftSpecializations}
               onChange={setCreatedSkills}
             />
           </div>

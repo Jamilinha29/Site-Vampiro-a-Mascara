@@ -12,7 +12,7 @@ export type ChronicleEntity = {
   description: string
   visibility: 'draft' | 'published'
   archiveCategory?: 'chronicles' | 'relics' | 'rituals'
-  shopCategory?: 'gear' | 'consumables' | 'services'
+  shopCategory?: 'gear' | 'consumables' | 'food' | 'materials' | 'services'
   downloadCategory?: 'rules' | 'sheets' | 'handouts'
   clan?: string
   sheetType?: string
@@ -40,6 +40,23 @@ export type ChronicleEntity = {
   equipmentType?: string
   serviceType?: string
   consumableKind?: 'daily' | 'food'
+  healHp?: number
+  healMana?: number
+  healBlood?: number
+  bonusAttribute?: string
+  bonusValue?: number
+  restrictionText?: string
+  handsText?: string
+  sizeText?: string
+  storageText?: string
+  evolutionText?: string
+  materialsText?: string
+  suggestedClass?: string
+  roleText?: string
+  regionText?: string
+  habitatText?: string
+  originText?: string
+  extraMetadata?: Record<string, string>
   stockTotal?: number
   statsText?: string
   priceGold?: number
@@ -93,7 +110,7 @@ export type PartyTreasuryItem = {
   id: string
   label: string
   quantity: number
-  category?: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
+  category?: 'weapon' | 'armor' | 'elixir' | 'food' | 'ritual' | 'material' | 'trinket' | 'other'
   rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   source?: string
   addedAt: string
@@ -275,6 +292,7 @@ export type SessionSeat = {
   characterName: string
   joinedAt: string
   leftAt?: string
+  mode?: 'player' | 'spectator'
   isMe?: boolean
 }
 
@@ -430,6 +448,23 @@ export type CreateEntityPayload = {
   equipmentType?: string
   serviceType?: string
   consumableKind?: ChronicleEntity['consumableKind']
+  healHp?: number
+  healMana?: number
+  healBlood?: number
+  bonusAttribute?: string
+  bonusValue?: number
+  restrictionText?: string
+  handsText?: string
+  sizeText?: string
+  storageText?: string
+  evolutionText?: string
+  materialsText?: string
+  suggestedClass?: string
+  roleText?: string
+  regionText?: string
+  habitatText?: string
+  originText?: string
+  extraMetadata?: Record<string, string>
   stockTotal?: number
   statsText?: string
   priceGold?: number

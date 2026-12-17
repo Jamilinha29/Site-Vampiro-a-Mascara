@@ -29,7 +29,13 @@ export function CharacterResourceBars({
   className = '',
 }: CharacterResourceBarsProps) {
   const { compendium } = useCompendium()
-  const resources = resolveResourceProfile(character.species)
+  const resolvedClass = resolveCharacterClass(character)
+  const resources = resolveResourceProfile(
+    character.species,
+    resolvedClass,
+    character.subclass,
+    character.secondarySubclass,
+  )
   const progression = normalizeProgression(
     {
       level: character.level,
@@ -53,7 +59,6 @@ export function CharacterResourceBars({
   const bonuses = sumEquippedBonuses(character.inventory)
   const ca = computeArmorClass(character, bonuses)
 
-  const resolvedClass = resolveCharacterClass(character)
   const classProfile = getOfficialClassProfile(resolvedClass)
   const hpDie = !compact ? (character.vitals?.hpDie ?? classProfile?.hpDie) : undefined
   const manaDie = !compact ? (character.vitals?.manaDie ?? classProfile?.manaDie) : undefined
@@ -65,7 +70,7 @@ export function CharacterResourceBars({
   const manaAttrMod = Math.max(0, Math.floor(character.balanceStats?.[manaAttrKey] ?? 0))
 
   const hpTooltip = [
-    hpDie ? `Dado HP (${resolvedClass ?? 'Classe'}): ${hpDie}` : null,
+    hpDie ? `Dado HP — ${resolvedClass ?? 'Classe'}: ${hpDie}` : null,
     character.vitals?.hpRoll != null ? `Rolagem base: ${character.vitals.hpRoll} + Vigor ${vigorMod}` : null,
     bonuses.hp ? `Equipamento: ${bonuses.hp > 0 ? `+${bonuses.hp}` : bonuses.hp}` : null,
   ]
@@ -73,7 +78,7 @@ export function CharacterResourceBars({
     .join(' · ') || undefined
 
   const manaTooltip = [
-    manaDie ? `Dado ${resources.manaLabel} (${resolvedClass ?? 'Classe'}): ${manaDie}` : null,
+    manaDie ? `Dado ${resources.manaLabel} — ${resolvedClass ?? 'Classe'}: ${manaDie}` : null,
     character.vitals?.manaRoll != null ? `Rolagem base: ${character.vitals.manaRoll} + ${manaAttrLabel} ${manaAttrMod}` : null,
     bonuses.mana ? `Equipamento: ${bonuses.mana > 0 ? `+${bonuses.mana}` : bonuses.mana}` : null,
   ]
@@ -81,7 +86,7 @@ export function CharacterResourceBars({
     .join(' · ') || undefined
 
   const caTooltip = [
-    caDie ? `Dado CA Base (${resolvedClass ?? 'Classe'}): ${caDie}` : null,
+    caDie ? `Dado CA Base — ${resolvedClass ?? 'Classe'}: ${caDie}` : null,
     `CA Base: ${ca.base}`,
     ca.bonus ? `Itens defensivos equipados: ${ca.bonus > 0 ? `+${ca.bonus}` : ca.bonus}` : 'Sem itens defensivos equipados',
     `Total: ${ca.total}`,
@@ -101,8 +106,8 @@ export function CharacterResourceBars({
           role="alert"
           className="col-span-full rounded border border-primary/60 bg-primary/15 px-3 py-2 text-xs text-primary"
         >
-          <strong>Fome Vampírica / Compulsão:</strong> Sangue em {hunger.current}/{hunger.max} (limiar ≤{' '}
-          {hunger.threshold}). Consuma uma Reserva de Sangue para conter a Besta.
+          <strong>Fome Vampírica e Compulsão:</strong> Sangue em {hunger.current} de {hunger.max} — limiar até{' '}
+          {hunger.threshold}. Consuma uma Reserva de Sangue para conter a Besta.
         </div>
       ) : null}
       {resources.showHp ? (

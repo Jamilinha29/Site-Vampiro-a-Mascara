@@ -1134,7 +1134,7 @@ export const COMPENDIUM_SEED_ENTRIES: readonly ReferenceEntry[] = [
     "id": "252cd75e-d5e0-465d-a03e-f42457471f59",
     "kind": "ability",
     "itemKey": "empatiaAnimais",
-    "name": "Empatia c/ Animais",
+    "name": "Empatia com Animais",
     "description": "Acalmar, conduzir e treinar animais com manejo adequado.",
     "className": "",
     "faithPath": "",

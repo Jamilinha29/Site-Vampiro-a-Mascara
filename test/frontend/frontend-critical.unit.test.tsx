@@ -349,7 +349,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const authedHeader = screen.getByRole('banner')
     expect(within(authedHeader).getByRole('link', { name: 'Ir ao painel' })).toHaveAttribute('href', '/admin')
     expect(within(authedHeader).getByRole('button', { name: 'Sair' })).toBeInTheDocument()
-    expect(within(authedHeader).queryByRole('link', { name: 'Entrar / Cadastrar' })).toBeNull()
+    expect(within(authedHeader).queryByRole('link', { name: 'Entrar ou Cadastrar' })).toBeNull()
     cleanup()
 
     // Logged-out visitor sees ONLY "Entrar / Cadastrar" and NEVER "Sair"
@@ -362,9 +362,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(homeContainer.innerHTML).not.toContain('max-w-6xl')
     const headerBanner = screen.getByRole('banner')
     expect(headerBanner).toBeInTheDocument()
-    const homeAuthLink = within(headerBanner).getByRole('link', { name: 'Entrar / Cadastrar' })
+    const homeAuthLink = within(headerBanner).getByRole('link', { name: 'Entrar ou Cadastrar' })
     expect(homeAuthLink).toHaveAttribute('href', '/auth/login')
-    expect(homeAuthLink.textContent?.trim()).toBe('Entrar / Cadastrar')
+    expect(homeAuthLink.textContent?.trim()).toBe('Entrar ou Cadastrar')
     expect(within(headerBanner).queryByRole('button', { name: 'Sair' })).toBeNull()
     const desktopNav = within(headerBanner).getByRole('navigation', { name: 'Seções iniciais' })
     const navLinks = within(desktopNav).getAllByRole('link')
@@ -847,7 +847,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getAllByText('Defesa').length).toBe(2)
     expect(screen.getAllByText(/Habilidades/i).length).toBe(2)
     expect(screen.getAllByText(/Armas usadas/i).length).toBe(2)
-    expect(screen.getAllByText(/Foto \/ ilustração/i).length).toBe(2)
+    expect(screen.getAllByText(/Imagem ou ilustração/i).length).toBe(2)
   })
 
   it('RecoverPage renders the updated recovery block layout and handles email request and reset mode', async () => {
@@ -1373,7 +1373,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       lineageStats: { friendsCount: 0, completedActs: 0 },
       characters: [{ id: 'ch-1', name: 'Aldric', species: 'Vampiro', level: 2, isPrimary: true, hp: { current: 10, max: 10 } }],
     })
-    vi.spyOn(api, 'getActiveWallet').mockResolvedValue({ gold: 1, silver: 0, copper: 0 })
+    // 1 ouro = 500 prata; saldo zerado bloqueia compra com Faltam 5 prata
+    vi.spyOn(api, 'getActiveWallet').mockResolvedValue({ gold: 0, silver: 0, copper: 0, bronze: 0 })
     vi.spyOn(api, 'getShopContent').mockResolvedValue([
       {
         id: 'gear-1',
@@ -1404,8 +1405,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
 
     fireEvent.click(await screen.findByRole('button', { name: /Ver detalhes/i }))
-    expect(await screen.findByText(/1 ouro · 0 prata · 0 bronze/i)).toBeInTheDocument()
-    expect(screen.getByText(/Faltam 5 prata/i)).toBeInTheDocument()
+    expect(await screen.findByText(/0 ouro · 0 prata · 0 bronze/i)).toBeInTheDocument()
+    expect(screen.getByText(/Falta equivalente a 5 prata/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirmar compra/i })).toBeDisabled()
   })
 
@@ -1588,7 +1589,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     fireEvent.click(backToTableButtons[0]!)
 
     expect(await screen.findByText('Experiência · XP')).toBeInTheDocument()
-    expect(screen.getByText('75/100')).toBeInTheDocument()
+    expect(screen.getByText('75 de 100')).toBeInTheDocument()
     expect(await screen.findByText('Proteger o relicário')).toBeInTheDocument()
     expect(screen.queryByText(/Objetivos e consequências sincronizam/i)).toBeNull()
   })
@@ -1669,7 +1670,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       </MemoryRouter>,
     )
     expect(screen.getByRole('heading', { name: 'Política de Privacidade' })).toBeInTheDocument()
-    expect(screen.getByText(/13\.709\/2018/)).toBeInTheDocument()
+    expect(screen.getByText(/13\.709 de 2018/)).toBeInTheDocument()
     cleanup()
 
     render(
@@ -1745,7 +1746,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByText(/Privacidade e dados pessoais \(LGPD\)/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Privacidade e dados pessoais — LGPD/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Exportar meus dados/i })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Excluir minha conta' }))
     const dialog = screen.getByRole('dialog')
@@ -1912,9 +1913,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('heading', { name: 'Talentos' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Perícias' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Conhecimentos' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Ofícios' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Especialidades' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Virtudes' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Ofícios e Especialidades' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Humanidade e Virtudes' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Antecedentes' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Patrimônio' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Habilidades' })).toBeInTheDocument()
@@ -1924,9 +1924,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Consciência')).toBeInTheDocument()
     expect(screen.queryByText('Trilha / Humanidade')).toBeNull()
 
-    // Especialidade definida na criação da ficha é exibida em leitura (1/2)
+    // Especialidade definida na criação da ficha é exibida em leitura — 1 de 2
     expect(screen.getByText('Corte Real')).toBeInTheDocument()
-    expect(screen.getAllByText('1/2').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('1 de 2').length).toBeGreaterThanOrEqual(1)
 
     // No Wizard de criação, toggleSpecialty limita a escolha a 2 especialidades (máx. 1 por aptidão)
     const { useCharacterWizardStore } = await import('../../frontend/src/stores/characterWizardStore')
@@ -1993,6 +1993,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
           id: 'ch-mortal',
           name: 'ALDRIC',
           species: 'Caçadores',
+          characterClass: 'Elementalista',
           clan: null,
           level: 1,
           xp: 5,
@@ -2233,8 +2234,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     // Switch to Vampiro: High/Low clan groups, clan detail card, collapsible Bloodlines, independent conditions
     fireEvent.click(screen.getByRole('button', { name: /Vampiros/i }))
     const ventrueBtn = await screen.findByRole('button', { name: /Ventrue/i })
-    expect(screen.getByText(/Alto Clã \(1\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/Baixo Clã \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Alto Clã · 1/i)).toBeInTheDocument()
+    expect(screen.getByText(/Baixo Clã · 1/i)).toBeInTheDocument()
     fireEvent.click(ventrueBtn)
     expect(screen.getByText('Dominação, Fortitude, Presença')).toBeInTheDocument()
     expect(screen.getByText('Paladar refinado')).toBeInTheDocument()
@@ -2243,7 +2244,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(useCharacterWizardStore.getState().lineageCondition).toBe('Expulso')
     // Bloodlines collapsed by default, expands on click
     expect(screen.queryByText('Gárgulas')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Bloodlines \(opcional\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bloodlines — Opcional/i }))
     expect(await screen.findByText('Gárgulas')).toBeInTheDocument()
 
     // Switch to Caçadores: displays Ordem, Classe sugerida, Presas
@@ -2284,7 +2285,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
     expect(screen.getByText('Vínculo e Motivação')).toBeInTheDocument()
     expect(screen.queryByText('Juramento de Sangue')).toBeNull()
-    expect(screen.getByText(/Juramento \/ Alvo da Caçada/i)).toBeInTheDocument()
+    expect(screen.getByText(/Juramento e Alvo da Caçada/i)).toBeInTheDocument()
     cleanup()
 
     // 5) Step 4 Attributes: "Pontos restantes: X / 6", locked virtues, no "XP Inicial" card
@@ -2300,7 +2301,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    expect(screen.getByText(/Pontos restantes: 6 \/ 6/i)).toBeInTheDocument()
+    expect(screen.getByText(/Pontos restantes: 6 de 6/i)).toBeInTheDocument()
     expect(screen.queryByText('XP Inicial')).toBeNull()
     const courageDot = screen.getByRole('button', { name: 'Coragem: 5 de 5' })
     expect(courageDot).toBeDisabled()
@@ -2316,7 +2317,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         </MemoryRouter>
       </QueryClientProvider>,
     )
-    const openCustomBtn = screen.getByRole('button', { name: /\+ Adicionar habilidade personalizada/i })
+    const openCustomBtn = screen.getByRole('button', { name: /Escolher ou criar habilidade/i })
     expect(openCustomBtn).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Adicionar habilidade$/i })).toBeNull()
     fireEvent.click(openCustomBtn)
@@ -2441,7 +2442,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
 
     // Focused list shown immediately with focus attributes, milestone, specialization and skills
     expect(await screen.findByText('Paladino Solar')).toBeInTheDocument()
-    expect(screen.getByText(/Subclasses focadas para seus atributos \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Subclasses focadas para seus atributos · 1/i)).toBeInTheDocument()
     expect(screen.getByText(/Voto da Aurora na Catedral/i)).toBeInTheDocument()
     expect(screen.getByText(/Golpe Radiante, Égide de Prata/i)).toBeInTheDocument()
     expect(subclassSpy).toHaveBeenCalledWith('Cavaleiro', {
@@ -2454,13 +2455,13 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.queryByText('Cavaleiro da Peste')).toBeNull()
     expect(screen.queryByText('Estrategista da Corte')).toBeNull()
 
-    // Expanding "Outras subclasses da classe" reveals religion/attribute requirements and disables selection
-    const expandBtn = screen.getByRole('button', { name: /Outras subclasses da classe \(2\)/i })
+    // Expanding "Outras subclasses elegíveis da classe" reveals attribute requirements for compatible class/faith while keeping opposite religion hidden
+    const expandBtn = screen.getByRole('button', { name: /Outras subclasses elegíveis da classe · 1/i })
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(expandBtn)
     expect(expandBtn).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Cavaleiro da Peste')).toBeInTheDocument()
-    expect(screen.getByText('Requer Religião: Trevas')).toBeInTheDocument()
+    expect(screen.queryByText('Cavaleiro da Peste')).toBeNull()
+    expect(screen.getByText('Estrategista da Corte')).toBeInTheDocument()
     expect(screen.getByText('Inteligência 3 (atual: 0)')).toBeInTheDocument()
 
     // Selecting eligible focused subclass invokes onSelectSubclass

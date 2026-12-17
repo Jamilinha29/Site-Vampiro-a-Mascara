@@ -10,7 +10,7 @@ export type GlossaryClassId = (typeof GLOSSARY_CLASSES)[number]['id']
 export const MONSTER_TYPES = [
   'Vampiro',
   'Lobisomem',
-  'Ghost / Espectro',
+  'Ghost ou Espectro',
   'Demônio',
   'Colosso',
   'Bestas da noite',

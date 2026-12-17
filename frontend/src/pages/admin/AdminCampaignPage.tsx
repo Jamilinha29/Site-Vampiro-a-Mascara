@@ -117,7 +117,7 @@ function CampaignRulesCard({
  <h2 className="text-xs uppercase tracking-wide text-secondary">Regras da campanha</h2>
  {!canEdit ? (
  <span className="rounded border border-outline-variant/40 px-2 py-0.5 text-[10px] uppercase text-on-surface-variant">
- Somente leitura (ADM edita)
+ Somente leitura · ADM edita
  </span>
  ) : null}
  </div>
@@ -175,14 +175,14 @@ function CampaignRulesCard({
  />
  </label>
  <label className="text-xs text-on-surface-variant">
- Época / filtro do catálogo
+ Época ou filtro do catálogo
  <select
  className="input-feudal mt-1 w-full"
  disabled={!canEdit}
  value={era}
  onChange={(event) => setEra(event.target.value as NonNullable<CampaignRules['era']>)}
  >
- <option value="fantasia_medieval">Fantasia medieval (Padrão Beladona)</option>
+ <option value="fantasia_medieval">Fantasia medieval · Padrão Beladona</option>
  <option value="medieval">Base medieval estrita</option>
  <option value="todas">Todas as entradas medievais</option>
  </select>
@@ -208,8 +208,8 @@ function CampaignRulesCard({
  value={initiativeRule}
  onChange={(event) => setInitiativeRule(event.target.value as 'uniform' | 'by_class')}
  >
- <option value="by_class">Por Classe (padrão — fórmula de cada classe; sem classe usa 1d20 + Raciocínio)</option>
- <option value="uniform">Regra Única (1d20 + Raciocínio para todos)</option>
+ <option value="by_class">Por Classe · fórmula de cada classe ou 1d20 + Raciocínio</option>
+ <option value="uniform">Regra Única · 1d20 + Raciocínio para todos</option>
  </select>
  </label>
  </div>
@@ -308,13 +308,13 @@ export default function AdminCampaignPage() {
  const recipientOptions = (() => {
  const map = new Map<string, string>()
  for (const seat of selectedSession?.seats ?? []) {
- if (seat.email) map.set(seat.email, `${seat.displayName} (${seat.characterName})`)
+ if (seat.email) map.set(seat.email, `${seat.displayName} · ${seat.characterName}`)
  }
  for (const p of selectedSession?.presence ?? []) {
  if (p.email && !map.has(p.email)) map.set(p.email, p.displayName)
  }
  for (const pl of players.data ?? []) {
- if (pl.email && !map.has(pl.email)) map.set(pl.email, `${pl.displayName} (${pl.handle})`)
+ if (pl.email && !map.has(pl.email)) map.set(pl.email, `${pl.displayName} · ${pl.handle}`)
  }
  return [...map.entries()].map(([email, label]) => ({ email, label }))
  })()

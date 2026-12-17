@@ -77,7 +77,7 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
       />,
     )
 
-    expect(screen.getByText(/Habilidades:\s*2\s*\/\s*2/i)).toBeTruthy()
+    expect(screen.getByText(/Habilidades:\s*2 de 2/i)).toBeTruthy()
     const createBtn = screen.getByRole('button', { name: /Criar Habilidade/i }) as HTMLButtonElement
     expect(createBtn.disabled).toBe(true)
 
@@ -94,7 +94,7 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
         </ToastProvider>
       </QueryClientProvider>,
     )
-    expect(screen.getByText(/3\s*\/\s*2\s*\(legado\)/i)).toBeTruthy()
+    expect(screen.getByText(/3 de 2 — legado/i)).toBeTruthy()
     expect(screen.getByText('Golpe 3')).toBeTruthy()
   })
 
@@ -107,9 +107,9 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
 
     wrap(<PendingRewardsBanner character={CHAR_WITH_REWARDS} onOpenSkillsTab={vi.fn()} />)
 
-    expect(screen.getByText(/Habilidades:\s*2\s*\/\s*7/i)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Escolher 1ª Subclasse \(Nv\. 5\)/i })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Escolher 2ª Subclasse \(Nv\. 10\)/i })).toBeTruthy()
+    expect(screen.getAllByText(/Habilidades · 2 de 7/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('button', { name: /Escolher 1ª Subclasse — Nível 5/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Escolher 2ª Subclasse — Nível 10/i })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /\+1 Atributo/i }))
     fireEvent.click(screen.getByRole('button', { name: /Aplicar \+1 em Vigor/i }))
@@ -135,7 +135,7 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
     expect(screen.getByText(/Grau 3 · Nível 14/i)).toBeTruthy()
     expect(screen.getByText(/Grau 4 · Nível 18/i)).toBeTruthy()
     expect(screen.getByText(/Despertar do Sangue/i)).toBeTruthy()
-    expect(screen.getByText(/Linha de Progressão Oficial \(Nível 0 ao 20\)/i)).toBeTruthy()
+    expect(screen.getByText(/Linha de Progressão Oficial — Nível 0 ao 20/i)).toBeTruthy()
   })
 
   it('PhasedCombatPlayerBar exibe barra fixa, estado Aguardando reação, Rolar Dano metade inteira e Concluir minha vez', () => {
@@ -191,7 +191,7 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
 
     expect(screen.getByText(/Round 1/i)).toBeTruthy()
     expect(screen.getByText(/Aguardando reação do oponente/i)).toBeTruthy()
-    expect(screen.getByText(/Reações do Oponente: 2\/3/i)).toBeTruthy()
+    expect(screen.getByText(/Reações do Oponente: 2 de 3/i)).toBeTruthy()
 
     const readyCombat: PhasedCombatState = {
       ...baseCombat,
@@ -313,7 +313,7 @@ describe('Funcionalidades 2 — Etapa 6 UI: Limite de Habilidades, Recompensas, 
     expect((screen.getByRole('button', { name: /Aceitar Golpe/i }) as HTMLButtonElement).disabled).toBe(false)
 
     // NpcCareModal exibe atendimento visual sem JSON
-    expect(screen.getByText(/Atendimento \/ Purificação por NPC/i)).toBeTruthy()
+    expect(screen.getByText(/Atendimento e Purificação por NPC/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Confirmar Atendimento/i })).toBeTruthy()
   })
 })

@@ -3,10 +3,11 @@ import { useMutation } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useToast } from '../ui/useToast'
 import {
-  FIELD_CRAFT_RECIPES,
   SPECIALTY_MASTERY_TIERS,
   evaluateCraftActionPermission,
+  filterCraftRecipesForCharacter,
   getSpecialtyMasteryTier,
+  isItemCompatibleMaterialForRecipe,
   type FieldCraftRecipe,
 } from '../../lib/valdombraRules'
 import type { ProfileCharacterSummary } from '../../types/profile'
@@ -56,9 +57,21 @@ export function CraftWorkbenchPanel({ character, sessionId, onCharacterUpdated }
     [character.inventory],
   )
   const materialItems = useMemo(
-    () => (character.inventory ?? []).filter((i) => (i.quantity ?? i.charges ?? 1) > 0),
+    () => (character.inventory ?? []).filter((i) => (i.quantity ?? 1) > 0),
     [character.inventory],
   )
+  const visibleRecipes = useMemo(() => {
+    if (!activeSpec) return []
+    const families = [
+      activeSpec.oficioOrigemId,
+      character.identity?.craftFamilies?.[0],
+      character.identity?.craftFamilies?.[1],
+    ].filter((v): v is string => Boolean(v && v.trim()))
+    const forActive = filterCraftRecipesForCharacter(
+      activeSpec.oficioOrigemId ? [activeSpec.oficioOrigemId] : families,
+    )
+    return forActive.length > 0 ? forActive : filterCraftRecipesForCharacter(families)
+  }, [activeSpec, character.identity?.craftFamilies])
 
   const craftMutation = useMutation({
     mutationFn: (recipe: FieldCraftRecipe) =>
@@ -72,7 +85,7 @@ export function CraftWorkbenchPanel({ character, sessionId, onCharacterUpdated }
     onSuccess: (res) => {
       onCharacterUpdated?.(res.character)
       push(
-        `${res.outcomeLabel} (1d20[${res.roll.d20}] + ${res.roll.attribute + res.roll.aptitude + res.roll.specialtyBonus} = ${res.roll.total} vs CD ${res.roll.difficulty})${res.succeeded ? ' · +1 Conhecimento' : ''}`,
+        `${res.outcomeLabel} · 1d20 ${res.roll.d20} + bônus ${res.roll.attribute + res.roll.aptitude + res.roll.specialtyBonus} = ${res.roll.total} contra CD ${res.roll.difficulty}${res.succeeded ? ' · +1 Conhecimento' : ''}`,
         res.succeeded ? 'success' : 'error',
       )
     },
@@ -99,7 +112,7 @@ export function CraftWorkbenchPanel({ character, sessionId, onCharacterUpdated }
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
-              Bancada de Ofício & Alquimia de Campo
+              Bancada de Ofício e Alquimia de Campo
             </p>
             <h3 className="mt-0.5 font-serif text-lg text-on-surface">
               {activeSpec.craftName} · Nv. {tier.level} — {tier.title}
@@ -132,7 +145,7 @@ export function CraftWorkbenchPanel({ character, sessionId, onCharacterUpdated }
                   const sTier = getSpecialtyMasteryTier(s.specialtyLevel)
                   return (
                     <option key={s.craftKey} value={s.craftKey}>
-                      {s.craftName} (Nv. {sTier.level} · {sTier.title})
+                      {s.craftName} · Nv. {sTier.level} — {sTier.title}
                     </option>
                   )
                 })}
@@ -168,122 +181,147 @@ export function CraftWorkbenchPanel({ character, sessionId, onCharacterUpdated }
                     : 'border-outline-variant/30 text-on-surface-variant opacity-75'
               }`}
             >
-              Nv.{t.level} {t.title} (+{t.bonus})
+              Nv. {t.level} {t.title} · +{t.bonus}
             </span>
           ))}
         </div>
       </section>
 
-      <ul className="grid gap-3 md:grid-cols-2">
-        {FIELD_CRAFT_RECIPES.map((recipe) => {
-          const perm = evaluateCraftActionPermission({
-            specialtyLevel: tier.level,
-            actionKind: recipe.actionKind,
-            targetRarity: recipe.rarity,
-            isPoison: recipe.isPoison,
-            requiresSecretRecipe: recipe.requiresSecretRecipe,
-            recipeKey: recipe.key,
-            unlockedRecipes: activeSpec.unlockedRecipes,
-            familyLabel: activeSpec.oficioOrigemId,
-          })
-          const needsGearTarget =
-            recipe.actionKind === 'repair_minor' ||
-            recipe.actionKind === 'repair_full' ||
-            recipe.actionKind === 'evolve'
-          const needsMaterial = recipe.materialKeywords.length > 0
+      {visibleRecipes.length === 0 ? (
+        <div className="rounded-lg border border-outline-variant/35 bg-surface-container-low/40 p-4 text-xs text-on-surface-variant">
+          Nenhuma receita específica cadastrada para a família de ofício {activeSpec.oficioOrigemId}.
+        </div>
+      ) : (
+        <ul className="grid gap-3 md:grid-cols-2">
+          {visibleRecipes.map((recipe) => {
+            const perm = evaluateCraftActionPermission({
+              specialtyLevel: tier.level,
+              actionKind: recipe.actionKind,
+              targetRarity: recipe.rarity,
+              isPoison: recipe.isPoison,
+              requiresSecretRecipe: recipe.requiresSecretRecipe,
+              recipeKey: recipe.key,
+              unlockedRecipes: activeSpec.unlockedRecipes,
+              familyLabel: activeSpec.oficioOrigemId,
+            })
+            const needsGearTarget =
+              recipe.actionKind === 'repair_minor' ||
+              recipe.actionKind === 'repair_full' ||
+              recipe.actionKind === 'evolve'
+            const needsMaterial = recipe.materialKeywords.length > 0
+            const compatibleMaterials = needsMaterial
+              ? materialItems.filter((item) => isItemCompatibleMaterialForRecipe(item, recipe))
+              : []
+            const missingMaterial = needsMaterial && compatibleMaterials.length === 0
 
-          return (
-            <li
-              key={recipe.key}
-              className={`flex flex-col justify-between gap-2.5 rounded-lg border p-3.5 ${
-                perm.allowed
-                  ? 'border-outline-variant/40 bg-surface-container-low/45'
-                  : 'border-outline-variant/25 bg-surface-container-lowest/40 opacity-80'
-              }`}
-            >
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {!perm.allowed ? (
-                      <span
-                        className="material-symbols-outlined text-base text-primary"
-                        aria-label="Bloqueado"
-                      >
-                        lock
-                      </span>
-                    ) : null}
-                    <p className="font-serif text-sm font-semibold text-on-surface">{recipe.name}</p>
-                  </div>
-                  <span className="rounded border border-outline-variant/40 px-1.5 py-0.5 text-[10px] uppercase text-secondary">
-                    Nv. {recipe.requiredLevel} · {recipe.rarity}
-                  </span>
-                </div>
-                <p className="text-xs text-on-surface-variant">{recipe.description}</p>
-                <p className="text-[11px] text-on-surface-variant">
-                  <strong>Insumo:</strong> {recipe.materialLabel} · <strong>CD:</strong> {recipe.difficulty}
-                </p>
-
-                {!perm.allowed ? (
-                  <p className="rounded border border-primary/45 bg-primary/10 px-2.5 py-1.5 text-[11px] font-medium text-primary">
-                    {perm.reason}
-                  </p>
-                ) : (
-                  <div className="space-y-1.5 pt-1">
-                    {needsGearTarget ? (
-                      <select
-                        aria-label={`Equipamento alvo para ${recipe.name}`}
-                        className="input-feudal w-full py-1 pl-2 text-xs normal-case"
-                        value={targetItemByRecipe[recipe.key] ?? ''}
-                        onChange={(e) =>
-                          setTargetItemByRecipe((prev) => ({ ...prev, [recipe.key]: e.target.value }))
-                        }
-                      >
-                        <option value="">Selecionar equipamento automaticamente…</option>
-                        {gearItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} ({item.rarity}
-                            {item.durability ? ` · ${item.durability.current}/${item.durability.max}` : ''})
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                    {needsMaterial ? (
-                      <select
-                        aria-label={`Material para ${recipe.name}`}
-                        className="input-feudal w-full py-1 pl-2 text-xs normal-case"
-                        value={materialByRecipe[recipe.key] ?? ''}
-                        onChange={(e) =>
-                          setMaterialByRecipe((prev) => ({ ...prev, [recipe.key]: e.target.value }))
-                        }
-                      >
-                        <option value="">Detectar material compatível na bolsa…</option>
-                        {materialItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} (×{item.quantity ?? item.charges ?? 1})
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="btn-primary w-full py-1.5 text-xs"
-                disabled={!perm.allowed || craftMutation.isPending}
-                onClick={() => craftMutation.mutate(recipe)}
+            return (
+              <li
+                key={recipe.key}
+                className={`flex flex-col justify-between gap-2.5 rounded-lg border p-3.5 ${
+                  perm.allowed && !missingMaterial
+                    ? 'border-outline-variant/40 bg-surface-container-low/45'
+                    : 'border-outline-variant/25 bg-surface-container-lowest/40 opacity-85'
+                }`}
               >
-                {!perm.allowed
-                  ? `Bloqueado · Requer Nv. ${perm.requiredLevel}`
-                  : craftMutation.isPending
-                    ? 'Executando teste…'
-                    : `Executar (1d20 + Ofício +${tier.bonus})`}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {!perm.allowed || missingMaterial ? (
+                        <span
+                          className="material-symbols-outlined text-base text-primary"
+                          aria-label="Bloqueado"
+                        >
+                          lock
+                        </span>
+                      ) : null}
+                      <p className="font-serif text-sm font-semibold text-on-surface">{recipe.name}</p>
+                    </div>
+                    <span className="rounded border border-outline-variant/40 px-1.5 py-0.5 text-[10px] uppercase text-secondary">
+                      Nv. {recipe.requiredLevel} · {recipe.rarity}
+                    </span>
+                  </div>
+                  <p className="text-xs text-on-surface-variant">{recipe.description}</p>
+                  <p className="text-[11px] text-on-surface-variant">
+                    <strong>Insumo:</strong> {recipe.materialLabel} ·{' '}
+                    <strong
+                      className="cursor-help underline decoration-dotted"
+                      title="Classe de Dificuldade — valor mínimo necessário no teste de 1d20 + Ofício"
+                    >
+                      CD
+                    </strong>{' '}
+                    {recipe.difficulty}
+                  </p>
+
+                  {!perm.allowed ? (
+                    <p className="rounded border border-primary/45 bg-primary/10 px-2.5 py-1.5 text-[11px] font-medium text-primary">
+                      {perm.reason}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 pt-1">
+                      {needsGearTarget ? (
+                        <select
+                          aria-label={`Equipamento alvo para ${recipe.name}`}
+                          className="input-feudal w-full py-1 pl-2 text-xs normal-case"
+                          value={targetItemByRecipe[recipe.key] ?? ''}
+                          onChange={(e) =>
+                            setTargetItemByRecipe((prev) => ({ ...prev, [recipe.key]: e.target.value }))
+                          }
+                        >
+                          <option value="">Selecionar equipamento automaticamente…</option>
+                          {gearItems.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {item.rarity}
+                              {item.durability ? ` · ${item.durability.current} de ${item.durability.max}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      {needsMaterial ? (
+                        missingMaterial ? (
+                          <p className="rounded border border-primary/45 bg-primary/10 px-2.5 py-1.5 text-[11px] font-medium text-primary">
+                            Material necessário ausente na bolsa
+                          </p>
+                        ) : (
+                          <select
+                            aria-label={`Material para ${recipe.name}`}
+                            className="input-feudal w-full py-1 pl-2 text-xs normal-case"
+                            value={materialByRecipe[recipe.key] ?? ''}
+                            onChange={(e) =>
+                              setMaterialByRecipe((prev) => ({ ...prev, [recipe.key]: e.target.value }))
+                            }
+                          >
+                            <option value="">Detectar material compatível na bolsa…</option>
+                            {compatibleMaterials.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name} · {item.quantity ?? item.charges ?? 1} un.
+                              </option>
+                            ))}
+                          </select>
+                        )
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-primary w-full py-1.5 text-xs"
+                  disabled={!perm.allowed || missingMaterial || craftMutation.isPending}
+                  onClick={() => craftMutation.mutate(recipe)}
+                >
+                  {!perm.allowed
+                    ? `Bloqueado · Requer Nv. ${perm.requiredLevel}`
+                    : missingMaterial
+                      ? 'Material necessário ausente na bolsa'
+                      : craftMutation.isPending
+                        ? 'Executando teste…'
+                        : `Executar teste — 1d20 + Ofício +${tier.bonus}`}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }

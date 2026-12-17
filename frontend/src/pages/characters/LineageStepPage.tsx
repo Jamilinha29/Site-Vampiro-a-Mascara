@@ -351,7 +351,7 @@ export default function LineageStepPage() {
         <Section
           number="02"
           title="Clã Vampírico na Idade das Trevas"
-          hint="Selecione o Clã (agrupado entre Alto Clã e Baixo Clã) e, de forma independente, o estágio e a condição de linhagem."
+          hint="Selecione o Clã — agrupado entre Alto Clã e Baixo Clã — e, de forma independente, o estágio e a condição de linhagem."
           action={
             <div className="relative w-full max-w-xs">
               <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
@@ -376,9 +376,9 @@ export default function LineageStepPage() {
               {groupedClans.map((group) => (
                 <div key={group.label}>
                   <p className="mb-2 text-[10px] font-bold tracking-[0.16em] text-secondary uppercase">
-                    {group.label} ({group.items.length})
+                    {group.label} · {group.items.length}
                   </p>
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                     {group.items.map((clan) => {
                       const selected = clanId === clan.id || clanName === clan.name
                       const epithet = metaString(clan.metadata, 'epithet')
@@ -387,7 +387,7 @@ export default function LineageStepPage() {
                           key={clan.id}
                           type="button"
                           onClick={() => setClan(clan.id, clan.name)}
-                          className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
+                          className={`flex h-full flex-col rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
                             selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
                           }`}
                         >
@@ -442,7 +442,7 @@ export default function LineageStepPage() {
             </div>
           ) : null}
 
-          {/* Bloodlines (seção colapsável) */}
+          {/* Bloodlines */}
           <div className="mt-4 rounded-lg border border-border-subtle bg-bg-inset/50">
             <button
               type="button"
@@ -454,7 +454,7 @@ export default function LineageStepPage() {
                 <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">
                   water_drop
                 </span>
-                <span>Bloodlines (opcional)</span>
+                <span>Bloodlines — Opcional</span>
                 {bloodlineName ? <span className="badge-crimson">{bloodlineName}</span> : null}
               </span>
               <span className="material-symbols-outlined text-base text-on-surface-variant" aria-hidden="true">
@@ -518,7 +518,7 @@ export default function LineageStepPage() {
             ) : null}
           </div>
 
-          {/* Estágio vampírico + Condição especial (independentes — nunca apagam o clã) */}
+          {/* Estágio vampírico + Condição especial */}
           <div className="mt-5 grid gap-4 rounded-lg border border-border-subtle bg-bg-inset/50 p-4 md:grid-cols-2">
             <div>
               <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
@@ -575,7 +575,7 @@ export default function LineageStepPage() {
       ) : null}
 
       {species === 'mortal' ? (
-        <Section number="02" title="Ordem / Clã de Caçadores" hint="Escolha a ordem mortal que vincula o personagem.">
+        <Section number="02" title="Ordem e Clã de Caçadores" hint="Escolha a ordem mortal que vincula o personagem.">
           <MortalOrderPicker clanName={clanName} onPick={(name) => setClan(name, name)} />
         </Section>
       ) : null}

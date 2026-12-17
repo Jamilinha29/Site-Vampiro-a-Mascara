@@ -1,5 +1,6 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { DotRating } from '../../components/domain/DotRating'
+import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import {
   INITIAL_ATTRIBUTE_POINTS,
@@ -9,6 +10,7 @@ import {
 } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import {
+  computeCaBaseFromRoll,
   computeInitiativeSpec,
   computeMaxHp,
   computeMaxMana,
@@ -17,6 +19,7 @@ import {
   getOfficialClassProfile,
   OFFICIAL_ATTRIBUTE_LABELS,
 } from '../../lib/valdombraRules'
+import { api } from '../../services/api'
 import { ATTRIBUTE_GROUPS, useCharacterWizardStore } from '../../stores/characterWizardStore'
 import { CharacterWizardLayout } from './CharacterWizardLayout'
 
@@ -32,29 +35,26 @@ function virtueHintForClass(characterClass: string | null): string {
   return 'Virtudes iniciam zeradas e travadas na criação. Apenas Assassino, Caçador, Ladino (+2 Coragem) e Cavaleiro (+3 Consciência, +1 Autocontrole, +2 Coragem) recebem bônus inicial automático.'
 }
 
-function rollDie(sides: number): number {
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const buf = new Uint32Array(1)
-    crypto.getRandomValues(buf)
-    return (buf[0]! % sides) + 1
-  }
-  return Math.floor(Math.random() * sides) + 1
-}
-
 export default function AttributesStepPage() {
   const { compendium } = useCompendium()
+  const { push } = useToast()
   const attributes = useCharacterWizardStore((s) => s.attributes)
   const species = useCharacterWizardStore((s) => s.species)
   const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
   const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
   const hpDieStore = useCharacterWizardStore((s) => s.hpDie)
   const hpRoll = useCharacterWizardStore((s) => s.hpRoll ?? s.hpValue)
+  const hpRolledLocked = useCharacterWizardStore((s) => s.hpRolledLocked)
   const manaDieStore = useCharacterWizardStore((s) => s.manaDie)
   const manaRoll = useCharacterWizardStore((s) => s.manaRoll ?? s.manaValue)
+  const manaRolledLocked = useCharacterWizardStore((s) => s.manaRolledLocked)
   const caBaseRoll = useCharacterWizardStore((s) => s.caBaseRoll ?? s.caValue)
+  const caRolledLocked = useCharacterWizardStore((s) => s.caRolledLocked)
+  const draftRollToken = useCharacterWizardStore((s) => s.draftRollToken)
   const characterClass = useCharacterWizardStore((s) => s.characterClass)
   const setAttribute = useCharacterWizardStore((s) => s.setAttribute)
   const setVitals = useCharacterWizardStore((s) => s.setVitals)
+  const [rollingTarget, setRollingTarget] = useState<'hp' | 'mana' | 'ca' | null>(null)
 
   const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label
   const speciesResolved =
@@ -66,9 +66,9 @@ export default function AttributesStepPage() {
           ? `Outras espécies · ${otherLabel}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
           : 'Outras espécies'
 
-  const resources = resolveResourceProfile(speciesResolved)
+  const resources = resolveResourceProfile(speciesResolved, characterClass)
   const virtues = useMemo(() => initialVirtuesForClass(characterClass), [characterClass])
-  const humanity = virtues.conscience + virtues.selfControl
+  const humanity = species === 'vampiro' ? 0 : 10
   const willpower = virtues.courage
 
   const classProfile = useMemo(() => getOfficialClassProfile(characterClass), [characterClass])
@@ -86,7 +86,8 @@ export default function AttributesStepPage() {
   const manaAttrMod = Math.max(0, Math.floor(attributes[manaAttrKey] ?? 0))
 
   const totalHp = hpRoll != null ? computeMaxHp(hpRoll, attributes) : null
-  const totalMana = manaRoll != null ? computeMaxMana(manaRoll, characterClass, attributes) : null
+  const totalMana = resources.showMana && manaRoll != null ? computeMaxMana(manaRoll, characterClass, attributes) : null
+  const totalCaBase = caBaseRoll != null ? computeCaBaseFromRoll(caBaseRoll) : null
 
   const initiativeMode = compendium.rules.initiativeRule ?? 'by_class'
   const initSpec = useMemo(
@@ -118,12 +119,39 @@ export default function AttributesStepPage() {
   )
   const remainingAttributePoints = Math.max(0, INITIAL_ATTRIBUTE_POINTS - totalAttributePoints)
 
+  async function executeSingleRoll(target: 'hp' | 'mana' | 'ca') {
+    if (!classProfile || rollingTarget) return
+    setRollingTarget(target)
+    try {
+      const res = await api.creationRoll({
+        species: speciesResolved,
+        characterClass: classProfile.className,
+        target,
+        draftRollToken: draftRollToken ?? undefined,
+        attributes,
+      })
+      setVitals({
+        draftRollToken: res.draftRollToken,
+        hpDie,
+        manaDie,
+        caDie,
+        ...(res.hpRoll != null ? { hpRoll: res.hpRoll, hpValue: res.hpRoll, hpRolledLocked: true } : {}),
+        ...(res.manaRoll != null ? { manaRoll: res.manaRoll, manaValue: res.manaRoll, manaRolledLocked: true } : {}),
+        ...(res.caBaseRoll != null ? { caBaseRoll: res.caBaseRoll, caValue: res.caBaseRoll, caRolledLocked: true } : {}),
+      })
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Não foi possível rolar o dado.', 'error')
+    } finally {
+      setRollingTarget(null)
+    }
+  }
+
   return (
     <CharacterWizardLayout>
       <Section
         number="01"
         title="Atributos Fundamentais"
-        hint={`Distribua livremente até ${INITIAL_ATTRIBUTE_POINTS} pontos entre os 9 atributos (máximo de ${MAX_INITIAL_ATTRIBUTE} em um único atributo).`}
+        hint={`Distribua livremente até ${INITIAL_ATTRIBUTE_POINTS} pontos entre os 9 atributos — máximo de ${MAX_INITIAL_ATTRIBUTE} em um único atributo.`}
         pill={
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
@@ -136,7 +164,7 @@ export default function AttributesStepPage() {
             <span className="material-symbols-outlined text-sm" aria-hidden="true">
               {remainingAttributePoints === 0 ? 'check_circle' : 'tune'}
             </span>
-            Pontos restantes: {remainingAttributePoints} / {INITIAL_ATTRIBUTE_POINTS}
+            Pontos restantes: {remainingAttributePoints} de {INITIAL_ATTRIBUTE_POINTS}
           </span>
         }
       >
@@ -182,7 +210,7 @@ export default function AttributesStepPage() {
       <Section
         number="02"
         title="Virtudes"
-        hint={virtueHintForClass(characterClass)}
+        hint={virtueHintForClass(characterClass).replace(/[()]/g, '')}
         pill={
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-bg-inset px-3 py-1 text-[11px] font-semibold text-text-muted">
             <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">lock</span>
@@ -193,8 +221,8 @@ export default function AttributesStepPage() {
         <div className="grid gap-3">
           {(
             [
-              { key: 'conscience' as const, label: 'Consciência / Convicção' },
-              { key: 'selfControl' as const, label: 'Autocontrole / Instinto' },
+              { key: 'conscience' as const, label: 'Consciência' },
+              { key: 'selfControl' as const, label: 'Autocontrole' },
               { key: 'courage' as const, label: 'Coragem' },
             ] as const
           ).map((v) => (
@@ -222,39 +250,46 @@ export default function AttributesStepPage() {
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <StatBox label="Humanidade" value={humanity} formula="Consciência + Autocontrole" />
-          <StatBox label="Vontade Base" value={willpower} formula="Igual à Coragem" />
+          <StatBox
+            label="Humanidade"
+            value={humanity}
+            formula={species === 'vampiro' ? 'Vampiro inicia com Humanidade 0' : 'Humano e demais espécies iniciam com 10'}
+          />
+          <StatBox label="Vontade Base" value={willpower} formula="Definida pela Coragem" />
           <StatBox
             label="Iniciativa"
             value={`+${initSpec.modifier}`}
-            formula={`${initSpec.formula} (${initSpec.attributeLabel} ${initSpec.attributeValue}${initSpec.classBonus ? ` + ${initSpec.classBonus}` : ''})`}
+            formula={`${initSpec.formula} · ${initSpec.attributeLabel} ${initSpec.attributeValue}${initSpec.classBonus ? ` + ${initSpec.classBonus}` : ''}`}
           />
         </div>
       </Section>
 
       <Section
         number="03"
-        title="Vitalidade, Reservas e CA Base da Classe"
-        hint="Os dados são definidos automaticamente pela Classe escolhida na Etapa 02. Role aqui ou informe o valor puro do dado — os modificadores de atributo são recalculados em tempo real."
+        title="HP, Reservas e CA Base da Classe"
+        hint="Cada dado inicial permite 1 única rolagem oficial travada no servidor. Os atributos escolhidos acima somam automaticamente."
       >
         {!classProfile ? (
           <div className="rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm text-warning">
-            Escolha a <strong>Classe</strong> na Etapa 02 (Identidade) para liberar os dados oficiais de HP, Mana e CA Base.
+            Escolha a <strong>Classe</strong> na Etapa 02 — Identidade — para liberar as rolagens oficiais.
           </div>
         ) : (
           <div className={`grid gap-4 lg:items-stretch ${resources.showMana ? 'lg:grid-cols-3' : 'md:grid-cols-2'}`}>
             <VitalRollCard
-              label={`HP / Vitalidade · ${classProfile.className}`}
+              label={`HP · ${classProfile.className}`}
               die={hpDie}
               rollValue={hpRoll}
               max={hpMaxAllowed}
+              locked={hpRolledLocked || hpRoll != null}
+              rolling={rollingTarget === 'hp'}
               rollButtonLabel="Rolar HP"
-              modifierLabel="Vigor"
+              modifierLabel={`Modificador — ${'Vigor'}`}
               modifierValue={vigorMod}
+              modifierSign="+"
+              totalLabel="HP Inicial"
               totalValue={totalHp}
-              footnote="Ao subir de nível, rola novamente o Dado HP da classe + Vigor."
-              onRoll={() => setVitals({ hpDie, hpRoll: rollDie(hpMaxAllowed) })}
-              onValueChange={(v) => setVitals({ hpDie, hpRoll: v })}
+              footnote="HP inicial equivale ao dado rolado + Vigor. Ao subir de nível, soma novo dado da classe + Vigor."
+              onRoll={() => void executeSingleRoll('hp')}
             />
 
             {resources.showMana ? (
@@ -263,42 +298,48 @@ export default function AttributesStepPage() {
                 die={manaDie}
                 rollValue={manaRoll}
                 max={manaMaxAllowed}
+                locked={manaRolledLocked || manaRoll != null}
+                rolling={rollingTarget === 'mana'}
                 rollButtonLabel={`Rolar ${resources.manaLabel}`}
-                modifierLabel={manaAttrLabel}
+                modifierLabel={`Modificador — ${manaAttrLabel}`}
                 modifierValue={manaAttrMod}
+                modifierSign="+"
+                totalLabel={`${resources.manaLabel} Inicial`}
                 totalValue={totalMana}
                 footnote={
                   manaAttrKey === 'raciocinio'
-                    ? 'Classes de Fé e Ritos e Natureza somam Raciocínio.'
-                    : 'Soma Inteligência ao resultado puro do dado.'
+                    ? 'Classes de Fé e Ritos e Natureza somam Raciocínio ao dado rolado.'
+                    : 'Soma Inteligência ao resultado do dado rolado.'
                 }
-                onRoll={() => setVitals({ manaDie, manaRoll: rollDie(manaMaxAllowed) })}
-                onValueChange={(v) => setVitals({ manaDie, manaRoll: v })}
+                onRoll={() => void executeSingleRoll('mana')}
               />
-            ) : (
+            ) : resources.showBlood ? (
               <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/30 bg-surface-container-lowest/40 p-4 text-sm text-on-surface-variant">
                 <div>
-                  <p className="font-serif text-on-surface">Reservas de Sangue e Vontade</p>
+                  <p className="font-serif text-on-surface">Pontos de Sangue e Força de Vontade</p>
                   <p className="mt-1.5 text-xs leading-relaxed">
-                    Pontos de Sangue iniciam em <strong>10/10</strong> e Força de Vontade segue a Coragem ({willpower}/
-                    {Math.max(5, willpower || 5)}). Esta espécie não usa Mana.
+                    Pontos de Sangue iniciam em <strong>10 de 10</strong> e Força de Vontade inicia em{' '}
+                    <strong>{willpower} de {Math.max(5, willpower || 5)}</strong>. Vampiros não utilizam Mana.
                   </p>
                 </div>
               </div>
-            )}
+            ) : null}
 
             <VitalRollCard
               label={`CA Base · ${classProfile.className}`}
               die={caDie!}
               rollValue={caBaseRoll}
               max={caMaxAllowed}
+              locked={caRolledLocked || caBaseRoll != null}
+              rolling={rollingTarget === 'ca'}
               rollButtonLabel="Rolar CA Base"
-              modifierLabel="Itens defensivos"
-              modifierValue={0}
-              totalValue={caBaseRoll}
-              footnote="Armaduras e escudos equipados somam depois no inventário (Destreza não soma automaticamente)."
-              onRoll={() => setVitals({ caDie: caDie!, caBaseRoll: rollDie(caMaxAllowed) })}
-              onValueChange={(v) => setVitals({ caDie: caDie!, caBaseRoll: v })}
+              modifierLabel="CA Base — metade inteira do dado"
+              modifierValue={totalCaBase ?? 0}
+              modifierSign="="
+              totalLabel="CA Base Inicial"
+              totalValue={totalCaBase}
+              footnote="Metade inteira do dado rolado no Nível 0 — mínimo 1. Armaduras e escudos equipados somam depois."
+              onRoll={() => void executeSingleRoll('ca')}
             />
           </div>
         )}
@@ -306,7 +347,7 @@ export default function AttributesStepPage() {
         {resources.showDreamEssence ? (
           <div className="mt-4 rounded border border-secondary/35 bg-secondary/5 px-4 py-3 text-xs text-on-surface-variant">
             <strong className="text-secondary">Perfil Feérico:</strong> usa <strong>Glamour</strong> como reserva rolada
-            acima e recebe <strong>Essência dos Sonhos (10/10)</strong> com saldo próprio na ficha e na mesa.
+            acima e recebe <strong>Essência dos Sonhos — 10 de 10</strong> com saldo próprio na ficha e na mesa.
           </div>
         ) : null}
       </Section>
@@ -319,25 +360,31 @@ function VitalRollCard({
   die,
   rollValue,
   max,
+  locked,
+  rolling,
   rollButtonLabel,
   modifierLabel,
   modifierValue,
+  modifierSign,
+  totalLabel,
   totalValue,
   footnote,
   onRoll,
-  onValueChange,
 }: {
   label: string
   die: string
   rollValue: number | null
   max: number
+  locked: boolean
+  rolling: boolean
   rollButtonLabel: string
   modifierLabel: string
   modifierValue: number
+  modifierSign: '+' | '='
+  totalLabel: string
   totalValue: number | null
   footnote: string
   onRoll: () => void
-  onValueChange: (value: number | null) => void
 }) {
   return (
     <div className="flex h-full flex-col justify-between rounded-lg border border-border-subtle bg-bg-inset/60 p-4">
@@ -350,48 +397,44 @@ function VitalRollCard({
         </div>
 
         <div className="mt-3 flex items-end gap-2">
-          <label className="block flex-1 text-[10px] uppercase text-on-surface-variant">
-            Dado rolado · 1 a {max}
-            <input
-              type="number"
-              min={1}
-              max={max}
-              className="input-feudal mt-1"
-              value={rollValue ?? ''}
-              placeholder="Resultado"
-              onChange={(e) => {
-                const raw = e.target.value
-                if (raw === '') {
-                  onValueChange(null)
-                  return
-                }
-                const n = Number(raw)
-                if (!Number.isFinite(n)) return
-                onValueChange(Math.max(1, Math.min(max, Math.floor(n))))
-              }}
-            />
-          </label>
+          <div className="flex-1">
+            <p className="field-label">Dado sorteado — 1 a {max}</p>
+            <div className="flex min-h-[2.625rem] items-center justify-between rounded-md border border-border-strong bg-surface px-3 text-sm">
+              <span className="font-mono font-semibold text-on-surface">{rollValue ?? 'Aguardando rolagem'}</span>
+              {locked && rollValue != null ? (
+                <span className="inline-flex items-center gap-1 rounded border border-secondary/45 bg-secondary/15 px-2 py-0.5 text-[10px] font-semibold text-secondary">
+                  <span className="material-symbols-outlined text-xs" aria-hidden="true">lock</span>
+                  Rolado — Travado
+                </span>
+              ) : null}
+            </div>
+          </div>
           <button
             type="button"
-            className="btn-secondary shrink-0 px-3 py-2 text-xs"
+            disabled={locked || rolling}
+            className="btn-secondary min-h-[2.625rem] shrink-0 px-3 text-xs disabled:opacity-55"
             onClick={onRoll}
           >
-            <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">casino</span>
-            {rollButtonLabel}
+            <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">
+              {locked ? 'lock' : 'casino'}
+            </span>
+            {rolling ? 'Rolando…' : locked ? 'Travado' : rollButtonLabel}
           </button>
         </div>
 
         <div className="mt-3 rounded border border-border-subtle bg-surface px-3 py-2 text-xs">
           <div className="flex items-center justify-between text-on-surface-variant">
-            <span>Dado puro ({die})</span>
+            <span>Dado sorteado · {die}</span>
             <span className="font-mono text-on-surface">{rollValue ?? '—'}</span>
           </div>
           <div className="mt-1 flex items-center justify-between text-on-surface-variant">
-            <span>Modificador ({modifierLabel})</span>
-            <span className="font-mono text-secondary">+{modifierValue}</span>
+            <span>{modifierLabel}</span>
+            <span className="font-mono text-secondary">
+              {modifierSign === '+' ? `+${modifierValue}` : rollValue != null ? `${modifierValue}` : '—'}
+            </span>
           </div>
           <div className="mt-1.5 flex items-center justify-between border-t border-border-subtle pt-1.5 font-semibold text-on-surface">
-            <span>Total calculado</span>
+            <span>{totalLabel}</span>
             <span className="font-serif text-base text-accent-gold">{totalValue ?? '—'}</span>
           </div>
         </div>
@@ -404,7 +447,7 @@ function VitalRollCard({
 
 function StatBox({ label, value, formula }: { label: string; value: number | string; formula: string }) {
   return (
-    <div className="rounded-lg border border-outline-variant/35 bg-surface-container-lowest/40 px-4 py-3 text-center">
+    <div className="flex h-full flex-col justify-between rounded-lg border border-outline-variant/35 bg-surface-container-lowest/40 px-4 py-3 text-center">
       <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">{label}</p>
       <p className="mt-1 font-serif text-2xl text-on-surface">{value}</p>
       <p className="mt-1 text-[10px] text-on-surface-variant">{formula}</p>

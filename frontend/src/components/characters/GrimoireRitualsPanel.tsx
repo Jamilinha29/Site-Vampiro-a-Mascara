@@ -2,9 +2,12 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useToast } from '../ui/useToast'
+import { resolveCharacterClass } from '../../lib/characterOptions'
 import {
   analyzeSpellRitual,
+  canAccessGrimoireTab,
   checkRitualComponentsInInventory,
+  isGrimoireEntryAllowedForCharacter,
   type AnalyzedRitual,
 } from '../../lib/valdombraRules'
 import type { ProfileCharacterSummary } from '../../types/profile'
@@ -17,27 +20,6 @@ type Props = {
   onCharacterUpdated?: (updated: ProfileCharacterSummary) => void
 }
 
-const FALLBACK_RITUALS: AnalyzedRitual[] = [
-  analyzeSpellRitual({
-    id: 'rito-circulo-protecao',
-    name: 'Círculo de Proteção',
-    groupName: 'Rituais',
-    description: 'Ritual com componentes e recitação exata (sal e velas) que repele presenças profanas. Custo: 2.',
-  }),
-  analyzeSpellRitual({
-    id: 'magia-centelha-arcana',
-    name: 'Centelha Arcana',
-    groupName: 'Magia Arcana',
-    description: 'Disparo imediato de energia arcana pura. Custo: 1.',
-  }),
-  analyzeSpellRitual({
-    id: 'rito-bencao-alvorada',
-    name: 'Bênção da Alvorada',
-    groupName: 'Fé Ritual',
-    description: 'Oração consagrada com incenso e recitação exata para aliviar aflições. Custo: 2.',
-  }),
-]
-
 export function GrimoireRitualsPanel({
   character,
   sessionId,
@@ -48,40 +30,104 @@ export function GrimoireRitualsPanel({
   const { push } = useToast()
   const [search, setSearch] = useState('')
   const [onlyReady, setOnlyReady] = useState(false)
+  const resolvedClass = resolveCharacterClass(character)
+  const canAccess = canAccessGrimoireTab({
+    species: character.species,
+    characterClass: resolvedClass,
+    subclass: character.subclass,
+    secondarySubclass: character.secondarySubclass,
+    otherSpeciesType: character.identity?.otherSpeciesType ?? null,
+  })
 
-  const { data: catalogMagic = [] } = useQuery({
-    queryKey: ['catalog-reference', 'magic'],
-    queryFn: () => api.listReferenceCatalog('magic', { includeProposed: true }),
+  const { data: grimoireData, isLoading } = useQuery({
+    queryKey: ['character-grimoire', character.id, resolvedClass, character.species, character.identity?.faith ?? ''],
+    queryFn: () => api.getCharacterGrimoire(character.id),
+    enabled: Boolean(character.id) && canAccess,
   })
 
   const spells = useMemo(() => {
-    const analyzed = catalogMagic.map((entry) =>
-      analyzeSpellRitual({
-        id: entry.id,
-        itemKey: entry.itemKey,
-        name: entry.name,
-        description: entry.description,
-        groupName: entry.groupName,
-        metadata: entry.metadata,
-      }),
-    )
-    return analyzed.length > 0 ? analyzed : FALLBACK_RITUALS
-  }, [catalogMagic])
+    const entries = grimoireData?.items ?? []
+    const out: Array<{
+      ritual: AnalyzedRitual
+      rarity: string
+      lockedByLevel: boolean
+      requiredLevel: number
+      lockReason?: string
+    }> = []
+    for (const entry of entries) {
+      const check = isGrimoireEntryAllowedForCharacter(
+        {
+          name: entry.name,
+          groupName: entry.magicType || entry.classification,
+          category: entry.classification,
+          kind: entry.classification,
+          description: entry.description,
+          metadata: {
+            Classe: entry.suggestedClass ?? '',
+            'Tipo de Magia': entry.magicType ?? '',
+            Restrição: entry.restrictionText ?? '',
+            Função: entry.roleText ?? '',
+            Raridade: entry.rarity ?? '',
+          },
+        },
+        {
+          species: character.species,
+          clan: character.clan,
+          characterClass: resolvedClass,
+          subclass: character.subclass,
+          secondarySubclass: character.secondarySubclass,
+          religion: character.identity?.faith ?? null,
+          otherSpeciesType: character.identity?.otherSpeciesType ?? null,
+          level: character.level,
+        },
+      )
+      if (!check.visible) continue
+      out.push({
+        ritual: analyzeSpellRitual({
+          id: entry.id,
+          itemKey: entry.id,
+          name: entry.name,
+          description: entry.description,
+          groupName: entry.magicType || entry.classification,
+          metadata: {
+            magicType: entry.magicType,
+            cooldownText: entry.cooldownText,
+            rarity: entry.rarity,
+          },
+        }),
+        rarity: entry.rarity ?? 'comum',
+        lockedByLevel: check.lockedByLevel,
+        requiredLevel: check.requiredLevel,
+        lockReason: check.reason,
+      })
+    }
+    return out
+  }, [
+    grimoireData?.items,
+    character.species,
+    character.clan,
+    character.level,
+    character.subclass,
+    character.secondarySubclass,
+    character.identity?.faith,
+    character.identity?.otherSpeciesType,
+    resolvedClass,
+  ])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return spells
-      .filter((s) => {
+      .filter(({ ritual }) => {
         if (!q) return true
         return (
-          s.name.toLowerCase().includes(q) ||
-          s.school.toLowerCase().includes(q) ||
-          s.description.toLowerCase().includes(q)
+          ritual.name.toLowerCase().includes(q) ||
+          ritual.school.toLowerCase().includes(q) ||
+          ritual.description.toLowerCase().includes(q)
         )
       })
-      .filter((s) => {
+      .filter(({ ritual, lockedByLevel }) => {
         if (!onlyReady) return true
-        return checkRitualComponentsInInventory(character.inventory, s).ok
+        return !lockedByLevel && checkRitualComponentsInInventory(character.inventory, ritual).ok
       })
   }, [spells, search, onlyReady, character.inventory])
 
@@ -101,6 +147,8 @@ export function GrimoireRitualsPanel({
     },
   })
 
+  if (!canAccess) return null
+
   const visibleList = compact ? filtered.slice(0, 6) : filtered
 
   return (
@@ -108,11 +156,11 @@ export function GrimoireRitualsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">
-            Grimório & Rituais ({spells.length})
+            Grimório · {spells.length} disponíveis
           </h3>
           {!compact ? (
             <p className="mt-0.5 text-xs text-on-surface-variant">
-              Checagem automática de Componentes rituais no inventário, desconto da reserva e rolagem direta.
+              Exibe apenas magias, preces e ritos compatíveis com sua classe, espécie e religião, com checagem automática de componentes na bolsa.
             </p>
           ) : null}
         </div>
@@ -135,15 +183,19 @@ export function GrimoireRitualsPanel({
         </div>
       </div>
 
-      {visibleList.length === 0 ? (
+      {isLoading ? (
+        <p className="text-xs text-on-surface-variant">Carregando registros do Grimório…</p>
+      ) : visibleList.length === 0 ? (
         <p className="text-xs text-on-surface-variant">
-          Nenhuma magia ou ritual encontrado com os filtros atuais.
+          Nenhuma magia ou ritual compatível encontrado no Grimório.
         </p>
       ) : (
         <ul className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
-          {visibleList.map((ritual) => {
+          {visibleList.map(({ ritual, lockedByLevel, requiredLevel, lockReason }) => {
             const comp = checkRitualComponentsInInventory(character.inventory, ritual)
+            const blockedByLevel = lockedByLevel
             const blockedByComponent = ritual.requiresComponents && !comp.ok
+            const locked = blockedByLevel || blockedByComponent
             return (
               <li
                 key={ritual.id}
@@ -164,7 +216,12 @@ export function GrimoireRitualsPanel({
                       {ritual.description}
                     </p>
                   ) : null}
-                  {ritual.requiresComponents ? (
+                  {blockedByLevel ? (
+                    <p className="mt-1 inline-flex items-center gap-1 rounded border border-primary/50 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      <span className="material-symbols-outlined text-[12px]" aria-hidden="true">lock</span>
+                      {lockReason || `Libera no Nível ${requiredLevel}`}
+                    </p>
+                  ) : ritual.requiresComponents ? (
                     <p
                       className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                         comp.ok
@@ -184,14 +241,16 @@ export function GrimoireRitualsPanel({
                 <button
                   type="button"
                   className="btn-primary w-full py-1.5 text-xs"
-                  disabled={disabled || blockedByComponent || castMutation.isPending}
+                  disabled={disabled || locked || castMutation.isPending}
                   onClick={() => castMutation.mutate(ritual)}
                 >
-                  {blockedByComponent
-                    ? 'Bloqueado · Sem componente'
-                    : castMutation.isPending
-                      ? 'Conjurando…'
-                      : 'Conjurar e Rolar'}
+                  {blockedByLevel
+                    ? `Bloqueado · Nível ${requiredLevel}`
+                    : blockedByComponent
+                      ? 'Bloqueado · Sem componente'
+                      : castMutation.isPending
+                        ? 'Conjurando…'
+                        : 'Conjurar e Rolar'}
                 </button>
               </li>
             )

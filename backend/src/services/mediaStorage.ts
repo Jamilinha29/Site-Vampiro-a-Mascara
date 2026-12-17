@@ -477,7 +477,7 @@ export async function storeCatalogImage(
     if (existingUrl && value === existingUrl && parsePrivateObjectRef(value)) {
       return value
     }
-    throw new ValidationError('Referência private:// não pode ser fornecida diretamente pelo cliente.')
+    throw new ValidationError('Referência privada de armazenamento não pode ser fornecida diretamente pelo cliente.')
   }
   if (!value.startsWith('data:image/')) {
     if (!isSafePublicMediaUrl(value)) {
@@ -506,7 +506,7 @@ export async function storeCatalogDownloadFile(
     if (existingUrl && value === existingUrl && parsePrivateObjectRef(value)) {
       return value
     }
-    throw new ValidationError('Referência private:// inválida.')
+    throw new ValidationError('Referência privada de armazenamento inválida.')
   }
   if (!value.startsWith('data:')) {
     if (!isSafePublicMediaUrl(value)) {

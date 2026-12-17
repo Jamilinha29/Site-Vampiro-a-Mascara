@@ -81,14 +81,17 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     useCharacterWizardStore.getState().setSpecies('mortal')
     renderWithProviders(<IdentityStepPage />, '/user/characters/new/identity')
 
-    // Seleciona classe Duelista e valida card resumo dos dados da classe
+    // Seleciona classe Duelista (não mágica oculta Mana) e depois Clérigo (mágica exibe Mana 1d10)
     const classSelect = screen.getByLabelText(/Classe/i)
     fireEvent.change(classSelect, { target: { value: 'Duelista' } })
     expect(await screen.findByText(/Dados da Classe/i)).toBeInTheDocument()
     expect(screen.getByText('1d10')).toBeInTheDocument()
-    expect(screen.getByText('1d6')).toBeInTheDocument()
+    expect(screen.queryByText('1d6')).toBeNull()
     expect(screen.getByText('1d8')).toBeInTheDocument()
     expect(screen.getByText('1d20 + Destreza + 2')).toBeInTheDocument()
+
+    fireEvent.change(classSelect, { target: { value: 'Clérigo' } })
+    expect(screen.getByText('1d10')).toBeInTheDocument()
 
     // Escolhe 2 famílias de ofício
     const metalBtn = await screen.findByRole('button', { name: /Metalurgia e Armamento/i })
@@ -96,26 +99,26 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     fireEvent.click(metalBtn)
     fireEvent.click(healthBtn)
 
-    expect(screen.getByText(/Especializações selecionadas: 0 \/ 2/i)).toBeInTheDocument()
+    expect(screen.getByText(/Especializações selecionadas: 0 de 2/i)).toBeInTheDocument()
 
     // Seleciona Ferreiro em Metalurgia -> Armeiro (mesma família) fica imediatamente bloqueado
     const ferreiroBtn = await screen.findByRole('button', { name: /Ferreiro/i })
     const armeiroBtn = screen.getByRole('button', { name: /Armeiro/i })
     fireEvent.click(ferreiroBtn)
 
-    expect(screen.getByText(/Especializações selecionadas: 1 \/ 2/i)).toBeInTheDocument()
+    expect(screen.getByText(/Especializações selecionadas: 1 de 2/i)).toBeInTheDocument()
     expect(armeiroBtn).toBeDisabled()
     expect(
       screen.getByText(/Limite de 1 especialização neste ofício atingido/i),
     ).toBeInTheDocument()
 
-    // Seleciona 2ª especialização em Saúde e Herbalismo (Herbalista) -> Cirurgião bloqueia e total = 2/2
+    // Seleciona 2ª especialização em Saúde e Herbalismo (Herbalista) -> Cirurgião bloqueia e total = 2 de 2
     const herbalistaBtn = screen.getByRole('button', { name: /Herbalista/i })
     const cirurgiaoBtn = screen.getByRole('button', { name: /Cirurgião/i })
     expect(herbalistaBtn).not.toBeDisabled()
     fireEvent.click(herbalistaBtn)
 
-    expect(screen.getByText(/Especializações selecionadas: 2 \/ 2/i)).toBeInTheDocument()
+    expect(screen.getByText(/Especializações selecionadas: 2 de 2/i)).toBeInTheDocument()
     expect(cirurgiaoBtn).toBeDisabled()
 
     // Card de benefícios mostra ferramenta inicial e renda do Ofício Principal (Metalurgia -> Ferramentas de ferreiro, 15 a 30 Bronze)
@@ -125,11 +128,20 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     // Remover o ofício Metalurgia limpa automaticamente Ferreiro e exibe alerta visual
     fireEvent.click(metalBtn)
     expect(screen.getByRole('alert')).toHaveTextContent(/Ferreiro.*removida automaticamente/i)
-    expect(screen.getByText(/Especializações selecionadas: 1 \/ 2/i)).toBeInTheDocument()
+    expect(screen.getByText(/Especializações selecionadas: 1 de 2/i)).toBeInTheDocument()
   })
 
-  it('T04: usa dados da classe com botões Rolar HP/Mana/CA Base e recalcula totais ao alterar Vigor e Raciocínio/Inteligência', async () => {
+  it('T04: usa rolagem única travada do servidor para HP, Mana e CA Base e recalcula totais ao alterar Vigor e Raciocínio', async () => {
     const AttributesStepPage = (await import('../../frontend/src/pages/characters/AttributesStepPage')).default
+    vi.spyOn(api, 'creationRoll').mockImplementation(async ({ target }) => {
+      if (target === 'hp') {
+        return { draftRollToken: 'tok-1', hpRoll: 6, manaRoll: null, caBaseRoll: null, hpMax: 6, manaMax: null, caBase: null, usesMana: true }
+      }
+      if (target === 'mana') {
+        return { draftRollToken: 'tok-1', hpRoll: 6, manaRoll: 7, caBaseRoll: null, hpMax: 6, manaMax: 7, caBase: null, usesMana: true }
+      }
+      return { draftRollToken: 'tok-1', hpRoll: 6, manaRoll: 7, caBaseRoll: 6, hpMax: 6, manaMax: 7, caBase: 3, usesMana: true }
+    })
     useCharacterWizardStore.getState().setSpecies('mortal')
     useCharacterWizardStore.getState().setCharacterClass('Clérigo') // Fé e Ritos -> HP 1d8 + Vigor, Mana 1d10 + Raciocínio, CA 1d8
     renderWithProviders(<AttributesStepPage />, '/user/characters/new/attributes')
@@ -139,27 +151,26 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     const rollCaBtn = screen.getByRole('button', { name: /Rolar CA Base/i })
 
     fireEvent.click(rollHpBtn)
+    await waitFor(() => expect(useCharacterWizardStore.getState().hpRoll).toBe(6))
     fireEvent.click(rollManaBtn)
+    await waitFor(() => expect(useCharacterWizardStore.getState().manaRoll).toBe(7))
     fireEvent.click(rollCaBtn)
+    await waitFor(() => expect(useCharacterWizardStore.getState().caBaseRoll).toBe(6))
 
-    const rolledHp = useCharacterWizardStore.getState().hpRoll!
-    const rolledMana = useCharacterWizardStore.getState().manaRoll!
-    const rolledCa = useCharacterWizardStore.getState().caBaseRoll!
-    expect(rolledHp).toBeGreaterThanOrEqual(1)
-    expect(rolledHp).toBeLessThanOrEqual(8)
-    expect(rolledMana).toBeGreaterThanOrEqual(1)
-    expect(rolledMana).toBeLessThanOrEqual(10)
-    expect(rolledCa).toBeGreaterThanOrEqual(1)
-    expect(rolledCa).toBeLessThanOrEqual(8)
+    expect(useCharacterWizardStore.getState().hpRolledLocked).toBe(true)
+    expect(useCharacterWizardStore.getState().manaRolledLocked).toBe(true)
+    expect(useCharacterWizardStore.getState().caRolledLocked).toBe(true)
+    expect(screen.getAllByText('Rolado — Travado')).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: 'Travado' })).toHaveLength(3)
 
     // Alterar Vigor para 2 e Raciocínio para 3 mantém o dado puro inalterado e recalcula os totais
     fireEvent.click(screen.getByRole('button', { name: 'Vigor: 2 de 6' }))
     fireEvent.click(screen.getByRole('button', { name: 'Raciocínio: 3 de 6' }))
 
-    expect(useCharacterWizardStore.getState().hpRoll).toBe(rolledHp)
-    expect(useCharacterWizardStore.getState().manaRoll).toBe(rolledMana)
-    expect(screen.getAllByText(String(rolledHp + 2)).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText(String(rolledMana + 3)).length).toBeGreaterThanOrEqual(1)
+    expect(useCharacterWizardStore.getState().hpRoll).toBe(6)
+    expect(useCharacterWizardStore.getState().manaRoll).toBe(7)
+    expect(screen.getAllByText('8').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('10').length).toBeGreaterThanOrEqual(1)
   })
 
   it('T05: destaca competências de ofício com selo +1 Ofício e aplica trava de 1 especialidade por aptidão (máx. 2)', async () => {
@@ -198,12 +209,12 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     expect(cirurgiaBtn).not.toBeDisabled()
     fireEvent.click(cirurgiaBtn)
     expect(antidotosBtn).toBeDisabled()
-    expect(screen.getByText('2/2 escolhidas')).toBeInTheDocument()
+    expect(screen.getByText('2 de 2 escolhidas')).toBeInTheDocument()
 
     // Zerar Prontidão remove Emboscadas automaticamente com alerta visual
     fireEvent.click(screen.getByRole('button', { name: 'Prontidão: 1 de 1' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/Emboscadas.*removida automaticamente/i)
-    expect(screen.getByText('1/2 escolhidas')).toBeInTheDocument()
+    expect(screen.getByText('1 de 2 escolhidas')).toBeInTheDocument()
   })
 
   it('T06: exibe valores finais, ofícios, especializações, ferramenta inicial e envia payload completo ao concluir', async () => {
@@ -221,10 +232,18 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     s.setSpecies('mortal')
     s.setClan('ord-1', 'Inquisidores')
     s.setIdentity({ name: 'Bram de Valdombra' })
-    s.setCharacterClass('Cavaleiro')
+    s.setCharacterClass('Elementalista')
     s.setAttribute('vigor', 3)
     s.setAttribute('inteligencia', 2)
-    s.setVitals({ hpRoll: 10, manaRoll: 5, caBaseRoll: 8 })
+    s.setVitals({
+      hpRoll: 6,
+      manaRoll: 8,
+      caBaseRoll: 6,
+      hpRolledLocked: true,
+      manaRolledLocked: true,
+      caRolledLocked: true,
+      draftRollToken: 'tok-review-1',
+    })
     s.toggleCraftSpecialization({
       oficioOrigemId: 'Metalurgia e Armamento',
       craftKey: 'ferreiro',
@@ -235,9 +254,9 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
 
     renderWithProviders(<ReviewStepPage />, '/user/characters/new/review')
 
-    expect(await screen.findByText(/13 \(10 \+ 3 Vigor\) · 1d12/i)).toBeInTheDocument()
-    expect(screen.getByText(/7 \(5 \+ 2 Inteligência\) · 1d6/i)).toBeInTheDocument()
-    expect(screen.getByText(/8 · 1d10/i)).toBeInTheDocument()
+    expect(await screen.findByText(/9 — 6 \+ 3 Vigor · 1d6/i)).toBeInTheDocument()
+    expect(screen.getByText(/10 — 8 \+ 2 Inteligência · 1d12/i)).toBeInTheDocument()
+    expect(screen.getByText(/3 — metade inteira do dado 6 · 1d6/i)).toBeInTheDocument()
     expect(screen.getByText(/Ferramentas de ferreiro/i)).toBeInTheDocument()
     expect(screen.getByText(/15 a 30 Bronze/i)).toBeInTheDocument()
 
@@ -246,16 +265,17 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
     expect(createSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        hp: { current: 13, max: 13 },
-        mana: { current: 7, max: 7 },
+        hp: { current: 9, max: 9 },
+        mana: { current: 10, max: 10 },
+        draftRollToken: 'tok-review-1',
         vitals: expect.objectContaining({
-          hpDie: '1d12',
-          hpRoll: 10,
-          manaDie: '1d6',
-          manaRoll: 5,
-          caDie: '1d10',
-          caBaseRoll: 8,
-          caValue: 8,
+          hpDie: '1d6',
+          hpRoll: 6,
+          manaDie: '1d12',
+          manaRoll: 8,
+          caDie: '1d6',
+          caBaseRoll: 6,
+          caValue: 3,
         }),
         identityPatch: expect.objectContaining({
           craftFamilies: ['Metalurgia e Armamento'],

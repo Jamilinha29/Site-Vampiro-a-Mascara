@@ -196,6 +196,10 @@
     vertical-align: middle;
     line-height: 1;
   }
+
+  :where(label, button) .material-symbols-outlined {
+    font-size: inherit;
+  }
 }
 
 @layer utilities {
@@ -417,14 +421,27 @@
   }
 
   /* Inputs & Selects — Base 60% inset (#111116), sem pl-9 global */
+  .field-label {
+    display: flex;
+    min-height: 1.25rem;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    text-transform: uppercase;
+    color: var(--color-on-surface-variant);
+    margin-bottom: 0.25rem;
+  }
+
   .input-feudal {
     box-sizing: border-box;
     width: 100%;
     max-width: 100%;
+    min-height: 2.625rem;
     border-radius: 0.375rem;
     border: 1px solid var(--color-border-strong);
     background-color: var(--color-bg-inset);
-    padding: 0.65rem 0.85rem;
+    padding: 0.55rem 0.85rem;
     font-size: 0.875rem;
     line-height: 1.4;
     text-transform: none;
@@ -458,7 +475,7 @@
 
   /* Variante exclusiva para inputs com lupa ou ícone posicionado à esquerda */
   .input-feudal--icon {
-    padding-left: 2.25rem;
+    padding-left: 2.625rem;
   }
 
   /* Checkbox temático (sem azul/branco nativo) */

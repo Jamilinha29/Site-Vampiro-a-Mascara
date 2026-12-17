@@ -122,6 +122,13 @@ export function AppSidebarShell({
   const settingsPath = context === 'admin' ? '/admin/settings' : '/user/settings'
   const displayName = profile?.displayName ?? session?.displayName ?? 'Conta'
   const roleLabel = context === 'admin' ? 'Mestre de Mesa' : 'Jogador da Corte'
+  const liveTableChar =
+    context === 'player'
+      ? profile?.characters.find((c) => c.isActiveInTable && c.activeTable?.status === 'open')
+      : undefined
+  const showReturnToTable = Boolean(
+    liveTableChar?.activeTable?.sessionId && !location.pathname.includes('/table'),
+  )
 
   const sidebarContent = (
     <div className="flex h-full min-h-0 flex-col bg-surface">
@@ -354,7 +361,18 @@ export function AppSidebarShell({
               </nav>
             </div>
 
-            {headerRight ? <div className="flex shrink-0 items-center gap-2 sm:gap-3">{headerRight}</div> : null}
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              {showReturnToTable && liveTableChar?.activeTable ? (
+                <Link
+                  to={`/user/sessions/${liveTableChar.activeTable.sessionId}/table`}
+                  className="btn-primary px-2.5 py-1 text-xs"
+                >
+                  <span className="material-symbols-outlined text-sm" aria-hidden="true">swords</span>
+                  Voltar à mesa ao vivo
+                </Link>
+              ) : null}
+              {headerRight}
+            </div>
           </div>
         </header>
 

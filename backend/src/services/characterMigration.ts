@@ -15,6 +15,11 @@ import type {
 } from './profileStore.js'
 import {
   CURRENT_CHARACTER_SCHEMA_VERSION,
+  INITIAL_APTITUDE_POINTS,
+  LEVEL_PROGRESSION_TABLE,
+  OFFICIAL_APTITUDE_KEYS,
+  OFFICIAL_ATTRIBUTE_KEYS,
+  computeArmorClassFromState,
   computeItemPotentialDefenseBonus,
   durabilityMaxForRarity,
   foldLookup,
@@ -25,9 +30,11 @@ import {
   isCombatWeaponSkill,
   isShieldLikeItem,
   isVampireSpecies,
+  rebalanceStatsToBudget,
   resolveCanonicalCraftFamily,
   resolveEffectiveClassProfile,
   resolvePrimaryCraftFamily,
+  resolveSpeciesTraitRaceKey,
   sumEquippedDefenseBonus,
   type SubclassDiceOverride,
 } from './valdombraRules.js'
@@ -336,6 +343,86 @@ function hasExistingInitialTool(
  * - Zero números flutuantes: todos os cálculos numéricos usam inteiros estritos (`Math.trunc`).
  * - 100% idempotente: executar 1 vez ou N vezes produz resultado idêntico.
  */
+/**
+ * Audita e corrige de forma idempotente fichas legadas com pontos excedentes em
+ * Atributos (orçamento inicial 6) ou Aptidões (orçamento inicial 6), preservando
+ * integralmente pontos ganhos por evolução, Virtudes e Antecedentes.
+ */
+function auditAndRebalanceCharacterStats(params: {
+  rawStats: Record<string, number> | null | undefined
+  safeLevel: number
+  species?: string | null
+  claimedRewardLevels?: number[]
+  pendingRewards?: { aptitudePoints?: number; attributePoints?: number } | null
+  alreadyAudited?: boolean
+  existingHistory?: CharacterProfileHistoryList
+}): {
+  stats: Record<string, number> | null | undefined
+  historyEntries: NonNullable<ProfileCharacter['history']>
+  needsNarratorStatsAudit: boolean
+} {
+  const existingHistory = params.existingHistory ?? []
+  if (params.alreadyAudited || !params.rawStats || typeof params.rawStats !== 'object') {
+    return { stats: params.rawStats, historyEntries: existingHistory, needsNarratorStatsAudit: false }
+  }
+
+  let working: Record<string, number> = {}
+  for (const [k, rawV] of Object.entries(params.rawStats)) {
+    const num = Number(rawV)
+    if (!Number.isFinite(num)) continue
+    working[k] = Math.max(0, Math.floor(num))
+  }
+
+  const levelsToCount =
+    Array.isArray(params.claimedRewardLevels) && params.claimedRewardLevels.length > 0
+      ? new Set(params.claimedRewardLevels.map((n) => Math.trunc(n)))
+      : new Set(Array.from({ length: Math.min(20, params.safeLevel) }, (_, i) => i + 1))
+
+  const earnedAttrFromLevels = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
+    (s, e) => s + e.attributePoints,
+    0,
+  )
+  const earnedAptFromLevels = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
+    (s, e) => s + e.aptitudePoints,
+    0,
+  )
+  const unspentAttr = Math.max(0, Math.floor(params.pendingRewards?.attributePoints ?? 0))
+  const unspentApt = Math.max(0, Math.floor(params.pendingRewards?.aptitudePoints ?? 0))
+  const raceKey = resolveSpeciesTraitRaceKey(params.species)
+  const racialAptBonus = params.safeLevel >= 1 && (raceKey === 'humano' || raceKey === 'elfo') ? 1 : 0
+
+  const allowedAttrBudget = 6 + Math.max(0, earnedAttrFromLevels - unspentAttr)
+  const allowedAptBudget = INITIAL_APTITUDE_POINTS + Math.max(0, earnedAptFromLevels - unspentApt) + racialAptBonus
+
+  const attrResult = rebalanceStatsToBudget(working, OFFICIAL_ATTRIBUTE_KEYS, allowedAttrBudget)
+  working = attrResult.nextStats
+  const aptResult = rebalanceStatsToBudget(working, OFFICIAL_APTITUDE_KEYS, allowedAptBudget)
+  working = aptResult.nextStats
+
+  const nextHistory = [...existingHistory]
+  const totalRemoved = attrResult.removedPoints + aptResult.removedPoints
+  if (totalRemoved > 0) {
+    const summaryParts = [...attrResult.adjustments, ...aptResult.adjustments].map(
+      (adj) => `${adj.key} de ${adj.from} para ${adj.to}`,
+    )
+    nextHistory.unshift({
+      id: `audit-${params.safeLevel}-${totalRemoved}`,
+      at: new Date().toISOString(),
+      kind: 'system',
+      title: 'Auditoria automática de pontos da ficha',
+      detail: `Ajustados ${totalRemoved} pontos excedentes para o orçamento oficial — ${summaryParts.join(', ')}.`,
+    })
+  }
+
+  return {
+    stats: working,
+    historyEntries: nextHistory.slice(0, 60),
+    needsNarratorStatsAudit: totalRemoved > 0 && params.safeLevel > 0,
+  }
+}
+
+type CharacterProfileHistoryList = NonNullable<ProfileCharacter['history']>
+
 export function migrateCharacterSheet(
   rawSheet: LegacyCharacterMigrationInput,
   catalog?: MigrationCatalogInput,
@@ -358,6 +445,21 @@ export function migrateCharacterSheet(
   const safeLevel = Math.max(0, toInt(cloned.level ?? 1, 1))
   const safeHpMax = Math.max(1, toInt(cloned.hp?.max ?? 10, 10))
   const safeHpCurrent = Math.max(0, Math.min(safeHpMax, toInt(cloned.hp?.current ?? safeHpMax, safeHpMax)))
+
+  const existingClaimed = Array.isArray(cloned.claimedRewardLevels)
+    ? cloned.claimedRewardLevels.map((n) => Math.trunc(n)).filter((n) => n >= 1 && n <= 20)
+    : Array.from({ length: Math.min(20, safeLevel) }, (_, i) => i + 1)
+
+  const statsAudit = auditAndRebalanceCharacterStats({
+    rawStats: cloned.balanceStats,
+    safeLevel,
+    species: cloned.species,
+    claimedRewardLevels: existingClaimed,
+    pendingRewards: cloned.pendingRewards,
+    alreadyAudited: (cloned.statsAuditVersion ?? 0) >= 1,
+    existingHistory: Array.isArray(cloned.history) ? cloned.history : [],
+  })
+  cloned.balanceStats = statsAudit.stats
 
   // 2. Enriquecimento de Armas e Equipamentos no Inventário (executado antes da CA reversa)
   const enrichedInventory = (Array.isArray(cloned.inventory) ? cloned.inventory : []).map((item) =>
@@ -410,15 +512,21 @@ export function migrateCharacterSheet(
   const equippedDefenseBonus = Math.max(0, toInt(sumEquippedDefenseBonus(enrichedInventory), 0))
   const hasExplicitCaValue = prevVitals.caValue != null && Number.isFinite(prevVitals.caValue)
   const fallbackBase = 10 + Math.max(0, safeLevel - 1)
-  const existingCaValue = hasExplicitCaValue
-    ? Math.max(1, toInt(prevVitals.caValue))
-    : Math.max(1, toInt(fallbackBase + equippedDefenseBonus))
-  const caBaseRoll =
-    prevVitals.caBaseRoll != null && Number.isFinite(prevVitals.caBaseRoll)
-      ? Math.max(1, toInt(prevVitals.caBaseRoll))
-      : hasExplicitCaValue
-        ? Math.max(1, toInt(existingCaValue - equippedDefenseBonus))
-        : Math.max(1, toInt(fallbackBase))
+  const rawLegacyBase = hasExplicitCaValue
+    ? Math.max(1, toInt(prevVitals.caValue) - equippedDefenseBonus)
+    : fallbackBase
+  const hasCaBaseRoll = prevVitals.caBaseRoll != null && Number.isFinite(prevVitals.caBaseRoll) && prevVitals.caBaseRoll > 0
+  const caBaseRoll = hasCaBaseRoll
+    ? Math.max(1, toInt(prevVitals.caBaseRoll))
+    : Math.max(2, toInt(rawLegacyBase * 2))
+  const caBaseBonus = Math.max(0, toInt(prevVitals.caBaseBonus ?? 0, 0))
+  const computedAc = computeArmorClassFromState({
+    caBaseRoll,
+    caBaseBonus,
+    caValue: hasExplicitCaValue ? toInt(prevVitals.caValue) : null,
+    level: safeLevel,
+    inventory: enrichedInventory,
+  })
 
   const nextVitals: CharacterVitalsMeta = {
     ...prevVitals,
@@ -433,7 +541,8 @@ export function migrateCharacterSheet(
     divisorCa,
     iniciativa,
     caBaseRoll,
-    caValue: existingCaValue,
+    caBaseBonus,
+    caValue: computedAc.total,
   }
 
   const levelUpHistory: CharacterLevelUpEntry[] = Array.isArray(cloned.levelUpHistory)
@@ -479,6 +588,9 @@ export function migrateCharacterSheet(
     identity: migratedIdentity,
     createdSkills: safeSkills,
   })
+  if (statsAudit.needsNarratorStatsAudit || cloned.pendingMigrationChoices?.needsNarratorStatsAudit) {
+    pendingMigrationChoices.needsNarratorStatsAudit = true
+  }
 
   // 6. Estruturas da Mesa e Condições (inicializar somente se ausentes)
   const safeEffects: ActiveEffect[] = Array.isArray(cloned.effects)
@@ -499,10 +611,6 @@ export function migrateCharacterSheet(
   const discoveredCodexIds: string[] = Array.isArray(cloned.discoveredCodexIds)
     ? cloned.discoveredCodexIds
     : []
-
-  const existingClaimed = Array.isArray(cloned.claimedRewardLevels)
-    ? cloned.claimedRewardLevels.map((n) => Math.trunc(n)).filter((n) => n >= 1 && n <= 20)
-    : Array.from({ length: Math.min(20, safeLevel) }, (_, i) => i + 1)
 
   const expectedUnlockedTiers: number[] = []
   if (safeLevel >= 1) expectedUnlockedTiers.push(1)
@@ -555,6 +663,8 @@ export function migrateCharacterSheet(
     sheetRevision: cloned.sheetRevision ?? 0,
     vitals: nextVitals,
     schemaVersion: CURRENT_CHARACTER_SCHEMA_VERSION,
+    statsAuditVersion: 1,
+    history: statsAudit.historyEntries,
     levelUpHistory,
     lastRolledLevel,
     wallet,

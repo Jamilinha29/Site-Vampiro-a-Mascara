@@ -67,7 +67,7 @@ export default function TermsPage() {
                 ou automação abusiva das APIs resulta em suspensão ou encerramento da conta.
               </li>
               <li>
-                A plataforma destina-se a maiores de 18 anos ou menores devidamente assistidos/autorizados por seu
+                A plataforma destina-se a maiores de 18 anos ou menores devidamente assistidos ou autorizados por seu
                 responsável legal, considerando o tema de fantasia sombria e horror narrativo.
               </li>
             </ul>
@@ -75,7 +75,7 @@ export default function TermsPage() {
 
           <section className="space-y-2 text-sm leading-relaxed text-on-surface-variant">
             <h2 className="font-serif text-xl font-semibold text-on-surface">
-              3. Conteúdo gerado por usuários (UGC) e uso aceitável
+              3. Conteúdo gerado por usuários — UGC — e uso aceitável
             </h2>
             <p>
               Fichas, biografias, retratos, handouts, descrições de campanhas e anotações publicados por jogadores e
@@ -88,7 +88,7 @@ export default function TermsPage() {
                 terceiros sem autorização;
               </li>
               <li>
-                Arquivos, livros digitais (PDFs), imagens ou textos comerciais protegidos por direitos autorais sem
+                Arquivos, livros digitais PDF, imagens ou textos comerciais protegidos por direitos autorais sem
                 licença expressa do titular;
               </li>
               <li>Arquivos maliciosos, scripts executáveis ou conteúdo destinado a comprometer a segurança de usuários.</li>
@@ -101,16 +101,16 @@ export default function TermsPage() {
 
           <section className="space-y-2 text-sm leading-relaxed text-on-surface-variant">
             <h2 className="font-serif text-xl font-semibold text-on-surface">
-              4. Propriedade intelectual e Aviso Dark Pack (Material de Fã)
+              4. Propriedade intelectual e Aviso Dark Pack — Material de Fã
             </h2>
             <p>
               O código-fonte original, o design, os textos autorais da campanha e a identidade visual de{' '}
-              <strong>As Crônicas de Beladona</strong> pertencem à mantenedora do projeto (Jamili Gabriela).
+              <strong>As Crônicas de Beladona</strong> pertencem à mantenedora do projeto, Jamili Gabriela.
             </p>
             <div className="rounded-lg border border-secondary/35 bg-surface-container-high/50 p-4 text-xs leading-relaxed text-on-surface-variant">
               <p className="font-semibold text-secondary">Aviso de Material de Fã · World of Darkness Dark Pack</p>
               <p className="mt-1">
-                Partes dos materiais narrativos e terminologias inspiradas no universo <em>World of Darkness</em> /{' '}
+                Partes dos materiais narrativos e terminologias inspiradas no universo <em>World of Darkness</em> e{' '}
                 <em>Vampiro: A Máscara</em> são direitos autorais e marcas registradas da{' '}
                 <strong>Paradox Interactive AB (publ)</strong>. Todos os direitos reservados. Para mais informações,
                 visite{' '}
@@ -120,7 +120,7 @@ export default function TermsPage() {
                   rel="noreferrer noopener"
                   className="text-secondary underline"
                 >
-                  worldofdarkness.com (Dark Pack Agreement)
+                  worldofdarkness.com — Dark Pack Agreement
                 </a>
                 . Este é um projeto não oficial, gratuito e sem fins lucrativos; não somos afiliados nem endossados pela
                 Paradox Interactive.
@@ -134,7 +134,7 @@ export default function TermsPage() {
             </h2>
             <ul className="list-disc space-y-1.5 pl-5">
               <li>
-                Moedas fictícias da crônica (ouro, prata e bronze), itens do Mercado e lances do Ferreiro existem
+                Moedas fictícias da crônica — ouro, prata e bronze —, itens do Mercado e lances do Ferreiro existem
                 exclusivamente dentro da ficção das mesas e não possuem valor monetário real nem são convertíveis em
                 dinheiro.
               </li>
@@ -145,7 +145,7 @@ export default function TermsPage() {
               <li>
                 Você pode exportar seus dados em relatório legível ou excluir definitivamente sua conta a qualquer momento em{' '}
                 <Link to="/user/settings" className="text-secondary underline">
-                  Configurações → Privacidade e dados (LGPD)
+                  Configurações → Privacidade e dados — LGPD
                 </Link>
                 .
               </li>

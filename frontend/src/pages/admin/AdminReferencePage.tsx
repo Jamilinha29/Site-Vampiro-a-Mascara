@@ -37,6 +37,7 @@ const KINDS: readonly KindDef[] = [
   { id: 'attribute', label: 'Atributos', icon: 'vital_signs', extra: 'compendium', groupLabel: 'Grupo' },
   { id: 'aptitude', label: 'Aptidões', icon: 'category', extra: 'compendium', groupLabel: 'Categoria' },
   { id: 'ability', label: 'Habilidades e Especialidades', icon: 'psychology', extra: 'compendium', groupLabel: 'Grupo' },
+  { id: 'ready_skill', label: 'Habilidades Prontas', icon: 'auto_awesome', extra: 'rich', groupLabel: 'Perfil' },
   { id: 'craft', label: 'Ofícios', icon: 'handyman', extra: 'compendium', groupLabel: 'Família do ofício' },
   { id: 'resource', label: 'Recursos', icon: 'inventory_2', extra: 'compendium', groupLabel: 'Grupo' },
   { id: 'condition', label: 'Condições', icon: 'warning', extra: 'compendium', groupLabel: 'Grupo' },
@@ -52,7 +53,7 @@ const KINDS: readonly KindDef[] = [
 const KIND_BY_ID = new Map<string, KindDef>(KINDS.map((item) => [item.id, item]))
 
 const STATUS_LABELS: Record<string, string> = {
-  approved: 'Aprovado / Existe',
+  approved: 'Aprovado e ativo',
   specialty: 'Especialidade',
   candidate: 'Candidata',
   partial: 'Parcial',
@@ -71,6 +72,7 @@ type Draft = ParsedReferenceDraft
 type WorkbookServerSummary = {
   syncMode: ReferenceSyncMode
   added: number
+  completed?: number
   updated: number
   skipped: number
   removed: number
@@ -81,6 +83,7 @@ type WorkbookServerSummary = {
     {
       kind: string
       added: number
+      completed?: number
       updated: number
       skipped: number
       removed: number
@@ -202,7 +205,7 @@ export default function AdminReferencePage() {
     rejections: Array<{ sheet: string; line: number; message: string }>
     serverSummary?: WorkbookServerSummary
   } | null>(null)
-  const [syncRemoveMissing, setSyncRemoveMissing] = useState(true)
+  const [syncRemoveMissing, setSyncRemoveMissing] = useState(false)
   const [refreshingPreview, setRefreshingPreview] = useState(false)
   const [readingFile, setReadingFile] = useState(false)
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
@@ -284,18 +287,20 @@ export default function AdminReferencePage() {
       api.adminSaveReference(
         kind,
         rows.map((r) => draftToReferencePayload(meta.extra, r, undefined, kind)),
-        'merge',
+        'complement',
       ),
     onSuccess: async (result) => {
       setPreview(null)
       setPreviewRejections([])
-      setMessage(
-        `${result.added} ${result.added === 1 ? 'novo' : 'novos'}, ${result.updated} ${
-          result.updated === 1 ? 'atualizado' : 'atualizados'
-        }, ${result.skipped} ${result.skipped === 1 ? 'mantido' : 'mantidos'}${
-          result.removed ? `, ${result.removed} removido(s)` : ''
-        }${result.rejected ? `, ${result.rejected} rejeitado(s)` : ''}.`,
-      )
+      const compCount = result.completed ?? result.updated
+      const parts = [
+        `${result.added} ${result.added === 1 ? 'novo' : 'novos'}`,
+        `${compCount} ${compCount === 1 ? 'completado' : 'completados'}`,
+        `${result.skipped} ${result.skipped === 1 ? 'já existente mantido' : 'já existentes mantidos'}`,
+      ]
+      if (result.removed) parts.push(`${result.removed} removidos`)
+      if (result.rejected) parts.push(`${result.rejected} rejeições`)
+      setMessage(parts.join(' · '))
       await invalidateReferenceQueries()
     },
     onError: (error: Error) => setMessage(error.message),
@@ -313,10 +318,11 @@ export default function AdminReferencePage() {
       setSelectedFileName(null)
       setImportError(null)
       setShowRemovedList(false)
+      const compCount = result.completed ?? result.updated
       setMessage(
-        `Planilha sincronizada no banco: ${result.added} novos · ${result.updated} atualizados · ${result.skipped} mantidos · ${result.removed} removidos${
-          result.rejected ? ` · ${result.rejected} rejeições` : ''
-        }.`,
+        `Planilha sincronizada — ${result.added} novos · ${compCount} completados · ${result.skipped} já existentes mantidos${
+          result.removed ? ` · ${result.removed} removidos` : ''
+        }${result.rejected ? ` · ${result.rejected} rejeições` : ''}`,
       )
       await invalidateReferenceQueries(true)
     },
@@ -327,7 +333,7 @@ export default function AdminReferencePage() {
     mutationFn: () => api.adminSeedCompendium(),
     onSuccess: async (result) => {
       setMessage(
-        `Catálogo padrão sincronizado (${result.total} registros): ${result.added} inseridos, ${result.updated} atualizados, ${result.skipped} já sincronizados.`,
+        `Catálogo padrão sincronizado — ${result.total} registros · ${result.added} inseridos · ${result.updated} completados · ${result.skipped} mantidos`,
       )
       await invalidateReferenceQueries(true)
     },
@@ -442,7 +448,7 @@ export default function AdminReferencePage() {
       return ['Chave', 'Nome', meta.groupLabel ?? 'Grupo', 'Situação', 'Época', 'Descrição']
     }
     if (meta.extra === 'faith') return ['Religião', 'Alinhamento', 'Descrição']
-    if (meta.extra === 'class') return ['Classe', 'Subclasse', 'Tipo / Religião', 'Descrição']
+    if (meta.extra === 'class') return ['Classe', 'Subclasse', 'Tipo e Religião', 'Descrição']
     return ['Nome', meta.groupLabel ?? 'Categoria', 'Descrição']
   }, [meta.extra, meta.groupLabel])
 
@@ -458,6 +464,7 @@ export default function AdminReferencePage() {
     return {
       syncMode: serverPreview.syncMode,
       added: serverPreview.added,
+      completed: serverPreview.completed,
       updated: serverPreview.updated,
       skipped: serverPreview.skipped,
       removed: serverPreview.removed,
@@ -475,7 +482,7 @@ export default function AdminReferencePage() {
     try {
       const summary = await requestWorkbookServerPreview(
         workbookPreview.sheets,
-        nextChecked ? 'sync' : 'merge',
+        nextChecked ? 'sync' : 'complement',
       )
       setWorkbookPreview((prev) => (prev ? { ...prev, serverSummary: summary } : null))
     } finally {
@@ -503,7 +510,7 @@ export default function AdminReferencePage() {
         bytes[3] === 0xe0
       if (isLegacyXls || (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx'))) {
         const msg =
-          'Arquivo no formato antigo (.xls) não é suportado. No Excel, salve como "Pasta de Trabalho do Excel (.xlsx)" ou CSV UTF-8.'
+          'Formato legado .xls não suportado. Salve no Excel como Pasta de Trabalho .xlsx ou CSV UTF-8.'
         setImportError(msg)
         setMessage(msg)
         return
@@ -521,7 +528,7 @@ export default function AdminReferencePage() {
           setMessage(msg)
           return
         }
-        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'merge'
+        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'complement'
         const serverSummary = await requestWorkbookServerPreview(parsed.sheets, initialMode)
         setWorkbookPreview({
           sheets: parsed.sheets,
@@ -529,7 +536,7 @@ export default function AdminReferencePage() {
           serverSummary,
         })
         setMessage(
-          `Prévia carregada (${sheetCount} registros em ${Object.keys(parsed.sheets).length} aba(s)). Revise antes de confirmar.`,
+          `Prévia carregada — ${sheetCount} registros em ${Object.keys(parsed.sheets).length} abas. Revise antes de confirmar.`,
         )
         return
       }
@@ -539,7 +546,7 @@ export default function AdminReferencePage() {
       const multi = extractCompendiumFromGrid(grid)
       if (Object.keys(multi.sheets).length > 1) {
         const total = Object.values(multi.sheets).reduce((acc, arr) => acc + arr.length, 0)
-        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'merge'
+        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'complement'
         const serverSummary = await requestWorkbookServerPreview(multi.sheets, initialMode)
         setWorkbookPreview({
           sheets: multi.sheets,
@@ -547,7 +554,7 @@ export default function AdminReferencePage() {
           serverSummary,
         })
         setMessage(
-          `Prévia multi-aba carregada (${total} registros em ${Object.keys(multi.sheets).length} categorias).`,
+          `Prévia multi-aba carregada — ${total} registros em ${Object.keys(multi.sheets).length} categorias.`,
         )
         return
       }
@@ -560,7 +567,7 @@ export default function AdminReferencePage() {
       }
       setMessage(
         parsed.rows.length
-          ? `Revise a prévia (${parsed.rows.length} linha(s)${parsed.rejections.length ? `, ${parsed.rejections.length} rejeitada(s)` : ''}) antes de salvar.`
+          ? `Revise a prévia — ${parsed.rows.length} linhas${parsed.rejections.length ? ` e ${parsed.rejections.length} rejeitadas` : ''} — antes de salvar.`
           : 'Nenhuma linha válida no CSV.',
       )
     } catch (err) {
@@ -600,7 +607,7 @@ export default function AdminReferencePage() {
       <div className="grid gap-5 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start">
         <aside className="mesa-panel p-2 lg:sticky lg:top-16" aria-label="Categorias do compêndio">
           <p className="px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
-            Catálogos ({KINDS.length})
+            Catálogos — {KINDS.length}
           </p>
           <nav className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
             {KINDS.map((item) => {
@@ -722,7 +729,7 @@ export default function AdminReferencePage() {
                     meta.extra === 'class' || meta.extra === 'rich' ? '' : 'md:col-span-2'
                   }`}
                 >
-                  Tipo / Nome
+                  Nome do item
                   <input
                     className="input-feudal mt-1 normal-case"
                     value={draft.name}
@@ -740,7 +747,7 @@ export default function AdminReferencePage() {
                           setDraft((row) => ({ ...row, status: event.target.value as Draft['status'] }))
                         }
                       >
-                        <option value="approved">Aprovado / Existe</option>
+                        <option value="approved">Aprovado e ativo</option>
                         <option value="specialty">Especialidade sugerida</option>
                         <option value="candidate">Habilidade candidata</option>
                         <option value="partial">Parcial</option>
@@ -748,7 +755,7 @@ export default function AdminReferencePage() {
                       </select>
                     </label>
                     <label className="text-xs uppercase text-on-surface-variant">
-                      Época / Ambientação
+                      Época e Ambientação
                       <select
                         className="input-feudal mt-1 normal-case"
                         value={draft.era ?? 'medieval'}
@@ -763,7 +770,7 @@ export default function AdminReferencePage() {
                     </label>
                     {kind === 'ability' || kind === 'craft' ? (
                       <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
-                        {kind === 'ability' ? 'Aptidão vinculada (chave)' : 'Competência vinculada (chave de aptidão)'}
+                        {kind === 'ability' ? 'Chave da aptidão vinculada' : 'Chave da competência vinculada'}
                         <input
                           className="input-feudal mt-1 normal-case"
                           placeholder={kind === 'ability' ? 'Ex.: labia, esportes, ocultismo' : 'Ex.: oficios, medicina'}
@@ -784,7 +791,7 @@ export default function AdminReferencePage() {
                 </label>
                 {meta.extra === 'faith' ? (
                   <label className="text-xs uppercase text-on-surface-variant md:col-span-2">
-                    Caminho / Alinhamento
+                    Caminho e Alinhamento
                     <select
                       className="input-feudal mt-1 normal-case"
                       value={draft.faithPath}
@@ -793,8 +800,8 @@ export default function AdminReferencePage() {
                       }
                     >
                       <option value="">Escolher caminho</option>
-                      <option value="luz">Luz (Branca)</option>
-                      <option value="trevas">Trevas (Negra)</option>
+                      <option value="luz">Luz — Branca</option>
+                      <option value="trevas">Trevas — Negra</option>
                     </select>
                   </label>
                 ) : null}
@@ -822,10 +829,10 @@ export default function AdminReferencePage() {
                 icon="table_view"
                 label={
                   readingFile
-                    ? 'Lendo planilha Excel/CSV…'
+                    ? 'Lendo planilha Excel ou CSV…'
                     : 'Arraste a planilha Excel ou CSV aqui, ou clique para escolher'
                 }
-                hint="Formatos aceitos: Excel (XLSX multi-aba v13) ou CSV · prévia revisável antes de gravar"
+                hint="Modo Complementar padrão — cria os novos e completa apenas campos vazios sem apagar imagens ou textos salvos"
                 fileName={selectedFileName}
                 disabled={readingFile || saveWorkbook.isPending}
                 accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -860,7 +867,7 @@ export default function AdminReferencePage() {
                   <div className="space-y-3 rounded-lg border border-border-subtle bg-bg-inset/70 p-3.5 text-xs text-on-surface">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-semibold text-accent-gold">
-                        Prévia da planilha ({Object.keys(workbookPreview.sheets).length} aba(s))
+                        Prévia da planilha — {Object.keys(workbookPreview.sheets).length} abas
                       </p>
                       {refreshingPreview ? (
                         <span className="text-[11px] text-text-muted">Recalculando prévia…</span>
@@ -871,18 +878,22 @@ export default function AdminReferencePage() {
                       checked={syncRemoveMissing}
                       disabled={refreshingPreview || saveWorkbook.isPending}
                       onChange={(checked) => void toggleSyncRemoveMissing(checked)}
-                      label="Remover itens antigos ausentes nesta planilha"
-                      description="Ativado: sincroniza cada aba enviada removendo obsoletos sem tocar em abas ausentes ou vazias."
+                      label="Remover itens ausentes desta planilha"
+                      description="Desmarcado por padrão: preserva itens antigos, completa campos vazios e mantém imagens salvas."
                     />
 
                     {workbookPreview.serverSummary ? (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="badge-success">{workbookPreview.serverSummary.added} novos</span>
-                        <span className="badge-gold">{workbookPreview.serverSummary.updated} atualizados</span>
-                        <span className="badge-neutral">{workbookPreview.serverSummary.skipped} mantidos</span>
-                        <span className={workbookPreview.serverSummary.removed > 0 ? 'badge-danger' : 'badge-neutral'}>
-                          {workbookPreview.serverSummary.removed} removidos
+                        <span className="badge-gold">
+                          {workbookPreview.serverSummary.completed ?? workbookPreview.serverSummary.updated} completados
                         </span>
+                        <span className="badge-neutral">
+                          {workbookPreview.serverSummary.skipped} já existentes mantidos
+                        </span>
+                        {workbookPreview.serverSummary.removed > 0 ? (
+                          <span className="badge-danger">{workbookPreview.serverSummary.removed} removidos</span>
+                        ) : null}
                         {workbookPreview.serverSummary.rejected > 0 ? (
                           <span className="badge-warning">{workbookPreview.serverSummary.rejected} rejeições</span>
                         ) : null}
@@ -892,16 +903,17 @@ export default function AdminReferencePage() {
                     <ul className="max-h-40 space-y-1 overflow-y-auto border-t border-border-subtle pt-2">
                       {Object.entries(workbookPreview.sheets).map(([k, rows]) => {
                         const report = workbookPreview.serverSummary?.sheets[k]
+                        const comp = report ? (report.completed ?? report.updated) : 0
                         return (
                           <li key={k} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                             <span className="font-medium text-text-primary">
                               {KIND_BY_ID.get(k)?.label ?? k}
                             </span>
                             <span className="text-text-muted">
-                              {rows.length} linha(s)
+                              {rows.length} linhas
                               {report
-                                ? ` · +${report.added} · ~${report.updated} · =${report.skipped}${
-                                    report.removed > 0 ? ` · -${report.removed}` : ''
+                                ? ` · ${report.added} novos · ${comp} completados · ${report.skipped} mantidos${
+                                    report.removed > 0 ? ` · ${report.removed} removidos` : ''
                                   }`
                                 : ''}
                             </span>
@@ -923,7 +935,7 @@ export default function AdminReferencePage() {
                           </span>
                           {showRemovedList
                             ? 'Ocultar itens que serão removidos'
-                            : `Ver ${workbookPreview.serverSummary.removed} item(ns) antigo(s) que serão removidos`}
+                            : `Ver ${workbookPreview.serverSummary.removed} itens antigos que serão removidos`}
                         </button>
                         {showRemovedList ? (
                           <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded border border-danger/30 bg-danger/10 p-2 text-[11px] text-text-primary">
@@ -963,15 +975,15 @@ export default function AdminReferencePage() {
                       onClick={() =>
                         saveWorkbook.mutate({
                           sheets: workbookPreview.sheets,
-                          syncMode: syncRemoveMissing ? 'sync' : 'merge',
+                          syncMode: syncRemoveMissing ? 'sync' : 'complement',
                         })
                       }
                     >
                       {saveWorkbook.isPending
                         ? 'Sincronizando abas…'
                         : syncRemoveMissing
-                          ? 'Confirmar sincronização no banco'
-                          : 'Salvar abas (somente mesclar)'}
+                          ? 'Confirmar sincronização e remover ausentes'
+                          : 'Confirmar entrada complementar'}
                     </button>
                     <button
                       type="button"
@@ -1027,7 +1039,7 @@ export default function AdminReferencePage() {
                 </>
               ) : (
                 <p className="text-center text-xs text-text-muted">
-                  Envie a planilha Excel (XLSX) completa com as 18 abas ou um CSV individual para revisar a prévia antes de gravar.
+                  Envie a planilha Excel .xlsx completa ou um arquivo CSV para revisar a prévia antes de gravar.
                 </p>
               )}
             </section>
@@ -1038,7 +1050,7 @@ export default function AdminReferencePage() {
           <section className="mesa-panel p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-serif text-lg text-on-surface">Salvos ({visibleSaved.length})</h2>
+                <h2 className="font-serif text-lg text-on-surface">Salvos — {visibleSaved.length}</h2>
                 <p className="mt-1 text-xs text-on-surface-variant">{columns.join(' · ')}</p>
               </div>
             </div>
@@ -1048,7 +1060,7 @@ export default function AdminReferencePage() {
                 <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
                   <FaithColumn
                     title="Luz"
-                    hint="Estas religiões e catedrais aparecem no Caminho Iluminado (Branca)."
+                    hint="Estas religiões e catedrais aparecem no Caminho Iluminado — Branca."
                     rows={faithGroups.luz}
                     busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
                     editingId={editingSavedId}
@@ -1062,7 +1074,7 @@ export default function AdminReferencePage() {
                   />
                   <FaithColumn
                     title="Trevas"
-                    hint="Estas religiões e catedrais aparecem no Caminho Negro (Negra)."
+                    hint="Estas religiões e catedrais aparecem no Caminho Negro — Negra."
                     rows={faithGroups.trevas}
                     busy={moveFaith.isPending || saveSaved.isPending || deleteSaved.isPending}
                     editingId={editingSavedId}
@@ -1154,7 +1166,7 @@ export default function AdminReferencePage() {
                       onChange={(e) => setStatusFilter(e.target.value)}
                     >
                       <option value="">Todas as situações</option>
-                      <option value="approved">Aprovado / Existe</option>
+                      <option value="approved">Aprovado e ativo</option>
                       <option value="specialty">Especialidade</option>
                       <option value="candidate">Candidata</option>
                       <option value="partial">Parcial</option>
@@ -1542,7 +1554,7 @@ function PreviewTable({
             {extra === 'class' ? <th className="py-2 pr-2">Classe</th> : null}
             {extra === 'compendium' ? <th className="py-2 pr-2">Chave</th> : null}
             <th className="py-2 pr-2">Nome</th>
-            {showGroup ? <th className="py-2 pr-2">Categoria / Família</th> : null}
+            {showGroup ? <th className="py-2 pr-2">Categoria e Família</th> : null}
             <th className="py-2 pr-2">Descrição</th>
             {extra === 'faith' ? <th className="py-2">Caminho</th> : null}
           </tr>

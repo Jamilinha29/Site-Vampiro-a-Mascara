@@ -10,7 +10,7 @@ import {
   syncSessionsIfStale,
 } from './chronicleStore.js'
 import {
-  applyDebitInMemory,
+  applyDebitPartsInMemory,
   commitCourtState,
   creditCoins,
   entityPriceParts,
@@ -23,7 +23,13 @@ import {
 import { runIdempotent } from './idempotencyStore.js'
 import { grantEntityToCharacter } from './itemGrant.js'
 import { recordOperation } from './operationLog.js'
-import { getCharacter, getProfile, restoreSingleProfile, syncProfilesIfStale } from './profileStore.js'
+import {
+  commitProfileIfExists,
+  getCharacter,
+  getProfile,
+  restoreSingleProfile,
+  syncProfilesIfStale,
+} from './profileStore.js'
 import { readRules } from './rulesState.js'
 import {
   purchaseItem,
@@ -33,7 +39,12 @@ import {
   snapshotShopState,
   syncShopIfStale,
 } from './shopStore.js'
-import { applyCraftDiscountToPriceParts, matchCharacterCraftForShopItem } from './valdombraRules.js'
+import {
+  COIN_CONVERSION,
+  applyCraftDiscountToPriceParts,
+  matchCharacterCraftForShopItem,
+  totalBronzeFromCoins,
+} from './valdombraRules.js'
 
 export type PurchaseBody = {
   remaining: number | null
@@ -61,7 +72,11 @@ function fail(status: number, code: string, message: string): { status: number; 
   return { status, body: { error: { code, message } } }
 }
 
-const COIN_TO_COPPER = { gold: 100, silver: 10, copper: 1 } as const
+const COIN_TO_COPPER = {
+  gold: COIN_CONVERSION.bronzePerGold,
+  silver: COIN_CONVERSION.bronzePerSilver,
+  copper: 1,
+} as const
 
 async function executeAtomicBuy(input: {
   email: string
@@ -147,7 +162,8 @@ async function executeAtomicBuy(input: {
 
   // Regra financeira (C05 / T11): se o item tem preço > 0, exige carteira existente e saldo suficiente antes de mutar qualquer dado.
   if (totalCopper > 0) {
-    if (!hasWallet(email)) {
+    const charHasWallet = totalBronzeFromCoins(character.wallet) > 0 || (character.walletLedger?.length ?? 0) > 0
+    if (!hasWallet(email) && !charHasWallet) {
       return fail(409, 'WALLET_REQUIRED', 'Carteira ainda não iniciada para esta conta nesta crônica.')
     }
   }
@@ -159,23 +175,24 @@ async function executeAtomicBuy(input: {
   let courtCommitted = false
 
   try {
-    // 1) Debita moedas sob lock exclusivo de 'store:court' antes de reservar/entregar
+    // 1) Debita moedas sob lock exclusivo de 'store:court' antes de reservar e entregar (com troco automático 100/500)
     if (totalCopper > 0) {
       const debitResult = await runExclusive('store:court', async () => {
         await syncCourtIfStale({ fresh: true })
         const courtBackup = snapshotCourtState()
-        for (const part of parts) {
-          const paid = applyDebitInMemory(email, part.coin, part.amount, purchaseLabel)
-          if (!paid.ok) {
-            restoreCourtSnapshot(courtBackup)
-            return { ok: false as const, error: paid.error }
-          }
+        const paid = applyDebitPartsInMemory(email, parts, purchaseLabel, seat.characterId)
+        if (!paid.ok) {
+          restoreCourtSnapshot(courtBackup)
+          if (profileBackup) await restoreSingleProfile(profileBackup).catch(() => undefined)
+          return { ok: false as const, error: paid.error }
         }
         try {
           await commitCourtState()
+          await commitProfileIfExists(email)
           return { ok: true as const }
         } catch (err) {
           restoreCourtSnapshot(courtBackup)
+          if (profileBackup) await restoreSingleProfile(profileBackup).catch(() => undefined)
           throw err
         }
       })
@@ -193,6 +210,7 @@ async function executeAtomicBuy(input: {
           await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
             actorEmail: email,
             sessionId: seat.sessionId,
+            characterId: seat.characterId,
           }).catch(() => undefined)
         }
       }
@@ -209,6 +227,7 @@ async function executeAtomicBuy(input: {
           await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
             actorEmail: email,
             sessionId: seat.sessionId,
+            characterId: seat.characterId,
           }).catch(() => undefined)
         }
       }
@@ -216,14 +235,14 @@ async function executeAtomicBuy(input: {
     }
     profileDelivered = true
 
-    // 3) Trilha de auditoria pós-commit (não reverte uma compra já consolidada)
+    // 3) Trilha de auditoria pós-commit
     await recordOperation({
       email,
       actorEmail: email,
       kind: 'purchase',
       summary: discountMatch
-        ? `Compra · ${entity.name} (x${quantity}) [-${discountMatch.discountPercent}% ${discountMatch.matchedCraftName}]`
-        : `Compra · ${entity.name} (x${quantity})`,
+        ? `Compra · ${entity.name} × ${quantity} — -${discountMatch.discountPercent}% ${discountMatch.matchedCraftName}`
+        : `Compra · ${entity.name} × ${quantity}`,
       sessionId: seat.sessionId,
       characterId: seat.characterId,
       entityId: entity.id,
@@ -256,6 +275,7 @@ async function executeAtomicBuy(input: {
         await creditCoins(email, part.coin, part.amount, `Estorno · ${entity.name}`, {
           actorEmail: email,
           sessionId: seat.sessionId,
+          characterId: seat.characterId,
         }).catch(() => undefined)
       }
     }

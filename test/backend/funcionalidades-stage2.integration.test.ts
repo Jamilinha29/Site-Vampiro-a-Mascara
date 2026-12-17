@@ -92,7 +92,27 @@ describe('Funcionalidades Avançadas — Etapa 2: Espécies, Grimório/Rituais, 
     // Alerta automático de Fome Vampírica quando blood.current <= floor(max/3) = 3
     expect(evaluateVampireHunger({ species: vamp.species, blood: vamp.blood }).hungry).toBe(true)
 
-    // Consome Reserva de Sangue direto na barra de sangue
+    // Fora da mesa aberta, ação de reserva de sangue é bloqueada (Etapa 11)
+    const outFeed = await request(app)
+      .post(`/api/v1/me/characters/${vamp.id}/species-action`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ action: 'consume_blood_reserve' })
+    expect(outFeed.status).toBe(403)
+
+    const ritualSession = await createScheduledSession({
+      title: 'Círculo de Sangue',
+      scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+      narratorEmail: gmEmail,
+      listing: 'public',
+    })
+    await updateScheduledSession(ritualSession.id, {
+      status: 'open',
+      seats: [
+        { email: pEmail, displayName: 'Jogadora F2', characterId: vamp.id, characterName: vamp.name, joinedAt: new Date().toISOString() },
+      ],
+    })
+
+    // Consome Reserva de Sangue direto na barra de sangue dentro de mesa aberta
     const feedRes = await request(app)
       .post(`/api/v1/me/characters/${vamp.id}/species-action`)
       .set('Authorization', `Bearer ${pToken}`)
@@ -240,12 +260,25 @@ describe('Funcionalidades Avançadas — Etapa 2: Espécies, Grimório/Rituais, 
       level: 0,
       isPrimary: true,
       hp: { current: 10, max: 10 },
-      balanceStats: { forca: 2, destreza: 2, inteligencia: 3, oficios: 2 },
+      balanceStats: { destreza: 3, inteligencia: 3, oficios: 3, medicina: 3 },
+      effects: [
+        {
+          id: 'craft-bench-focus',
+          name: 'Foco de Oficina',
+          description: 'Ferramentas alinhadas concedem +1 na Bancada.',
+          category: 'ritual',
+          visibility: 'public',
+          modifier: 1,
+          remainingTurns: null,
+          expiresAt: null,
+          persistent: false,
+        },
+      ],
       identity: {
         patrons: [],
         craftKey: 'herbalista',
         craftName: 'Herbalista',
-        craftFamilies: ['Saúde e Herbalismo'],
+        craftFamilies: ['Saúde e Herbalismo', 'Metalurgia e Armamento'],
         craftSpecializations: [
           {
             oficioOrigemId: 'Saúde e Herbalismo',
@@ -254,6 +287,13 @@ describe('Funcionalidades Avançadas — Etapa 2: Espécies, Grimório/Rituais, 
             competenceKey: 'medicina',
             role: 'primary',
             // Sem specialtyLevel explícito -> retrocompatível: inicia no Nível 0 (Iniciante)
+          },
+          {
+            oficioOrigemId: 'Metalurgia e Armamento',
+            craftKey: 'ferreiro',
+            craftName: 'Ferreiro',
+            competenceKey: 'oficios',
+            role: 'secondary',
           },
         ],
         editCounts: { house: 0, nature: 0, demeanor: 0, concept: 0, residence: 0 },
@@ -295,35 +335,7 @@ describe('Funcionalidades Avançadas — Etapa 2: Espécies, Grimório/Rituais, 
       ],
     })
 
-    // Nível 0 CONSEGUE fazer reparo simples (+1 durabilidade em Comum)
-    const minorRepair = await request(app)
-      .post(`/api/v1/me/characters/${novice.id}/craft`)
-      .set('Authorization', `Bearer ${pToken}`)
-      .send({ recipeKey: 'reparo_simples_comum', targetItemId: 'sword-1' })
-    expect(minorRepair.status).toBe(200)
-    expect(minorRepair.body.succeeded).toBe(true)
-    expect(minorRepair.body.outcomeItem.durability.current).toBe(3)
-    expect(minorRepair.body.knowledgePoints).toBe(1)
-
-    // Nível 0 CONSEGUE preparar chá de Planta Comum
-    const teaRes = await request(app)
-      .post(`/api/v1/me/characters/${novice.id}/craft`)
-      .set('Authorization', `Bearer ${pToken}`)
-      .send({ recipeKey: 'cha_planta_comum', materialItemId: 'herb-1' })
-    expect(teaRes.status).toBe(200)
-    expect(teaRes.body.succeeded).toBe(true)
-    expect(teaRes.body.knowledgePoints).toBe(2)
-
-    // Nível 0 é BLOQUEADO no backend ao tentar fabricar arma inteira, veneno, Incomum ou Raro
-    for (const blockedKey of ['forja_arma_comum', 'veneno_intermediario', 'evoluir_incomum', 'evoluir_raro']) {
-      const blocked = await request(app)
-        .post(`/api/v1/me/characters/${novice.id}/craft`)
-        .set('Authorization', `Bearer ${pToken}`)
-        .send({ recipeKey: blockedKey, targetItemId: 'sword-1', materialItemId: 'iron-1' })
-      expect(blocked.status).toBe(403)
-    }
-
-    // Sessão para treino com NPC Mentor
+    // Sessão aberta e material exigido antes de usar a Bancada de Ofício (Etapas 5 e 15)
     const session = await createScheduledSession({
       title: 'Oficina de Valdombra',
       scheduledAt: new Date(Date.now() - 60_000).toISOString(),
@@ -337,6 +349,68 @@ describe('Funcionalidades Avançadas — Etapa 2: Espécies, Grimório/Rituais, 
       ],
     })
     await ensureHandoutForScheduledSession(session.id)
+
+    // Sem material compatível o reparo simples também é bloqueado (400)
+    const withoutIron = getCharacter(pEmail, novice.id)!
+    await upsertCharacter(pEmail, {
+      ...withoutIron,
+      inventory: withoutIron.inventory.filter((i) => i.id !== 'iron-1'),
+    })
+    const missingMat = await request(app)
+      .post(`/api/v1/me/characters/${novice.id}/craft`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ recipeKey: 'reparo_simples_comum', targetItemId: 'sword-1' })
+    expect(missingMat.status).toBe(400)
+
+    // Com material compatível (1 unidade), executa reparo e remove item ao zerar quantidade
+    await upsertCharacter(pEmail, {
+      ...getCharacter(pEmail, novice.id)!,
+      inventory: [
+        ...getCharacter(pEmail, novice.id)!.inventory,
+        {
+          id: 'iron-1',
+          name: 'Lingote de Ferro',
+          category: 'material',
+          rarity: 'comum',
+          weightKg: 1,
+          quantity: 1,
+        },
+      ],
+    })
+    const minorRepair = await request(app)
+      .post(`/api/v1/me/characters/${novice.id}/craft`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ craftKey: 'ferreiro', recipeKey: 'reparo_simples_comum', targetItemId: 'sword-1', materialItemId: 'iron-1' })
+    expect(minorRepair.status).toBe(200)
+    expect(minorRepair.body.succeeded).toBe(true)
+    expect(minorRepair.body.outcomeItem.durability.current).toBe(3)
+    expect(minorRepair.body.knowledgePoints).toBe(1)
+    expect(minorRepair.body.character.inventory.find((i: { id: string }) => i.id === 'iron-1')).toBeUndefined()
+
+    // Receita fora das famílias do personagem é estritamente bloqueada (403)
+    const outsideCraft = await request(app)
+      .post(`/api/v1/me/characters/${novice.id}/craft`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ recipeKey: 'selo_ritualistico' })
+    expect(outsideCraft.status).toBe(403)
+
+    // Nível 0 CONSEGUE preparar chá de Planta Comum (cada ofício soma seu próprio knowledgePoints)
+    const teaRes = await request(app)
+      .post(`/api/v1/me/characters/${novice.id}/craft`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ recipeKey: 'cha_planta_comum', materialItemId: 'herb-1' })
+    expect(teaRes.status).toBe(200)
+    expect(teaRes.body.succeeded).toBe(true)
+    expect(teaRes.body.knowledgePoints).toBe(1)
+
+    // Nível 0 é BLOQUEADO no backend ao tentar fabricar arma inteira, veneno, Incomum ou Raro
+    for (const blockedKey of ['forja_arma_comum', 'veneno_intermediario', 'evoluir_incomum', 'evoluir_raro']) {
+      const blocked = await request(app)
+        .post(`/api/v1/me/characters/${novice.id}/craft`)
+        .set('Authorization', `Bearer ${pToken}`)
+        .send({ recipeKey: blockedKey, targetItemId: 'sword-1', materialItemId: 'iron-1' })
+      expect(blocked.status).toBe(403)
+    }
 
     // Personagem Nível 0 NÃO pode subir especialidade para Nv.1 (exige Personagem Nível 1+)
     const failLevelUp = await request(app)

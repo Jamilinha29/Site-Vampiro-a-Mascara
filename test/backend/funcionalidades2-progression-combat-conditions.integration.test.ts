@@ -115,7 +115,25 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
       })
     expect(overOnCreate.status).toBe(400)
 
-    // Criação válida: 2 habilidades de jogador + 1 de item + 1 do mestre (isenção confirmada)
+    // Criação válida com 2 habilidades de jogador (servidor força origin='player' contra falsificação para 'item'/'gm')
+    const spoofOriginAttempt = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({
+        name: 'Aventureiro Tentativa Spoof',
+        species: 'Humano',
+        characterClass: 'Guerreiro',
+        level: 0,
+        hp: { current: 14, max: 14 },
+        createdSkills: [
+          makeSkill('s1', 'Golpe 1', 'player'),
+          makeSkill('s2', 'Golpe 2', 'player'),
+          makeSkill('s-item', 'Fulgor da Relíquia', 'item'),
+          makeSkill('s-gm', 'Bênção do Mestre', 'gm'),
+        ],
+      })
+    expect(spoofOriginAttempt.status).toBe(400)
+
     const validCreate = await request(app)
       .post('/api/v1/me/characters')
       .set('Authorization', `Bearer ${pToken}`)
@@ -128,12 +146,20 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
         createdSkills: [
           makeSkill('s1', 'Golpe 1', 'player'),
           makeSkill('s2', 'Golpe 2', 'player'),
-          makeSkill('s-item', 'Fulgor da Relíquia', 'item'),
-          makeSkill('s-gm', 'Bênção do Mestre', 'gm'),
         ],
       })
     expect(validCreate.status).toBe(201)
     const charId = validCreate.body.id as string
+
+    // Concessão legítima no servidor adiciona habilidades de item/mestre isentas do teto do jogador
+    await upsertCharacter(pEmail, {
+      ...getCharacter(pEmail, charId)!,
+      createdSkills: [
+        ...validCreate.body.createdSkills,
+        makeSkill('s-item', 'Fulgor da Relíquia', 'item'),
+        makeSkill('s-gm', 'Bênção do Mestre', 'gm'),
+      ],
+    })
 
     // PATCH bloqueia adicionar uma 3ª habilidade origin='player' no nível 0
     const blockedPatch = await request(app)
@@ -170,7 +196,7 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
       max: 2,
       isLegacyOverCap: true,
       canAddPlayerSkill: false,
-      label: '4 / 2 (legado)',
+      label: '4 de 2 — legado',
     })
 
     // Editar outra propriedade (ex.: nome) mantém as 4 habilidades intactas
@@ -277,7 +303,7 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
       mana: { current: 6, max: 6 },
       will: { current: 5, max: 5 },
       xp: { current: 0, toNext: 25 },
-      balanceStats: { forca: 2, destreza: 2, vigor: 2, inteligencia: 2, raciocinio: 2, carisma: 2, armas_brancas: 1 },
+      balanceStats: { forca: 2, destreza: 2, vigor: 2, armasBrancas: 1 },
     })
 
     let totalXpNeeded = 0
@@ -315,13 +341,19 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
     expect(Number.isInteger(spendVigor.body.hp.max)).toBe(true)
     expect(spendVigor.body.pendingRewards.attributePoints).toBe(3)
 
-    // Gastar +1 Aptidão
-    const spendApt = await request(app)
+    // Chave não oficial é rejeitada; gastar +1 na aptidão oficial armasBrancas funciona
+    await request(app)
       .post(`/api/v1/me/characters/${vamp.id}/spend-reward`)
       .set('Authorization', `Bearer ${pToken}`)
       .send({ kind: 'aptitude', aptitudeKey: 'armas_brancas' })
+      .expect(400)
+
+    const spendApt = await request(app)
+      .post(`/api/v1/me/characters/${vamp.id}/spend-reward`)
+      .set('Authorization', `Bearer ${pToken}`)
+      .send({ kind: 'aptitude', aptitudeKey: 'armasBrancas' })
     expect(spendApt.status).toBe(200)
-    expect(spendApt.body.balanceStats.armas_brancas).toBe(2)
+    expect(spendApt.body.balanceStats.armasBrancas).toBe(2)
     expect(spendApt.body.pendingRewards.aptitudePoints).toBe(9)
 
     // 1ª Subclasse (Nv 5) e bloqueio de duplicata na 2ª Subclasse (Nv 10)
@@ -362,7 +394,9 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
       vitals: { caBaseRoll: 10 },
     })
     const dwarf14 = applyLevelUpRewardsToCharacter(dwarf, 0, 14)
-    expect(dwarf14.vitals?.caBaseRoll).toBe(11)
+    expect(dwarf14.vitals?.caBaseRoll).toBe(10)
+    expect(dwarf14.vitals?.caBaseBonus).toBe(1)
+    expect(dwarf14.vitals?.caValue).toBe(6)
     expect(dwarf14.unlockedSpeciesTraitTiers).toEqual([1, 2, 3])
     expect(getSpeciesTraitsForCharacter('Anão')).toHaveLength(4)
 
@@ -445,6 +479,7 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
         characterClass: 'Guerreiro',
         level: 4,
         hp: { current: 24, max: 24 },
+        balanceStats: { forca: 6, armasBrancas: 5 },
         vitals: { caBaseRoll: 12 },
       })
       players.push({ email, token, charId: char.id, name })
@@ -551,16 +586,17 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
     const defendRes = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/combat/resolve-reaction`)
       .set('Authorization', `Bearer ${gmToken}`)
-      .send({ decision: 'defend', reactionRoll: 16, reactionBonus: 2 })
+      .send({ decision: 'defend', reactionRoll: 16, reactionBonus: 2, autoSuccess: true })
     expect(defendRes.status).toBe(200)
     expect(defendRes.body.pendingAttack.status).toBe('ready_for_damage')
     expect(defendRes.body.pendingAttack.damageHalf).toBe(true)
     expect(defendRes.body.phasedCombat.threatReactions[threatId].current).toBe(2)
 
-    // Herói 1 rola dano ímpar (7) -> Defender aplica Math.floor(7 / 2) = 3 (inteiro!)
+    // Narrador aplica dano ímpar (7) -> Defender aplica Math.floor(7 / 2) = 3 (inteiro!)
+    // Jogador não pode forjar rawDamage arbitrário: servidor calcula pela ficha/arma/habilidade
     const p1Dmg = await request(app)
       .post(`/api/v1/content/sessions/${session.id}/combat/roll-damage`)
-      .set('Authorization', `Bearer ${players[0]!.token}`)
+      .set('Authorization', `Bearer ${gmToken}`)
       .send({ rawDamage: 7, skillName: 'Estocada' })
     expect(p1Dmg.status).toBe(200)
     expect(p1Dmg.body.finalDamage).toBe(3)
@@ -586,7 +622,7 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
     const counterRes = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/combat/resolve-reaction`)
       .set('Authorization', `Bearer ${gmToken}`)
-      .send({ decision: 'counter', reactionRoll: 17, reactionBonus: 2, counterDamage: 5 })
+      .send({ decision: 'counter', reactionRoll: 17, reactionBonus: 2, counterDamage: 5, autoSuccess: true })
     expect(counterRes.status).toBe(200)
     expect(counterRes.body.pendingAttack.status).toBe('negated')
     expect(counterRes.body.pendingAttack.counterAttack?.damage).toBe(5)
@@ -605,7 +641,7 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
     const dodgeRes = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/combat/resolve-reaction`)
       .set('Authorization', `Bearer ${gmToken}`)
-      .send({ decision: 'dodge', reactionRoll: 18, reactionBonus: 0 })
+      .send({ decision: 'dodge', reactionRoll: 18, reactionBonus: 0, autoSuccess: true })
     expect(dodgeRes.status).toBe(200)
     expect(dodgeRes.body.phasedCombat.threatReactions[threatId].current).toBe(0)
 

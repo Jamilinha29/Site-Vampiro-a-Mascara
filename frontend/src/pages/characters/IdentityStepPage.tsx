@@ -13,6 +13,7 @@ import {
   foldLookup,
   getOfficialClassProfile,
   initialToolForCraft,
+  isMagicClassProfile,
   MAX_CRAFT_FAMILIES,
   MAX_SPECIALIZATIONS,
   normalizeCraftCompetenceKey,
@@ -62,23 +63,32 @@ export default function IdentityStepPage() {
     [store.characterClass],
   )
 
-  // Mescla condições sociais padrão da espécie com condições do grupo Social aprovadas no catálogo
+  // Mescla condições sociais padrão da espécie com condições do grupo Social e Sociais no catálogo
   const ranks = useMemo(() => {
     const base = [...(SOCIAL_RANK_BY_SPECIES[store.species ?? ''] ?? [])]
-    const seen = new Set(base.map((s) => s.toLowerCase()))
+    const seen = new Set(base.map((s) => foldLookup(s)))
     for (const cond of compendium.conditions) {
-      if ((cond.groupName ?? '').toLowerCase() !== 'social') continue
-      if (cond.status && cond.status !== 'approved') continue
+      const grpFold = foldLookup(cond.groupName ?? (typeof cond.metadata?.rawGroup === 'string' ? cond.metadata.rawGroup : ''))
+      if (grpFold !== 'social' && grpFold !== 'sociais') continue
       if (/fera de baixo escal/i.test(cond.name)) continue
-      const target = String(cond.metadata?.targetScope ?? '').toLowerCase()
+      const target = foldLookup(String(cond.metadata?.targetScope ?? ''))
       const matchesSpecies =
         !target ||
+        target.includes('todos') ||
+        target.includes('todas') ||
+        target.includes('qualquer') ||
         target.includes('aprovad') ||
-        (store.species === 'mortal' && target.includes('mortal')) ||
+        (store.species === 'mortal' && (target.includes('mortal') || target.includes('humano'))) ||
         (store.species === 'vampiro' && target.includes('vampiro')) ||
-        (store.species === 'outros' && target.includes('outros'))
-      if (matchesSpecies && !seen.has(cond.name.toLowerCase())) {
-        seen.add(cond.name.toLowerCase())
+        (store.species === 'outros' &&
+          (target.includes('outros') ||
+            target.includes('elfo') ||
+            target.includes('anao') ||
+            target.includes('feerico') ||
+            target.includes('licantropo')))
+      const condFold = foldLookup(cond.name)
+      if (matchesSpecies && condFold && !seen.has(condFold)) {
+        seen.add(condFold)
         base.push(cond.name)
       }
     }
@@ -340,26 +350,28 @@ export default function IdentityStepPage() {
                 <span className="badge-neutral">{classProfile.type}</span>
               </div>
               <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface px-2.5 py-2">
                   <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado HP</p>
                   <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.hpDie}</p>
                   <p className="text-[10px] text-on-surface-variant">+ Vigor</p>
                 </div>
-                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
-                  <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado Mana</p>
-                  <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.manaDie}</p>
-                  <p className="text-[10px] text-on-surface-variant">
-                    + {classProfile.manaAttribute === 'raciocinio' ? 'Raciocínio' : 'Inteligência'}
-                  </p>
-                </div>
-                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                {isMagicClassProfile(classProfile.className) ? (
+                  <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface px-2.5 py-2">
+                    <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado Mana</p>
+                    <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.manaDie}</p>
+                    <p className="text-[10px] text-on-surface-variant">
+                      + {classProfile.manaAttribute === 'raciocinio' ? 'Raciocínio' : 'Inteligência'}
+                    </p>
+                  </div>
+                ) : null}
+                <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface px-2.5 py-2">
                   <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">Dado CA Base</p>
                   <p className="mt-0.5 font-serif text-base text-on-surface">{classProfile.caDie}</p>
                   <p className="text-[10px] text-on-surface-variant">+ itens defensivos</p>
                 </div>
-                <div className="rounded border border-border-subtle bg-surface px-2.5 py-2">
+                <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface px-2.5 py-2">
                   <p className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">
-                    Iniciativa ({initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'})
+                    Iniciativa — {initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'}
                   </p>
                   <p className="mt-0.5 font-serif text-sm text-on-surface">
                     {initiativeMode === 'uniform'
@@ -378,16 +390,14 @@ export default function IdentityStepPage() {
 
           {compendium.rules.allowLevelZero ? (
             <label className="block">
-              <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
-                Nível inicial na crônica
-              </span>
+              <span className="field-label">Nível inicial na crônica</span>
               <select
-                className="input-feudal mt-1 normal-case"
+                className="input-feudal"
                 value={store.startLevel}
-                onChange={(e) => store.setStartLevel(Number(e.target.value) === 0 ? 0 : 1)}
+                onChange={(e) => store.setStartLevel(Number(e.target.value) === 1 ? 1 : 0)}
               >
-                <option value={1}>Nível 1 (Padrão)</option>
-                <option value={0}>Nível 0 (Aprendiz / Iniciante)</option>
+                <option value={0}>Nível 0 — Aprendiz e Iniciante</option>
+                <option value={1}>Nível 1</option>
               </select>
             </label>
           ) : null}
@@ -404,7 +414,7 @@ export default function IdentityStepPage() {
           ) : null}
 
           <Field
-            label="Feudo / Origem ou Residência"
+            label="Feudo, Origem ou Residência"
             value={store.origin}
             maxLength={160}
             onChange={(v) => store.setIdentity({ origin: v })}
@@ -417,16 +427,26 @@ export default function IdentityStepPage() {
             onChange={(v) => store.setIdentity({ extraLanguage: v })}
             placeholder="Além do idioma comum da região de origem"
           />
+          <label className="block md:col-span-2">
+            <span className="field-label">Lore e História — até 4000 caracteres</span>
+            <textarea
+              className="input-feudal min-h-24"
+              maxLength={4000}
+              value={store.lore}
+              onChange={(e) => store.setIdentity({ lore: e.target.value })}
+              placeholder="Conte a origem do personagem, acontecimentos marcantes, motivações e laços com Valdombra…"
+            />
+          </label>
         </div>
       </Section>
 
       <Section
         number={showFaithSection ? '03' : '02'}
-        title="Ofícios & Especializações"
+        title="Ofícios e Especializações"
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-on-surface-variant">
-            Escolha até <strong>{MAX_CRAFT_FAMILIES} ofícios/famílias distintas</strong> (Principal e Secundário), independentes de Classe e Condição social.
+            Escolha até <strong>{MAX_CRAFT_FAMILIES} ofícios distintos</strong> — Principal e Secundário, independentes de Classe e Condição social.
           </p>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-semibold ${
@@ -435,7 +455,7 @@ export default function IdentityStepPage() {
                 : 'border-border-subtle bg-bg-inset text-text-muted'
             }`}
           >
-            Ofícios escolhidos: {selectedFamilies.length} / {MAX_CRAFT_FAMILIES}
+            Ofícios escolhidos: {selectedFamilies.length} de {MAX_CRAFT_FAMILIES}
           </span>
         </div>
 
@@ -496,10 +516,10 @@ export default function IdentityStepPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
             <div>
               <h3 className="font-serif text-base text-on-surface">
-                Especializações dos Ofícios Escolhidos (máx. {MAX_SPECIALIZATIONS} — 1 por ofício)
+                Especializações dos Ofícios Escolhidos — até {MAX_SPECIALIZATIONS}, sendo 1 por ofício
               </h3>
               <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                Ao selecionar 1 especialização de um ofício, as demais desse mesmo ofício ficam bloqueadas — a 2ª escolha deve vir de outro ofício distinto.
+                Ao escolher 2 ofícios acima, selecione 1 especialização em cada um deles para ativar ambos na ficha.
               </p>
             </div>
             <span
@@ -510,7 +530,7 @@ export default function IdentityStepPage() {
               }`}
               role="status"
             >
-              Especializações selecionadas: {selectedSpecs.length} / {MAX_SPECIALIZATIONS}
+              Especializações selecionadas: {selectedSpecs.length} de {MAX_SPECIALIZATIONS}
             </span>
           </div>
 
@@ -524,7 +544,7 @@ export default function IdentityStepPage() {
                 <input
                   aria-label="Filtrar especializações dos ofícios escolhidos"
                   className="input-feudal w-full max-w-md normal-case"
-                  placeholder="Filtrar especialização (ex.: Ferreiro, Herbalista, Escriba…)"
+                  placeholder="Filtrar especialização — ex. Ferreiro, Herbalista, Escriba…"
                   value={craftQuery}
                   onChange={(e) => setCraftQuery(e.target.value)}
                 />
@@ -562,7 +582,7 @@ export default function IdentityStepPage() {
                           </span>
                         </div>
                         <span className="text-[11px] text-secondary">
-                          {chosenInFamily ? `1 / 1 · ${chosenInFamily.craftName}` : '0 / 1 selecionada'}
+                          {chosenInFamily ? `1 de 1 · ${chosenInFamily.craftName}` : '0 de 1 selecionada'}
                         </span>
                       </div>
 
@@ -659,7 +679,7 @@ export default function IdentityStepPage() {
                       return (
                         <li key={spec.craftKey}>
                           <strong>+1 {comp}</strong>{' '}
-                          <span className="text-on-surface-variant">({spec.craftName})</span>
+                          <span className="text-on-surface-variant">— {spec.craftName}</span>
                         </li>
                       )
                     })}
@@ -669,9 +689,9 @@ export default function IdentityStepPage() {
                 )}
               </div>
 
-              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+              <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface/80 p-2.5">
                 <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
-                  Ferramenta Inicial (Comum)
+                  Ferramenta Inicial — Comum
                 </p>
                 <p className="mt-1 font-medium text-on-surface">
                   {starterTool ? starterTool.name : '—'}
@@ -681,7 +701,7 @@ export default function IdentityStepPage() {
                 </p>
               </div>
 
-              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+              <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface/80 p-2.5">
                 <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
                   Renda entre Sessões
                 </p>
@@ -689,19 +709,19 @@ export default function IdentityStepPage() {
                   {incomeTier ? incomeTier.label : '—'}
                 </p>
                 <p className="mt-0.5 text-[10px] text-on-surface-variant">
-                  Baseada no Ofício Principal ({primaryFamily ?? '—'}).
+                  Baseada no Ofício Principal — {primaryFamily ?? 'nenhum selecionado'}.
                 </p>
               </div>
 
-              <div className="rounded border border-border-subtle bg-surface/80 p-2.5">
+              <div className="flex h-full flex-col justify-between rounded border border-border-subtle bg-surface/80 p-2.5">
                 <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
-                  Mercado & Reparo
+                  Mercado e Reparo
                 </p>
                 <p className="mt-1 font-medium text-on-surface">
                   −{CRAFT_SHOP_DISCOUNT_PERCENT}% em insumos e serviços
                 </p>
                 <p className="mt-0.5 text-[10px] text-on-surface-variant">
-                  Desconto automático e reparo/produção compatível.
+                  Desconto automático e reparo ou produção compatível.
                 </p>
               </div>
             </div>

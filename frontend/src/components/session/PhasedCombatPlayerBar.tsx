@@ -36,8 +36,6 @@ export function PhasedCombatPlayerBar({
   const qc = useQueryClient()
   const { push } = useToast()
   const [selectedThreatId, setSelectedThreatId] = useState('')
-  const [hitRollInput, setHitRollInput] = useState(14)
-  const [damageInput, setDamageInput] = useState(8)
   const [busy, setBusy] = useState(false)
   const [treatTarget, setTreatTarget] = useState<PartyConditionSeat | null>(null)
 
@@ -72,14 +70,14 @@ export function PhasedCombatPlayerBar({
     try {
       await api.playerSubmitAttackRoll(sessionId, {
         targetThreatId,
+        weaponId: equippedWeapon?.id,
         weaponName: equippedWeapon?.name || 'Ataque com Arma',
         weaponType: equippedWeapon?.weaponType ?? null,
-        hitRoll: Math.trunc(hitRollInput),
         hitAttribute: equippedWeapon?.attackAttribute || 'Força',
         hitBonus,
       })
       void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
-      push('Acerto enviado! Aguardando reação do oponente…', 'info')
+      push('Rolagem de acerto enviada no servidor! Aguardando reação do oponente…', 'info')
     } catch (err) {
       push(err instanceof Error ? err.message : 'Não foi possível rolar acerto.', 'error')
     } finally {
@@ -92,10 +90,10 @@ export function PhasedCombatPlayerBar({
     setBusy(true)
     try {
       const res = await api.playerRollCombatDamage(sessionId, {
-        rawDamage: Math.max(0, Math.trunc(damageInput)),
+        weaponId: equippedWeapon?.id,
       })
       void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
-      push(`Dano aplicado: ${res.finalDamage} HP!`, 'success')
+      push(`Dano rolado e aplicado: ${res.finalDamage} HP!`, 'success')
     } catch (err) {
       push(err instanceof Error ? err.message : 'Não foi possível aplicar dano.', 'error')
     } finally {
@@ -135,10 +133,10 @@ export function PhasedCombatPlayerBar({
             <p className="font-serif text-sm font-semibold text-on-surface">
               Round {phasedCombat.round} •{' '}
               {phasedCombat.phase === 'threat_phase'
-                ? 'Fase da Ameaça (Turno do Monstro / NPC)'
-                : `Fase dos Jogadores (${phasedCombat.activePlayerIndex + 1}/${Math.max(1, phasedCombat.playerOrder.length)}) • Vez de ${activeSlot?.characterName ?? '—'}`}
+                ? 'Fase da Ameaça — Turno do Monstro ou NPC'
+                : `Fase dos Jogadores · ${phasedCombat.activePlayerIndex + 1} de ${Math.max(1, phasedCombat.playerOrder.length)} • Vez de ${activeSlot?.characterName ?? '—'}`}
               {shownReactions
-                ? ` • Reações do Oponente: ${shownReactions.current}/${shownReactions.max}`
+                ? ` • Reações do Oponente: ${shownReactions.current} de ${shownReactions.max}`
                 : ''}
             </p>
             <span
@@ -154,7 +152,7 @@ export function PhasedCombatPlayerBar({
 
           {isMyPendingAttack && pendingAttack?.status === 'awaiting_reaction' ? (
             <p className="mt-2 rounded border border-secondary/40 bg-secondary/10 px-3 py-2 text-xs text-secondary">
-              Aguardando reação do oponente... (Acerto {pendingAttack.hitTotal} contra {pendingAttack.targetThreatName})
+              Aguardando reação do oponente… Acerto {pendingAttack.hitTotal} contra {pendingAttack.targetThreatName}.
             </p>
           ) : null}
 
@@ -170,24 +168,13 @@ export function PhasedCombatPlayerBar({
                   </p>
                 ) : null}
               </div>
-              <label className="text-[11px] text-on-surface-variant">
-                Dano rolado
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="input-feudal mt-1 w-20 text-xs"
-                  value={damageInput}
-                  onChange={(e) => setDamageInput(Math.max(0, Math.trunc(Number(e.target.value) || 0)))}
-                />
-              </label>
               <button
                 type="button"
                 className="btn-primary text-xs"
                 disabled={busy || disabled}
                 onClick={() => void handleDamageRoll()}
               >
-                Rolar Dano
+                Rolar Dano no Servidor
               </button>
             </div>
           ) : null}
@@ -211,22 +198,10 @@ export function PhasedCombatPlayerBar({
                     >
                       {threats.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.name} (HP {t.hpCurrent}/{t.hpMax})
+                          {t.name} · HP {t.hpCurrent} de {t.hpMax}
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <label className="text-[11px] text-on-surface-variant">
-                    Dado 1d20 (+{hitBonus})
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      step={1}
-                      className="input-feudal mt-1 w-20 text-xs"
-                      value={hitRollInput}
-                      onChange={(e) => setHitRollInput(Math.max(1, Math.min(20, Math.trunc(Number(e.target.value) || 1))))}
-                    />
                   </label>
                   <button
                     type="button"
@@ -234,7 +209,7 @@ export function PhasedCombatPlayerBar({
                     disabled={busy || disabled}
                     onClick={() => void handleAttackRoll()}
                   >
-                    Rolar Acerto ({equippedWeapon?.name || 'Arma'})
+                    Rolar Acerto · {equippedWeapon?.name || 'Arma'} · +{hitBonus}
                   </button>
                 </>
               ) : null}
@@ -344,7 +319,7 @@ function TreatAllyModal({
       void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
       void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
       push(
-        `Condição removida de ${target.characterName} (${res.usedSkillName || res.consumedItemName || method}).`,
+        `Condição removida de ${target.characterName} — ${res.usedSkillName || res.consumedItemName || method}.`,
         'success',
       )
       onClose()
@@ -406,14 +381,14 @@ function TreatAllyModal({
               className={`tab-feudal flex-1 text-xs ${method === 'ally_skill' ? 'tab-feudal--active' : ''}`}
               onClick={() => setMethod('ally_skill')}
             >
-              Habilidade ({compatibleSkills.length})
+              Habilidade · {compatibleSkills.length}
             </button>
             <button
               type="button"
               className={`tab-feudal flex-1 text-xs ${method === 'consumable' ? 'tab-feudal--active' : ''}`}
               onClick={() => setMethod('consumable')}
             >
-              Consumível ({compatibleItems.length})
+              Consumível · {compatibleItems.length}
             </button>
           </div>
         ) : null}
@@ -429,7 +404,7 @@ function TreatAllyModal({
               >
                 {compatibleSkills.map((sk) => (
                   <option key={sk.id} value={sk.id}>
-                    {sk.name} {sk.manaCost ? `(Mana ${sk.manaCost})` : ''}
+                    {sk.name}{sk.manaCost ? ` · Mana ${sk.manaCost}` : ''}
                   </option>
                 ))}
               </select>
@@ -449,7 +424,7 @@ function TreatAllyModal({
             >
               {compatibleItems.map((it) => (
                 <option key={it.id} value={it.id}>
-                  {it.name} {it.quantity && it.quantity > 1 ? `(x${it.quantity})` : ''}
+                  {it.name}{it.quantity && it.quantity > 1 ? ` · ${it.quantity} un.` : ''}
                 </option>
               ))}
             </select>

@@ -41,9 +41,12 @@ export function useSessionRealtime(sessionId: string | undefined, enabled: boole
         eventType === 'mentor_update' ||
         eventType === 'treasury_update' ||
         eventType === 'undo_update' ||
-        eventType === 'rest_update'
+        eventType === 'rest_update' ||
+        eventType === 'seat_update'
       ) {
         void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+        void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+        void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
         void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
         void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
       }

@@ -317,7 +317,11 @@ courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
     const goods = listEntities({ visibility: 'published' }).filter(
       (e) =>
         (e.kind === 'equipment' || e.kind === 'consumable') &&
-        (e.shopCategory === 'gear' || e.shopCategory === 'consumables' || e.shopCategory === 'services') &&
+        (e.shopCategory === 'gear' ||
+          e.shopCategory === 'consumables' ||
+          e.shopCategory === 'food' ||
+          e.shopCategory === 'materials' ||
+          e.shopCategory === 'services') &&
         entityMatchesCatalogScope(e, contexts),
     )
     res.json({
@@ -582,7 +586,7 @@ admin.post('/grant-coins', async (req, res, next) => {
           body.coin as Coin,
           body.amount,
           `Mesa · ${session.chronicleName ?? session.title}`,
-          { actorEmail: req.user!.email, sessionId: body.sessionId },
+          { actorEmail: req.user!.email, sessionId: body.sessionId, characterId: seat.characterId },
         )
         await pushSessionUndoEntry(body.sessionId, {
           actorEmail: req.user!.email,
@@ -590,6 +594,7 @@ admin.post('/grant-coins', async (req, res, next) => {
           kind: 'coin_grant',
           payload: {
             email: seat.email,
+            characterId: seat.characterId,
             coin: body.coin,
             amount: body.amount,
           },

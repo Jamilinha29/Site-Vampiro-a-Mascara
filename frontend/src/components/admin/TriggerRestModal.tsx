@@ -116,13 +116,13 @@ function TriggerRestModalBody({ session, onClose, onCompleted }: Props) {
 
         {mode === 'short' ? (
           <label className="block text-xs uppercase text-on-surface-variant">
-            Percentual de recuperação inteira (HP e Mana)
+            Percentual de recuperação inteira — HP e Mana
             <select
               className="input-feudal mt-1 w-full text-xs normal-case"
               value={shortPercent}
               onChange={(e) => setShortPercent(Number(e.target.value) || 25)}
             >
-              <option value={25}>25% do máximo (padrão)</option>
+              <option value={25}>25% do máximo · padrão</option>
               <option value={35}>35% do máximo</option>
               <option value={50}>50% do máximo</option>
             </select>

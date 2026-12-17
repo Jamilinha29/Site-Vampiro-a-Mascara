@@ -606,7 +606,7 @@ function AdminEntityPanelForm({
  </option>
  ))}
  </optgroup>
- <optgroup label="Condições que aplica/resiste">
+ <optgroup label="Condições que aplica ou resiste">
  {compendium.conditions.slice(0, 40).map((c) => (
  <option key={`co-${c.itemKey || c.id}`} value={`Condição: ${c.name}`}>
  Condição: {c.name}
@@ -619,7 +619,7 @@ function AdminEntityPanelForm({
  {kind === 'npc' ? (
  <div className="space-y-3 rounded border border-secondary/30 bg-surface-container-lowest/30 p-3">
  <p className="text-[11px] font-semibold uppercase text-secondary">
- Mentor de Ofício &amp; Névoa de Informação (oculto dos jogadores)
+ Mentor de Ofício e Névoa de Informação — oculto dos jogadores
  </p>
  <label className="flex items-center gap-2 text-xs text-on-surface">
  <input
@@ -627,20 +627,20 @@ function AdminEntityPanelForm({
  checked={isCraftMentor}
  onChange={(e) => setIsCraftMentor(e.target.checked)}
  />
- <span>Este NPC atua como Mentor de Ofício (pode treinar especializações na mesa)</span>
+ <span>Este NPC atua como Mentor de Ofício — pode treinar especializações na mesa</span>
  </label>
  <div className="grid gap-3 sm:grid-cols-2">
  <label className="block text-xs uppercase text-on-surface-variant">
- Afiliação oculta (Névoa)
+ Afiliação oculta — Névoa
  <input
  className="input-feudal mt-1 normal-case"
  value={hiddenAffiliation}
  onChange={(e) => setHiddenAffiliation(e.target.value)}
- placeholder="Ex.: Conselho de Sangue / Inquisição Secreta"
+ placeholder="Ex.: Conselho de Sangue · Inquisição Secreta"
  />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
- Segredo do NPC (Névoa)
+ Segredo do NPC — Névoa
  <input
  className="input-feudal mt-1 normal-case"
  value={secretNote}
@@ -661,7 +661,7 @@ function AdminEntityPanelForm({
 
  {canUploadImage ? (
  <div className="space-y-2">
- <p className="text-xs uppercase text-on-surface-variant">Foto / ilustração</p>
+ <p className="text-xs uppercase text-on-surface-variant">Imagem ou ilustração</p>
  <FileDropzone
  variant="compact"
  icon="add_photo_alternate"

@@ -126,6 +126,11 @@ import {
   syncProfilesIfStale,
   trainCharacterSpecialtyWithMentor,
 } from '../../services/profileStore.js'
+import {
+  applyComplementaryEntityImport,
+  type CatalogImportMode,
+  type EntityImportCandidate,
+} from '../../services/catalogSync.js'
 import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
 import { readRules } from '../../services/rulesState.js'
 import { forgetRollsForSession } from '../../services/sessionRolls.js'
@@ -219,7 +224,7 @@ const entitySchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(5000).default(''),
   archiveCategory: z.enum(['chronicles', 'relics', 'rituals']).optional(),
-  shopCategory: z.enum(['gear', 'consumables', 'services']).optional(),
+  shopCategory: z.enum(['gear', 'consumables', 'food', 'materials', 'services']).optional(),
   downloadCategory: z.enum(['rules', 'sheets', 'handouts']).optional(),
   clan: z.string().trim().max(80).optional(),
   sheetType: z.string().trim().max(80).optional(),
@@ -246,6 +251,23 @@ const entitySchema = z.object({
   equipmentType: z.string().max(120).optional(),
   serviceType: z.string().max(120).optional(),
   consumableKind: z.enum(['daily', 'food']).optional(),
+  healHp: z.number().int().min(0).max(500).optional(),
+  healMana: z.number().int().min(0).max(500).optional(),
+  healBlood: z.number().int().min(0).max(50).optional(),
+  bonusAttribute: z.string().max(60).optional(),
+  bonusValue: z.number().int().min(-10).max(10).optional(),
+  restrictionText: z.string().max(500).optional(),
+  handsText: z.string().max(80).optional(),
+  sizeText: z.string().max(80).optional(),
+  storageText: z.string().max(120).optional(),
+  evolutionText: z.string().max(500).optional(),
+  materialsText: z.string().max(1000).optional(),
+  suggestedClass: z.string().max(200).optional(),
+  roleText: z.string().max(300).optional(),
+  regionText: z.string().max(300).optional(),
+  habitatText: z.string().max(500).optional(),
+  originText: z.string().max(1000).optional(),
+  extraMetadata: z.record(z.string(), z.string().max(2000)).optional(),
   stockTotal: z.number().int().min(0).optional(),
   statsText: z.string().max(3000).optional(),
   priceGold: z.number().int().min(0).optional(),
@@ -363,18 +385,28 @@ adminChronicleRouter.post('/entities', async (req, res, next) => {
   }
 })
 
-/** Importação em lote (planilha) — sempre rascunho até publicar no site. */
+/** Importação em lote (planilha) — Modo Complementar por padrão e sempre rascunho até publicar. */
 adminChronicleRouter.post('/entities/import', async (req, res, next) => {
   try {
     await refreshEntitiesFromDatabase()
     const envelope = z
       .union([
-        z.array(z.unknown()).max(500),
-        z.object({ rows: z.array(z.unknown()).max(500), fieldMap: z.record(z.string(), z.string()).optional() }),
+        z.array(z.unknown()).max(2000),
+        z.object({
+          rows: z.array(z.unknown()).max(2000),
+          fieldMap: z.record(z.string(), z.string()).optional(),
+          mode: z.enum(['complement', 'sync', 'skip']).optional(),
+        }),
       ])
       .parse(req.body)
     const raw = Array.isArray(envelope) ? envelope : envelope.rows
     const fieldMap = Array.isArray(envelope) ? undefined : envelope.fieldMap
+    const modeRaw =
+      (Array.isArray(envelope) ? undefined : envelope.mode) ??
+      (typeof req.query.mode === 'string' ? req.query.mode : undefined)
+    const mode: CatalogImportMode =
+      modeRaw === 'sync' ? 'sync' : modeRaw === 'skip' ? 'skip' : 'complement'
+
     const rows: z.infer<typeof entitySchema>[] = []
     const rejected: Array<{ line: number; name?: string; message: string }> = []
     for (let index = 0; index < raw.length; index += 1) {
@@ -392,28 +424,47 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
         })
         continue
       }
+      if (parsed.data.imageUrl && !parsed.data.imageUrl.startsWith('data:image/') && !isSafePublicMediaUrl(parsed.data.imageUrl)) {
+        rejected.push({
+          line: index + 1,
+          name: parsed.data.name,
+          message: 'URL ou imagem inválida.',
+        })
+        continue
+      }
+      if (parsed.data.fileUrl && parsed.data.kind !== 'download') {
+        validateNonDownloadFileUrl(parsed.data.fileUrl)
+      }
       rows.push(parsed.data)
     }
+
+    const candidates: EntityImportCandidate[] = rows.map((row) => ({
+      ...row,
+      imageUrl: row.imageUrl ?? undefined,
+      narratorScope: resolveNarratorScopeForWrite(
+        req.user!,
+        row.kind,
+        row.narratorScope,
+        row.downloadCategory,
+      ),
+      visibility: 'draft',
+    }))
+
     if (req.query.preview === '1') {
-      const names = new Set(
-        listEntities()
-          .filter((item) => canManageEntity(item, req.user!))
-          .map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`),
-      )
-      let create = 0
-      let duplicate = 0
-      for (const row of rows) {
-        const key = `${row.kind}:${row.name.trim().toLowerCase()}`
-        if (names.has(key)) duplicate += 1
-        else {
-          create += 1
-          names.add(key)
-        }
-      }
+      const previewSummary = await applyComplementaryEntityImport(candidates, {
+        mode,
+        ownerEmail: req.user!.email,
+        canManage: (item) => canManageEntity(item, req.user!),
+        previewOnly: true,
+      })
       res.json({
         preview: true,
-        create,
-        duplicate,
+        mode: previewSummary.mode,
+        create: previewSummary.create,
+        completed: previewSummary.completed,
+        kept: previewSummary.kept,
+        duplicate: previewSummary.duplicate,
+        removed: previewSummary.removed,
         rejected: rejected.length,
         rejections: rejected,
         total: raw.length,
@@ -429,53 +480,42 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
       })
       return
     }
-    const names = new Set(
-      listEntities()
-        .filter((item) => canManageEntity(item, req.user!))
-        .map((item) => `${item.kind}:${item.name.trim().toLowerCase()}`),
-    )
-    const created = []
-    let skipped = 0
-    for (const row of rows) {
-      const key = `${row.kind}:${row.name.trim().toLowerCase()}`
-      if (names.has(key)) {
-        skipped += 1
-        continue
-      }
-      names.add(key)
-      const id = randomUUID()
-      const imageUrl = row.imageUrl
-        ? await storeCatalogImage(
-            catalogImageFolder(row),
-            id,
-            row.imageUrl,
-            catalogImageIsPrivate(row) ? 'private' : 'public',
-            undefined,
-          )
-        : undefined
-      const fileUrl =
-        row.kind === 'download' && row.fileUrl
-          ? await storeCatalogDownloadFile(id, row.fileUrl, undefined, downloadStorageFolder(row))
-          : validateNonDownloadFileUrl(row.fileUrl)
-      const narratorScope = resolveNarratorScopeForWrite(
-        req.user!,
-        row.kind,
-        row.narratorScope,
-        row.downloadCategory,
-      )
-      created.push(
-        await createEntity({
-          ...row,
-          id,
+
+    const applied = await applyComplementaryEntityImport(candidates, {
+      mode,
+      ownerEmail: req.user!.email,
+      canManage: (item) => canManageEntity(item, req.user!),
+      previewOnly: false,
+      resolveCreate: async (candidate, id) => {
+        const imageUrl = candidate.imageUrl
+          ? await storeCatalogImage(
+              catalogImageFolder(candidate),
+              id,
+              candidate.imageUrl,
+              catalogImageIsPrivate(candidate) ? 'private' : 'public',
+              undefined,
+            )
+          : undefined
+        const fileUrl =
+          candidate.kind === 'download' && candidate.fileUrl
+            ? await storeCatalogDownloadFile(id, candidate.fileUrl, undefined, downloadStorageFolder(candidate))
+            : validateNonDownloadFileUrl(candidate.fileUrl)
+        return {
+          ...candidate,
           imageUrl,
           fileUrl,
-          narratorScope,
-          ownerEmail: req.user!.email.toLowerCase(),
           visibility: 'draft',
-        }),
-      )
-    }
-    res.status(201).json({ imported: created.length, skipped, items: created })
+        }
+      },
+    })
+    res.status(201).json({
+      imported: applied.create,
+      completed: applied.completed,
+      kept: applied.kept,
+      skipped: applied.kept,
+      removed: applied.removed,
+      items: applied.items,
+    })
   } catch (e) {
     next(e)
   }
@@ -2301,7 +2341,7 @@ adminChronicleRouter.post('/sessions/:sessionId/mentor-training', async (req, re
         body.costCoin,
         Math.floor(body.costAmount),
         `Instrução com ${body.mentorName}: -${Math.floor(body.costAmount)} ${COIN_LABEL[body.costCoin]}`,
-        { actorEmail: req.user!.email, sessionId: req.params.sessionId },
+        { actorEmail: req.user!.email, sessionId: req.params.sessionId, characterId: body.characterId },
       )
       if (!debit.ok) {
         res.status(400).json(errorPayload('VALIDATION_ERROR', debit.error || 'Saldo insuficiente para o treino.', { requestId: req.requestId }))
@@ -2450,6 +2490,7 @@ adminChronicleRouter.post('/sessions/:sessionId/undo', async (req, res, next) =>
       await debitCoins(payload.email, payload.coin, payload.amount, payload.label, {
         actorEmail: req.user!.email,
         sessionId: req.params.sessionId,
+        characterId: payload.characterId,
       })
     })
     res.json(result)
@@ -2711,10 +2752,10 @@ adminChronicleRouter.post('/sessions/:sessionId/npc-care', async (req, res, next
         body.costCoin,
         amt,
         `Atendimento com ${body.npcName}: -${feeLabel}`,
-        { actorEmail: req.user!.email, sessionId: req.params.sessionId },
+        { actorEmail: req.user!.email, sessionId: req.params.sessionId, characterId: seat.characterId },
       )
       if (!debit.ok) {
-        res.status(409).json(errorPayload('INSUFFICIENT_FUNDS', 'Saldo insuficiente para a oferenda/taxa do atendimento.'))
+        res.status(409).json(errorPayload('INSUFFICIENT_FUNDS', 'Saldo insuficiente para a taxa do atendimento.'))
         return
       }
     }

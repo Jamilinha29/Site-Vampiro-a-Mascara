@@ -36,9 +36,28 @@ const vampire: ProfileCharacterSummary = {
 describe('ficha impressa em branco', () => {
   afterEach(() => cleanup())
 
-  it('preenche só a identificação e deixa pontuação e histórico vazios', () => {
-    const { container } = render(<CharacterPrintSheet character={vampire} playerName="jamill" theme="white" />)
-    expect(container.querySelectorAll('.gothic-page')).toHaveLength(2)
+  it('preenche identificação, atributos, virtudes, reservas e histórico na ficha A4', () => {
+    const richVampire: ProfileCharacterSummary = {
+      ...vampire,
+      identity: {
+        ...vampire.identity!,
+        socialRank: 'Servo',
+        craftFamilies: ['Erudição e Escrita'],
+        craftSpecializations: [
+          {
+            oficioOrigemId: 'Erudição e Escrita',
+            craftKey: 'escriba',
+            craftName: 'Escriba',
+            competenceKey: 'academicos',
+            role: 'primary',
+            specialtyLevel: 1,
+            knowledgePoints: 2,
+          },
+        ],
+      },
+    }
+    const { container } = render(<CharacterPrintSheet character={richVampire} playerName="jamill" theme="white" />)
+    expect(container.querySelectorAll('.gothic-page').length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText('VAMPÍRICO').length).toBeGreaterThan(0)
     expect(screen.getByText('Sharam')).toBeTruthy()
     expect(screen.getByText('jamill')).toBeTruthy()
@@ -46,29 +65,38 @@ describe('ficha impressa em branco', () => {
     expect(screen.getByText('Visionário')).toBeTruthy()
     expect(screen.getByText('Malkavian')).toBeTruthy()
     expect(screen.getByText('Diplomata')).toBeTruthy()
-    expect(screen.queryByText('Sessão secreta')).toBeNull()
-    expect(screen.queryByText('Igreja')).toBeNull()
-    expect(screen.queryByText('12')).toBeNull()
-    expect(container.querySelector('.g-dot.on, .g-sq.on, .g-drop.on')).toBeNull()
-    expect(screen.getByText('CA:')).toBeTruthy()
-    expect(screen.getByText('XP:')).toBeTruthy()
-    expect(screen.getByText('Próximo nível:')).toBeTruthy()
+    expect(screen.getByText('Servo')).toBeTruthy()
+    expect(screen.getByText(/Igreja/)).toBeTruthy()
+    expect(container.querySelectorAll('.g-dot.on').length).toBeGreaterThan(0)
+    expect(screen.getByText('CA')).toBeTruthy()
+    expect(screen.getByText('XP')).toBeTruthy()
+    expect(screen.getByText('12 de 20')).toBeTruthy()
   })
 
-  it('não coloca sangue numa ficha mortal e troca o tipo da folha', () => {
+  it('oculta Sangue e Mana em ficha Mortal não mágica e mostra Mana em classe mágica', () => {
     render(
       <CharacterPrintSheet
-        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz' }}
+        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz', characterClass: 'Guerreiro' }}
         playerName="jamill"
         theme="beige"
       />,
     )
     expect(screen.getAllByText('MORTAL').length).toBeGreaterThan(0)
-    expect(screen.queryByText('PONTOS DE SANGUE')).toBeNull()
+    expect(screen.queryByText('Pontos de Sangue')).toBeNull()
+    expect(screen.queryByText('Mana')).toBeNull()
+    cleanup()
+
+    render(
+      <CharacterPrintSheet
+        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz', characterClass: 'Elementalista', mana: { current: 8, max: 10 } }}
+        playerName="jamill"
+        theme="beige"
+      />,
+    )
     expect(screen.getByText('Mana')).toBeTruthy()
   })
 
-  it('CharacterPrintDialog exibe ação principal Baixar ficha e opção secundária Salvar em PDF', () => {
+  it('CharacterPrintDialog exibe ação principal Baixar Ficha A4 e opção secundária Salvar em PDF', () => {
     const onDownload = vi.fn()
     const onPrint = vi.fn()
     const onClose = vi.fn()
@@ -86,8 +114,8 @@ describe('ficha impressa em branco', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'Baixar ficha' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Baixar ficha/i }))
+    expect(screen.getByRole('heading', { name: 'Baixar Ficha A4' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Baixar Ficha A4/i }))
     expect(onDownload).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: /Salvar em PDF/i }))

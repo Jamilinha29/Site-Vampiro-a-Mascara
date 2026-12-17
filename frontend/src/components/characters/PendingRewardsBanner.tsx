@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useCompendium } from '../../hooks/useCompendium'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { resolveCharacterClass } from '../../lib/characterOptions'
+import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import {
+  MAX_APTITUDE_DOTS,
   OFFICIAL_ATTRIBUTE_KEYS,
   OFFICIAL_ATTRIBUTE_LABELS,
   evaluatePlayerSkillLimit,
   getManaAttributeForClass,
-  isVampireSpecies,
   type OfficialAttributeKey,
 } from '../../lib/valdombraRules'
 import type { ProfileCharacterSummary } from '../../types/profile'
@@ -55,11 +56,11 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               stars
             </span>
             <p className="font-serif text-sm font-semibold text-on-surface">
-              Recompensas Pendentes (Nível {character.level})
+              Recompensas Pendentes — Nível {character.level}
             </p>
           </div>
           <span className="rounded-full border border-outline-variant/50 bg-surface px-2.5 py-0.5 text-[11px] font-medium text-secondary">
-            Habilidades: {skillLimit.label}
+            Habilidades · {skillLimit.label}
           </span>
         </div>
 
@@ -70,7 +71,7 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               className="btn-primary text-xs"
               onClick={() => setModal('aptitude')}
             >
-              +1 Aptidão ({aptitudePts} pendente{aptitudePts > 1 ? 's' : ''})
+              +1 Aptidão · {aptitudePts} pendente{aptitudePts > 1 ? 's' : ''}
             </button>
           ) : null}
 
@@ -80,7 +81,7 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               className="btn-primary text-xs"
               onClick={() => setModal('attribute')}
             >
-              +1 Atributo ({attributePts} pendente{attributePts > 1 ? 's' : ''})
+              +1 Atributo · {attributePts} pendente{attributePts > 1 ? 's' : ''}
             </button>
           ) : null}
 
@@ -90,7 +91,7 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               className="btn-secondary text-xs"
               onClick={onOpenSkillsTab}
             >
-              Habilidades ({skillLimit.used} / {skillLimit.max}) · +{skillLimit.remaining} livre{skillLimit.remaining > 1 ? 's' : ''}
+              Habilidades · {skillLimit.used} de {skillLimit.max} · +{skillLimit.remaining} livre{skillLimit.remaining > 1 ? 's' : ''}
             </button>
           ) : null}
 
@@ -100,7 +101,7 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               className="btn-secondary text-xs"
               onClick={() => setModal('primary_subclass')}
             >
-              Escolher 1ª Subclasse (Nv. 5)
+              Escolher 1ª Subclasse — Nível 5
             </button>
           ) : null}
 
@@ -110,7 +111,7 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
               className="btn-secondary text-xs"
               onClick={() => setModal('secondary_subclass')}
             >
-              Escolher 2ª Subclasse (Nv. 10)
+              Escolher 2ª Subclasse — Nível 10
             </button>
           ) : null}
         </div>
@@ -145,8 +146,15 @@ function SpendAttributeModal({
   const [selected, setSelected] = useState<OfficialAttributeKey>('vigor')
   const [busy, setBusy] = useState(false)
   const stats = character.balanceStats ?? {}
-  const manaAttr = getManaAttributeForClass(character.characterClass)
-  const usesMana = !isVampireSpecies(character.species) && character.mana != null
+  const resolvedClass = resolveCharacterClass(character)
+  const resources = resolveResourceProfile(
+    character.species,
+    resolvedClass,
+    character.subclass,
+    character.secondarySubclass,
+  )
+  const manaAttr = getManaAttributeForClass(resolvedClass)
+  const usesMana = resources.showMana
 
   async function confirm() {
     if (busy) return
@@ -220,7 +228,7 @@ function SpendAttributeModal({
         ) : null}
         {selected === manaAttr && usesMana ? (
           <p className="rounded border border-secondary/35 bg-secondary/10 px-3 py-2 text-xs text-on-surface">
-            Recálculo automático: aumentar <strong>{OFFICIAL_ATTRIBUTE_LABELS[manaAttr]}</strong> recalcula sua Mana/Glamour máxima e adiciona <strong>+1 atual</strong>.
+            Recálculo automático: aumentar <strong>{OFFICIAL_ATTRIBUTE_LABELS[manaAttr]}</strong> recalcula {resources.manaLabel} no máximo e adiciona <strong>+1 atual</strong>.
           </p>
         ) : null}
 
@@ -247,14 +255,21 @@ function SpendAptitudeModal({
   const qc = useQueryClient()
   const { push } = useToast()
   const { compendium } = useCompendium()
-  const options =
+  const rawOptions =
     compendium.aptitudes && compendium.aptitudes.length > 0
       ? compendium.aptitudes.map((a) => ({ key: a.itemKey || a.name, label: a.name }))
       : FALLBACK_APTITUDES.map((name) => ({ key: name.toLowerCase().replace(/\s+/g, '_'), label: name }))
 
+  const stats = character.balanceStats ?? {}
+  const options = rawOptions.filter((opt) => Math.trunc(stats[opt.key] ?? 0) < MAX_APTITUDE_DOTS)
   const [selected, setSelected] = useState(options[0]?.key ?? 'prontidao')
   const [busy, setBusy] = useState(false)
-  const stats = character.balanceStats ?? {}
+
+  useEffect(() => {
+    if (options.length > 0 && !options.some((opt) => opt.key === selected)) {
+      setSelected(options[0]!.key)
+    }
+  }, [options, selected])
 
   async function confirm() {
     if (busy || !selected) return
@@ -307,7 +322,7 @@ function SpendAptitudeModal({
               const cur = Math.trunc(stats[opt.key] ?? 0)
               return (
                 <option key={opt.key} value={opt.key}>
-                  {opt.label} ({cur} → {cur + 1})
+                  {opt.label} · {cur} para {cur + 1}
                 </option>
               )
             })}

@@ -34,7 +34,7 @@ const FALLBACK_CLANS = [
  'Ventrue',
 ]
 
-const GENERAL_BOOK_GROUP = 'Geral / Outros livros'
+const GENERAL_BOOK_GROUP = 'Geral — Outros livros'
 
 type PendingBatchFile = {
  name: string
@@ -319,7 +319,7 @@ export default function AdminDownloadsPage() {
 
  {category === 'sheets' ? (
  <label className="block text-xs uppercase text-on-surface-variant">
- Espécie / Tipo de ficha
+ Espécie ou Tipo de ficha
  <select
  className="input-feudal mt-1 normal-case"
  value={sheetType}
@@ -336,7 +336,7 @@ export default function AdminDownloadsPage() {
 
  {category === 'rules' ? (
  <label className="block text-xs uppercase text-on-surface-variant">
- Clã / Livro de destino
+ Clã ou Livro de destino
  <select
  className="input-feudal mt-1 normal-case"
  value={clan}
@@ -474,7 +474,7 @@ export default function AdminDownloadsPage() {
  ? chronicleScope.trim()
  ? `Jogadores da crônica “${chronicleScope.trim()}”`
  : 'Todos os jogadores autenticados'
- : 'Rascunho privado (somente narrador/admin até publicar)'}
+ : 'Rascunho privado — somente narrador ou admin até publicar'}
  </p>
 
  {error ? <p className="text-sm text-primary">{error}</p> : null}

@@ -81,9 +81,16 @@ catalogRouter.get('/compendium', async (req, res, next) => {
     const allowEpochDependent = Boolean(rules.allowEpochDependent)
     const enabledGroups = new Set((rules.enabledOptionalGroups ?? []).map((g) => g.toLowerCase()))
 
-    const filterOptionalByCampaign = <T extends { status?: ReferenceStatus; groupName?: string }>(rows: T[]) => {
+    const filterOptionalByCampaign = <T extends { status?: ReferenceStatus; groupName?: string }>(
+      rows: T[],
+      kind?: string,
+    ) => {
       if (includeProposed) return rows
       return rows.filter((r) => {
+        if (kind === 'condition') {
+          const g = (r.groupName ?? '').trim().toLowerCase()
+          if (g === 'social' || g === 'sociais') return true
+        }
         const st = r.status ?? 'approved'
         if (st === 'approved' || st === 'specialty' || st === 'partial') return true
         if (r.groupName && enabledGroups.has(r.groupName.toLowerCase())) return true
@@ -98,12 +105,18 @@ catalogRouter.get('/compendium', async (req, res, next) => {
       abilities: filterOptionalByCampaign(
         listEffectiveReference('ability', { era: eraFilter, allowEpochDependent, includeProposed: true }),
       ),
+      readySkills: listEffectiveReference('ready_skill', {
+        era: eraFilter,
+        allowEpochDependent,
+        includeProposed: true,
+      }),
       crafts: listEffectiveReference('craft', { era: eraFilter, allowEpochDependent, includeProposed: true }),
       resources: filterOptionalByCampaign(
         listEffectiveReference('resource', { era: eraFilter, allowEpochDependent, includeProposed: true }),
       ),
       conditions: filterOptionalByCampaign(
         listEffectiveReference('condition', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+        'condition',
       ),
       classProfiles: OFFICIAL_CLASS_PROFILES,
       screens: listCompendiumScreens(),
@@ -121,7 +134,7 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
       return
     }
     await Promise.all([syncRulesIfStale(), refreshReferenceFromDatabase()])
-    if (isCompendiumKind(kind.data)) {
+    if (kind.data === 'ready_skill' || isCompendiumKind(kind.data)) {
       const rules = readRules()
       const includeProposed = req.query.includeProposed === '1' || req.query.includeProposed === 'true'
       const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim() : undefined
@@ -152,7 +165,38 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
     }
     const rows = listReference(kind.data)
     const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim().toLowerCase() : ''
-    res.json(group ? rows.filter((r) => (r.groupName ?? '').trim().toLowerCase() === group) : rows)
+    const filtered = group ? rows.filter((r) => (r.groupName ?? '').trim().toLowerCase() === group) : rows
+    if (kind.data === 'npc' || kind.data === 'monster_type') {
+      const secretMetaKeys = new Set([
+        'secret',
+        'secretNote',
+        'narratorNotes',
+        'hiddenAffiliation',
+        'organization',
+        'sceneTrigger',
+        'signs',
+        'weaknesses',
+        'resistances',
+        'phase2Posture',
+        'phase2Abilities',
+        'phase2Resistances',
+        'phase2TriggerText',
+        'publishToPlayers',
+      ])
+      const scrubbed = filtered
+        .filter((r) => kind.data !== 'npc' || String(r.metadata?.npcSection ?? '') !== 'campanha')
+        .map((r) => {
+          if (!r.metadata) return r
+          const cleanMeta: Record<string, unknown> = {}
+          for (const [k, v] of Object.entries(r.metadata)) {
+            if (!secretMetaKeys.has(k)) cleanMeta[k] = v
+          }
+          return { ...r, metadata: cleanMeta }
+        })
+      res.json(scrubbed)
+      return
+    }
+    res.json(filtered)
   } catch (e) {
     next(e)
   }

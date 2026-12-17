@@ -62,7 +62,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'wizard',
           content: (
             <>
-              Forje personagens em <strong>6 etapas guiadas</strong> (Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração) escolhendo entre <strong>Vampiros</strong> (Sangue), <strong>Mortais/Caçadores</strong> (Mana) ou <strong>Outras espécies</strong> como Feéricos (Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza).
+              Forje personagens em <strong>6 etapas guiadas</strong> — Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração — escolhendo entre <strong>Vampiros</strong> com Sangue, <strong>Mortais e Caçadores</strong> ou <strong>Outras espécies</strong> como Feéricos com Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza.
             </>
           ),
         },
@@ -70,7 +70,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'attrs',
           content: (
             <>
-              Na criação, distribua até <strong>6 pontos livres entre os 9 atributos</strong> (de 0 a 6 em cada atributo), confira as virtudes automáticas da classe e escolha aptidões com o teto da iniciação: <strong>2 Talentos, 4 Perícias, 2 Conhecimentos, 1 Especialidade</strong>, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.
+              Na criação, distribua até <strong>6 pontos livres entre os 9 atributos</strong> — até 5 pontos em cada atributo — confira as virtudes automáticas e distribua <strong>6 pontos iniciais em perícias e aptidões</strong>, além de 1 Especialidade, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.
             </>
           ),
         },
@@ -78,7 +78,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'edits',
           content: (
             <>
-              Os campos de identidade (Casa e legado, Conceito e Residência) permitem até <strong>2 edições pelo jogador</strong>; <strong>Fé e Clã</strong> ficam protegidos e só podem ser alterados pelo narrador.
+              Os campos de identidade como Facção, Conceito e Residência permitem até <strong>2 edições pelo jogador</strong>; <strong>Religião, Linhagem, Atributos, Perícias, Virtudes e Antecedentes</strong> ficam protegidos após a criação e só evoluem por nível ou pelo narrador.
             </>
           ),
         },
@@ -86,7 +86,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'inv',
           content: (
             <>
-              O inventário conta com <strong>6 slots corporais</strong> (Cabeça, Tronco, Mãos, Pés, Anéis e Acessório), carga padrão de <strong>28 kg</strong>, durabilidade, ações separadas (Equipar, Usar, Consumir e Descartar), habilidades próprias e histórico auditável. A opção <strong>Baixar ficha</strong> gera duas folhas A4 no modelo gótico da espécie.
+              O inventário conta com <strong>6 slots corporais</strong> — Cabeça, Tronco, Mãos, Pés, Anéis e Acessório — carga padrão de <strong>28 kg</strong>, durabilidade, ações separadas de Equipar, Usar, Consumir e Descartar, habilidades próprias e histórico auditável. A opção <strong>Baixar Ficha A4</strong> exporta a ficha completa no modelo gótico da espécie.
             </>
           ),
         },
@@ -222,7 +222,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'support',
           content: (
             <>
-              Precisa de ajuda com acesso, regras legais ou privacidade (LGPD)? Consulte a <strong>Política de Privacidade</strong>, os <strong>Termos de Uso</strong> (com Aviso Dark Pack) ou a tela de <strong>Recuperação de Senha</strong> pelos atalhos abaixo.
+              Precisa de ajuda com acesso, regras legais ou privacidade sob a LGPD? Consulte a <strong>Política de Privacidade</strong>, os <strong>Termos de Uso</strong> com Aviso Dark Pack ou a tela de <strong>Recuperação de Senha</strong> pelos atalhos abaixo.
             </>
           ),
         },
@@ -551,7 +551,7 @@ export default function CodexHelpPage() {
               Recuperar senha
             </Link>
             <Link to="/auth/login" className="text-secondary hover:underline">
-              Entrar / Cadastrar →
+              Entrar ou Cadastrar →
             </Link>
           </div>
         </footer>

@@ -358,8 +358,40 @@ describe('Beladona Compendium medieval seed, spreadsheet parser, relic linking &
       .send({ entityId: entityRes.body.id })
       .expect(409)
 
-    // Consume action heals +5 HP and removes single-use item
+    // Consuming item requires an open live table where the character is seated
     const linkedItemId = linkRes.body.item.id
+    await request(app)
+      .post(`/api/v1/me/characters/${charRes.body.id}/items/${linkedItemId}/action`)
+      .set('Authorization', `Bearer ${playTok}`)
+      .send({ action: 'consume' })
+      .expect(403)
+
+    const consumeSess = await request(app)
+      .post('/api/v1/admin/chronicle/scheduled-sessions')
+      .set('Authorization', `Bearer ${narTok}`)
+      .send({
+        title: 'Mesa do Cálice',
+        chronicleName: 'Beladona',
+        scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+        listing: 'public',
+      })
+      .expect(201)
+    const consumeAccessCode = consumeSess.body.accessCode as string
+    await request(app)
+      .post(`/api/v1/admin/chronicle/scheduled-sessions/${consumeSess.body.id}/open`)
+      .set('Authorization', `Bearer ${narTok}`)
+      .expect(200)
+    await request(app)
+      .post(`/api/v1/me/sessions/${consumeSess.body.id}/presence`)
+      .set('Authorization', `Bearer ${playTok}`)
+      .expect(200)
+    await request(app)
+      .post(`/api/v1/me/sessions/${consumeSess.body.id}/join`)
+      .set('Authorization', `Bearer ${playTok}`)
+      .send({ accessCode: consumeAccessCode, characterId: charRes.body.id })
+      .expect(200)
+
+    // Consume action heals +5 HP and removes single-use item inside open session
     const consumeRes = await request(app)
       .post(`/api/v1/me/characters/${charRes.body.id}/items/${linkedItemId}/action`)
       .set('Authorization', `Bearer ${playTok}`)

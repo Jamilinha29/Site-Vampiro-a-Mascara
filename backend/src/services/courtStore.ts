@@ -13,13 +13,23 @@ import { recordOperation } from './operationLog.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
 import { grantEntityToCharacter } from './itemGrant.js'
 import {
+  adjustCharacterWalletCoinInMemory,
+  commitProfileIfExists,
+  debitCharacterWalletPartsInMemory,
   findProfileByPublicId,
+  getCharacterWalletSnapshot,
   getProfile,
   listRegisteredPlayers,
   listSearchableAccounts,
   publicPlayerId,
+  seedCharacterWalletIfUninitializedInMemory,
 } from './profileStore.js'
 import { MAX_CHARACTER_LEVEL } from './progressionRules.js'
+import {
+  COIN_CONVERSION,
+  subtractCoinsWithChange,
+  totalBronzeFromCoins,
+} from './valdombraRules.js'
 
 export type Coin = 'gold' | 'silver' | 'copper'
 
@@ -29,7 +39,11 @@ export const COIN_LABEL: Record<Coin, string> = {
   copper: 'bronze',
 }
 
-const COIN_VALUE: Record<Coin, number> = { gold: 100, silver: 10, copper: 1 }
+const COIN_VALUE: Record<Coin, number> = {
+  gold: COIN_CONVERSION.bronzePerGold,
+  silver: COIN_CONVERSION.bronzePerSilver,
+  copper: 1,
+}
 const RARITY_LEVEL: Record<string, number> = {
   comum: 1,
   incomum: 3,
@@ -260,10 +274,37 @@ export async function replaceWalletMap(wallets: CourtFile['wallets']) {
   })
 }
 
-export function getCourtWallet(email: string) {
+export function getCourtWallet(email: string, characterId?: string | null) {
+  const charWallet = getCharacterWalletSnapshot(email, characterId)
+  if (charWallet != null) {
+    return {
+      gold: charWallet.gold,
+      silver: charWallet.silver,
+      copper: charWallet.bronze,
+      bronze: charWallet.bronze,
+      bloodCoins: charWallet.bloodCoins,
+      sealedContracts: charWallet.sealedContracts,
+      faeFavors: charWallet.faeFavors,
+    }
+  }
+  const profile = getProfile(email)
+  const hasAnyCharWallet = Boolean(profile?.characters.some((c) => c.wallet != null))
+  if (characterId && hasAnyCharWallet) {
+    return { gold: 0, silver: 0, copper: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 }
+  }
   const w = state.wallets[emailKey(email)]
-  if (!w) return { gold: 0, silver: 0, copper: 0 }
-  return { gold: w.gold, silver: w.silver, copper: w.copper }
+  if (!w) {
+    return { gold: 0, silver: 0, copper: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 }
+  }
+  return {
+    gold: w.gold,
+    silver: w.silver,
+    copper: w.copper,
+    bronze: w.copper,
+    bloodCoins: 0,
+    sealedContracts: 0,
+    faeFavors: 0,
+  }
 }
 
 export function listCourtLedger(email: string, options?: { limit?: number; offset?: number }) {
@@ -290,23 +331,36 @@ function pushLedger(email: string, kind: 'credit' | 'debit', coin: Coin, amount:
   if (state.ledger.length > 800) state.ledger = state.ledger.slice(-800)
 }
 
-type CoinMeta = { actorEmail?: string; sessionId?: string; operationId?: string }
+type CoinMeta = { actorEmail?: string; sessionId?: string; operationId?: string; characterId?: string }
 
 export async function creditCoins(email: string, coin: Coin, amount: number, label: string, meta?: CoinMeta) {
-  if (!Number.isFinite(amount)) return getCourtWallet(email)
+  if (!Number.isFinite(amount)) return getCourtWallet(email, meta?.characterId)
   const qty = Math.min(1_000_000_000, Math.max(0, Math.round(amount)))
-  if (qty <= 0) return getCourtWallet(email)
+  if (qty <= 0) return getCourtWallet(email, meta?.characterId)
   let before = '0'
   let after = '0'
   const adjustment = /estorno|compens/i.test(label)
   const wallet = await runCourtMutation(async () => {
-    const w = ensureWalletForCredit(email)
-    before = String(w[coin])
-    w[coin] += qty
-    after = String(w[coin])
-    pushLedger(email, 'credit', coin, qty, label)
+    const profile = getProfile(email)
+    const targetCharExists = Boolean(meta?.characterId && profile?.characters.some((c) => c.id === meta.characterId))
+    if (meta?.characterId && targetCharExists) {
+      const charAfter = adjustCharacterWalletCoinInMemory(email, meta.characterId, coin, qty, label)
+      const unitKey = (coin === 'copper' ? 'bronze' : coin) as 'gold' | 'silver' | 'bronze'
+      const afterVal = charAfter.ok ? charAfter.wallet[unitKey] : 0
+      before = String(Math.max(0, afterVal - qty))
+      after = String(afterVal)
+      pushLedger(email, 'credit', coin, qty, label)
+    } else {
+      const w = ensureWalletForCredit(email)
+      before = String(w[coin])
+      w[coin] += qty
+      after = String(w[coin])
+      pushLedger(email, 'credit', coin, qty, label)
+      adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)
+    }
     await saveCourt()
-    return { ...w }
+    await commitProfileIfExists(email)
+    return getCourtWallet(email, meta?.characterId)
   })
   await recordOperation({
     email,
@@ -316,28 +370,97 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
     before,
     after,
     sessionId: meta?.sessionId,
+    characterId: meta?.characterId,
     operationId: meta?.operationId,
   })
   return wallet
 }
 
-export function applyDebitInMemory(email: string, coin: Coin, amount: number, label: string) {
+export function applyDebitPartsInMemory(
+  email: string,
+  parts: ReadonlyArray<{ coin: Coin; amount: number }>,
+  label: string,
+  characterId?: string | null,
+) {
+  const totalCost = parts.reduce((sum, part) => sum + Math.max(0, Math.floor(part.amount)) * COIN_VALUE[part.coin], 0)
+  if (totalCost === 0) return { ok: true as const, wallet: getCourtWallet(email, characterId), changed: false }
+
+  const key = emailKey(email)
+  const w = state.wallets[key]
+  const charSnap = getCharacterWalletSnapshot(email, characterId)
+  const charHasFunds = charSnap != null && totalBronzeFromCoins(charSnap) > 0
+  const profile = getProfile(email)
+  const anyCharWallet = Boolean(profile?.characters.some((c) => c.wallet != null))
+
+  if ((!w || (characterId && anyCharWallet && !charSnap)) && !charHasFunds) {
+    return { ok: false as const, error: 'Carteira não iniciada para esta conta ou personagem.' }
+  }
+
+  if (!characterId || !anyCharWallet) {
+    seedCharacterWalletIfUninitializedInMemory(email, characterId, w)
+  }
+  const charDebit = debitCharacterWalletPartsInMemory(email, characterId, parts, label, anyCharWallet ? undefined : w)
+  if (!charDebit.ok) {
+    if (characterId && (charSnap != null || anyCharWallet)) return charDebit
+    // Fallback para carteira da conta se personagem ainda não tiver perfil carregado em memória
+    if (!w) return charDebit
+    const cost = {
+      gold: Math.max(0, Math.floor(parts.find((p) => p.coin === 'gold')?.amount ?? 0)),
+      silver: Math.max(0, Math.floor(parts.find((p) => p.coin === 'silver')?.amount ?? 0)),
+      bronze: Math.max(0, Math.floor(parts.find((p) => p.coin === 'copper')?.amount ?? 0)),
+    }
+    const sub = subtractCoinsWithChange({ gold: w.gold, silver: w.silver, bronze: w.copper }, cost)
+    if (!sub.ok) {
+      return { ok: false as const, error: 'Saldo insuficiente de moedas para concluir esta compra.' }
+    }
+    w.gold = sub.gold
+    w.silver = sub.silver
+    w.copper = sub.bronze
+    for (const part of parts) {
+      if (part.amount > 0) pushLedger(email, 'debit', part.coin, part.amount, label)
+    }
+    return { ok: true as const, wallet: getCourtWallet(email, characterId), before: '', after: '', changed: true }
+  }
+
+  if (w) {
+    const cost = {
+      gold: Math.max(0, Math.floor(parts.find((p) => p.coin === 'gold')?.amount ?? 0)),
+      silver: Math.max(0, Math.floor(parts.find((p) => p.coin === 'silver')?.amount ?? 0)),
+      bronze: Math.max(0, Math.floor(parts.find((p) => p.coin === 'copper')?.amount ?? 0)),
+    }
+    const sub = subtractCoinsWithChange({ gold: w.gold, silver: w.silver, bronze: w.copper }, cost)
+    if (sub.ok) {
+      w.gold = sub.gold
+      w.silver = sub.silver
+      w.copper = sub.bronze
+    } else {
+      w.gold = charDebit.wallet.gold
+      w.silver = charDebit.wallet.silver
+      w.copper = charDebit.wallet.bronze
+    }
+  }
+  for (const part of parts) {
+    if (part.amount > 0) pushLedger(email, 'debit', part.coin, part.amount, label)
+  }
+  return { ok: true as const, wallet: getCourtWallet(email, characterId), before: '', after: '', changed: true }
+}
+
+export function applyDebitInMemory(email: string, coin: Coin, amount: number, label: string, characterId?: string | null) {
   const qty = Math.round(amount)
   if (!Number.isFinite(qty) || qty < 0) {
     return { ok: false as const, error: 'Valor financeiro inválido.' }
   }
-  if (qty === 0) return { ok: true as const, wallet: getCourtWallet(email), changed: false }
+  if (qty === 0) return { ok: true as const, wallet: getCourtWallet(email, characterId), changed: false }
   const w = state.wallets[emailKey(email)]
-  if (!w) {
+  const charSnap = getCharacterWalletSnapshot(email, characterId)
+  if (!w && !(charSnap && totalBronzeFromCoins(charSnap) > 0)) {
     return { ok: false as const, error: 'Carteira não iniciada para esta conta.' }
   }
-  if (w[coin] < qty) {
-    return { ok: false as const, error: `Saldo insuficiente de ${COIN_LABEL[coin]}` }
-  }
-  const before = String(w[coin])
-  w[coin] -= qty
-  pushLedger(email, 'debit', coin, qty, label)
-  return { ok: true as const, wallet: { ...w }, before, after: String(w[coin]), changed: true }
+  const before = charSnap ? String(charSnap[coin === 'copper' ? 'bronze' : coin]) : (w ? String(w[coin]) : '0')
+  const res = applyDebitPartsInMemory(email, [{ coin, amount: qty }], label, characterId)
+  if (!res.ok) return res
+  const after = String(res.wallet[coin])
+  return { ok: true as const, wallet: res.wallet, before, after, changed: true }
 }
 
 export async function commitCourtState() {
@@ -347,10 +470,11 @@ export async function commitCourtState() {
 export async function debitCoins(email: string, coin: Coin, amount: number, label: string, meta?: CoinMeta) {
   let auditMeta: { before: string; after: string } | null = null
   const result = await runCourtMutation(async () => {
-    const res = applyDebitInMemory(email, coin, amount, label)
+    const res = applyDebitInMemory(email, coin, amount, label, meta?.characterId)
     if (!res.ok) return res
     if (res.changed) {
       await saveCourt()
+      await commitProfileIfExists(email)
       auditMeta = { before: res.before ?? '0', after: res.after ?? '0' }
     }
     return { ok: true as const, wallet: res.wallet }
@@ -365,6 +489,7 @@ export async function debitCoins(email: string, coin: Coin, amount: number, labe
       before: metaVals.before,
       after: metaVals.after,
       sessionId: meta?.sessionId,
+      characterId: meta?.characterId,
       operationId: meta?.operationId,
     })
   }
@@ -849,15 +974,19 @@ export async function placeBid(input: {
     if (topRival && amount * COIN_VALUE[input.coin] <= bidWorth(topRival)) {
       return { ok: false as const, error: 'O lance precisa superar o maior valor' }
     }
-    const purse = getCourtWallet(input.email)
-    const available = purse[input.coin] + (mine && mine.coin === input.coin && !mine.refunded ? mine.amount : 0)
-    if (available < amount) return { ok: false as const, error: `Saldo insuficiente de ${COIN_LABEL[input.coin]}` }
+    const purse = getCourtWallet(input.email, input.characterId)
+    const availableBronze =
+      totalBronzeFromCoins({ gold: purse.gold, silver: purse.silver, bronze: purse.copper }) +
+      (mine && !mine.refunded ? mine.amount * COIN_VALUE[mine.coin] : 0)
+    if (availableBronze < amount * COIN_VALUE[input.coin]) {
+      return { ok: false as const, error: `Saldo insuficiente de ${COIN_LABEL[input.coin]}` }
+    }
     if (mine) {
       mine.withdrawn = true
       mine.replaced = true
       refundBidInMemory(mine, `Lance refeito · ${auction.itemName}`)
     }
-    const paid = applyDebitInMemory(input.email, input.coin, amount, `Lance · ${auction.itemName}`)
+    const paid = applyDebitInMemory(input.email, input.coin, amount, `Lance · ${auction.itemName}`, input.characterId)
     if (!paid.ok) return paid
     auction.bids.push({
       id: randomUUID(),

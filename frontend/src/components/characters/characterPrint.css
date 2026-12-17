@@ -35,9 +35,7 @@
 .gothic-page {
   box-sizing: border-box;
   width: 210mm;
-  height: 297mm;
-  max-height: 297mm;
-  overflow: hidden;
+  min-height: 297mm;
 }
 
 .g-frame {
@@ -46,8 +44,7 @@
   display: flex;
   flex-direction: column;
   width: auto;
-  height: 285mm;
-  max-height: 285mm;
+  min-height: 285mm;
   margin: 6mm;
   border-style: solid;
   border-width: 12mm;
@@ -57,7 +54,6 @@
   background-clip: padding-box;
   color: var(--g-ink);
   padding: 1.5mm 3mm 3mm;
-  overflow: hidden;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -248,11 +244,12 @@
 }
 
 .g-lab {
-  flex: 0 0 27mm;
-  width: 27mm;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  min-width: 24mm;
+  max-width: 34mm;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.32;
   font-size: 6pt;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -262,10 +259,10 @@
 .g-val {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 8pt;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.32;
+  font-size: 7.8pt;
 }
 
 .g-split {
@@ -288,14 +285,38 @@
 .g-box {
   border: 1px solid var(--g-ink);
   border-radius: 1.5mm;
-  padding: 0 1.4mm 1.3mm;
+  padding: 0 1.8mm 1.6mm;
   min-width: 0;
-  overflow: hidden;
+  break-inside: avoid;
+}
+
+.g-block {
+  break-inside: avoid;
+}
+
+.g-card-cell {
+  border: 0.6px solid var(--g-rule);
+  border-radius: 1mm;
+  padding: 1mm 1.4mm;
+}
+
+.g-cell-copy {
+  margin: 0.8mm 0 0;
+  font-size: 7pt;
+  line-height: 1.32;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.g-subblock {
+  margin-top: 1.2mm;
+  padding-top: 1mm;
+  border-top: 0.6px solid var(--g-rule);
 }
 
 .g-box > h3 {
-  margin: 0 -1.4mm 1mm;
-  padding: 0.7mm 1mm;
+  margin: 0 -1.8mm 1.2mm;
+  padding: 0.8mm 1.2mm;
   background: var(--g-ink);
   color: var(--g-paper);
   font-size: 7.5pt;
@@ -317,9 +338,9 @@
 
 .g-ab-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.32;
 }
 
 .g-ab-name small {
@@ -437,6 +458,8 @@
   font-size: 6.6pt;
   text-align: left;
   min-height: 3.8mm;
+  line-height: 1.32;
+  overflow-wrap: break-word;
 }
 
 .g-checks {
@@ -724,9 +747,7 @@ body.sheet-theme-dark { --g-paper: #141311; }
   .gothic-page {
     box-sizing: border-box;
     width: 210mm;
-    height: 297mm;
-    max-height: 297mm;
-    overflow: hidden;
+    min-height: 297mm;
     break-after: page;
     page-break-after: always;
   }
@@ -739,10 +760,7 @@ body.sheet-theme-dark { --g-paper: #141311; }
   .g-frame {
     box-sizing: border-box;
     width: auto;
-    height: 285mm;
-    max-height: 285mm;
+    min-height: 285mm;
     margin: 6mm;
-    min-height: 0;
-    overflow: hidden;
   }
 }

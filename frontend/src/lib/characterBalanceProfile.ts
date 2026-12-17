@@ -96,7 +96,7 @@ function skillAxisBoost(skill: CreatedSkill): Partial<Record<BalanceAxisKey, num
   if (attr === 'dano' || attr === 'forca' || attr === 'defesa' || attr === 'vigor') {
     return { combate: mod, sobrevivencia: Math.round(mod / 2) }
   }
-  if (attr === 'destreza') return { combate: Math.round(mod * 0.75), exploracao: Math.round(mod * 0.75) }
+  if (attr === 'destreza') return { combate: Math.floor((mod * 3) / 4), exploracao: Math.floor((mod * 3) / 4) }
   if (attr === 'carisma' || attr === 'manipulacao' || attr === 'aparencia') {
     return { social: mod, interpretacao: Math.round(mod / 2) }
   }

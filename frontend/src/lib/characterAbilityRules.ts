@@ -1,55 +1,49 @@
 import type { AbilityCategory } from '../stores/characterWizardStore'
+import { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS } from './valdombraRules'
+
+export { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS }
 
 export type AbilitySlotLimits = {
   Talentos: number
   Perícias: number
   Conhecimentos: number
-  /** Máximo de pontos na criação / escolha inicial da faixa. */
+  /** Máximo de pontos na criação inicial da faixa. */
   maxDotsAtPick: number
-  /** Após evolução por sessão/desenvolvimento (+1). */
+  /** Após evolução por sessão e desenvolvimento. */
   maxDotsEvolved: number
 }
 
 /**
- * Quantas perícias o personagem pode ter ativas (dots > 0) em cada categoria,
- * conforme a faixa de nível.
- *
- * - Nível 1–3 (iniciação): 2 Talentos, 4 Perícias, 2 Conhecimentos
- * - Nível 4–5: +1 de cada
- * - Nível 6–10: +2 de cada
- *
- * Totais cumulativos usados na ficha:
- * - 1–3 → 2 / 4 / 2
- * - 4–5 → 3 / 5 / 3
- * - 6–10 → 5 / 7 / 5
+ * Quantas aptidões o personagem pode ter ativas em cada categoria conforme o nível.
+ * Na criação inicial do Nível 0, o orçamento total de pontos distribuídos é de 6 pontos.
  */
 export function abilitySlotLimits(level: number): AbilitySlotLimits {
-  const lv = Math.max(1, Math.floor(level || 1))
+  const lv = Math.max(0, Math.floor(level ?? 0))
   if (lv <= 3) {
-    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
   if (lv <= 5) {
-    return { Talentos: 3, Perícias: 5, Conhecimentos: 3, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 3, Perícias: 5, Conhecimentos: 3, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
   if (lv <= 10) {
-    return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+    return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
-  return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+  return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
 }
 
-/** Cota apenas da faixa atual (para textos de ajuda). */
+/** Cota apenas da faixa atual para textos de ajuda. */
 export function abilityBandAllotment(level: number): AbilitySlotLimits {
-  const lv = Math.max(1, Math.floor(level || 1))
+  const lv = Math.max(0, Math.floor(level ?? 0))
   if (lv <= 3) {
-    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
   if (lv <= 5) {
-    return { Talentos: 1, Perícias: 1, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: 4 }
+    return { Talentos: 1, Perícias: 1, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
   if (lv <= 10) {
-    return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+    return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
   }
-  return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: 4 }
+  return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
 }
 
 export function countActiveAbilities(
@@ -59,6 +53,16 @@ export function countActiveAbilities(
   return keys.reduce((n, item) => n + ((abilities[item.key] ?? 0) > 0 ? 1 : 0), 0)
 }
 
+export function countTotalAbilityPoints(
+  abilities: Record<string, number>,
+  allKeys?: ReadonlyArray<{ key: string }>,
+): number {
+  if (allKeys) {
+    return allKeys.reduce((sum, item) => sum + Math.max(0, Math.floor(abilities[item.key] ?? 0)), 0)
+  }
+  return Object.values(abilities).reduce((sum, v) => sum + Math.max(0, Math.floor(Number(v) || 0)), 0)
+}
+
 export function canRaiseAbility(opts: {
   level: number
   category: AbilityCategory
@@ -66,8 +70,9 @@ export function canRaiseAbility(opts: {
   categoryKeys: readonly { key: string }[]
   abilityKey: string
   nextValue: number
-  /** Na criação (nível 1 do wizard) usa maxDotsAtPick; depois maxDotsEvolved. */
+  /** Na criação inicial usa maxDotsAtPick e teto global de 6 pontos. */
   creationMode?: boolean
+  allAbilityKeys?: ReadonlyArray<{ key: string }>
 }) {
   const limits = abilitySlotLimits(opts.level)
   const maxDots = opts.creationMode ? limits.maxDotsAtPick : limits.maxDotsEvolved
@@ -78,6 +83,12 @@ export function canRaiseAbility(opts: {
   const slotCap = limits[opts.category]
 
   if (opts.nextValue > 0 && current === 0 && active >= slotCap) return false
+
+  if (opts.creationMode) {
+    const currentTotal = countTotalAbilityPoints(opts.abilities, opts.allAbilityKeys)
+    const nextTotal = currentTotal - Math.max(0, current) + opts.nextValue
+    if (nextTotal > INITIAL_APTITUDE_POINTS) return false
+  }
   return true
 }
 

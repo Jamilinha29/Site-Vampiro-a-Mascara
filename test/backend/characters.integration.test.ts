@@ -89,6 +89,16 @@ describe('POST /api/v1/me/characters', () => {
     expect(created.body.createdSkills).toHaveLength(1)
     expect(created.body.sheetRevision).toBe(0)
 
+    // Pós-criação bloqueia alteração direta de balanceStats por jogador (Etapa 8)
+    await request(app)
+      .patch(`/api/v1/me/characters/${created.body.id}`)
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        expectedRevision: 0,
+        balanceStats: { forca: 4, prontidao: 1, coragem: 3 },
+      })
+      .expect(403)
+
     const p1 = await request(app)
       .patch(`/api/v1/me/characters/${created.body.id}`)
       .set('Authorization', `Bearer ${playerToken}`)
@@ -96,7 +106,6 @@ describe('POST /api/v1/me/characters', () => {
         expectedRevision: 0,
         clan: null,
         portraitUrl: png,
-        balanceStats: { forca: 4, prontidao: 1, coragem: 3 },
       })
       .expect(200)
     expect(p1.body.sheetRevision).toBe(1)
@@ -185,7 +194,7 @@ describe('POST /api/v1/me/characters', () => {
     expect(knight.body.balanceStats?.consciencia).toBe(3)
     expect(knight.body.balanceStats?.autocontrole).toBe(1)
     expect(knight.body.balanceStats?.coragem).toBe(2)
-    expect(knight.body.balanceStats?.humanidade).toBe(4)
+    expect(knight.body.balanceStats?.humanidade).toBe(0)
 
     // Enforces Assassino / Caçador / Ladino virtues (0/0/2) and zero virtues for other classes
     for (const cls of ['Assassino', 'Caçador', 'Ladino']) {
@@ -204,6 +213,7 @@ describe('POST /api/v1/me/characters', () => {
       expect(res.body.balanceStats?.consciencia).toBe(0)
       expect(res.body.balanceStats?.autocontrole).toBe(0)
       expect(res.body.balanceStats?.coragem).toBe(2)
+      expect(res.body.balanceStats?.humanidade).toBe(10)
     }
 
     const bard = await request(app)
@@ -213,7 +223,7 @@ describe('POST /api/v1/me/characters', () => {
         name: 'Trovador',
         species: 'Caçadores',
         clan: 'Sem ordem',
-        hp: { current: 8, max: 8 },
+        hp: { current: 6, max: 6 },
         characterClass: 'Bardo',
         balanceStats: { carisma: 3, aparencia: 3, coragem: 4, consciencia: 3 },
       })

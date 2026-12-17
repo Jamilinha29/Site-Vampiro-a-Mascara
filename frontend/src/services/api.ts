@@ -85,7 +85,7 @@ export type SubclassRecommendation = {
   missingRequirements: string[]
 }
 
-export type ReferenceSyncMode = 'merge' | 'sync'
+export type ReferenceSyncMode = 'merge' | 'sync' | 'complement'
 
 export type ReferenceRemovedItem = {
   id: string
@@ -102,6 +102,7 @@ export type CompendiumPayload = {
   attributes: ReferenceEntry[]
   aptitudes?: ReferenceEntry[]
   abilities: ReferenceEntry[]
+  readySkills?: ReferenceEntry[]
   crafts: ReferenceEntry[]
   resources: ReferenceEntry[]
   conditions: ReferenceEntry[]
@@ -371,14 +372,28 @@ export const api = {
     ),
   adminImportEntities: (
     rows: unknown[],
-    opts?: { fieldMap?: Record<string, string>; preview?: boolean },
+    opts?: { fieldMap?: Record<string, string>; preview?: boolean; mode?: 'complement' | 'sync' | 'skip' },
   ) =>
     request<
-      | { preview: true; create: number; duplicate: number; rejected: number; rejections: Array<{ line: number; message: string }> }
-      | { imported: number; skipped: number }
+      | {
+          preview: true
+          mode?: 'complement' | 'sync' | 'skip'
+          create: number
+          completed?: number
+          kept?: number
+          duplicate: number
+          removed?: number
+          rejected: number
+          rejections: Array<{ line: number; message: string }>
+        }
+      | { imported: number; completed?: number; kept?: number; skipped: number; removed?: number }
     >(`/api/v1/admin/chronicle/entities/import${opts?.preview ? '?preview=1' : ''}`, {
       method: 'POST',
-      body: JSON.stringify(opts?.fieldMap ? { rows, fieldMap: opts.fieldMap } : rows),
+      body: JSON.stringify(
+        opts?.fieldMap || opts?.mode
+          ? { rows, ...(opts.fieldMap ? { fieldMap: opts.fieldMap } : {}), ...(opts.mode ? { mode: opts.mode } : {}) }
+          : rows,
+      ),
     }),
   adminSaveRules: (body: {
     maxLevel: number
@@ -895,6 +910,8 @@ export const api = {
     sessionId: string,
     body: {
       targetThreatId: string
+      weaponId?: string
+      skillId?: string
       weaponName?: string
       weaponType?: string | null
       hitRoll?: number
@@ -909,7 +926,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  playerRollCombatDamage: (sessionId: string, body: { rawDamage: number; skillName?: string }) =>
+  playerRollCombatDamage: (sessionId: string, body: { rawDamage?: number; weaponId?: string; skillId?: string; skillName?: string }) =>
     request<{
       phasedCombat: import('../types/chronicle').PhasedCombatState
       pendingAttack: import('../types/chronicle').PendingAttackReaction
@@ -996,14 +1013,14 @@ export const api = {
     ),
   getSavedFilters: () =>
     request<{
-      shopCategory?: 'gear' | 'consumables' | 'services'
+      shopCategory?: 'gear' | 'consumables' | 'food' | 'materials' | 'services'
       shopQuery?: string
       archiveQuery?: string
       archiveRarity?: string
       savedGrimoireIds?: string[]
     }>('/api/v1/me/filters'),
   saveFilters: (body: {
-    shopCategory?: 'gear' | 'consumables' | 'services'
+    shopCategory?: 'gear' | 'consumables' | 'food' | 'materials' | 'services'
     shopQuery?: string
     archiveQuery?: string
     archiveRarity?: string
@@ -1129,13 +1146,14 @@ export const api = {
   adminPreviewReference: (
     kind: string,
     rows: Array<Partial<ReferenceEntry>>,
-    syncMode: ReferenceSyncMode = 'merge',
+    syncMode: ReferenceSyncMode = 'complement',
   ) =>
     request<{
       preview: true
       kind: string
       syncMode: ReferenceSyncMode
       added: number
+      completed?: number
       updated: number
       skipped: number
       removed: number
@@ -1163,6 +1181,7 @@ export const api = {
       preview: boolean
       syncMode: ReferenceSyncMode
       added: number
+      completed?: number
       updated: number
       skipped: number
       removed: number
@@ -1173,6 +1192,7 @@ export const api = {
         {
           kind: string
           added: number
+          completed?: number
           updated: number
           skipped: number
           removed: number
@@ -1188,11 +1208,12 @@ export const api = {
   adminSaveReference: (
     kind: string,
     rows: Array<Partial<ReferenceEntry> & { name: string }>,
-    syncMode: ReferenceSyncMode = 'merge',
+    syncMode: ReferenceSyncMode = 'complement',
   ) =>
     request<{
       syncMode?: ReferenceSyncMode
       added: number
+      completed?: number
       updated: number
       skipped: number
       removed?: number
@@ -1201,7 +1222,7 @@ export const api = {
       rejections?: Array<{ line: number; key?: string; name?: string; message: string }>
       items: ReferenceEntry[]
     }>(
-      `/api/v1/admin/reference/${kind}${syncMode === 'sync' ? '?syncMode=sync' : ''}`,
+      `/api/v1/admin/reference/${kind}${syncMode !== 'merge' ? `?syncMode=${syncMode}` : ''}`,
       {
         method: 'PUT',
         body: JSON.stringify(rows),
@@ -1467,6 +1488,36 @@ export const api = {
         characters: number
       }>
     >('/api/v1/admin/chronicle/registered-players'),
+  creationRoll: (body: {
+    species: string
+    characterClass: string
+    target: 'hp' | 'mana' | 'ca'
+    draftRollToken?: string
+    attributes?: Record<string, number>
+  }) =>
+    request<{
+      draftRollToken: string
+      hpRoll: number | null
+      manaRoll: number | null
+      caBaseRoll: number | null
+      hpMax: number | null
+      manaMax: number | null
+      caBase: number | null
+      usesMana: boolean
+    }>('/api/v1/me/characters/creation-roll', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getCharacterGrimoire: (characterId: string) =>
+    request<{
+      canAccess: boolean
+      items: import('../types/chronicle').ChronicleEntity[]
+    }>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/grimoire`),
+  adjustSkillCharge: (characterId: string, skillId: string, delta: 1 | -1) =>
+    request<import('../types/profile').ProfileCharacterSummary>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/skill-charges`,
+      { method: 'POST', body: JSON.stringify({ skillId, delta }) },
+    ),
   createCharacter: (body: {
     name: string
     species: string
@@ -1490,6 +1541,7 @@ export const api = {
       caValue?: number
       locked?: boolean
     }
+    draftRollToken?: string
     balanceStats?: Record<string, number>
     characterClass?: string | null
     identityPatch?: Partial<{
@@ -1511,6 +1563,7 @@ export const api = {
       lineageCondition: string | null
       bloodline: string | null
       specialties: Record<string, string[]>
+      lore: string | null
       backgroundsNote: string | null
       extraLanguage: string | null
     }>
@@ -1648,6 +1701,14 @@ export const api = {
       `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/replace-character`,
       { method: 'POST', body: JSON.stringify({ characterId }) },
     ),
+  sessionDeathChoice: (
+    sessionId: string,
+    body: { mode: 'replace' | 'spectator'; replacementCharacterId?: string },
+  ) =>
+    request<import('../types/chronicle').ScheduledSession>(
+      `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/death-choice`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   adminListHandouts: () => request<import('../types/chronicle').SessionHandout[]>('/api/v1/admin/chronicle/handouts'),
   adminCreateHandout: (body: Omit<import('../types/chronicle').SessionHandout, 'id' | 'createdAt' | 'status' | 'publishedToPlayers' | 'closedAt'>) =>
     request<import('../types/chronicle').SessionHandout>('/api/v1/admin/chronicle/handouts', {
@@ -1762,7 +1823,10 @@ export const api = {
 
   getArchiveContent: (category: 'chronicles' | 'relics' | 'rituals') =>
     request<import('../types/chronicle').ChronicleEntity[]>(`/api/v1/content/archive?category=${category}`),
-  getShopContent: (category: 'gear' | 'consumables' | 'services', sessionId?: string) =>
+  getShopContent: (
+    category: 'gear' | 'consumables' | 'food' | 'materials' | 'services',
+    sessionId?: string,
+  ) =>
     request<import('../types/chronicle').ChronicleEntity[]>(
       `/api/v1/content/shop?category=${category}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
     ),
@@ -2110,6 +2174,9 @@ export type DashboardPayload = {
     secondarySubclass?: string | null
     needsRuleReview?: boolean
     selected?: boolean
+    isPrimary?: boolean
+    activeTable?: import('../types/profile').ProfileCharacterSummary['activeTable']
+    isActiveInTable?: boolean
     hp: { current: number; max: number }
     blood?: { current: number; max: number }
     will: { current: number; max: number }

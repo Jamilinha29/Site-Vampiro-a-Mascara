@@ -1,12 +1,20 @@
 import { ValidationError } from './errors.js'
 import { listEffectiveReference } from './referenceCatalog.js'
 import {
-  dieSidesFromNotation,
-  foldLookup,
-  getOfficialClassProfile,
+  INITIAL_APTITUDE_POINTS,
+  MAX_APTITUDE_DOTS,
   MAX_CRAFT_FAMILIES,
   MAX_SPECIALIZATIONS,
   MAX_SPECIALIZATIONS_PER_ORIGIN,
+  OFFICIAL_APTITUDE_KEYS,
+  OFFICIAL_ATTRIBUTE_KEYS,
+  OFFICIAL_BACKGROUND_KEYS,
+  OFFICIAL_VIRTUE_AND_PATH_KEYS,
+  dieSidesFromNotation,
+  foldLookup,
+  getOfficialClassProfile,
+  isSpecialtyCompatibleWithCharacter,
+  isVampireSpecies,
   normalizeCraftCompetenceKey,
   normalizeDieNotation,
   resolveCanonicalCraftFamily,
@@ -15,18 +23,16 @@ import type { CraftSpecializationSelection } from './profileStore.js'
 
 export const INITIAL_ATTRIBUTE_POINTS = 6
 export const MAX_INITIAL_ATTRIBUTE = 6
+export { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS }
 
-export const ATTRIBUTE_KEYS = [
-  'forca',
-  'destreza',
-  'vigor',
-  'carisma',
-  'manipulacao',
-  'aparencia',
-  'percepcao',
-  'inteligencia',
-  'raciocinio',
-] as const
+export const ATTRIBUTE_KEYS = OFFICIAL_ATTRIBUTE_KEYS
+
+const ALLOWED_BALANCE_STAT_KEYS = new Set<string>([
+  ...OFFICIAL_ATTRIBUTE_KEYS,
+  ...OFFICIAL_APTITUDE_KEYS,
+  ...OFFICIAL_VIRTUE_AND_PATH_KEYS,
+  ...OFFICIAL_BACKGROUND_KEYS,
+])
 
 export type InitialVirtues = {
   conscience: number
@@ -65,6 +71,16 @@ export function initialVirtuesForClass(characterClass: string | null | undefined
  */
 export function validateInitialAttributes(balanceStats: Record<string, number> | null | undefined): void {
   if (!balanceStats) return
+  for (const key of Object.keys(balanceStats)) {
+    if (!ALLOWED_BALANCE_STAT_KEYS.has(key)) {
+      throw new ValidationError(`Chave de ficha não reconhecida no sistema: ${key}.`)
+    }
+    const v = balanceStats[key]
+    if (v !== undefined && (!Number.isFinite(v) || !Number.isInteger(v) || v < 0)) {
+      throw new ValidationError(`Valor inválido em ${key}. Utilize apenas números inteiros não negativos.`)
+    }
+  }
+
   let total = 0
   for (const key of ATTRIBUTE_KEYS) {
     const raw = balanceStats[key]
@@ -78,32 +94,53 @@ export function validateInitialAttributes(balanceStats: Record<string, number> |
   }
   if (total > INITIAL_ATTRIBUTE_POINTS) {
     throw new ValidationError(
-      `A criação inicial permite no máximo ${INITIAL_ATTRIBUTE_POINTS} pontos distribuídos entre os 9 atributos (enviado: ${total}).`,
+      `A criação inicial permite no máximo ${INITIAL_ATTRIBUTE_POINTS} pontos distribuídos entre os 9 atributos — enviado: ${total}.`,
+    )
+  }
+
+  let aptitudeTotal = 0
+  for (const key of OFFICIAL_APTITUDE_KEYS) {
+    const raw = balanceStats[key]
+    if (raw === undefined) continue
+    if (!Number.isFinite(raw) || !Number.isInteger(raw) || raw < 0 || raw > MAX_APTITUDE_DOTS) {
+      throw new ValidationError(
+        `Cada aptidão deve ser um número inteiro entre 0 e ${MAX_APTITUDE_DOTS} pontos.`,
+      )
+    }
+    aptitudeTotal += raw
+  }
+  if (aptitudeTotal > INITIAL_APTITUDE_POINTS) {
+    throw new ValidationError(
+      `A criação inicial permite no máximo ${INITIAL_APTITUDE_POINTS} pontos distribuídos entre as aptidões — enviado: ${aptitudeTotal}.`,
     )
   }
 }
 
 /**
- * Aplica de forma autoritativa as Virtudes iniciais derivadas da Classe na criação,
- * impedindo adulteração manual pelo cliente.
+ * Aplica de forma autoritativa as Virtudes e a Humanidade iniciais na criação:
+ * - Vampiro inicia com Humanidade 0
+ * - Humano e demais espécies iniciam com Humanidade 10
+ * - Antecedentes iniciais iniciam em 0 e são controlados pelo Narrador
  */
 export function applyInitialVirtuesToStats(
   balanceStats: Record<string, number> | null | undefined,
   characterClass: string | null | undefined,
+  species?: string | null,
 ): Record<string, number> | null {
   const virtues = initialVirtuesForClass(characterClass)
-  const hasBonus = virtues.conscience > 0 || virtues.selfControl > 0 || virtues.courage > 0
-  if (!balanceStats && !hasBonus) {
-    return null
-  }
+  const humanityInitial = isVampireSpecies(species) ? 0 : 10
+  const base = { ...(balanceStats ?? {}) }
   return {
-    ...(balanceStats ?? {}),
+    ...base,
     consciencia: virtues.conscience,
     autocontrole: virtues.selfControl,
     coragem: virtues.courage,
     nobreza: virtues.conscience,
     esperteza: virtues.selfControl,
-    humanidade: virtues.conscience + virtues.selfControl,
+    humanidade: humanityInitial,
+    recursos: 0,
+    aliados: 0,
+    contatos: 0,
   }
 }
 
@@ -133,11 +170,11 @@ export function validateClassVitalRolls(input: ClassVitalRollInput): void {
   ) => {
     const normProvided = normalizeDieNotation(providedDie)
     if (providedDie && providedDie.trim() && !normProvided) {
-      throw new ValidationError(`Dado de ${label} inválido (${providedDie}). Use d4, d6, d8, d10, d12 ou d20.`)
+      throw new ValidationError(`Dado de ${label} inválido — ${providedDie}. Use d4, d6, d8, d10, d12 ou d20.`)
     }
     if (classDie && normProvided && normProvided !== classDie && roll != null) {
       throw new ValidationError(
-        `A classe ${input.characterClass} usa ${classDie} para ${label} (enviado: ${providedDie}).`,
+        `A classe ${input.characterClass} usa ${classDie} para ${label} — enviado: ${providedDie}.`,
       )
     }
     if (roll == null) return
@@ -146,22 +183,22 @@ export function validateClassVitalRolls(input: ClassVitalRollInput): void {
     if (!Number.isInteger(roll) || roll < 1 || (sides != null && roll > sides)) {
       throw new ValidationError(
         sides != null
-          ? `A rolagem de ${label} (${roll}) deve ficar entre 1 e ${sides} (${effectiveDie}).`
-          : `A rolagem de ${label} (${roll}) deve ser um inteiro positivo.`,
+          ? `A rolagem de ${label} — ${roll} — deve ficar entre 1 e ${sides} no dado ${effectiveDie}.`
+          : `A rolagem de ${label} — ${roll} — deve ser um inteiro positivo.`,
       )
     }
   }
 
   checkRoll('HP', input.hpRoll, input.hpDie, profile?.hpDie ?? null)
-  checkRoll('Mana/Glamour', input.manaRoll, input.manaDie, profile?.manaDie ?? null)
+  checkRoll('Mana ou Glamour', input.manaRoll, input.manaDie, profile?.manaDie ?? null)
   checkRoll('CA Base', input.caBaseRoll, input.caDie, profile?.caDie ?? null)
 
-  // Compatibilidade: quando caBaseRoll não é enviado mas caValue + caDie/classe sim
+  // Compatibilidade: quando caBaseRoll não é enviado mas caValue e caDie/classe sim
   if (input.caBaseRoll == null && input.caValue != null) {
     const caDie = profile?.caDie ?? normalizeDieNotation(input.caDie)
     const caSides = dieSidesFromNotation(caDie)
     if (caSides != null && (input.caValue < 1 || input.caValue > caSides)) {
-      throw new ValidationError(`A CA rolada (${input.caValue}) deve ficar entre 1 e ${caSides} (${caDie}).`)
+      throw new ValidationError(`A CA rolada — ${input.caValue} — deve ficar entre 1 e ${caSides} no dado ${caDie}.`)
     }
   }
 }
@@ -198,7 +235,7 @@ export function validateCraftSpecializations(input: {
       uniqueFams.push(canonical)
     }
     if (uniqueFams.length > MAX_CRAFT_FAMILIES) {
-      throw new ValidationError(`É permitido selecionar no máximo ${MAX_CRAFT_FAMILIES} ofícios/famílias distintos.`)
+      throw new ValidationError(`É permitido selecionar no máximo ${MAX_CRAFT_FAMILIES} ofícios distintos.`)
     }
     normalizedFamilies = uniqueFams
   }
@@ -310,6 +347,12 @@ export function validateAptitudeSpecialties(input: {
   specialties?: Record<string, string[]> | null
   balanceStats?: Record<string, number> | null
   enforceMinDots?: number
+  species?: string | null
+  clan?: string | null
+  characterClass?: string | null
+  subclass?: string | null
+  secondarySubclass?: string | null
+  religion?: string | null
 }): void {
   const specialties = input.specialties
   if (!specialties || typeof specialties !== 'object') return
@@ -336,6 +379,23 @@ export function validateAptitudeSpecialties(input: {
       if (seenNames.has(specToken)) {
         throw new ValidationError(`Especialidade duplicada não permitida: "${specName}".`)
       }
+      if (
+        (input.species || input.characterClass || input.religion) &&
+        !isSpecialtyCompatibleWithCharacter({
+          specialtyName: specName,
+          aptitudeKey: aptKey,
+          species: input.species,
+          clan: input.clan,
+          characterClass: input.characterClass,
+          subclass: input.subclass,
+          secondarySubclass: input.secondarySubclass,
+          religion: input.religion,
+        })
+      ) {
+        throw new ValidationError(
+          `A especialidade "${specName}" não pertence à classe, espécie ou religião deste personagem.`,
+        )
+      }
       seenNames.add(specToken)
       total += 1
       if (total > MAX_SPECIALIZATIONS) {
@@ -349,7 +409,7 @@ export function validateAptitudeSpecialties(input: {
       const currentDots = Number(input.balanceStats[aptKey] ?? 0)
       if (!Number.isFinite(currentDots) || currentDots < input.enforceMinDots) {
         throw new ValidationError(
-          `A aptidão "${aptKey}" precisa ter ao menos ${input.enforceMinDots} ponto(s) para receber especialidade.`,
+          `A aptidão "${aptKey}" precisa ter ao menos ${input.enforceMinDots} ponto para receber especialidade.`,
         )
       }
     }

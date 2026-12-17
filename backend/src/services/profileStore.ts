@@ -16,18 +16,26 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { getSupabaseAdmin } from './supabaseClient.js'
 import {
   CURRENT_CHARACTER_SCHEMA_VERSION,
+  COIN_CONVERSION,
   FIELD_CRAFT_RECIPES,
+  INITIAL_APTITUDE_POINTS,
   LEVEL_PROGRESSION_TABLE,
+  MAX_APTITUDE_DOTS,
+  OFFICIAL_APTITUDE_KEYS,
   OFFICIAL_ATTRIBUTE_KEYS,
+  SPECIES_POWER_PRESETS,
   analyzeSpellRitual,
+  canAccessGrimoireTab,
   canAdvanceSpecialtyLevel,
   checkRitualComponentsInInventory,
+  computeArmorClassFromState,
   computeLevelUpHpGain,
   computeShortRestRecovery,
   countPlayerSkills,
   dieSidesFromNotation,
   durabilityMaxForRarity,
   evaluateCraftActionPermission,
+  filterCraftRecipesForCharacter,
   findLongRestSuppliesInInventory,
   foldLookup,
   getManaAttributeForClass,
@@ -37,17 +45,23 @@ import {
   initialToolForCraft,
   isBloodReserveItem,
   isConditionHidden,
+  isGrimoireEntryAllowedForCharacter,
+  isItemCompatibleMaterialForRecipe,
+  isMagicClassProfile,
   isPersistentCondition,
   isVampireSpecies,
   itemCanRemoveCondition,
   normalizeConditionVisibility,
+  normalizeCoinsFromTotalBronze,
   normalizeCraftCompetenceKey,
   resolveEffectiveClassProfile,
   resolvePrimaryCraftFamily,
   resolveSpeciesTraitRaceKey,
   skillCanRemoveCondition,
+  subtractCoinsWithChange,
   sumConditionRollModifiers,
   sumEquippedDefenseBonus,
+  totalBronzeFromCoins,
   type ActiveGripMode,
   type ConditionRemovalMethod,
   type ConditionTickTrigger,
@@ -85,7 +99,7 @@ export type CharacterInventoryItem = {
   id: string
   name: string
   description?: string
-  category: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
+  category: 'weapon' | 'armor' | 'elixir' | 'food' | 'ritual' | 'material' | 'trinket' | 'other'
   rarity: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   weightKg: number
   equipped?: boolean
@@ -105,6 +119,11 @@ export type CharacterInventoryItem = {
   damageTags?: string[]
   linkedSkillKey?: string | null
   removesConditions?: string[]
+  healHp?: number
+  healMana?: number
+  healBlood?: number
+  bonusAttribute?: string | null
+  bonusValue?: number
   charges?: number
   quantity?: number
   sourceEntityId?: string
@@ -145,6 +164,7 @@ export type CharacterIdentity = {
   bloodline?: string | null
   specialties?: Record<string, string[]>
   backgroundsNote?: string | null
+  lore?: string | null
   patrons: string[]
   chronicleName?: string | null
   editCounts: {
@@ -163,6 +183,11 @@ export type CreatedSkill = {
   attribute: string
   attributeMod: number
   howItWorks: string
+  description?: string
+  readySkillKey?: string | null
+  resourceName?: string | null
+  maxCharges?: number
+  currentCharges?: number
   manaCost?: number
   bloodCost?: number
   prerequisiteKey?: string
@@ -184,7 +209,9 @@ export type CharacterVitalsMeta = {
   divisorCa?: number | null
   iniciativa?: string | null
   caBaseRoll?: number | null
+  caBaseBonus?: number | null
   caValue?: number | null
+  draftRollToken?: string | null
   locked?: boolean
 }
 
@@ -218,6 +245,7 @@ export type PendingMigrationChoices = {
   needsProfessions?: boolean
   skillsMissingWeaponType?: string[]
   needsSubclass?: boolean
+  needsNarratorStatsAudit?: boolean
 }
 
 export type PendingRewards = {
@@ -288,6 +316,7 @@ export type ProfileCharacter = {
   discoveredCodexIds?: string[]
   history?: CharacterHistoryEvent[]
   schemaVersion?: number
+  statsAuditVersion?: number
   levelUpHistory?: CharacterLevelUpEntry[]
   lastRolledLevel?: number
   wallet?: CharacterWallet
@@ -350,6 +379,8 @@ export function defaultIdentity(): CharacterIdentity {
     demeanor: null,
     concept: null,
     residence: null,
+    backgroundsNote: null,
+    lore: null,
     patrons: [],
     chronicleName: null,
     editCounts: { house: 0, nature: 0, demeanor: 0, concept: 0, residence: 0 },
@@ -638,7 +669,7 @@ export function normalizeHandleInput(raw: string): string {
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '')
   if (cleaned.length < 3 || cleaned.length > 30) {
-    throw new ValidationError('O @usuário precisa ter entre 3 e 30 caracteres (letras, números ou _).')
+    throw new ValidationError('O @usuário precisa ter entre 3 e 30 caracteres — letras, números ou _.')
   }
   return `@${cleaned}`
 }
@@ -969,50 +1000,51 @@ export async function patchCharacter(
       | 'name'
       | 'clan'
       | 'portraitUrl'
-        | 'hp'
-        | 'blood'
-        | 'mana'
-        | 'will'
-        | 'dreamEssence'
-        | 'subclass'
-        | 'secondarySubclass'
-        | 'characterClass'
-        | 'inventory'
-        | 'carryCapacityKg'
-        | 'isPrimary'
-        | 'showOnHome'
-        | 'createdSkills'
-        | 'balanceStats'
+      | 'hp'
+      | 'blood'
+      | 'mana'
+      | 'will'
+      | 'dreamEssence'
+      | 'subclass'
+      | 'secondarySubclass'
+      | 'characterClass'
+      | 'inventory'
+      | 'carryCapacityKg'
+      | 'isPrimary'
+      | 'showOnHome'
+      | 'createdSkills'
+      | 'balanceStats'
+    >
+  > & {
+    faith?: string | null
+    expectedRevision?: number
+    identityPatch?: Partial<
+      Pick<
+        CharacterIdentity,
+        | 'house'
+        | 'nature'
+        | 'demeanor'
+        | 'concept'
+        | 'residence'
+        | 'extraLanguage'
+        | 'sire'
+        | 'ambition'
+        | 'secretWeakness'
+        | 'sireRelation'
+        | 'craftKey'
+        | 'craftName'
+        | 'craftFamilies'
+        | 'craftSpecializations'
+        | 'socialRank'
+        | 'vampireStage'
+        | 'lineageCondition'
+        | 'bloodline'
+        | 'specialties'
+        | 'backgroundsNote'
+        | 'lore'
       >
-    > & {
-      faith?: string | null
-      expectedRevision?: number
-      identityPatch?: Partial<
-        Pick<
-          CharacterIdentity,
-          | 'house'
-          | 'nature'
-          | 'demeanor'
-          | 'concept'
-          | 'residence'
-          | 'extraLanguage'
-          | 'sire'
-          | 'ambition'
-          | 'secretWeakness'
-          | 'sireRelation'
-          | 'craftKey'
-          | 'craftName'
-          | 'craftFamilies'
-          | 'craftSpecializations'
-          | 'socialRank'
-          | 'vampireStage'
-          | 'lineageCondition'
-          | 'bloodline'
-          | 'specialties'
-          | 'backgroundsNote'
-        >
-      >
-    },
+    >
+  },
 ) {
   return runProfileMutation(async () => {
     const p = getProfile(email)
@@ -1028,43 +1060,107 @@ export async function patchCharacter(
       })
     }
 
+    // Etapa 8 & 12: Bloqueio definitivo após a criação (independentemente de aprovação)
+    if (
+      patch.balanceStats !== undefined &&
+      JSON.stringify(patch.balanceStats ?? null) !== JSON.stringify(current.balanceStats ?? null)
+    ) {
+      throw new ForbiddenError(
+        'Atributos, aptidões, humanidade, virtudes e antecedentes ficam bloqueados na ficha após a criação.',
+      )
+    }
+
+    if (
+      (patch.hp && JSON.stringify(patch.hp) !== JSON.stringify(current.hp)) ||
+      (patch.mana && JSON.stringify(patch.mana) !== JSON.stringify(current.mana ?? null)) ||
+      (patch.blood && JSON.stringify(patch.blood) !== JSON.stringify(current.blood ?? null)) ||
+      (patch.will && JSON.stringify(patch.will) !== JSON.stringify(current.will ?? null)) ||
+      (patch.dreamEssence &&
+        JSON.stringify(patch.dreamEssence) !== JSON.stringify(current.dreamEssence ?? null)) ||
+      (patch.carryCapacityKg !== undefined && patch.carryCapacityKg !== current.carryCapacityKg)
+    ) {
+      throw new ForbiddenError(
+        'HP, Mana, Sangue, Força de Vontade, Essência e capacidade de carga só mudam na mesa da sessão ou por evolução oficial.',
+      )
+    }
+
+    if (
+      (patch.characterClass !== undefined &&
+        (patch.characterClass ?? null) !== (current.characterClass ?? null)) ||
+      (patch.clan !== undefined && (patch.clan ?? '') !== (current.clan ?? ''))
+    ) {
+      throw new ForbiddenError('Classe e clã ficam bloqueados após a criação do personagem.')
+    }
+
+    if (
+      patch.inventory !== undefined &&
+      JSON.stringify(patch.inventory) !== JSON.stringify(current.inventory ?? [])
+    ) {
+      throw new ForbiddenError(
+        'O inventário não pode ser sobrescrito manualmente. Utilize as ações de item, mercado ou bancada.',
+      )
+    }
+
+    if (patch.faith !== undefined && (patch.faith ?? null) !== (current.identity?.faith ?? null)) {
+      throw new ForbiddenError('Religião é bloqueada após a criação da ficha.')
+    }
+
     const identity: CharacterIdentity = {
       ...defaultIdentity(),
       ...current.identity,
       editCounts: { ...defaultIdentity().editCounts, ...current.identity?.editCounts },
     }
-    if (patch.faith !== undefined) identity.faith = patch.faith
 
     if (patch.identityPatch) {
+      const ip = patch.identityPatch
+      if (
+        (ip.house !== undefined && (ip.house ?? null) !== (current.identity?.house ?? null)) ||
+        (ip.socialRank !== undefined &&
+          (ip.socialRank ?? null) !== (current.identity?.socialRank ?? null)) ||
+        (ip.vampireStage !== undefined &&
+          (ip.vampireStage ?? null) !== (current.identity?.vampireStage ?? null)) ||
+        (ip.lineageCondition !== undefined &&
+          (ip.lineageCondition ?? null) !== (current.identity?.lineageCondition ?? null)) ||
+        (ip.bloodline !== undefined &&
+          (ip.bloodline ?? null) !== (current.identity?.bloodline ?? null)) ||
+        (ip.sire !== undefined && (ip.sire ?? null) !== (current.identity?.sire ?? null)) ||
+        (ip.craftKey !== undefined &&
+          (ip.craftKey ?? null) !== (current.identity?.craftKey ?? null)) ||
+        (ip.craftName !== undefined &&
+          (ip.craftName ?? null) !== (current.identity?.craftName ?? null)) ||
+        (ip.craftFamilies !== undefined &&
+          JSON.stringify(ip.craftFamilies) !== JSON.stringify(current.identity?.craftFamilies ?? [])) ||
+        (ip.craftSpecializations !== undefined &&
+          JSON.stringify(ip.craftSpecializations) !==
+            JSON.stringify(current.identity?.craftSpecializations ?? [])) ||
+        (ip.specialties !== undefined &&
+          JSON.stringify(ip.specialties) !== JSON.stringify(current.identity?.specialties ?? {}))
+      ) {
+        throw new ForbiddenError(
+          'Condição social, ofícios, linhagem e especialidades são bloqueados após a criação da ficha.',
+        )
+      }
+
       const limit = 2
-      for (const key of ['house', 'nature', 'demeanor', 'concept', 'residence'] as const) {
-        const next = patch.identityPatch[key]
+      for (const key of ['nature', 'demeanor', 'residence'] as const) {
+        const next = ip[key]
         if (next === undefined) continue
         if ((identity.editCounts[key] ?? 0) >= limit) continue
         if ((identity[key] ?? '') === (next ?? '')) continue
         identity[key] = next
         identity.editCounts[key] = (identity.editCounts[key] ?? 0) + 1
       }
-      for (const key of ['sire', 'ambition', 'secretWeakness', 'sireRelation', 'craftKey', 'craftName', 'socialRank', 'vampireStage', 'lineageCondition', 'bloodline', 'backgroundsNote', 'extraLanguage'] as const) {
-        const next = patch.identityPatch[key]
+      for (const key of [
+        'concept',
+        'ambition',
+        'secretWeakness',
+        'sireRelation',
+        'backgroundsNote',
+        'extraLanguage',
+        'lore',
+      ] as const) {
+        const next = ip[key]
         if (next !== undefined) identity[key] = next
-      }
-      if (patch.identityPatch.specialties !== undefined) {
-        identity.specialties = patch.identityPatch.specialties
-      }
-      if (patch.identityPatch.craftFamilies !== undefined) {
-        identity.craftFamilies = patch.identityPatch.craftFamilies
-      }
-      if (patch.identityPatch.craftSpecializations !== undefined) {
-        identity.craftSpecializations = patch.identityPatch.craftSpecializations
-        const primary = patch.identityPatch.craftSpecializations[0]
-        if (primary) {
-          identity.craftKey = primary.craftKey
-          identity.craftName = primary.craftName
-        } else if (patch.identityPatch.craftKey === undefined && patch.identityPatch.craftName === undefined) {
-          identity.craftKey = null
-          identity.craftName = null
-        }
       }
     }
 
@@ -1079,9 +1175,9 @@ export async function patchCharacter(
       }
     }
 
-    const { faith: _f, identityPatch: _i, expectedRevision: _rev, ...rest } = patch
+    const { faith: _f, identityPatch: _i, expectedRevision: _rev, balanceStats: _bs, inventory: _inv, hp: _hp, mana: _mn, blood: _bl, will: _wl, dreamEssence: _de, carryCapacityKg: _cc, characterClass: _cl, clan: _cln, ...rest } = patch
 
-    // Garante que patch do jogador nunca altera campos controlados pelo narrador ou apaga condições persistentes
+    // Garante que patch do jogador nunca altera campos controlados pelo narrador
     delete (rest as Record<string, unknown>).level
     delete (rest as Record<string, unknown>).xp
     delete (rest as Record<string, unknown>).approval
@@ -1094,74 +1190,9 @@ export async function patchCharacter(
     delete (rest as Record<string, unknown>).unlockedSpeciesTraitTiers
     delete (rest as Record<string, unknown>).pendingRewards
 
-    if (current.vitals?.locked) {
-      if (rest.hp) {
-        const nextCurrent = Math.max(0, Math.floor(rest.hp.current))
-        rest.hp = { current: Math.min(nextCurrent, current.hp.max), max: current.hp.max }
-      }
-      if (rest.mana && current.mana) {
-        const nextCurrent = Math.max(0, Math.floor(rest.mana.current))
-        rest.mana = { current: Math.min(nextCurrent, current.mana.max), max: current.mana.max }
-      } else if (rest.mana && !current.mana) {
-        delete (rest as { mana?: unknown }).mana
-      }
-      if (rest.blood && current.blood) {
-        const nextCurrent = Math.max(0, Math.floor(rest.blood.current))
-        rest.blood = { current: Math.min(nextCurrent, current.blood.max), max: current.blood.max }
-      } else if (rest.blood && !current.blood) {
-        delete (rest as { blood?: unknown }).blood
-      }
-      if (rest.will && current.will) {
-        const nextCurrent = Math.max(0, Math.floor(rest.will.current))
-        rest.will = { current: Math.min(nextCurrent, current.will.max), max: current.will.max }
-      } else if (rest.will && !current.will) {
-        delete (rest as { will?: unknown }).will
-      }
-      if (rest.dreamEssence) {
-        const maxEssence = current.dreamEssence?.max ?? 10
-        const nextCurrent = Math.max(0, Math.floor(rest.dreamEssence.current))
-        rest.dreamEssence = { current: Math.min(nextCurrent, maxEssence), max: maxEssence }
-      }
-    }
-
-    const prevHumanidade = current.balanceStats?.humanidade
-    const nextHumanidade = rest.balanceStats?.humanidade
     const nextHistory = [...(current.history ?? [])]
-    if (
-      prevHumanidade !== undefined &&
-      nextHumanidade !== undefined &&
-      prevHumanidade !== nextHumanidade
-    ) {
-      nextHistory.unshift({
-        id: randomUUID(),
-        at: new Date().toISOString(),
-        kind: 'humanity',
-        title: `Humanidade alterada (${prevHumanidade} → ${nextHumanidade})`,
-      })
-    }
-
-    const nextInventory = rest.inventory
-      ? mergeOwnedInventory(current.inventory ?? [], rest.inventory)
-      : (current.inventory ?? [])
-
-    if (
-      current.approval === 'approved' &&
-      rest.balanceStats !== undefined &&
-      JSON.stringify(rest.balanceStats) !== JSON.stringify(current.balanceStats ?? null)
-    ) {
-      throw new ForbiddenError('Ficha aprovada não permite alterar atributos de equilíbrio sem revisão do mestre.')
-    }
-
-    const nextVitals =
-      rest.inventory &&
-      current.vitals &&
-      typeof current.vitals.caBaseRoll === 'number' &&
-      current.vitals.caBaseRoll > 0
-        ? {
-            ...current.vitals,
-            caValue: current.vitals.caBaseRoll + sumEquippedDefenseBonus(nextInventory),
-          }
-        : current.vitals
+    const nextInventory = current.inventory ?? []
+    const nextVitals = current.vitals
 
     const nextRevision = (current.sheetRevision ?? 0) + 1
     const nextSkills = guardApprovedSkills(current, rest.createdSkills)
@@ -1171,7 +1202,7 @@ export async function patchCharacter(
       const maxAllowed = getMaxPlayerSkills(current.level)
       if (nextPlayerCount > maxAllowed && nextPlayerCount > prevPlayerCount) {
         throw new ValidationError(
-          `Limite de habilidades atingido para o nível ${current.level} (${prevPlayerCount} / ${maxAllowed}). Evolua de nível para liberar novos espaços.`,
+          `Limite de habilidades atingido para o nível ${current.level} — ${prevPlayerCount} de ${maxAllowed}. Evolua de nível para liberar novos espaços.`,
         )
       }
     }
@@ -1305,8 +1336,12 @@ export async function applyCharacterXp(
       toNext = 0
     }
 
+    const usesMana =
+      !isVampireSpecies(ch.species) &&
+      (resolveSpeciesTraitRaceKey(ch.species) === 'feerico' ||
+        isMagicClassProfile(ch.characterClass, ch.subclass, ch.secondarySubclass))
     const levelsGained = Math.max(0, level - previousLevel)
-    const manaBonus = levelsGained * VITALS_PER_LEVEL
+    const manaBonus = usesMana ? levelsGained * VITALS_PER_LEVEL : 0
     let hpGain = levelsGained * VITALS_PER_LEVEL
     let levelUpDetail: string | undefined
 
@@ -1325,7 +1360,7 @@ export async function applyCharacterXp(
           rolls.push(`${dieRoll}+${vigor}`)
         }
         hpGain = rolledHpTotal
-        levelUpDetail = `HP +${hpGain} (${effectiveProfile?.hpDie ?? `1d${hpSides}`} + Vigor: ${rolls.join(', ')})`
+        levelUpDetail = `HP +${hpGain} — ${effectiveProfile?.hpDie ?? `1d${hpSides}`} + Vigor: ${rolls.join(', ')}`
       }
     }
 
@@ -1333,12 +1368,13 @@ export async function applyCharacterXp(
       current: ch.hp.current + hpGain,
       max: ch.hp.max + hpGain,
     }
-    const mana = ch.mana
-      ? {
-          current: ch.mana.current + manaBonus,
-          max: ch.mana.max + manaBonus,
-        }
-      : ch.mana
+    const mana =
+      usesMana && ch.mana
+        ? {
+            current: ch.mana.current + manaBonus,
+            max: ch.mana.max + manaBonus,
+          }
+        : undefined
 
     const nextRevision = (ch.sheetRevision ?? 0) + 1
     const xpHistoryEntry: CharacterHistoryEvent = {
@@ -1612,6 +1648,7 @@ export async function upsertCharacter(
         | 'bloodline'
         | 'specialties'
         | 'backgroundsNote'
+        | 'lore'
       >
     >
     inventory?: CharacterInventoryItem[]
@@ -1665,6 +1702,7 @@ export async function upsertCharacter(
         'lineageCondition',
         'bloodline',
         'backgroundsNote',
+        'lore',
       ] as const) {
         const val = character.identityPatch[key]
         if (val !== undefined) baseIdentity[key] = val
@@ -1783,6 +1821,33 @@ function skillPower(skill: CreatedSkill) {
 function guardApprovedSkills(current: ProfileCharacter, incoming: CreatedSkill[] | undefined) {
   const existing = current.createdSkills ?? []
   if (!incoming) return existing
+  const isVampire = isVampireSpecies(current.species)
+  const usesMana =
+    !isVampire &&
+    (resolveSpeciesTraitRaceKey(current.species) === 'feerico' ||
+      isMagicClassProfile(current.characterClass, current.subclass, current.secondarySubclass))
+
+  const sanitizeSkill = (skill: CreatedSkill): CreatedSkill => {
+    const prev = existing.find((item) => item.id === skill.id)
+    const maxCharges =
+      typeof skill.maxCharges === 'number' && Number.isFinite(skill.maxCharges) && skill.maxCharges > 0
+        ? Math.max(1, Math.min(5, Math.floor(skill.maxCharges)))
+        : undefined
+    const safeCurrentCharges =
+      maxCharges != null
+        ? Math.max(0, Math.min(maxCharges, Math.floor(prev?.currentCharges ?? 0)))
+        : undefined
+    return {
+      ...skill,
+      // Servidor determina a origem: jogador nunca converte habilidade própria em 'item' ou 'gm'
+      origin: prev?.origin ?? 'player',
+      manaCost: usesMana ? Math.max(0, Math.floor(skill.manaCost ?? 0)) : undefined,
+      bloodCost: isVampire ? Math.max(0, Math.floor(skill.bloodCost ?? 0)) : undefined,
+      maxCharges,
+      ...(maxCharges != null ? { currentCharges: safeCurrentCharges } : {}),
+    }
+  }
+
   if (current.approval === 'approved') {
     const same =
       incoming.length === existing.length &&
@@ -1793,10 +1858,10 @@ function guardApprovedSkills(current: ProfileCharacter, incoming: CreatedSkill[]
     if (!same) {
       throw new ForbiddenError('Habilidade aprovada não pode ser trocada. Peça revisão ao mestre.')
     }
-    return incoming
+    return incoming.map(sanitizeSkill)
   }
-  const cap = Math.max(existing.length, 8 + Math.max(1, current.level))
-  return incoming.slice(0, cap)
+
+  return incoming.map(sanitizeSkill)
 }
 
 function mergeOwnedInventory(
@@ -2354,12 +2419,18 @@ export async function performSpeciesAction(params: {
     const nowIso = new Date().toISOString()
 
     if (params.action === 'consume_blood_reserve') {
+      if (!isVampireSpecies(character.species)) {
+        throw new ForbiddenError('Apenas Vampiros podem consumir reservas de Sangue.')
+      }
       const targetItem =
         (params.itemId
           ? (character.inventory ?? []).find((i) => i.id === params.itemId)
           : (character.inventory ?? []).find((i) => isBloodReserveItem(i))) ?? null
       if (!targetItem) {
         throw new ValidationError('Nenhuma Reserva de Sangue encontrada no inventário.')
+      }
+      if (!isBloodReserveItem(targetItem)) {
+        throw new ValidationError(`O item "${targetItem.name}" não é uma reserva de Sangue válida.`)
       }
       const { next } = consumeOneInventoryUnit(character.inventory ?? [], targetItem.id)
       character.inventory = next
@@ -2368,7 +2439,7 @@ export async function performSpeciesAction(params: {
       const nextCurrent = Math.min(Math.floor(curBlood.max), Math.floor(curBlood.current) + gain)
       const actualGain = nextCurrent - Math.floor(curBlood.current)
       character.blood = { current: nextCurrent, max: Math.floor(curBlood.max) }
-      const summary = `Consumiu ${targetItem.name} (+${actualGain} Sangue · ${nextCurrent}/${character.blood.max})`
+      const summary = `Consumiu ${targetItem.name} — +${actualGain} de Sangue · ${nextCurrent} de ${character.blood.max}`
       character.history = [
         {
           id: randomUUID(),
@@ -2384,20 +2455,29 @@ export async function performSpeciesAction(params: {
       return { character, summary, consumedItemName: targetItem.name, bloodGain: actualGain }
     }
 
-    const powerName = (params.powerName || 'Poder de Espécie').trim().slice(0, 120)
-    const resource = params.resource ?? 'will'
-    const cost = Math.max(1, Math.floor(params.cost ?? 1))
+    const matchedPreset = SPECIES_POWER_PRESETS.find(
+      (p) => params.powerName && foldLookup(p.name) === foldLookup(params.powerName),
+    )
+    const powerName = (matchedPreset?.name ?? params.powerName ?? 'Poder de Espécie').trim().slice(0, 120)
+    const resource = matchedPreset?.resource ?? params.resource ?? 'will'
+    const cost = Math.max(1, Math.floor(matchedPreset?.cost ?? params.cost ?? 1))
 
     if (resource === 'blood') {
+      if (!isVampireSpecies(character.species)) {
+        throw new ForbiddenError('Apenas Vampiros utilizam Pontos de Sangue.')
+      }
       const cur = character.blood ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Sangue insuficiente (${cur.current}/${cost}) para ativar ${powerName}.`)
+        throw new ValidationError(`Sangue insuficiente — ${cur.current} de ${cost} para ativar ${powerName}.`)
       }
       character.blood = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else if (resource === 'glamour') {
+      if (resolveSpeciesTraitRaceKey(character.species) !== 'feerico') {
+        throw new ForbiddenError('Apenas personagens Feéricos utilizam Glamour.')
+      }
       const cur = character.dreamEssence ?? character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Glamour insuficiente (${cur.current}/${cost}) para ativar ${powerName}.`)
+        throw new ValidationError(`Glamour insuficiente — ${cur.current} de ${cost} para ativar ${powerName}.`)
       }
       if (character.dreamEssence) {
         character.dreamEssence = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
@@ -2407,20 +2487,27 @@ export async function performSpeciesAction(params: {
     } else if (resource === 'mana') {
       const cur = character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Mana insuficiente (${cur.current}/${cost}) para ativar ${powerName}.`)
+        throw new ValidationError(`Mana insuficiente — ${cur.current} de ${cost} para ativar ${powerName}.`)
       }
       character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else {
       const cur = character.will ?? { current: 0, max: 5 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Força de Vontade insuficiente (${cur.current}/${cost}) para ativar ${powerName}.`)
+        throw new ValidationError(`Força de Vontade insuficiente — ${cur.current} de ${cost} para ativar ${powerName}.`)
       }
       character.will = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     }
 
+    // Etapa 12: Cura derivada exclusivamente de poderes oficiais no servidor (nunca aceitar valor arbitrário do cliente)
     let hpHealed = 0
-    if (typeof params.healHp === 'number' && Number.isFinite(params.healHp) && params.healHp > 0) {
-      const nextHp = Math.min(Math.floor(character.hp.max), Math.floor(character.hp.current) + Math.floor(params.healHp))
+    const serverHealAmount =
+      matchedPreset?.id === 'vamp_regeneracao'
+        ? 3
+        : matchedPreset == null && typeof params.healHp === 'number' && params.healHp > 0 && foldLookup(powerName).includes('cura')
+          ? Math.min(3, Math.floor(params.healHp))
+          : 0
+    if (serverHealAmount > 0) {
+      const nextHp = Math.min(Math.floor(character.hp.max), Math.floor(character.hp.current) + serverHealAmount)
       hpHealed = nextHp - Math.floor(character.hp.current)
       character.hp = { current: nextHp, max: Math.floor(character.hp.max) }
     }
@@ -2433,7 +2520,7 @@ export async function performSpeciesAction(params: {
           : resource === 'mana'
             ? 'Mana'
             : 'Força de Vontade'
-    const summary = `Ativou ${powerName} (-${cost} ${resLabel}${hpHealed > 0 ? `, +${hpHealed} HP` : ''})`
+    const summary = `Ativou ${powerName} — -${cost} ${resLabel}${hpHealed > 0 ? `, +${hpHealed} HP` : ''}`
     character.history = [
       {
         id: randomUUID(),
@@ -2467,37 +2554,87 @@ export async function castCharacterRitual(params: {
     const character = profile?.characters.find((c) => c.id === params.characterId)
     if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
 
-    const catalogMagic = listEffectiveReference('magic', { includeProposed: true })
+    const grimoireAccess = canAccessGrimoireTab({
+      species: character.species,
+      clan: character.clan,
+      otherSpeciesType: character.identity?.lineageCondition,
+      characterClass: character.characterClass,
+      subclass: character.subclass,
+      secondarySubclass: character.secondarySubclass,
+    })
+    if (!grimoireAccess) {
+      throw new ForbiddenError('Esta classe e espécie não possuem acesso ao Grimório e rituais.')
+    }
+
+    const catalogMagic = [
+      ...listEffectiveReference('magic', { includeProposed: true }),
+      ...listEffectiveReference('grimoire', { includeProposed: true }),
+    ]
     const entry = catalogMagic.find(
       (m) =>
         (params.spellId && (m.itemKey === params.spellId || m.id === params.spellId)) ||
         (params.spellName && foldLookup(m.name) === foldLookup(params.spellName)),
     )
-    const analyzed = analyzeSpellRitual(
-      entry
-        ? {
-            id: entry.id,
-            itemKey: entry.itemKey,
-            name: entry.name,
-            description: entry.description,
-            groupName: entry.groupName,
-            metadata: entry.metadata,
-          }
-        : {
-            id: params.spellId || 'ritual',
-            name: params.spellName || 'Rito Arcano',
-            description: params.spellName?.toLowerCase().includes('ritual')
-              ? 'Ritual com componentes e recitação exata.'
-              : 'Conjuração arcana.',
-            groupName: 'Magia',
-          },
+    if (!entry) {
+      throw new NotFoundError('Magia ou ritual não encontrado no catálogo autorizado.')
+    }
+
+    const eligibility = isGrimoireEntryAllowedForCharacter(
+      {
+        name: entry.name,
+        description: entry.description,
+        groupName: entry.groupName,
+        kind: entry.kind,
+        metadata: entry.metadata,
+      },
+      {
+        species: character.species,
+        clan: character.clan,
+        otherSpeciesType: character.identity?.lineageCondition,
+        characterClass: character.characterClass,
+        subclass: character.subclass,
+        secondarySubclass: character.secondarySubclass,
+        religion: character.identity?.faith,
+        level: character.level,
+      },
     )
+    if (!eligibility.visible) {
+      throw new ForbiddenError(
+        eligibility.reason || 'Esta magia ou ritual não pertence à classe, espécie ou religião deste personagem.',
+      )
+    }
+    if (eligibility.lockedByLevel) {
+      throw new ForbiddenError(
+        eligibility.reason || `Requer Nível ${eligibility.requiredLevel} para conjurar ${entry.name}.`,
+      )
+    }
+
+    const analyzed = analyzeSpellRitual({
+      id: entry.id,
+      itemKey: entry.itemKey,
+      name: entry.name,
+      description: entry.description,
+      groupName: entry.groupName,
+      metadata: entry.metadata,
+    })
 
     const compCheck = checkRitualComponentsInInventory(character.inventory, analyzed)
     let matchedComponent = compCheck.matchedItem
     if (params.componentItemId) {
       const explicit = (character.inventory ?? []).find((i) => i.id === params.componentItemId)
-      if (explicit) matchedComponent = explicit
+      if (!explicit) {
+        throw new NotFoundError('Componente selecionado não encontrado na bolsa.')
+      }
+      const explicitText = foldLookup(`${explicit.name} ${explicit.description ?? ''} ${explicit.category}`)
+      const isRitualOrValidHint =
+        explicit.category === 'ritual' ||
+        analyzed.componentHints.some((kw) => explicitText.includes(foldLookup(kw)))
+      if (analyzed.requiresComponents && !isRitualOrValidHint) {
+        throw new ValidationError(
+          `O item "${explicit.name}" não serve como componente ritual compatível para ${analyzed.name}.`,
+        )
+      }
+      matchedComponent = explicit
     }
     if (analyzed.requiresComponents && !matchedComponent) {
       throw new ValidationError(
@@ -2509,13 +2646,13 @@ export async function castCharacterRitual(params: {
     if (analyzed.resourceType === 'blood') {
       const cur = character.blood ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Sangue insuficiente (${cur.current}/${cost}) para ${analyzed.name}.`)
+        throw new ValidationError(`Sangue insuficiente — ${cur.current} de ${cost} para ${analyzed.name}.`)
       }
       character.blood = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else if (analyzed.resourceType === 'glamour') {
       const cur = character.dreamEssence ?? character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Glamour insuficiente (${cur.current}/${cost}) para ${analyzed.name}.`)
+        throw new ValidationError(`Glamour insuficiente — ${cur.current} de ${cost} para ${analyzed.name}.`)
       }
       if (character.dreamEssence) {
         character.dreamEssence = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
@@ -2525,13 +2662,13 @@ export async function castCharacterRitual(params: {
     } else if (analyzed.resourceType === 'will') {
       const cur = character.will ?? { current: 0, max: 5 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Força de Vontade / Fé insuficiente (${cur.current}/${cost}) para ${analyzed.name}.`)
+        throw new ValidationError(`Força de Vontade insuficiente — ${cur.current} de ${cost} para ${analyzed.name}.`)
       }
       character.will = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else {
       const cur = character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
-        throw new ValidationError(`Mana insuficiente (${cur.current}/${cost}) para ${analyzed.name}.`)
+        throw new ValidationError(`Mana insuficiente — ${cur.current} de ${cost} para ${analyzed.name}.`)
       }
       character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     }
@@ -2548,8 +2685,8 @@ export async function castCharacterRitual(params: {
     const d20 = randomInt(1, 21)
     const total = d20 + attrVal + condMod
     const mod = attrVal + condMod
-    const formula = mod > 0 ? `1d20+${mod}` : mod < 0 ? `1d20${mod}` : '1d20'
-    const summary = `Conjurou ${analyzed.name} (-${cost} ${analyzed.resourceLabel}${consumedComponentName ? ` · consumiu ${consumedComponentName}` : ''}) · ${formula} = ${total}`
+    const formula = mod > 0 ? `1d20 + ${mod}` : mod < 0 ? `1d20 ${mod}` : '1d20'
+    const summary = `Conjurou ${analyzed.name} — -${cost} ${analyzed.resourceLabel}${consumedComponentName ? ` · consumiu ${consumedComponentName}` : ''} · ${formula} = ${total}`
 
     character.history = [
       {
@@ -2597,7 +2734,15 @@ export async function executeCharacterCraft(params: {
     let specIndex = params.craftKey
       ? specs.findIndex((s) => s.craftKey === params.craftKey || foldLookup(s.craftName) === foldLookup(params.craftKey))
       : 0
-    if (specIndex < 0 && specs.length > 0) specIndex = 0
+    if (params.craftKey && specIndex < 0) {
+      const legacyMatch =
+        foldLookup(character.identity?.craftKey) === foldLookup(params.craftKey) ||
+        foldLookup(character.identity?.craftName) === foldLookup(params.craftKey)
+      if (!legacyMatch) {
+        throw new NotFoundError('Ofício informado não pertence a este personagem.')
+      }
+    }
+    if (specIndex < 0 && specs.length > 0 && !params.craftKey) specIndex = 0
     const activeSpec =
       specIndex >= 0 && specs[specIndex]
         ? specs[specIndex]!
@@ -2634,12 +2779,27 @@ export async function executeCharacterCraft(params: {
             materialLabel: '1 Material ou Planta compatível',
             materialKeywords: ['material', 'planta', 'erva', 'ferro', 'cristal', 'runa'],
             attributeKey: 'inteligencia' as const,
-            difficulty: 10,
+            difficulty: 14,
           }
         : null)
 
     if (!recipe) {
       throw new NotFoundError('Receita de ofício não encontrada.')
+    }
+
+    // Etapa 5 & 15: Receitas fora dos Ofícios do personagem ficam estritamente bloqueadas
+    if (!recipe.requiresSecretRecipe) {
+      const charFamilies = Array.from(
+        new Set([
+          ...(character.identity?.craftFamilies ?? []),
+          ...specs.map((s) => s.oficioOrigemId),
+          activeSpec.oficioOrigemId,
+        ].filter(Boolean)),
+      )
+      const allowedByFamily = filterCraftRecipesForCharacter(charFamilies).some((r) => r.key === recipe.key)
+      if (!allowedByFamily) {
+        throw new ForbiddenError('Esta receita pertence a outro Ofício e não faz parte da trilha do personagem.')
+      }
     }
 
     const tier = getSpecialtyMasteryTier(activeSpec.specialtyLevel)
@@ -2684,19 +2844,30 @@ export async function executeCharacterCraft(params: {
 
     let consumedMaterialName: string | null = null
     if (recipe.materialKeywords.length > 0) {
-      const mat =
-        (params.materialItemId
-          ? inventory.find((i) => i.id === params.materialItemId)
-          : inventory.find((i) => {
-              if (targetItem && i.id === targetItem.id) return false
-              const blob = foldLookup(`${i.name} ${i.description ?? ''}`)
-              return (
-                i.category === 'material' ||
-                recipe.materialKeywords.some((kw) => blob.includes(kw))
-              )
-            })) ?? null
+      let mat: CharacterInventoryItem | null = null
+      if (params.materialItemId) {
+        const candidate = inventory.find((i) => i.id === params.materialItemId) ?? null
+        if (!candidate) {
+          throw new ValidationError('Material informado não foi encontrado na bolsa.')
+        }
+        if (targetItem && candidate.id === targetItem.id) {
+          throw new ValidationError('O equipamento alvo não pode ser usado como material consumível.')
+        }
+        if (!isItemCompatibleMaterialForRecipe(candidate, recipe)) {
+          throw new ValidationError(
+            `O item "${candidate.name}" não é um material compatível para ${recipe.name}. Ferramentas e equipamentos não podem ser consumidos.`,
+          )
+        }
+        mat = candidate
+      } else {
+        mat =
+          inventory.find((i) => {
+            if (targetItem && i.id === targetItem.id) return false
+            return isItemCompatibleMaterialForRecipe(i, recipe)
+          }) ?? null
+      }
       if (!mat) {
-        throw new ValidationError(`Material necessário ausente no inventário: ${recipe.materialLabel}.`)
+        throw new ValidationError(`Material necessário ausente na bolsa: ${recipe.materialLabel}.`)
       }
       const consumedRes = consumeOneInventoryUnit(inventory, mat.id)
       inventory.splice(0, inventory.length, ...consumedRes.next)
@@ -2729,7 +2900,7 @@ export async function executeCharacterCraft(params: {
             durability: { current: nextCur, max: Math.floor(curDur.max) },
           }
           outcomeItem = inventory[idx]!
-          outcomeLabel = `Reparou ${outcomeItem.name} (+${nextCur - Math.floor(curDur.current)} durabilidade → ${nextCur}/${curDur.max})`
+          outcomeLabel = `Reparou ${outcomeItem.name} — +${nextCur - Math.floor(curDur.current)} de durabilidade · ${nextCur} de ${curDur.max}`
         }
       } else if (recipe.actionKind === 'evolve' && targetItem) {
         const idx = inventory.findIndex((i) => i.id === targetItem!.id)
@@ -2737,7 +2908,7 @@ export async function executeCharacterCraft(params: {
           inventory[idx] = {
             ...inventory[idx]!,
             rarity: recipe.rarity,
-            description: `${inventory[idx]!.description ? `${inventory[idx]!.description} ` : ''}Evoluído na Bancada de Ofício (${recipe.rarity}).`,
+            description: `${inventory[idx]!.description ? `${inventory[idx]!.description} ` : ''}Evoluído na Bancada de Ofício como ${recipe.rarity}.`,
           }
           outcomeItem = inventory[idx]!
           outcomeLabel = `Evoluiu ${outcomeItem.name} para raridade ${recipe.rarity}`
@@ -2746,7 +2917,7 @@ export async function executeCharacterCraft(params: {
         const created: CharacterInventoryItem = {
           id: randomUUID(),
           name: params.customItemName?.trim() || recipe.name,
-          description: `${recipe.description} (Produzido por ${activeSpec.craftName} · Nv.${tier.level} ${tier.title})`,
+          description: `${recipe.description} — Produzido por ${activeSpec.craftName} · Nível ${tier.level} ${tier.title}`,
           category: recipe.outputCategory,
           rarity: recipe.rarity,
           weightKg: recipe.outputCategory === 'weapon' ? 1 : 0.2,
@@ -2790,8 +2961,8 @@ export async function executeCharacterCraft(params: {
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'session' as const,
-        title: `Bancada (${activeSpec.craftName} Nv.${tier.level}): ${outcomeLabel}`,
-        detail: `Teste 1d20(${d20}) + ${attrVal} + ${aptVal} + ${tier.bonus} = ${total} (CD ${recipe.difficulty})${consumedMaterialName ? ` · Material: ${consumedMaterialName}` : ''}`,
+        title: `Bancada · ${activeSpec.craftName} Nível ${tier.level}: ${outcomeLabel}`,
+        detail: `Teste 1d20 com resultado ${d20} + ${attrVal} + ${aptVal} + ${tier.bonus} = ${total} contra CD ${recipe.difficulty}${consumedMaterialName ? ` · Material: ${consumedMaterialName}` : ''}`,
         sessionId: params.sessionId,
       },
       ...(character.history ?? []),
@@ -3052,17 +3223,17 @@ export async function trainCharacterSpecialtyWithMentor(params: {
       }
       nextLevel = check.nextLevel
       nextKnowledge += Math.max(1, Math.floor(params.knowledgeDelta ?? 1)) + humanVeteranBonus
-      summary = `${current.craftName} evoluiu para Nível ${nextLevel} (${check.nextTitle}) com ${params.mentorName}`
+      summary = `${current.craftName} evoluiu para Nível ${nextLevel} — ${check.nextTitle} com ${params.mentorName}`
     } else if (params.action === 'unlock_recipe') {
       const rKey = (params.recipeKey || params.recipeName || '').trim()
       if (!rKey) throw new ValidationError('Informe a receita a desbloquear.')
       if (!nextRecipes.includes(rKey)) nextRecipes.push(rKey)
       nextKnowledge += Math.max(1, Math.floor(params.knowledgeDelta ?? 1)) + humanVeteranBonus
-      summary = `Receita desbloqueada em ${current.craftName}: ${params.recipeName || rKey} (Mentor: ${params.mentorName})`
+      summary = `Receita desbloqueada em ${current.craftName}: ${params.recipeName || rKey} com Mentor ${params.mentorName}`
     } else {
       const delta = Math.max(1, Math.min(20, Math.floor(params.knowledgeDelta ?? 2))) + humanVeteranBonus
       nextKnowledge += delta
-      summary = `+${delta} ponto(s) de conhecimento em ${current.craftName} com ${params.mentorName}`
+      summary = `+${delta} pontos de conhecimento em ${current.craftName} com ${params.mentorName}`
     }
 
     specs[idx] = {
@@ -3186,8 +3357,48 @@ export async function performInventoryItemAction(params: {
         throw new ValidationError('Item em recarga neste momento.')
       }
       let appliedEffectOrRecovery = false
+      const isVampire = isVampireSpecies(character.species)
+      const isBloodItem = isBloodReserveItem(item)
+      const isFoodItem =
+        item.category === 'food' ||
+        /alimentacao|racao|pao|carne|ensopado|caldo|vinho|cerveja|queijo|fruta|peixe|refeicao/i.test(
+          foldLookup(`${item.name} ${item.description ?? ''}`),
+        )
+
+      if (params.action === 'consume') {
+        if (isBloodItem && !isVampire) {
+          throw new ForbiddenError('Apenas Vampiros podem consumir reservas ou bolsas de Sangue.')
+        }
+        if (isVampire && isFoodItem && !isBloodItem && (item.healHp ?? 0) > 0) {
+          throw new ForbiddenError('Alimentos mortais comuns não restauram HP de Vampiros.')
+        }
+        if (isVampire && isFoodItem && !isBloodItem && !(item.healBlood ?? 0) && !(item.healMana ?? 0)) {
+          throw new ForbiddenError('Alimentos mortais não nutrem o organismo vampírico.')
+        }
+      }
+
       const duration = durationOf(item)
-      if (duration.turns || duration.minutes) {
+      const existingFoodAttrEffect =
+        isFoodItem && item.bonusAttribute && (item.bonusValue ?? 0) > 0
+      if (existingFoodAttrEffect) {
+        // Impede acúmulo simultâneo de dois alimentos com bônus de atributo
+        const cleaned = liveEffects(character.effects).filter(
+          (eff) => !eff.conditionKey?.startsWith('food_attr:'),
+        )
+        cleaned.unshift({
+          id: randomUUID(),
+          itemId: item.id,
+          conditionKey: `food_attr:${foldLookup(item.bonusAttribute)}`,
+          name: `${item.name} — +${Math.floor(item.bonusValue!)} ${item.bonusAttribute}`,
+          source: 'Alimentação',
+          effectText: `+${Math.floor(item.bonusValue!)} em ${item.bonusAttribute}`,
+          startedAt: nowIso,
+          remainingTurns: duration.turns ?? 10,
+          endsAt: duration.minutes ? new Date(Date.now() + duration.minutes * 60_000).toISOString() : null,
+        })
+        character.effects = cleaned
+        appliedEffectOrRecovery = true
+      } else if (duration.turns || duration.minutes) {
         appliedEffectOrRecovery = true
         const active = liveEffects(character.effects)
         active.unshift({
@@ -3203,29 +3414,43 @@ export async function performInventoryItemAction(params: {
         character.effects = active
       }
 
-      // Recuperação simples descrita em statsLabel (ex.: +5 HP, +3 Mana, +2 Sangue)
       const labelText = `${item.statsLabel ?? ''} ${item.description ?? ''}`
-      const fullText = `${item.name} ${labelText}`
       const hpMatch = /\+\s*(\d{1,3})\s*(?:hp|vida|vitalidade)/i.exec(labelText)
-      if (hpMatch) {
+      const healHpVal =
+        typeof item.healHp === 'number' && item.healHp > 0
+          ? Math.floor(item.healHp)
+          : hpMatch
+            ? Math.floor(Number(hpMatch[1]))
+            : 0
+      if (healHpVal > 0 && !(isVampire && isFoodItem && !isBloodItem)) {
         appliedEffectOrRecovery = true
-        character.hp.current = Math.min(character.hp.max, character.hp.current + Number(hpMatch[1]))
-      } else if (params.action === 'consume' && /cura|vitalidade|vida|\bhp\b/i.test(fullText)) {
-        appliedEffectOrRecovery = true
-        character.hp.current = Math.min(character.hp.max, character.hp.current + 10)
+        character.hp.current = Math.min(character.hp.max, Math.floor(character.hp.current) + healHpVal)
       }
+
       const manaMatch = /\+\s*(\d{1,3})\s*(?:mana|glamour)/i.exec(labelText)
-      if (manaMatch && character.mana) {
+      const healManaVal =
+        typeof item.healMana === 'number' && item.healMana > 0
+          ? Math.floor(item.healMana)
+          : manaMatch
+            ? Math.floor(Number(manaMatch[1]))
+            : 0
+      if (healManaVal > 0 && character.mana) {
         appliedEffectOrRecovery = true
-        character.mana.current = Math.min(character.mana.max, character.mana.current + Number(manaMatch[1]))
-      } else if (params.action === 'consume' && character.mana && /mana|energia|glamour/i.test(fullText)) {
-        appliedEffectOrRecovery = true
-        character.mana.current = Math.min(character.mana.max, character.mana.current + 10)
+        character.mana.current = Math.min(character.mana.max, Math.floor(character.mana.current) + healManaVal)
       }
+
       const bloodMatch = /\+\s*(\d{1,3})\s*(?:sangue)/i.exec(labelText)
-      if (bloodMatch && character.blood) {
+      const healBloodVal =
+        typeof item.healBlood === 'number' && item.healBlood > 0
+          ? Math.floor(item.healBlood)
+          : bloodMatch
+            ? Math.floor(Number(bloodMatch[1]))
+            : isBloodItem && params.action === 'consume'
+              ? 2
+              : 0
+      if (healBloodVal > 0 && character.blood && isVampire) {
         appliedEffectOrRecovery = true
-        character.blood.current = Math.min(character.blood.max, character.blood.current + Number(bloodMatch[1]))
+        character.blood.current = Math.min(character.blood.max, Math.floor(character.blood.current) + healBloodVal)
       }
 
       if (params.action === 'consume') {
@@ -3237,7 +3462,6 @@ export async function performInventoryItemAction(params: {
           character.inventory.splice(itemIdx, 1)
         }
       } else {
-        // action === 'use' (ex.: relíquia, ferramenta, ritual com cargas ou uso único até recarga)
         if (item.charges != null) {
           if (item.charges <= 0) {
             throw new ValidationError('Este item está sem cargas disponíveis.')
@@ -3256,9 +3480,16 @@ export async function performInventoryItemAction(params: {
       typeof character.vitals.caBaseRoll === 'number' &&
       character.vitals.caBaseRoll > 0
     ) {
+      const ac = computeArmorClassFromState({
+        caBaseRoll: character.vitals.caBaseRoll,
+        caBaseBonus: character.vitals.caBaseBonus,
+        caValue: character.vitals.caValue,
+        level: character.level,
+        inventory: character.inventory,
+      })
       character.vitals = {
         ...character.vitals,
-        caValue: character.vitals.caBaseRoll + sumEquippedDefenseBonus(character.inventory),
+        caValue: ac.total,
       }
     }
 
@@ -3268,12 +3499,62 @@ export async function performInventoryItemAction(params: {
       email: profile.email,
       actorEmail: profile.email,
       kind: 'action',
-      summary: `${params.action.toUpperCase()}: ${item.name} (${character.name})`,
+      summary: `${params.action.toUpperCase()}: ${item.name} — ${character.name}`,
       characterId: character.id,
       sessionId: params.sessionId,
       operationId: params.operationId,
     })
     return character
+  })
+}
+
+export async function adjustCreatedSkillCharge(params: {
+  email: string
+  characterId: string
+  skillId: string
+  delta: 1 | -1
+  sessionId?: string
+}): Promise<{ character: ProfileCharacter; skill: CreatedSkill; summary: string }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const idx = (character.createdSkills ?? []).findIndex((sk) => sk.id === params.skillId)
+    if (idx < 0) throw new NotFoundError('Habilidade não encontrada na ficha.')
+    const skill = character.createdSkills[idx]!
+    const maxCharges = Math.max(0, Math.floor(skill.maxCharges ?? 0))
+    if (maxCharges <= 0) {
+      throw new ValidationError('Esta habilidade não utiliza acúmulo de cargas ou pontos.')
+    }
+    const curCharges = Math.max(0, Math.min(maxCharges, Math.floor(skill.currentCharges ?? 0)))
+    const nextCharges = curCharges + params.delta
+    if (nextCharges < 0 || nextCharges > maxCharges) {
+      throw new ValidationError(
+        params.delta > 0
+          ? `${skill.resourceName || 'Cargas'} já atingiu o limite máximo de ${maxCharges} de ${maxCharges}.`
+          : `Sem cargas disponíveis para gastar em ${skill.name}.`,
+      )
+    }
+    const updatedSkill: CreatedSkill = {
+      ...skill,
+      currentCharges: nextCharges,
+    }
+    character.createdSkills = character.createdSkills.map((sk, i) => (i === idx ? updatedSkill : sk))
+    const resLabel = skill.resourceName?.trim() || 'Cargas'
+    const summary = `${skill.name} — ${params.delta > 0 ? 'Acumulou +1' : 'Gastou -1'} ${resLabel} · ${nextCharges} de ${maxCharges}`
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'session' as const,
+        title: summary,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, skill: updatedSkill, summary }
   })
 }
 
@@ -3471,14 +3752,25 @@ function normalizeRestoredProfile(profile: UserProfile): UserProfile {
   }
 }
 
+export function restoreSingleProfileInMemory(profile: UserProfile) {
+  if (!profile?.email) return
+  const normalized = normalizeRestoredProfile(clone(profile))
+  const key = findProfileKey(normalized.email) ?? normalized.email
+  profiles.set(key, normalized)
+}
+
 export async function restoreSingleProfile(profile: UserProfile) {
   if (!profile?.email) return
-  return runProfileMutation(async () => {
-    const normalized = normalizeRestoredProfile(clone(profile))
-    const key = findProfileKey(normalized.email) ?? normalized.email
-    profiles.set(key, normalized)
-    await commitProfiles([normalized])
-  })
+  try {
+    return await runProfileMutation(async () => {
+      const normalized = normalizeRestoredProfile(clone(profile))
+      const key = findProfileKey(normalized.email) ?? normalized.email
+      profiles.set(key, normalized)
+      await commitProfiles([normalized])
+    })
+  } catch {
+    restoreSingleProfileInMemory(profile)
+  }
 }
 
 export async function replaceProfiles(rows: UserProfile[]) {
@@ -3875,7 +4167,18 @@ export function applyLevelUpRewardsToCharacter(
     history: [...(character.history ?? [])],
   }
 
-  const speciesTraits = getSpeciesTraitsForCharacter(next.species)
+  const speciesTraits = getSpeciesTraitsForCharacter({
+    species: next.species,
+    characterClass: next.characterClass,
+    subclass: next.subclass,
+    secondarySubclass: next.secondarySubclass,
+    clan: next.clan,
+    otherSpeciesType: next.identity?.lineageCondition,
+  })
+  const usesMana =
+    !isVampireSpecies(next.species) &&
+    (resolveSpeciesTraitRaceKey(next.species) === 'feerico' ||
+      isMagicClassProfile(next.characterClass, next.subclass, next.secondarySubclass))
 
   for (let lvl = start; lvl <= end; lvl += 1) {
     if (claimed.has(lvl)) continue
@@ -3908,21 +4211,26 @@ export function applyLevelUpRewardsToCharacter(
             max: Math.trunc(next.blood.max + b.bloodMax),
           }
         }
-        if (b.manaMax && next.mana) {
+        if (b.manaMax && next.mana && usesMana) {
           next.mana = {
             current: Math.trunc(next.mana.current + b.manaMax),
             max: Math.trunc(next.mana.max + b.manaMax),
           }
         }
-        if (b.caBaseRoll && next.vitals) {
-          const curBase =
-            next.vitals.caBaseRoll != null ? Math.trunc(next.vitals.caBaseRoll) : 10
-          const curVal =
-            next.vitals.caValue != null ? Math.trunc(next.vitals.caValue) : curBase
+        const extraCa = (b.caBaseBonus ?? 0) + (b.caBaseRoll ?? 0)
+        if (extraCa > 0 && next.vitals) {
+          const nextBonus = Math.max(0, Math.trunc((next.vitals.caBaseBonus ?? 0) + extraCa))
+          const ac = computeArmorClassFromState({
+            caBaseRoll: next.vitals.caBaseRoll,
+            caBaseBonus: nextBonus,
+            caValue: next.vitals.caValue,
+            level: lvl,
+            inventory: next.inventory,
+          })
           next.vitals = {
             ...next.vitals,
-            caBaseRoll: Math.trunc(curBase + b.caBaseRoll),
-            caValue: Math.trunc(curVal + b.caBaseRoll),
+            caBaseBonus: nextBonus,
+            caValue: ac.total,
           }
         }
       }
@@ -3932,8 +4240,10 @@ export function applyLevelUpRewardsToCharacter(
             id: randomUUID(),
             at: new Date().toISOString(),
             kind: 'reward' as const,
-            title: `Traço de Espécie desbloqueado (Grau ${trait.tier}): ${trait.name}`,
-            detail: trait.summary,
+            title: `Traço de Espécie desbloqueado — Grau ${trait.tier}: ${trait.name}`,
+            detail: trait.classSynergyTitle
+              ? `${trait.summary} Sinergia ${trait.classSynergyTitle}: ${trait.classSynergyEffect}`
+              : trait.summary,
           },
           ...(next.history ?? []),
         ].slice(0, 100)
@@ -4001,10 +4311,11 @@ export async function spendCharacterPendingReward(
       pending.attributePoints -= 1
 
       if (input.attributeKey === 'vigor') {
-        const nextHpMax =
+        const baselineHpMax =
           ch.vitals?.hpRoll != null && Number.isFinite(ch.vitals.hpRoll)
-            ? Math.max(1, Math.trunc(ch.vitals.hpRoll + nextVal))
-            : Math.max(1, Math.trunc(ch.hp.max + 1))
+            ? Math.trunc(ch.vitals.hpRoll + nextVal)
+            : Math.trunc(ch.hp.max + 1)
+        const nextHpMax = Math.max(1, Math.trunc(ch.hp.max + 1), baselineHpMax)
         ch.hp = {
           max: nextHpMax,
           current: Math.min(nextHpMax, Math.max(0, Math.trunc(ch.hp.current + 1))),
@@ -4012,11 +4323,16 @@ export async function spendCharacterPendingReward(
       }
 
       const manaAttr = getManaAttributeForClass(ch.characterClass)
-      if (input.attributeKey === manaAttr && !isVampireSpecies(ch.species) && ch.mana) {
-        const nextManaMax =
+      const usesMana =
+        !isVampireSpecies(ch.species) &&
+        (resolveSpeciesTraitRaceKey(ch.species) === 'feerico' ||
+          isMagicClassProfile(ch.characterClass, ch.subclass, ch.secondarySubclass))
+      if (input.attributeKey === manaAttr && usesMana && ch.mana) {
+        const baselineManaMax =
           ch.vitals?.manaRoll != null && Number.isFinite(ch.vitals.manaRoll)
-            ? Math.max(1, Math.trunc(ch.vitals.manaRoll + nextVal))
-            : Math.max(1, Math.trunc(ch.mana.max + 1))
+            ? Math.trunc(ch.vitals.manaRoll + nextVal)
+            : Math.trunc(ch.mana.max + 1)
+        const nextManaMax = Math.max(1, Math.trunc(ch.mana.max + 1), baselineManaMax)
         ch.mana = {
           max: nextManaMax,
           current: Math.min(nextManaMax, Math.max(0, Math.trunc(ch.mana.current + 1))),
@@ -4028,15 +4344,20 @@ export async function spendCharacterPendingReward(
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'reward',
-        title: `Evolução · +1 em ${input.attributeKey} (${prevVal} → ${nextVal})`,
+        title: `Evolução · +1 em ${input.attributeKey} — de ${prevVal} para ${nextVal}`,
       })
     } else if (input.kind === 'aptitude') {
       if (pending.aptitudePoints < 1) {
         throw new ValidationError('Não há pontos de aptidão pendentes para gastar.')
       }
       const key = input.aptitudeKey.trim()
-      if (!key) throw new ValidationError('Informe a aptidão a evoluir.')
+      if (!key || !(OFFICIAL_APTITUDE_KEYS as readonly string[]).includes(key)) {
+        throw new ValidationError('Aptidão oficial inválida.')
+      }
       const prevVal = Math.max(0, Math.trunc(stats[key] ?? 0))
+      if (prevVal >= MAX_APTITUDE_DOTS) {
+        throw new ValidationError(`A aptidão já atingiu o teto de ${MAX_APTITUDE_DOTS} pontos.`)
+      }
       const nextVal = Math.trunc(prevVal + 1)
       stats[key] = nextVal
       pending.aptitudePoints -= 1
@@ -4045,7 +4366,7 @@ export async function spendCharacterPendingReward(
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'reward',
-        title: `Evolução · +1 ponto de aptidão em ${key} (${prevVal} → ${nextVal})`,
+        title: `Evolução · +1 ponto de aptidão em ${key} — de ${prevVal} para ${nextVal}`,
       })
     } else if (input.kind === 'primary_subclass') {
       if (ch.level < SUBCLASS_CHOICE_LEVEL) {
@@ -4078,7 +4399,7 @@ export async function spendCharacterPendingReward(
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'reward',
-        title: `2ª Subclasse escolhida (Nível 10+): ${chosen}`,
+        title: `2ª Subclasse escolhida — Nível 10+: ${chosen}`,
       })
     }
 
@@ -4176,7 +4497,7 @@ export async function removePersistentConditionValidated(params: {
         throw new NotFoundError('Personagem aliado não encontrado.')
       }
       if (actorChar.id === targetChar.id && params.targetEmail.toLowerCase() === params.actorEmail.toLowerCase()) {
-        throw new ForbiddenError('A remoção por habilidade exige a ação de outro jogador/aliado compatível.')
+        throw new ForbiddenError('A remoção por habilidade exige a ação de outro jogador ou aliado compatível.')
       }
       const skill = (actorChar.createdSkills ?? []).find((s) => s.id === params.skillId)
       if (!skill) throw new NotFoundError('Habilidade de remoção não encontrada no aliado.')
@@ -4190,7 +4511,7 @@ export async function removePersistentConditionValidated(params: {
       const bloodCost = Math.max(0, Math.trunc(skill.bloodCost ?? 0))
       if (manaCost > 0) {
         if (!actorChar.mana || actorChar.mana.current < manaCost) {
-          throw new ValidationError(`Mana/Glamour insuficiente em ${actorChar.name} (custo: ${manaCost}).`)
+          throw new ValidationError(`Mana ou Glamour insuficiente em ${actorChar.name} — custo ${manaCost}.`)
         }
         actorChar.mana = {
           ...actorChar.mana,
@@ -4199,7 +4520,7 @@ export async function removePersistentConditionValidated(params: {
       }
       if (bloodCost > 0) {
         if (!actorChar.blood || actorChar.blood.current < bloodCost) {
-          throw new ValidationError(`Pontos de Sangue insuficientes em ${actorChar.name} (custo: ${bloodCost}).`)
+          throw new ValidationError(`Pontos de Sangue insuficientes em ${actorChar.name} — custo ${bloodCost}.`)
         }
         actorChar.blood = {
           ...actorChar.blood,
@@ -4249,7 +4570,7 @@ export async function removePersistentConditionValidated(params: {
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'condition' as const,
-        title: `Condição removida (${params.method}): ${matched.map((m) => m.name).join(', ')}`,
+        title: `Condição removida — ${params.method}: ${matched.map((m) => m.name).join(', ')}`,
         detail: detailText,
         sessionId: params.sessionId,
       },
@@ -4290,7 +4611,7 @@ export async function adjustCharacterHp(params: {
         at: new Date().toISOString(),
         kind: 'session' as const,
         title: params.reason,
-        detail: `HP: ${nextCur}/${max}`,
+        detail: `HP ${nextCur} de ${max}`,
         sessionId: params.sessionId,
       },
       ...(ch.history ?? []),
@@ -4298,6 +4619,300 @@ export async function adjustCharacterHp(params: {
     ch.sheetRevision = (ch.sheetRevision ?? 0) + 1
     await commitProfiles([p])
     return { hpCurrent: nextCur, hpMax: max }
+  })
+}
+
+function resolveWalletCharacter(p: UserProfile, characterId?: string | null): ProfileCharacter | null {
+  if (characterId) {
+    return p.characters.find((c) => c.id === characterId) ?? null
+  }
+  return p.characters.find((c) => c.isPrimary) ?? p.characters[0] ?? null
+}
+
+function ensureCharWalletStruct(ch: ProfileCharacter): CharacterWallet {
+  const cur: CharacterWallet = {
+    gold: Math.max(0, Math.floor(ch.wallet?.gold ?? 0)),
+    silver: Math.max(0, Math.floor(ch.wallet?.silver ?? 0)),
+    bronze: Math.max(0, Math.floor(ch.wallet?.bronze ?? 0)),
+    bloodCoins: Math.max(0, Math.floor(ch.wallet?.bloodCoins ?? 0)),
+    sealedContracts: Math.max(0, Math.floor(ch.wallet?.sealedContracts ?? 0)),
+    faeFavors: Math.max(0, Math.floor(ch.wallet?.faeFavors ?? 0)),
+  }
+  ch.wallet = cur
+  if (!Array.isArray(ch.walletLedger)) ch.walletLedger = []
+  return cur
+}
+
+export function seedCharacterWalletIfUninitializedInMemory(
+  email: string,
+  characterId: string | null | undefined,
+  legacyMirror: { gold: number; silver: number; copper: number } | null | undefined,
+): void {
+  const p = getProfile(email)
+  if (!p) return
+  const ch = resolveWalletCharacter(p, characterId)
+  if (!ch) return
+  const w = ensureCharWalletStruct(ch)
+  const hasAny =
+    w.gold > 0 || w.silver > 0 || w.bronze > 0 || (ch.walletLedger?.length ?? 0) > 0
+  if (!hasAny && legacyMirror) {
+    const legacyTotal = totalBronzeFromCoins({
+      gold: legacyMirror.gold,
+      silver: legacyMirror.silver,
+      bronze: legacyMirror.copper,
+    })
+    if (legacyTotal > 0) {
+      ch.wallet = {
+        ...w,
+        gold: Math.max(0, Math.floor(legacyMirror.gold)),
+        silver: Math.max(0, Math.floor(legacyMirror.silver)),
+        bronze: Math.max(0, Math.floor(legacyMirror.copper)),
+      }
+      ch.walletLedger = [
+        {
+          id: randomUUID(),
+          at: new Date().toISOString(),
+          kind: 'migration' as const,
+          coin: 'bronze' as const,
+          amount: legacyTotal,
+          label: 'Saldo migrado para a carteira do personagem',
+        },
+        ...(ch.walletLedger ?? []),
+      ].slice(0, 120)
+    }
+  }
+}
+
+export function adjustCharacterWalletCoinInMemory(
+  email: string,
+  characterId: string | null | undefined,
+  coin: 'gold' | 'silver' | 'copper',
+  delta: number,
+  label: string,
+): { ok: true; wallet: CharacterWallet } | { ok: false; error: string } {
+  const p = getProfile(email)
+  if (!p) return { ok: true, wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 } }
+  const ch = resolveWalletCharacter(p, characterId)
+  if (!ch) return { ok: true, wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 } }
+  const w = ensureCharWalletStruct(ch)
+  const walletCoin = (coin === 'copper' ? 'bronze' : coin) as 'gold' | 'silver' | 'bronze'
+  const intDelta = Math.trunc(delta)
+  if (intDelta === 0) return { ok: true, wallet: { ...w } }
+  if (intDelta > 0) {
+    w[walletCoin] += intDelta
+    ch.walletLedger = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'credit' as const,
+        coin: walletCoin,
+        amount: intDelta,
+        label,
+      },
+      ...(ch.walletLedger ?? []),
+    ].slice(0, 120)
+    return { ok: true, wallet: { ...w } }
+  }
+  const costAmount = Math.abs(intDelta)
+  const res = subtractCoinsWithChange(w, { [walletCoin]: costAmount })
+  if (!res.ok) {
+    return { ok: false, error: 'Saldo insuficiente de moedas nesta ficha.' }
+  }
+  w.gold = res.gold
+  w.silver = res.silver
+  w.bronze = res.bronze
+  ch.walletLedger = [
+    {
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      kind: 'debit' as const,
+      coin: walletCoin,
+      amount: costAmount,
+      label,
+    },
+    ...(ch.walletLedger ?? []),
+  ].slice(0, 120)
+  return { ok: true, wallet: { ...w } }
+}
+
+export function debitCharacterWalletPartsInMemory(
+  email: string,
+  characterId: string | null | undefined,
+  parts: ReadonlyArray<{ coin: 'gold' | 'silver' | 'copper'; amount: number }>,
+  label: string,
+  legacyMirror?: { gold: number; silver: number; copper: number } | null,
+): { ok: true; wallet: CharacterWallet } | { ok: false; error: string } {
+  const p = getProfile(email)
+  if (!p) return { ok: false, error: 'Perfil do personagem não encontrado.' }
+  const ch = resolveWalletCharacter(p, characterId)
+  if (!ch) return { ok: false, error: 'Personagem não encontrado para pagamento.' }
+  seedCharacterWalletIfUninitializedInMemory(email, ch.id, legacyMirror)
+  const w = ensureCharWalletStruct(ch)
+  const cost = {
+    gold: Math.max(0, Math.floor(parts.find((x) => x.coin === 'gold')?.amount ?? 0)),
+    silver: Math.max(0, Math.floor(parts.find((x) => x.coin === 'silver')?.amount ?? 0)),
+    bronze: Math.max(0, Math.floor(parts.find((x) => x.coin === 'copper')?.amount ?? 0)),
+  }
+  const sub = subtractCoinsWithChange(w, cost)
+  if (!sub.ok) {
+    return { ok: false, error: 'Saldo insuficiente de moedas — 100 Bronze valem 1 Prata e 500 Prata valem 1 Ouro.' }
+  }
+  w.gold = sub.gold
+  w.silver = sub.silver
+  w.bronze = sub.bronze
+  const totalCostBronze = totalBronzeFromCoins(cost)
+  if (totalCostBronze > 0) {
+    const ledgerCoin = (cost.gold > 0 ? 'gold' : cost.silver > 0 ? 'silver' : 'bronze') as 'gold' | 'silver' | 'bronze'
+    ch.walletLedger = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'debit' as const,
+        coin: ledgerCoin,
+        amount: cost.gold > 0 ? cost.gold : cost.silver > 0 ? cost.silver : cost.bronze,
+        label,
+      },
+      ...(ch.walletLedger ?? []),
+    ].slice(0, 120)
+  }
+  return { ok: true, wallet: { ...w } }
+}
+
+export async function commitProfileIfExists(email: string): Promise<void> {
+  const p = getProfile(email)
+  if (!p) return
+  await commitProfiles([p])
+}
+
+export function getCharacterWalletSnapshot(
+  email: string,
+  characterId?: string | null,
+): CharacterWallet | null {
+  const p = getProfile(email)
+  if (!p) return null
+  const ch = resolveWalletCharacter(p, characterId)
+  if (!ch?.wallet) return null
+  return { ...ch.wallet }
+}
+
+export async function transferCharacterInheritance(params: {
+  email: string
+  deadCharacterId: string
+  replacementCharacterId: string
+  sessionId: string
+}): Promise<{
+  deadCharacter: ProfileCharacter
+  replacementCharacter: ProfileCharacter
+  transferredItemsCount: number
+  transferredWallet: CharacterWallet
+}> {
+  return runProfileMutation(async () => {
+    const p = getProfile(params.email)
+    if (!p) throw new NotFoundError('Perfil não encontrado.')
+    const deadIdx = p.characters.findIndex((c) => c.id === params.deadCharacterId)
+    const nextIdx = p.characters.findIndex((c) => c.id === params.replacementCharacterId)
+    if (deadIdx < 0 || nextIdx < 0) {
+      throw new NotFoundError('Personagem de origem ou substituto não encontrado.')
+    }
+    if (deadIdx === nextIdx) {
+      throw new ValidationError('Escolha um personagem diferente para substituir o que caiu na sessão.')
+    }
+    const deadChar = p.characters[deadIdx]!
+    const nextChar = p.characters[nextIdx]!
+    if (deadChar.hp.current > 0) {
+      throw new ConflictError('A transferência automática por morte só ocorre quando o personagem atual está com 0 de HP.')
+    }
+    if (nextChar.hp.current <= 0) {
+      throw new ValidationError('Escolha um personagem substituto vivo — HP acima de 0.')
+    }
+
+    const deadInventory = [...(deadChar.inventory ?? [])]
+    const transferredItems = deadInventory.map((item) => ({
+      ...item,
+      equipped: false,
+      description: item.description
+        ? `${item.description} — Herdado de ${deadChar.name}`
+        : `Herdado de ${deadChar.name}`,
+    }))
+    nextChar.inventory = [...(nextChar.inventory ?? []), ...transferredItems]
+    deadChar.inventory = []
+
+    const deadWallet = ensureCharWalletStruct(deadChar)
+    const nextWallet = ensureCharWalletStruct(nextChar)
+    const transferredWallet: CharacterWallet = { ...deadWallet }
+
+    nextWallet.gold += deadWallet.gold
+    nextWallet.silver += deadWallet.silver
+    nextWallet.bronze += deadWallet.bronze
+    nextWallet.bloodCoins += deadWallet.bloodCoins
+    nextWallet.sealedContracts += deadWallet.sealedContracts
+    nextWallet.faeFavors += deadWallet.faeFavors
+
+    deadWallet.gold = 0
+    deadWallet.silver = 0
+    deadWallet.bronze = 0
+    deadWallet.bloodCoins = 0
+    deadWallet.sealedContracts = 0
+    deadWallet.faeFavors = 0
+
+    const totalTransferredBronze = totalBronzeFromCoins(transferredWallet)
+    const nowIso = new Date().toISOString()
+    if (totalTransferredBronze > 0) {
+      nextChar.walletLedger = [
+        {
+          id: randomUUID(),
+          at: nowIso,
+          kind: 'migration' as const,
+          coin: 'bronze' as const,
+          amount: totalTransferredBronze,
+          label: `Herança de moedas de ${deadChar.name}`,
+        },
+        ...(nextChar.walletLedger ?? []),
+      ].slice(0, 120)
+      deadChar.walletLedger = [
+        {
+          id: randomUUID(),
+          at: nowIso,
+          kind: 'migration' as const,
+          coin: 'bronze' as const,
+          amount: totalTransferredBronze,
+          label: `Espólio transferido para ${nextChar.name}`,
+        },
+        ...(deadChar.walletLedger ?? []),
+      ].slice(0, 120)
+    }
+
+    const summary = `${nextChar.name} assumiu o lugar de ${deadChar.name}, herdando ${transferredItems.length} itens e todo o espólio de moedas.`
+    deadChar.history = [
+      {
+        id: randomUUID(),
+        at: nowIso,
+        kind: 'session' as const,
+        title: `${deadChar.name} tombou na sessão — espólio entregue a ${nextChar.name}`,
+        sessionId: params.sessionId,
+      },
+      ...(deadChar.history ?? []),
+    ].slice(0, 100)
+    nextChar.history = [
+      {
+        id: randomUUID(),
+        at: nowIso,
+        kind: 'session' as const,
+        title: summary,
+        sessionId: params.sessionId,
+      },
+      ...(nextChar.history ?? []),
+    ].slice(0, 100)
+
+    deadChar.sheetRevision = (deadChar.sheetRevision ?? 0) + 1
+    nextChar.sheetRevision = (nextChar.sheetRevision ?? 0) + 1
+    await commitProfiles([p])
+    return {
+      deadCharacter: deadChar,
+      replacementCharacter: nextChar,
+      transferredItemsCount: transferredItems.length,
+      transferredWallet,
+    }
   })
 }
 

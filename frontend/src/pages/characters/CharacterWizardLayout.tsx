@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
-import { STARTING_CHARACTER_XP } from '../../lib/characterAbilityRules'
+import { STARTING_CHARACTER_XP, countTotalAbilityPoints, INITIAL_APTITUDE_POINTS } from '../../lib/characterAbilityRules'
 import {
   ATTRIBUTE_KEYS,
   formatMortalFaithValue,
@@ -14,6 +14,7 @@ import {
 } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import {
+  computeCaBaseFromRoll,
   computeMaxHp,
   computeMaxMana,
   dieSidesFromNotation,
@@ -61,7 +62,7 @@ const steps: {
     short: 'Etapa 05',
     title: 'Aptidões',
     stepId: 'powers',
-    subtitle: 'Defina aptidões, escolha até 2 especialidades (1 por aptidão) e adicione habilidades personalizadas se desejar.',
+    subtitle: 'Defina aptidões, escolha até 2 especialidades — 1 por aptidão — e adicione habilidades se desejar.',
   },
   {
     path: '/user/characters/new/review',
@@ -179,6 +180,13 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
   const hpValue = useCharacterWizardStore((s) => s.hpRoll ?? s.hpValue)
   const manaValue = useCharacterWizardStore((s) => s.manaRoll ?? s.manaValue)
   const caValue = useCharacterWizardStore((s) => s.caBaseRoll ?? s.caValue)
+  const hpRolledLocked = useCharacterWizardStore((s) => s.hpRolledLocked)
+  const manaRolledLocked = useCharacterWizardStore((s) => s.manaRolledLocked)
+  const caRolledLocked = useCharacterWizardStore((s) => s.caRolledLocked)
+  const draftRollToken = useCharacterWizardStore((s) => s.draftRollToken)
+  const abilities = useCharacterWizardStore((s) => s.abilities)
+  const craftFamilies = useCharacterWizardStore((s) => s.craftFamilies)
+  const craftSpecializations = useCharacterWizardStore((s) => s.craftSpecializations)
   const characterClass = useCharacterWizardStore((s) => s.characterClass)
   const socialRank = useCharacterWizardStore((s) => s.socialRank)
   const sire = useCharacterWizardStore((s) => s.sire)
@@ -196,13 +204,19 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
           ? `Outras espécies · ${otherLabelForProfile}${otherSpeciesType ? ` · ${otherSpeciesType}` : ''}`
           : 'Outras espécies'
 
-  const resources = resolveResourceProfile(previewSpeciesFinal)
+  const resources = resolveResourceProfile(previewSpeciesFinal, characterClass)
   const totalAttributePoints = ATTRIBUTE_KEYS.reduce((sum, key) => sum + (attributes[key] ?? 0), 0)
+  const totalAptitudePoints = countTotalAbilityPoints(abilities)
 
   const missing: string[] = []
   if (!species) missing.push('escolha a espécie na etapa 01')
-  else if (species === 'vampiro' && !clanName?.trim() && lineageCondition !== 'Caitiff / Sem Clã') {
-    missing.push('escolha o clã na etapa 01 (ou marque Caitiff / Sem Clã)')
+  else if (
+    species === 'vampiro' &&
+    !clanName?.trim() &&
+    lineageCondition !== 'Caitiff ou Sem Clã' &&
+    lineageCondition !== 'Caitiff / Sem Clã'
+  ) {
+    missing.push('escolha o clã ou marque Caitiff ou Sem Clã na etapa 01')
   } else if (species === 'mortal' && !clanName?.trim()) {
     missing.push('escolha a ordem mortal na etapa 01')
   } else if (species === 'outros' && !otherSpeciesKind) {
@@ -210,15 +224,25 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
   }
   if (!name.trim()) missing.push('informe o nome na etapa 02')
   if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor na etapa 02')
-  if (totalAttributePoints > INITIAL_ATTRIBUTE_POINTS) {
-    missing.push(`reduza os atributos para no máximo ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`)
+  if (craftFamilies.length >= 2 && craftSpecializations.length < 2) {
+    missing.push('selecione 1 especialização para cada um dos 2 ofícios na etapa 02')
   }
-  if (hpValue == null || hpValue < 1) missing.push('informe o HP rolado na etapa 04')
-  if (resources.showMana && (manaValue == null || manaValue < 1)) {
-    missing.push(`informe o valor rolado de ${resources.manaLabel} na etapa 04`)
+  if (totalAttributePoints > INITIAL_ATTRIBUTE_POINTS) {
+    missing.push(`reduza os atributos para até ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`)
+  }
+  if (totalAptitudePoints > INITIAL_APTITUDE_POINTS) {
+    missing.push(`reduza as aptidões para até ${INITIAL_APTITUDE_POINTS} pontos na etapa 05`)
+  }
+  if (!draftRollToken || !hpRolledLocked || hpValue == null || hpValue < 1) {
+    missing.push('execute a rolagem de HP na etapa 04')
+  }
+  if (resources.showMana && (!draftRollToken || !manaRolledLocked || manaValue == null || manaValue < 1)) {
+    missing.push(`execute a rolagem de ${resources.manaLabel} na etapa 04`)
   }
   if (!characterClass) missing.push('escolha a classe na etapa 02')
-  else if (caValue == null || caValue < 1) missing.push('informe a CA rolada na etapa 04')
+  else if (!draftRollToken || !caRolledLocked || caValue == null || caValue < 1) {
+    missing.push('execute a rolagem de CA Base na etapa 04')
+  }
   if (!oathAccepted) missing.push('aceite as Seis Tradições')
 
   const displayedError = missing.length === 0 ? null : error
@@ -242,7 +266,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
         species === 'outros' && otherLabel
           ? `${speciesLabel} · ${otherLabel}${state.otherSpeciesType ? ` · ${state.otherSpeciesType}` : ''}`
           : speciesLabel
-      const finalResources = resolveResourceProfile(speciesFinal)
+      const finalResources = resolveResourceProfile(speciesFinal, state.characterClass)
 
       const computedVirtues = initialVirtuesForClass(state.characterClass)
       const willValue = Math.max(0, computedVirtues.courage)
@@ -274,7 +298,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
       sanitizedBalanceStats.coragem = computedVirtues.courage
       sanitizedBalanceStats.nobreza = computedVirtues.conscience
       sanitizedBalanceStats.esperteza = computedVirtues.selfControl
-      sanitizedBalanceStats.humanidade = computedVirtues.conscience + computedVirtues.selfControl
+      sanitizedBalanceStats.humanidade = species === 'vampiro' ? 0 : 10
 
       const sanitizedSkills = (state.createdSkills ?? [])
         .filter((s) => Boolean(s?.name?.trim()))
@@ -286,6 +310,15 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
           attribute: (s.attribute || 'Força').trim().slice(0, 80),
           attributeMod: Math.max(-10, Math.min(10, Math.floor(Number(s.attributeMod) || 0))),
           howItWorks: (s.howItWorks ?? '').slice(0, 2000),
+          ...(s.description?.trim() ? { description: s.description.trim().slice(0, 2000) } : {}),
+          ...(s.readySkillKey?.trim() ? { readySkillKey: s.readySkillKey.trim().slice(0, 120) } : {}),
+          ...(s.resourceName?.trim() ? { resourceName: s.resourceName.trim().slice(0, 80) } : {}),
+          ...(s.maxCharges !== undefined
+            ? { maxCharges: Math.max(0, Math.min(5, Math.floor(Number(s.maxCharges) || 0))) }
+            : {}),
+          ...(s.currentCharges !== undefined
+            ? { currentCharges: Math.max(0, Math.min(5, Math.floor(Number(s.currentCharges) || 0))) }
+            : {}),
           ...(s.manaCost !== undefined ? { manaCost: Math.max(0, Math.min(100, Math.floor(Number(s.manaCost) || 0))) } : {}),
           ...(s.bloodCost !== undefined ? { bloodCost: Math.max(0, Math.min(10, Math.floor(Number(s.bloodCost) || 0))) } : {}),
           ...(s.prerequisiteKey?.trim() ? { prerequisiteKey: s.prerequisiteKey.trim().slice(0, 120) } : {}),
@@ -324,9 +357,10 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
             : null,
         bloodline: species === 'vampiro' ? (state.bloodlineName?.slice(0, 120) || null) : null,
         specialties: state.specialties,
+        lore: state.lore.trim().slice(0, 4000) || null,
       }
 
-      const startLevel = compendium.rules.allowLevelZero ? state.startLevel : 1
+      const startLevel = compendium.rules.allowLevelZero !== false ? (state.startLevel ?? 0) : 1
       const startingXp = compendium.rules.startingXp ?? STARTING_CHARACTER_XP
 
       const createdId =
@@ -335,7 +369,12 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
           await api.createCharacter({
             name: name.trim(),
             species: speciesFinal,
-            clan: state.clanName ?? (species === 'vampiro' && state.lineageCondition === 'Caitiff / Sem Clã' ? 'Caitiff / Sem Clã' : undefined),
+            clan:
+              state.clanName ??
+              (species === 'vampiro' &&
+              (state.lineageCondition === 'Caitiff ou Sem Clã' || state.lineageCondition === 'Caitiff / Sem Clã')
+                ? 'Caitiff ou Sem Clã'
+                : undefined),
             faith,
             level: startLevel,
             isPrimary: true,
@@ -349,6 +388,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
             dreamEssence: finalResources.showDreamEssence ? { current: 10, max: 10 } : undefined,
             startingXp,
             characterClass: state.characterClass,
+            draftRollToken: state.draftRollToken ?? undefined,
             vitals: {
               hpDie: hpDieResolved,
               hpRoll,
@@ -356,7 +396,7 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
               manaRoll: finalResources.showMana ? manaRoll : undefined,
               caDie: caDieResolved ?? undefined,
               caBaseRoll,
-              caValue: caBaseRoll,
+              caValue: caBaseRoll != null ? computeCaBaseFromRoll(caBaseRoll) : undefined,
               locked: true,
             },
             balanceStats: sanitizedBalanceStats,

@@ -634,7 +634,7 @@ export default function FriendsPage() {
  </h2>
  <button type="button" className="btn-primary w-full justify-center text-xs" onClick={focusSearch}>
  <span className="material-symbols-outlined text-sm" aria-hidden="true">person_add</span>
- Adicionar amigo / jogador
+ Adicionar amigo ou jogador
  </button>
  <button
  type="button"

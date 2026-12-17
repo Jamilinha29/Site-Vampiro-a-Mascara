@@ -75,15 +75,15 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
       { name: 'Amuleto Rúnico', category: 'trinket', slot: 'accessory', rarity: 'comum', equipped: true, status: 'ok', statsLabel: '+1 CA' }, // +1 explícito
     ]
     expect(BackendRules.computeArmorClassFromState({ caBaseRoll: 8, inventory: inv })).toEqual({
-      base: 8,
+      base: 4,
       bonus: 5,
-      total: 13,
+      total: 9,
       hasBaseRoll: true,
     })
     expect(FrontendRules.computeArmorClassFromState({ caBaseRoll: 8, inventory: inv })).toEqual({
-      base: 8,
+      base: 4,
       bonus: 5,
-      total: 13,
+      total: 9,
       hasBaseRoll: true,
     })
 
@@ -237,7 +237,7 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
       itemId: 'armor-1',
       action: 'equip',
     })
-    expect(eq1.vitals?.caValue).toBe(10) // 7 + 3 (raro torso)
+    expect(eq1.vitals?.caValue).toBe(6) // floor(7/2)=3 + 3 (raro torso)
 
     const eq2 = await performInventoryItemAction({
       email: playerEmail,
@@ -245,7 +245,7 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
       itemId: 'helm-1',
       action: 'equip',
     })
-    expect(eq2.vitals?.caValue).toBe(11) // 7 + 3 + 1 (comum head)
+    expect(eq2.vitals?.caValue).toBe(7) // floor(7/2)=3 + 3 + 1 (comum head)
 
     const unq1 = await performInventoryItemAction({
       email: playerEmail,
@@ -253,7 +253,7 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
       itemId: 'armor-1',
       action: 'unequip',
     })
-    expect(unq1.vitals?.caValue).toBe(8) // 7 + 1
+    expect(unq1.vitals?.caValue).toBe(4) // floor(7/2)=3 + 1
 
     // Ficha legada sem caBaseRoll preserva caValue intacto
     const legacy = await upsertCharacter(playerEmail, {
@@ -303,7 +303,27 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
     expect(BackendRules.initialToolForCraft({ family: 'Saúde e Herbalismo', craftName: 'Cirurgião' })?.name).toBe('Kit de primeiros socorros')
     expect(BackendRules.initialToolForCraft({ family: 'Erudição e Escrita' })?.name).toBe('Tinta e pena')
 
-    // 2) POST /api/v1/me/characters entrega ferramenta inicial automaticamente
+    // 2) POST /api/v1/me/characters com token oficial entrega ferramenta inicial automaticamente
+    const rollHp = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ vitalKind: 'hp', characterClass: 'Artífice', species: 'Mortais' })
+      .expect(200)
+    let latestRollBody = rollHp.body
+    if (latestRollBody.usesMana) {
+      const rollMana = await request(app)
+        .post('/api/v1/me/characters/creation-roll')
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({ draftRollToken: latestRollBody.draftRollToken, vitalKind: 'mana', characterClass: 'Artífice', species: 'Mortais' })
+        .expect(200)
+      latestRollBody = rollMana.body
+    }
+    const rollCa = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ draftRollToken: latestRollBody.draftRollToken, vitalKind: 'ca', characterClass: 'Artífice', species: 'Mortais' })
+      .expect(200)
+    const rolls = rollCa.body.rolls
     const created = await request(app)
       .post('/api/v1/me/characters')
       .set('Authorization', `Bearer ${playerToken}`)
@@ -311,10 +331,19 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
         name: 'Ferreira de Valdombra',
         species: 'Mortais',
         characterClass: 'Artífice',
-        hp: { current: 9, max: 9 },
-        mana: { current: 7, max: 7 },
+        hp: { current: rolls.hpRoll + 2, max: rolls.hpRoll + 2 },
+        ...(rollCa.body.usesMana && rolls.manaRoll != null
+          ? { mana: { current: rolls.manaRoll + 2, max: rolls.manaRoll + 2 } }
+          : {}),
         balanceStats: { forca: 2, vigor: 2, inteligencia: 2 },
-        vitals: { hpDie: '1d8', hpRoll: 7, manaDie: '1d8', manaRoll: 5, caDie: '1d8', caBaseRoll: 6 },
+        vitals: {
+          draftRollToken: rollCa.body.draftRollToken,
+          hpDie: rolls.hpDie,
+          hpRoll: rolls.hpRoll,
+          ...(rolls.manaDie ? { manaDie: rolls.manaDie, manaRoll: rolls.manaRoll } : {}),
+          caDie: rolls.caDie,
+          caBaseRoll: rolls.caBaseRoll,
+        },
         identityPatch: {
           craftFamilies: ['Metalurgia e Armamento', 'Erudição e Escrita'],
           craftSpecializations: [

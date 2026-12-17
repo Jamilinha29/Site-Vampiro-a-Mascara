@@ -177,18 +177,18 @@ export function GlossaryMonsterSheetFields({
       </label>
       <div className="grid gap-3 md:grid-cols-3">
         <label className="block text-xs uppercase text-on-surface-variant">
-          Fases do Boss (1 ou 2)
+          Fases do Boss
           <select
             className="input-feudal mt-1 normal-case"
             value={phasesCount ?? 1}
             onChange={(e) => onChange({ phasesCount: Number(e.target.value) === 2 ? 2 : 1 })}
           >
             <option value={1}>1 Fase</option>
-            <option value={2}>2 Fases (Boss)</option>
+            <option value={2}>2 Fases · Boss</option>
           </select>
         </label>
         <label className="block text-xs uppercase text-on-surface-variant">
-          Nome / Postura na Fase 2
+          Nome ou Postura na Fase 2
           <input
             className="input-feudal mt-1 normal-case"
             value={phase2Name ?? ''}
@@ -197,7 +197,7 @@ export function GlossaryMonsterSheetFields({
           />
         </label>
         <label className="block text-xs uppercase text-on-surface-variant">
-          XP Base (inteiro)
+          XP Base inteiro
           <input
             type="number"
             min={0}
@@ -210,7 +210,7 @@ export function GlossaryMonsterSheetFields({
       </div>
       <div className="grid gap-3 md:grid-cols-3">
         <label className="block text-xs uppercase text-on-surface-variant">
-          Sinais / Indícios (Névoa)
+          Sinais e Indícios — Névoa
           <input
             className="input-feudal mt-1 normal-case"
             value={signs ?? ''}
@@ -219,7 +219,7 @@ export function GlossaryMonsterSheetFields({
           />
         </label>
         <label className="block text-xs uppercase text-on-surface-variant">
-          Fraquezas (Névoa)
+          Fraquezas — Névoa
           <input
             className="input-feudal mt-1 normal-case"
             value={weaknesses ?? ''}
@@ -228,7 +228,7 @@ export function GlossaryMonsterSheetFields({
           />
         </label>
         <label className="block text-xs uppercase text-on-surface-variant">
-          Resistências (Névoa)
+          Resistências — Névoa
           <input
             className="input-feudal mt-1 normal-case"
             value={resistances ?? ''}

@@ -193,7 +193,7 @@ describe('Valdombra 1242 — Etapa 4 Backend: Iniciativa da Cena, Renda de Ofíc
 
     const silverAfterFirst = getCourtWallet(p1Email).silver
     expect(silverAfterFirst).toBe(first.body.credited[0].amount)
-    expect(getCourtWallet(p2Email)).toEqual({ gold: 0, silver: 0, copper: 0 })
+    expect(getCourtWallet(p2Email)).toMatchObject({ gold: 0, silver: 0, bronze: 0, copper: 0 })
     expect(getCharacter(p1Email, smith.id)?.history?.[0]?.title).toMatch(/Renda de Ofício/i)
 
     // Replay com mesmo operationId não duplica o crédito

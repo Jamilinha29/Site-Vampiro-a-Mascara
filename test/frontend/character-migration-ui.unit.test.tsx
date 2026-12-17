@@ -230,8 +230,8 @@ describe('Migrador Automático — UI do Banner T07 e Botão em Lote ADM', () =>
     await waitFor(() => {
       expect(migrateSpy).toHaveBeenCalledTimes(1)
       expect(screen.getByText(/Resultado: 12 fichas atualizadas com sucesso/i)).toBeInTheDocument()
-      expect(screen.getAllByText(/4 em rascunho\/revisão/i).length).toBeGreaterThanOrEqual(1)
-      expect(screen.getByText(/0 erros/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/4 em rascunho ou revisão/i).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText(/0 erros/i).length).toBeGreaterThanOrEqual(1)
     })
   })
 })

@@ -57,7 +57,7 @@ export function SessionTableMetaForm({
   }[] = [
     {
       key: 'campaignName',
-      label: 'Campanha / RPG',
+      label: 'Campanha e RPG',
       placeholder: 'Ex: Beladona Sangrenta',
       readOnly: campaignLocked,
     },

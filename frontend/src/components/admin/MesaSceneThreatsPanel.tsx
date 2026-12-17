@@ -178,19 +178,19 @@ export function MesaSceneThreatsPanel({ sessionId, live, threats }: Props) {
  <div className="mt-2 rounded border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[11px] text-on-surface-variant">
  {t.phase2Resistances ? (
  <p>
- <strong className="text-on-surface">Resistências (Fase 2):</strong> {t.phase2Resistances}
+ <strong className="text-on-surface">Resistências — Fase 2:</strong> {t.phase2Resistances}
  </p>
  ) : null}
  {t.phase2Abilities && t.phase2Abilities.length > 0 ? (
  <p className="mt-0.5">
- <strong className="text-on-surface">Habilidades (Fase 2):</strong>{' '}
+ <strong className="text-on-surface">Habilidades — Fase 2:</strong>{' '}
  {t.phase2Abilities.join(' · ')}
  </p>
  ) : null}
  </div>
  ) : null}
- <StatBar label="Vitalidade" current={t.hpCurrent} max={t.hpMax} />
- <StatBar label="Mana / reserva" current={t.manaCurrent} max={Math.max(t.manaMax, 1)} variant="will" />
+ <StatBar label="HP" current={t.hpCurrent} max={t.hpMax} />
+ <StatBar label="Mana ou reserva" current={t.manaCurrent} max={Math.max(t.manaMax, 1)} variant="will" />
  {t.conditions && t.conditions.length > 0 ? (
  <div className="mt-2 flex flex-wrap gap-1">
  {t.conditions.map((cond) => (
@@ -206,8 +206,8 @@ export function MesaSceneThreatsPanel({ sessionId, live, threats }: Props) {
  {cond.name}
  {cond.remainingTurns != null ? ` · ${cond.remainingTurns}t` : ''}
  {cond.rollModifier ? ` · ${cond.rollModifier > 0 ? `+${cond.rollModifier}` : cond.rollModifier}` : ''}
- {cond.recurringDamage ? ` · ${cond.recurringDamage} dano/t` : ''}
- {isConditionHidden(cond.visibility) ? ' (secreta)' : ''}
+ {cond.recurringDamage ? ` · ${cond.recurringDamage} dano por turno` : ''}
+ {isConditionHidden(cond.visibility) ? ' · secreta' : ''}
  </span>
  ))}
  </div>

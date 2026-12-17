@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { requireUser } from '../../middlewares/optionalUser.js'
 import { requireAdmin, requireNarrator } from '../../middlewares/requireNarrator.js'
 import { errorPayload } from '../../services/errors.js'
+import { propagateReferenceWorkbookToChronicle } from '../../services/catalogSync.js'
+import { refreshEntitiesFromDatabase } from '../../services/chronicleStore.js'
 import {
   REFERENCE_KINDS,
   deleteReference,
@@ -25,7 +27,7 @@ export const adminReferenceRouter = Router()
 adminReferenceRouter.use(requireUser, requireNarrator)
 
 const kindSchema = z.enum(REFERENCE_KINDS)
-const syncModeSchema = z.enum(['merge', 'sync'])
+const syncModeSchema = z.enum(['merge', 'sync', 'complement'])
 
 const entrySchema = z.object({
   id: z.string().min(1).max(80).optional(),
@@ -57,19 +59,20 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
     const body = z
       .object({
         preview: z.boolean().optional().default(false),
-        syncMode: syncModeSchema.optional().default('sync'),
+        syncMode: syncModeSchema.optional().default('complement'),
         sheets: z
           .record(z.string(), z.array(entrySchema).max(1000))
           .refine((s) => Object.keys(s).length <= 25, 'Máximo de 25 abas por importação.'),
       })
       .parse(req.body)
 
-    await refreshReferenceFromDatabase(true)
+    await Promise.all([refreshReferenceFromDatabase(true), refreshEntitiesFromDatabase()])
     const sheetsReport: Record<
       string,
       {
         kind: ReferenceKind
         added: number
+        completed: number
         updated: number
         skipped: number
         removed: number
@@ -79,6 +82,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
       }
     > = {}
     let totalAdded = 0
+    let totalCompleted = 0
     let totalUpdated = 0
     let totalSkipped = 0
     let totalRemoved = 0
@@ -93,6 +97,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
         sheetsReport[sheetName] = {
           kind,
           added: 0,
+          completed: 0,
           updated: 0,
           skipped: 0,
           removed: 0,
@@ -107,6 +112,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
         sheetsReport[sheetName] = {
           kind,
           added: preview.added,
+          completed: preview.completed,
           updated: preview.updated,
           skipped: preview.skipped,
           removed: preview.removed,
@@ -115,6 +121,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
           rejections: preview.rejections,
         }
         totalAdded += preview.added
+        totalCompleted += preview.completed
         totalUpdated += preview.updated
         totalSkipped += preview.skipped
         totalRemoved += preview.removed
@@ -129,6 +136,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
         sheetsReport[sheetName] = {
           kind,
           added: saved.added,
+          completed: saved.completed,
           updated: saved.updated,
           skipped: saved.skipped,
           removed: saved.removed,
@@ -137,6 +145,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
           rejections: saved.rejections,
         }
         totalAdded += saved.added
+        totalCompleted += saved.completed
         totalUpdated += saved.updated
         totalSkipped += saved.skipped
         totalRemoved += saved.removed
@@ -145,16 +154,34 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
       }
     }
 
+    let chroniclePropagation: { create: number; completed: number; kept: number; removed: number } | undefined
+    if (!body.preview) {
+      chroniclePropagation = await propagateReferenceWorkbookToChronicle(
+        body.sheets as Record<string, Array<Partial<Record<string, unknown>> & { name?: string }>>,
+        {
+          ownerEmail: req.user!.email,
+          canManage: (entity) =>
+            req.user!.role === 'admin' ||
+            !entity.narratorScope ||
+            entity.narratorScope.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+          mode: body.syncMode === 'sync' ? 'complement' : body.syncMode === 'complement' ? 'complement' : 'complement',
+          kindFromSheet,
+        },
+      )
+    }
+
     res.json({
       preview: body.preview,
       syncMode: body.syncMode,
       added: totalAdded,
+      completed: totalCompleted,
       updated: totalUpdated,
       skipped: totalSkipped,
       removed: totalRemoved,
       removedItems: allRemovedItems,
       rejected: totalRejected,
       sheets: sheetsReport,
+      ...(chroniclePropagation ? { chroniclePropagation } : {}),
     })
   } catch (error) {
     next(error)
@@ -169,7 +196,7 @@ adminReferenceRouter.get('/:kind', async (req, res, next) => {
       return
     }
     await refreshReferenceFromDatabase()
-    if (isCompendiumKind(kind.data)) {
+    if (kind.data === 'ready_skill' || isCompendiumKind(kind.data)) {
       res.json(listEffectiveReference(kind.data, { includeProposed: true }))
       return
     }
@@ -194,7 +221,12 @@ adminReferenceRouter.put('/:kind', requireAdmin, async (req, res, next) => {
   try {
     const kind = kindSchema.parse(req.params.kind) as ReferenceKind
     const rows = z.array(entrySchema).max(1000).parse(req.body)
-    const syncMode: ReferenceSyncMode = req.query.syncMode === 'sync' ? 'sync' : 'merge'
+    const syncMode: ReferenceSyncMode =
+      req.query.syncMode === 'sync'
+        ? 'sync'
+        : req.query.syncMode === 'complement'
+          ? 'complement'
+          : 'merge'
     await refreshReferenceFromDatabase(true)
     if (req.query.preview === '1' || req.query.preview === 'true') {
       res.json(previewReferenceKind(kind, rows, syncMode))

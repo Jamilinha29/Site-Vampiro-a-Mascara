@@ -42,7 +42,7 @@ export type CharacterInventoryItem = {
   id: string
   name: string
   description?: string
-  category: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
+  category: 'weapon' | 'armor' | 'elixir' | 'food' | 'ritual' | 'material' | 'trinket' | 'other'
   rarity: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   weightKg: number
   equipped?: boolean
@@ -62,6 +62,11 @@ export type CharacterInventoryItem = {
   damageTags?: string[]
   linkedSkillKey?: string | null
   removesConditions?: string[]
+  healHp?: number
+  healMana?: number
+  healBlood?: number
+  bonusAttribute?: string | null
+  bonusValue?: number
   charges?: number
   quantity?: number
   sourceEntityId?: string
@@ -74,7 +79,12 @@ export type CreatedSkill = {
   die: string
   attribute: string
   attributeMod: number
+  description?: string
   howItWorks: string
+  readySkillKey?: string | null
+  resourceName?: string | null
+  maxCharges?: number
+  currentCharges?: number
   /** Custo de mana/glamour ao usar na sessão (0 = sem custo). */
   manaCost?: number
   /** Custo de pontos de Sangue para disciplinas vampíricas. */
@@ -126,6 +136,8 @@ export type CharacterIdentity = {
   bloodline?: string | null
   specialties?: Record<string, string[]>
   backgroundsNote?: string | null
+  lore?: string | null
+  otherSpeciesType?: string | null
   patrons: string[]
   chronicleName?: string | null
   editCounts: {
@@ -149,7 +161,9 @@ export type CharacterVitalsMeta = {
   divisorCa?: number | null
   iniciativa?: string | null
   caBaseRoll?: number | null
+  caBaseBonus?: number | null
   caValue?: number | null
+  draftRollToken?: string | null
   /** Após o jogador informar HP/Mana na criação, não pode alterar (só ao subir de nível). */
   locked?: boolean
 }
@@ -281,6 +295,13 @@ export type ProfileCharacterSummary = {
   activeConditions?: CharacterActiveEffect[]
   turnEconomy?: CharacterTurnEconomy
   discoveredCodexIds?: string[]
+  activeTable?: {
+    sessionId: string
+    title: string
+    status: 'scheduled' | 'open' | 'closed'
+    seatMode?: 'player' | 'spectator'
+  } | null
+  isActiveInTable?: boolean
   sheetRevision?: number
 }
 

@@ -6,6 +6,7 @@ import { app, ensureReady } from '../../backend/src/index.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { creditCoins } from '../../backend/src/services/courtStore.js'
+import { createScheduledSession, updateScheduledSession } from '../../backend/src/services/chronicleStore.js'
 import { getCharacter, publicPlayerId, upsertCharacter } from '../../backend/src/services/profileStore.js'
 
 const ADMIN_EMAIL = 'admin@hardening.test'
@@ -214,14 +215,14 @@ describe('audit security & domain hardening regressions', () => {
         characterClass: 'Ocultista',
         hp: { current: 8, max: 8 },
         vitals: { locked: false, hpDie: 'D10', manaDie: 'D10' },
-        balanceStats: { combat: 8, social: 4, mental: 7 },
+        balanceStats: { forca: 3, destreza: 2, vigor: 1 },
       })
     expect(createRes.status).toBe(201)
     expect(createRes.body.vitals?.locked).toBe(true)
-    expect(createRes.body.balanceStats?.combat).toBe(8)
+    expect(createRes.body.balanceStats?.forca).toBe(3)
     const charId = createRes.body.id as string
 
-    // Player cannot forge unowned items via PATCH /me/characters/:id
+    // Player cannot overwrite/forge inventory via PATCH /me/characters/:id (Etapa 15)
     const forgeAttempt = await request(app)
       .patch(`/api/v1/me/characters/${charId}`)
       .set('Authorization', playerAuth)
@@ -237,8 +238,8 @@ describe('audit security & domain hardening regressions', () => {
           },
         ],
       })
-    expect(forgeAttempt.status).toBe(200)
-    expect(forgeAttempt.body.inventory).toHaveLength(0)
+    expect(forgeAttempt.status).toBe(403)
+    expect(getCharacter(PLAYER_EMAIL, charId)?.inventory).toHaveLength(0)
 
     // Legitimately seed a broken owned item on the server
     const existingChar = getCharacter(PLAYER_EMAIL, charId)!
@@ -283,10 +284,11 @@ describe('audit security & domain hardening regressions', () => {
           },
         ],
       })
-    expect(repairAttempt.status).toBe(200)
-    expect(repairAttempt.body.inventory).toHaveLength(1)
-    expect(repairAttempt.body.inventory[0].status).toBe('broken')
-    expect(repairAttempt.body.inventory[0].durability?.current).toBe(1)
+    expect(repairAttempt.status).toBe(403)
+    const charAfterAttempt = getCharacter(PLAYER_EMAIL, charId)!
+    expect(charAfterAttempt.inventory).toHaveLength(1)
+    expect(charAfterAttempt.inventory[0].status).toBe('broken')
+    expect(charAfterAttempt.inventory[0].durability?.current).toBe(1)
   })
 
   it('blocks non-manager players from recording system/round_end session actions', async () => {
@@ -394,7 +396,7 @@ describe('audit security & domain hardening regressions', () => {
     const healerChar = await request(app)
       .post('/api/v1/me/characters')
       .set('Authorization', playerAuth)
-      .send({ name: 'Curandeiro', species: 'Mortal', hp: { current: 3, max: 10 } })
+      .send({ name: 'Curandeiro', species: 'Mortal', characterClass: 'Ocultista', hp: { current: 3, max: 10 } })
     expect(healerChar.status).toBe(201)
     const hc = getCharacter(PLAYER_EMAIL, healerChar.body.id)!
     await upsertCharacter(PLAYER_EMAIL, {
@@ -412,6 +414,25 @@ describe('audit security & domain hardening regressions', () => {
         },
       ],
     })
+    const outSessionUse = await request(app)
+      .post(`/api/v1/me/characters/${hc.id}/items/amulet-heal-1/action`)
+      .set('Authorization', playerAuth)
+      .send({ action: 'use' })
+    expect(outSessionUse.status).toBe(403)
+
+    const healSession = await createScheduledSession({
+      title: 'Santuário Aberto',
+      scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+      narratorEmail: ADMIN_EMAIL,
+      listing: 'public',
+    })
+    await updateScheduledSession(healSession.id, {
+      status: 'open',
+      seats: [
+        { email: PLAYER_EMAIL, displayName: 'Jogador', characterId: hc.id, characterName: hc.name, joinedAt: new Date().toISOString() },
+      ],
+    })
+
     const firstUse = await request(app)
       .post(`/api/v1/me/characters/${hc.id}/items/amulet-heal-1/action`)
       .set('Authorization', playerAuth)

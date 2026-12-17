@@ -14,7 +14,7 @@ function fold(value: string): string {
 function bondFieldForSpecies(species: string | null): { label: string; placeholder: string } {
   if (species === 'mortal') {
     return {
-      label: 'Juramento / Alvo da Caçada',
+      label: 'Juramento e Alvo da Caçada',
       placeholder: 'Ex.: Rastrear o covil que dizimou sua aldeia nas fronteiras de Valdombra…',
     }
   }
@@ -25,7 +25,7 @@ function bondFieldForSpecies(species: string | null): { label: string; placehold
     }
   }
   return {
-    label: 'Vínculo com o Criador (Sire)',
+    label: 'Vínculo com o Criador — Sire',
     placeholder: 'Ex.: Rivalidade silenciosa — busca suplantá-lo na corte…',
   }
 }
@@ -161,7 +161,7 @@ export default function ArchetypeStepPage() {
                   })
                 }
               >
-                Refletir ofício ({craftName})
+                Refletir ofício — {craftName}
               </button>
             ) : null}
           </div>
@@ -183,8 +183,8 @@ export default function ArchetypeStepPage() {
       >
         <div className="grid gap-4">
           <label className="block">
-            <span className="text-[10px] font-semibold tracking-wider text-on-surface-variant uppercase">
-              Ambição / Objetivo na Crônica
+            <span className="field-label">
+              Ambição e Objetivo na Crônica
             </span>
             <input
               className="input-feudal mt-1 normal-case"

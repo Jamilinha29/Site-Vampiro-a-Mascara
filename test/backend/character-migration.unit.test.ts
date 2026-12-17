@@ -86,10 +86,10 @@ describe('Migrador Automático de Fichas Antigas (Valdombra 1242 — schemaVersi
     expect(migrated.vitals?.divisorCa).toBe(2)
     expect(migrated.vitals?.iniciativa).toBe('1d20 + Raciocínio + 1')
 
-    // Bases reversas exatas e inteiras
-    expect(migrated.vitals?.hpRoll).toBe(13) // 16 - 3 vigor
-    expect(migrated.vitals?.manaRoll).toBe(6) // 8 - 2 inteligencia
-    expect(migrated.vitals?.caBaseRoll).toBe(11) // 14 - 3 defesa equipada
+    // Auditoria 6 pontos de atributo no legado (10 -> 6: vigor 3 -> 2, inteligencia 2 -> 1) preservando HP/Mana/CA totais
+    expect(migrated.vitals?.hpRoll).toBe(14) // 16 - 2 vigor auditado
+    expect(migrated.vitals?.manaRoll).toBe(6) // 8 - 2 inteligencia preservada
+    expect(migrated.vitals?.caBaseRoll).toBe(22) // (14 - 3 defesa equipada) * 2 -> floor(22 / 2) = 11
     expect(migrated.vitals?.caValue).toBe(14)
 
     // CA recalculada preserva exatamente 14

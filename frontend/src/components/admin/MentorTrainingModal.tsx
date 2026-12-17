@@ -122,7 +122,7 @@ function MentorTrainingModalBody({ session, onClose, onTrained }: Props) {
       <div className="mesa-panel max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto p-5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <p className="text-[11px] uppercase tracking-wider text-secondary">Maestria de Ofício (Nv. 0 a 5)</p>
+            <p className="text-[11px] uppercase tracking-wider text-secondary">Maestria de Ofício · Nível 0 a 5</p>
             <h2 id="mentor-train-title" className="font-serif text-xl text-on-surface">
               Registrar Treino com Mentor
             </h2>

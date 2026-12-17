@@ -6,7 +6,7 @@ import { api } from '../../services/api'
 import type { ChronicleEntity, SessionHandout } from '../../types/chronicle'
 
 const SHEET_SPECIES_OPTIONS = ['Vampiro', 'Mortal', 'Outras espécies'] as const
-const GENERAL_BOOK_GROUP = 'Geral / Outros livros'
+const GENERAL_BOOK_GROUP = 'Geral e Outros livros'
 
 export default function DownloadsPage() {
  const qc = useQueryClient()

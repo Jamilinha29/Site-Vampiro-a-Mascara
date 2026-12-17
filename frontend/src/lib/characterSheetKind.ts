@@ -1,3 +1,5 @@
+import { isMagicClassProfile } from './valdombraRules'
+
 export type SheetKind = 'mortal' | 'vampire' | 'other'
 
 export type ResourceProfile = {
@@ -50,42 +52,18 @@ export function resolveSheetKind(species: string | null | undefined): SheetKind 
   return 'other'
 }
 
-export function resolveResourceProfile(species: string | null | undefined): ResourceProfile {
+export function resolveResourceProfile(
+  species: string | null | undefined,
+  characterClass?: string | null,
+  subclass?: string | null,
+  secondarySubclass?: string | null,
+): ResourceProfile {
   const kind = resolveSheetKind(species)
   const rawLower = (species ?? '').toLowerCase()
   const norm = foldAccents(species)
+  const usesMagicByClass = isMagicClassProfile(characterClass, subclass, secondarySubclass)
 
   if (kind === 'vampire') {
-    return {
-      showHp: true,
-      showMana: false,
-      showBlood: true,
-      showWill: true,
-      showDreamEssence: false,
-      manaLabel: 'Mana',
-    }
-  }
-
-  if (kind === 'mortal') {
-    return {
-      showHp: true,
-      showMana: true,
-      showBlood: false,
-      showWill: false,
-      showDreamEssence: false,
-      manaLabel: 'Mana',
-    }
-  }
-
-  const usesBlood = BLOOD_WILL_KEYWORDS.some((k) => norm.includes(k))
-  const usesMana =
-    MANA_KEYWORDS.some((k) => norm.includes(k)) ||
-    rawLower.includes('fé') ||
-    norm.includes('fe ') ||
-    norm.includes('glamour') ||
-    norm.includes('arcano')
-
-  if (usesBlood && !usesMana) {
     return {
       showHp: true,
       showMana: false,
@@ -102,13 +80,56 @@ export function resolveResourceProfile(species: string | null | undefined): Reso
     norm.includes('glamour') ||
     norm.includes('changeling') ||
     rawLower.includes('féer')
+  if (isFae) {
+    return {
+      showHp: true,
+      showMana: true,
+      showBlood: false,
+      showWill: true,
+      showDreamEssence: true,
+      manaLabel: 'Glamour',
+      secondaryEssenceLabel: 'Essência dos Sonhos',
+    }
+  }
+
+  if (kind === 'mortal') {
+    return {
+      showHp: true,
+      showMana: usesMagicByClass,
+      showBlood: false,
+      showWill: false,
+      showDreamEssence: false,
+      manaLabel: 'Mana',
+    }
+  }
+
+  const usesBlood = BLOOD_WILL_KEYWORDS.some((k) => norm.includes(k))
+  const explicitMagicSpecies =
+    norm.includes('mago') ||
+    norm.includes('feiticeiro') ||
+    rawLower.includes('fé') ||
+    norm.includes('glamour') ||
+    norm.includes('arcano') ||
+    MANA_KEYWORDS.some((k) => k !== 'mortal' && k !== 'cacador' && k !== 'humano' && k !== 'humana' && k !== 'mutante' && norm.includes(k))
+
+  if (usesBlood && !usesMagicByClass && !explicitMagicSpecies) {
+    return {
+      showHp: true,
+      showMana: false,
+      showBlood: true,
+      showWill: true,
+      showDreamEssence: false,
+      manaLabel: 'Mana',
+    }
+  }
+
+  const showMana = usesMagicByClass || explicitMagicSpecies
   return {
     showHp: true,
-    showMana: true,
-    showBlood: false,
+    showMana,
+    showBlood: usesBlood,
     showWill: true,
-    showDreamEssence: isFae,
-    manaLabel: isFae ? 'Glamour' : 'Mana',
-    secondaryEssenceLabel: isFae ? 'Essência dos Sonhos' : undefined,
+    showDreamEssence: false,
+    manaLabel: 'Mana',
   }
 }

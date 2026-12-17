@@ -12,8 +12,10 @@ import {
 import {
   confirmSessionPresence,
   entityMatchesCatalogScope,
+  findActiveTableForCharacter,
   getScheduledSession,
   getEntity,
+  handleSessionDeathChoice,
   joinSessionWithCode,
   leaveSessionSeat,
   releaseCharacterFromSessions,
@@ -23,12 +25,18 @@ import {
   recordSessionAction,
   refreshEntitiesFromDatabase,
   replaceSessionCharacter,
+  requireSeatedOpenSessionForAction,
   resolveCatalogScopeForViewer,
   sessionLiveAccess,
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
 import { exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
+import {
+  performSingleCreationRoll,
+  speciesClassUsesMana,
+  verifyAndConsumeCreationRollToken,
+} from '../services/creationRollToken.js'
 import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { errorPayload, ValidationError } from '../services/errors.js'
@@ -42,13 +50,22 @@ import {
 import {
   CURRENT_CHARACTER_SCHEMA_VERSION,
   OFFICIAL_ATTRIBUTE_KEYS,
+  canAccessGrimoireTab,
+  computeArmorClassFromState,
+  computeCaBaseFromRoll,
+  computeMaxHp,
+  computeMaxMana,
   countPlayerSkills,
   dieSidesFromNotation,
+  foldLookup,
   getMaxPlayerSkills,
   getOfficialClassProfile,
   initialToolForCraft,
   isConditionHidden,
+  isGrimoireEntryAllowedForCharacter,
+  isVampireSpecies,
   resolvePrimaryCraftFamily,
+  resolveSpeciesTraitRaceKey,
   type OfficialAttributeKey,
 } from '../services/valdombraRules.js'
 import { listEffectiveReference } from '../services/referenceCatalog.js'
@@ -58,6 +75,7 @@ import { purgeUserNotificationReads } from '../services/notificationStore.js'
 import { listOperationsFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
 import {
   STARTING_CHARACTER_XP,
+  adjustCreatedSkillCharge,
   castCharacterRitual,
   deleteOwnedCharacter,
   deleteProfileRecord,
@@ -97,10 +115,15 @@ meRouter.use((req, _res, next) => {
   const isWrite = req.method !== 'GET' && req.method !== 'HEAD'
   const needsSessions =
     req.path.startsWith('/sessions') ||
+    req.path.startsWith('/profile') ||
     req.path.startsWith('/dashboard') ||
     req.path.startsWith('/export') ||
     req.path.startsWith('/account') ||
-    req.path.includes('/items/')
+    req.path.includes('/items/') ||
+    req.path.includes('/species-action') ||
+    req.path.includes('/cast-ritual') ||
+    req.path.includes('/skill-charges') ||
+    req.path.includes('/remove-condition')
   const tasks: Promise<unknown>[] = [syncProfilesIfStale({ fresh: isWrite })]
   if (needsSessions) tasks.push(syncSessionsIfStale({ fresh: isWrite }))
   void Promise.all(tasks)
@@ -111,20 +134,29 @@ meRouter.use((req, _res, next) => {
     })
 })
 
-function redactCharacterForPlayer<T extends { effects?: Array<{ visibility?: string }> }>(character: T): T {
-  if (!character?.effects?.length) return character
+function redactCharacterForPlayer<
+  T extends { id: string; effects?: Array<{ visibility?: string }> },
+>(character: T, ownerEmail?: string): T & { activeTable?: ReturnType<typeof findActiveTableForCharacter>; isActiveInTable?: boolean } {
+  const activeTable = ownerEmail ? findActiveTableForCharacter(ownerEmail, character.id) : null
+  const base = !character?.effects?.length
+    ? character
+    : {
+        ...character,
+        effects: character.effects.filter((eff) => !isConditionHidden(eff.visibility)),
+      }
   return {
-    ...character,
-    effects: character.effects.filter((eff) => !isConditionHidden(eff.visibility)),
+    ...base,
+    activeTable,
+    isActiveInTable: Boolean(activeTable && activeTable.status === 'open'),
   }
 }
 
 function redactProfileForPlayer<
-  T extends { characters: Array<{ effects?: Array<{ visibility?: string }> }> },
+  T extends { email: string; characters: Array<{ id: string; effects?: Array<{ visibility?: string }> }> },
 >(profile: T): T {
   return {
     ...profile,
-    characters: profile.characters.map((c) => redactCharacterForPlayer(c)),
+    characters: profile.characters.map((c) => redactCharacterForPlayer(c, profile.email)),
   }
 }
 
@@ -271,6 +303,7 @@ const identityPatchSchema = z.object({
   bloodline: z.string().max(120).nullable().optional(),
   specialties: z.record(z.string(), z.array(z.string().max(120)).max(20)).optional(),
   backgroundsNote: z.string().max(2000).nullable().optional(),
+  lore: z.string().max(4000).nullable().optional(),
 })
 
 const createdSkillSchema = z.object({
@@ -280,6 +313,11 @@ const createdSkillSchema = z.object({
   attribute: z.string().min(1).max(80),
   attributeMod: z.number().int().min(-10).max(10),
   howItWorks: z.string().max(2000),
+  description: z.string().max(2000).optional(),
+  readySkillKey: z.string().max(120).nullable().optional(),
+  resourceName: z.string().max(80).nullable().optional(),
+  maxCharges: z.number().int().min(0).max(5).optional(),
+  currentCharges: z.number().int().min(0).max(5).optional(),
   manaCost: z.number().int().min(0).max(100).optional(),
   bloodCost: z.number().int().min(0).max(10).optional(),
   prerequisiteKey: z.string().max(120).optional(),
@@ -317,6 +355,7 @@ const createCharacterSchema = z.object({
   will: poolSchema.optional(),
   dreamEssence: poolSchema.optional(),
   startingXp: z.number().int().min(0).max(100_000).optional(),
+  draftRollToken: z.string().max(240).optional(),
   vitals: z
     .object({
       hpDie: z.string().max(10).optional(),
@@ -326,6 +365,7 @@ const createCharacterSchema = z.object({
       caDie: z.string().max(10).optional(),
       caBaseRoll: z.number().int().optional(),
       caValue: z.number().int().min(1).max(50).optional(),
+      draftRollToken: z.string().max(240).optional(),
       locked: z.boolean().optional(),
     })
     .optional(),
@@ -333,6 +373,57 @@ const createCharacterSchema = z.object({
   characterClass: optionalNonEmptyString(80),
   identityPatch: identityPatchSchema.optional(),
   createdSkills: z.array(createdSkillSchema).max(20).optional(),
+})
+
+/** Etapa 2: Sorteio único e travado no servidor para HP, Mana ou CA Base durante a criação. */
+meRouter.post('/characters/creation-roll', (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        draftRollToken: z.string().max(240).nullable().optional(),
+        vitalKind: z.enum(['hp', 'mana', 'ca']).optional(),
+        target: z.enum(['hp', 'mana', 'ca']).optional(),
+        characterClass: z.string().trim().min(1).max(80),
+        species: z.string().trim().min(1).max(180),
+        attributes: z.record(z.string(), z.unknown()).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const resolvedVitalKind = body.vitalKind ?? body.target
+    if (!resolvedVitalKind) {
+      throw new ValidationError('Informe qual dado inicial deseja rolar.')
+    }
+
+    const rolled = performSingleCreationRoll({
+      email: req.user!.email,
+      draftRollToken: body.draftRollToken,
+      vitalKind: resolvedVitalKind,
+      characterClass: body.characterClass,
+      species: body.species,
+    })
+    const profile = getOfficialClassProfile(body.characterClass)
+    const attrs = body.attributes ?? {}
+    const vigor = Math.max(0, Math.floor(Number(attrs.vigor ?? 0) || 0))
+    const manaAttrKey = profile?.manaAttribute ?? 'inteligencia'
+    const manaAttr = Math.max(0, Math.floor(Number(attrs[manaAttrKey] ?? 0) || 0))
+    const hpMax = rolled.rolls.hpRoll != null ? Math.trunc(rolled.rolls.hpRoll + vigor) : null
+    const manaMax = rolled.usesMana && rolled.rolls.manaRoll != null ? Math.trunc(rolled.rolls.manaRoll + manaAttr) : null
+    const caBase = rolled.rolls.caBaseRoll != null ? Math.max(1, Math.floor(rolled.rolls.caBaseRoll / 2)) : null
+    res.json({
+      ...rolled,
+      hpRoll: rolled.rolls.hpRoll,
+      manaRoll: rolled.rolls.manaRoll,
+      caBaseRoll: rolled.rolls.caBaseRoll,
+      hpDie: rolled.rolls.hpDie,
+      manaDie: rolled.rolls.manaDie,
+      caDie: rolled.rolls.caDie,
+      hpMax,
+      manaMax,
+      caBase,
+    })
+  } catch (e) {
+    next(e)
+  }
 })
 
 meRouter.post('/characters', async (req, res, next) => {
@@ -353,29 +444,30 @@ meRouter.post('/characters', async (req, res, next) => {
       caValue: body.vitals?.caValue,
     })
 
+    const usesMana = speciesClassUsesMana(body.species, body.characterClass)
     const vigorBonus = Math.max(0, Math.floor(Number(body.balanceStats?.vigor ?? 0)))
     const manaAttrKey = classProfile?.manaAttribute ?? 'inteligencia'
     const manaAttrBonus = Math.max(0, Math.floor(Number(body.balanceStats?.[manaAttrKey] ?? 0)))
 
     const hpSides = parseDieSides(body.vitals?.hpDie)
-    const effectiveHpSides = body.vitals?.hpRoll != null ? (dieSidesFromNotation(classProfile?.hpDie) ?? hpSides) : hpSides
+    const effectiveHpSides = dieSidesFromNotation(classProfile?.hpDie) ?? hpSides
     const maxAllowedHp = effectiveHpSides != null ? effectiveHpSides + vigorBonus : 100
     if (body.hp.max < 1 || body.hp.max > maxAllowedHp || body.hp.current < 0 || body.hp.current > body.hp.max) {
       throw new ValidationError(
         effectiveHpSides != null
-          ? `O HP inicial (${body.hp.max}) deve ficar entre 1 e ${maxAllowedHp} (${classProfile?.hpDie ?? body.vitals?.hpDie}${vigorBonus ? ` + ${vigorBonus} Vigor` : ''}).`
-          : `O HP inicial (${body.hp.max}) deve ficar entre 1 e ${maxAllowedHp}.`,
+          ? `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp} para ${classProfile?.hpDie ?? body.vitals?.hpDie}${vigorBonus ? ` somando ${vigorBonus} de Vigor` : ''}.`
+          : `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp}.`,
       )
     }
     const manaSides = parseDieSides(body.vitals?.manaDie)
-    const effectiveManaSides = body.vitals?.manaRoll != null ? (dieSidesFromNotation(classProfile?.manaDie) ?? manaSides) : manaSides
-    if (body.mana) {
+    const effectiveManaSides = dieSidesFromNotation(classProfile?.manaDie) ?? manaSides
+    if (usesMana && body.mana) {
       const maxAllowedMana = effectiveManaSides != null ? effectiveManaSides + manaAttrBonus : 100
       if (body.mana.max < 0 || body.mana.max > maxAllowedMana || body.mana.current < 0 || body.mana.current > body.mana.max) {
         throw new ValidationError(
           effectiveManaSides != null
-            ? `A reserva inicial (${body.mana.max}) deve ficar entre 1 e ${maxAllowedMana} (${classProfile?.manaDie ?? body.vitals?.manaDie}${manaAttrBonus ? ` + ${manaAttrBonus}` : ''}).`
-            : `A reserva inicial (${body.mana.max}) deve ficar entre 0 e ${maxAllowedMana}.`,
+            ? `A reserva inicial — ${body.mana.max} — deve ficar entre 1 e ${maxAllowedMana} para ${classProfile?.manaDie ?? body.vitals?.manaDie}${manaAttrBonus ? ` somando ${manaAttrBonus}` : ''}.`
+            : `A reserva inicial — ${body.mana.max} — deve ficar entre 0 e ${maxAllowedMana}.`,
         )
       }
     }
@@ -400,8 +492,40 @@ meRouter.post('/characters', async (req, res, next) => {
       specialties: body.identityPatch?.specialties,
       balanceStats: body.balanceStats,
       enforceMinDots: 1,
+      species: body.species,
+      clan: body.clan,
+      characterClass: body.characterClass,
+      religion: body.faith,
     })
-    const enforcedBalanceStats = applyInitialVirtuesToStats(body.balanceStats, body.characterClass)
+
+    const hasSubmittedVitalRolls =
+      body.vitals?.hpRoll != null || body.vitals?.caBaseRoll != null || body.vitals?.manaRoll != null
+    let verifiedRolls = {
+      hpRoll: body.vitals?.hpRoll ?? null,
+      manaRoll: body.vitals?.manaRoll ?? null,
+      caBaseRoll: body.vitals?.caBaseRoll ?? null,
+    }
+    const submittedRollToken = body.draftRollToken ?? body.vitals?.draftRollToken
+    if (submittedRollToken) {
+      verifiedRolls = verifyAndConsumeCreationRollToken({
+        token: submittedRollToken,
+        email: req.user!.email,
+        characterClass: body.characterClass,
+        species: body.species,
+        hpRoll: body.vitals?.hpRoll,
+        manaRoll: body.vitals?.manaRoll,
+        caBaseRoll: body.vitals?.caBaseRoll,
+      })
+    } else if (hasSubmittedVitalRolls) {
+      throw new ValidationError(
+        'As rolagens de HP, Mana e CA Base precisam ser geradas pelo sorteio único oficial da criação.',
+      )
+    }
+    const enforcedBalanceStats = applyInitialVirtuesToStats(
+      body.balanceStats,
+      body.characterClass,
+      body.species,
+    )
     const normalizedIdentityPatch = body.identityPatch
       ? {
           ...body.identityPatch,
@@ -414,8 +538,26 @@ meRouter.post('/characters', async (req, res, next) => {
 
     const startLevel = body.level === 0 ? 0 : 1
     const startingXp = rules.startingXp ?? STARTING_CHARACTER_XP
-    const resolvedCaBaseRoll = body.vitals?.caBaseRoll ?? null
-    const resolvedCaValue = body.vitals?.caValue ?? resolvedCaBaseRoll
+    const resolvedCaBaseRoll = verifiedRolls.caBaseRoll ?? null
+    const resolvedCaBase =
+      resolvedCaBaseRoll != null
+        ? computeCaBaseFromRoll(resolvedCaBaseRoll)
+        : body.vitals?.caValue ?? null
+    const resolvedHpPool =
+      verifiedRolls.hpRoll != null
+        ? (() => {
+            const hpMax = computeMaxHp(verifiedRolls.hpRoll, body.balanceStats)
+            return { current: hpMax, max: hpMax }
+          })()
+        : body.hp
+    const resolvedManaPool = usesMana
+      ? verifiedRolls.manaRoll != null
+        ? (() => {
+            const manaMax = computeMaxMana(verifiedRolls.manaRoll, body.characterClass, body.balanceStats)
+            return { current: manaMax, max: manaMax }
+          })()
+        : body.mana
+      : undefined
 
     const craftCatalog = listEffectiveReference('craft')
     const craftFamilyByKey: Record<string, string | null | undefined> = {}
@@ -449,14 +591,46 @@ meRouter.post('/characters', async (req, res, next) => {
         ]
       : []
 
-    const normalizedCreatedSkills = (body.createdSkills ?? []).map((sk) => ({
-      ...sk,
-      origin: sk.origin ?? ('player' as const),
-    }))
+    const readyCatalog = listEffectiveReference('ready_skill', { includeProposed: true })
+    const normalizedCreatedSkills = (body.createdSkills ?? []).map((sk) => {
+      if (sk.readySkillKey) {
+        const matchedReady = readyCatalog.find(
+          (r) =>
+            r.itemKey === sk.readySkillKey ||
+            r.id === sk.readySkillKey ||
+            foldLookup(r.name) === foldLookup(sk.readySkillKey),
+        )
+        if (!matchedReady) {
+          throw new ValidationError(`Habilidade pronta não encontrada no catálogo: ${sk.readySkillKey}.`)
+        }
+        const metaClasses = foldLookup(String(matchedReady.metadata?.['Classes Indicadas'] ?? matchedReady.className ?? ''))
+        const metaSpecies = foldLookup(String(matchedReady.metadata?.['Espécies Indicadas'] ?? ''))
+        const charCls = foldLookup(body.characterClass)
+        const charSpeciesKey = resolveSpeciesTraitRaceKey(body.species)
+        if (metaClasses && !metaClasses.includes('todas') && charCls && !metaClasses.includes(charCls)) {
+          throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra classe.`)
+        }
+        if (metaSpecies && !metaSpecies.includes('todas') && !metaSpecies.includes(charSpeciesKey)) {
+          throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra espécie.`)
+        }
+      }
+      const maxCharges =
+        typeof sk.maxCharges === 'number' && sk.maxCharges > 0
+          ? Math.max(1, Math.min(5, Math.floor(sk.maxCharges)))
+          : undefined
+      return {
+        ...sk,
+        origin: 'player' as const,
+        manaCost: usesMana ? Math.max(0, Math.floor(sk.manaCost ?? 0)) : undefined,
+        bloodCost: isVampireSpecies(body.species) ? Math.max(0, Math.floor(sk.bloodCost ?? 0)) : undefined,
+        maxCharges,
+        ...(maxCharges != null ? { currentCharges: 0 } : {}),
+      }
+    })
     const maxInitialSkills = getMaxPlayerSkills(startLevel)
     if (countPlayerSkills(normalizedCreatedSkills) > maxInitialSkills) {
       throw new ValidationError(
-        `Limite inicial de habilidades excedido para o nível ${startLevel} (máximo: ${maxInitialSkills}).`,
+        `Limite inicial de habilidades excedido para o nível ${startLevel} — máximo ${maxInitialSkills}.`,
       )
     }
 
@@ -469,30 +643,31 @@ meRouter.post('/characters', async (req, res, next) => {
       inventory: starterInventory,
       createdSkills: normalizedCreatedSkills,
       level: startLevel,
+      approval: 'draft',
       isPrimary: body.isPrimary ?? true,
-      hp: body.hp,
-      blood: body.blood,
-      mana: body.mana,
+      hp: resolvedHpPool,
+      blood: isVampireSpecies(body.species) ? body.blood : undefined,
+      mana: resolvedManaPool,
       will: body.will,
-      dreamEssence: body.dreamEssence,
+      dreamEssence: resolveSpeciesTraitRaceKey(body.species) === 'feerico' ? body.dreamEssence : undefined,
       xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel) },
       subclass: null,
       secondarySubclass: null,
       characterClass: body.characterClass ?? null,
       balanceStats: enforcedBalanceStats,
       vitals: {
-        hpDie: body.vitals?.hpDie ?? (body.vitals?.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
-        dadoHp: body.vitals?.hpDie ?? (body.vitals?.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
-        hpRoll: body.vitals?.hpRoll ?? null,
-        manaDie: body.vitals?.manaDie ?? (body.vitals?.manaRoll != null ? (classProfile?.manaDie ?? null) : null),
-        dadoMana: body.vitals?.manaDie ?? (body.vitals?.manaRoll != null ? (classProfile?.manaDie ?? null) : null),
-        manaRoll: body.vitals?.manaRoll ?? null,
+        hpDie: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
+        dadoHp: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
+        hpRoll: verifiedRolls.hpRoll ?? null,
+        manaDie: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
+        dadoMana: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
+        manaRoll: usesMana ? (verifiedRolls.manaRoll ?? null) : null,
         caDie: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
         dadoCa: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
         divisorCa: 2,
         iniciativa: classProfile?.initiativeByClass.formula ?? '1d20 + Raciocínio',
         caBaseRoll: resolvedCaBaseRoll,
-        caValue: resolvedCaValue,
+        caValue: resolvedCaBase,
         locked: true,
       },
       claimedRewardLevels: startLevel >= 1 ? [1] : [],
@@ -550,7 +725,7 @@ const patchCharacterSchema = z.object({
         id: z.string(),
         name: z.string(),
         description: z.string().optional(),
-        category: z.enum(['weapon', 'armor', 'elixir', 'ritual', 'material', 'trinket', 'other']),
+        category: z.enum(['weapon', 'armor', 'elixir', 'food', 'ritual', 'material', 'trinket', 'other']),
         rarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']),
         weightKg: z.number(),
         equipped: z.boolean().optional(),
@@ -619,29 +794,18 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
     const effectiveStats = body.balanceStats !== undefined ? body.balanceStats : current.balanceStats
     const effectiveFaith = body.faith !== undefined ? body.faith : current.identity?.faith
 
-    let normalizedPatchIdentity = body.identityPatch
     if (body.identityPatch) {
-      if (
-        body.identityPatch.craftFamilies !== undefined ||
-        body.identityPatch.craftSpecializations !== undefined
-      ) {
-        const validatedCraft = validateCraftSpecializations({
-          craftFamilies: body.identityPatch.craftFamilies ?? current.identity?.craftFamilies,
-          craftSpecializations: body.identityPatch.craftSpecializations ?? current.identity?.craftSpecializations,
-        })
-        normalizedPatchIdentity = {
-          ...body.identityPatch,
-          ...(validatedCraft.craftFamilies !== undefined ? { craftFamilies: validatedCraft.craftFamilies } : {}),
-          ...(validatedCraft.craftSpecializations !== undefined
-            ? { craftSpecializations: validatedCraft.craftSpecializations }
-            : {}),
-        }
-      }
       if (body.identityPatch.specialties !== undefined) {
         validateAptitudeSpecialties({
           specialties: body.identityPatch.specialties,
           balanceStats: effectiveStats,
           enforceMinDots: 1,
+          species: current.species,
+          clan: current.clan,
+          characterClass: resolvedClass,
+          subclass: current.subclass,
+          secondarySubclass: current.secondarySubclass,
+          religion: effectiveFaith,
         })
       }
     }
@@ -757,7 +921,7 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
     const { clan: rawClan, ...patchRest } = body
     const updated = await patchCharacter(req.user!.email, req.params.characterId, {
       ...patchRest,
-      ...(normalizedPatchIdentity !== undefined ? { identityPatch: normalizedPatchIdentity } : {}),
+      ...(body.identityPatch !== undefined ? { identityPatch: body.identityPatch } : {}),
       ...(rawClan !== undefined ? { clan: rawClan ?? '' } : {}),
       ...(body.portraitUrl !== undefined ? { portraitUrl } : {}),
     })
@@ -778,7 +942,7 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
         allowLegacyPath: !isProfileMediaReferencedByOthers(current.portraitUrl, req.user!.email),
       })
     }
-    res.json(redactCharacterForPlayer(updated))
+    res.json(redactCharacterForPlayer(updated, req.user!.email))
   } catch (e) {
     next(e)
   }
@@ -794,6 +958,22 @@ meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, 
         operationId: z.string().min(4).max(120).optional(),
       })
       .parse(req.body)
+
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    if (body.action === 'consume' || body.action === 'use') {
+      requireSeatedOpenSessionForAction({
+        email: req.user!.email,
+        role: req.user!.role,
+        characterId: req.params.characterId,
+        sessionId: body.sessionId,
+        requireAlive: body.action === 'use',
+        characterHpCurrent: ch.hp.current,
+      })
+    }
 
     const exec = async () => {
       const updated = await performInventoryItemAction({
@@ -854,30 +1034,39 @@ meRouter.post('/characters/:characterId/species-action', async (req, res, next) 
       })
       .parse(req.body)
 
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const openSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: true,
+      characterHpCurrent: ch.hp.current,
+    })
+
     const result = await performSpeciesAction({
       email: req.user!.email,
       characterId: req.params.characterId,
       ...body,
+      sessionId: openSession.id,
     })
 
-    if (body.sessionId) {
-      const sess = getScheduledSession(body.sessionId)
-      const access = sessionLiveAccess(body.sessionId, req.user!)
-      if (sess && sess.status === 'open' && access.ok) {
-        await recordSessionAction({
-          sessionId: body.sessionId,
-          actorEmail: req.user!.email,
-          characterId: result.character.id,
-          characterName: result.character.name,
-          kind: body.action === 'consume_blood_reserve' ? 'potion' : 'skill',
-          summary: `${result.character.name}: ${result.summary}`,
-        }).catch(() => undefined)
-      }
-    }
+    await recordSessionAction({
+      sessionId: openSession.id,
+      actorEmail: req.user!.email,
+      characterId: result.character.id,
+      characterName: result.character.name,
+      kind: body.action === 'consume_blood_reserve' ? 'potion' : 'skill',
+      summary: `${result.character.name}: ${result.summary}`,
+    }).catch(() => undefined)
 
     res.json({
       ...result,
-      character: redactCharacterForPlayer(result.character),
+      character: redactCharacterForPlayer(result.character, req.user!.email),
     })
   } catch (e) {
     next(e)
@@ -897,37 +1086,184 @@ meRouter.post('/characters/:characterId/cast-ritual', async (req, res, next) => 
       .refine((v) => Boolean(v.spellId || v.spellName), { message: 'Informe a magia ou ritual.' })
       .parse(req.body)
 
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const openSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: true,
+      characterHpCurrent: ch.hp.current,
+    })
+
     const result = await castCharacterRitual({
       email: req.user!.email,
       characterId: req.params.characterId,
       ...body,
+      sessionId: openSession.id,
     })
 
-    if (body.sessionId) {
-      const sess = getScheduledSession(body.sessionId)
-      const access = sessionLiveAccess(body.sessionId, req.user!)
-      if (sess && sess.status === 'open' && access.ok) {
-        await recordSessionAction({
-          sessionId: body.sessionId,
-          actorEmail: req.user!.email,
-          characterId: result.character.id,
-          characterName: result.character.name,
-          kind: 'skill',
-          summary: `${result.character.name}: ${result.summary}`,
-        }).catch(() => undefined)
-      }
-    }
+    await recordSessionAction({
+      sessionId: openSession.id,
+      actorEmail: req.user!.email,
+      characterId: result.character.id,
+      characterName: result.character.name,
+      kind: 'skill',
+      summary: `${result.character.name}: ${result.summary}`,
+    }).catch(() => undefined)
 
     res.json({
       ...result,
-      character: redactCharacterForPlayer(result.character),
+      character: redactCharacterForPlayer(result.character, req.user!.email),
     })
   } catch (e) {
     next(e)
   }
 })
 
-/** Etapa 2.4 & 2.5: Bancada de Crafting e Alquimia de Campo com trava rígida por nível de especialidade (0–5). */
+/** Acúmulo e gasto de cargas em habilidades com recurso próprio — somente em mesa aberta. */
+meRouter.post('/characters/:characterId/skill-charges', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        skillId: z.string().min(1).max(160),
+        delta: z.union([z.literal(1), z.literal(-1)]),
+        sessionId: z.string().max(80).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const openSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: true,
+      characterHpCurrent: ch.hp.current,
+    })
+
+    const result = await adjustCreatedSkillCharge({
+      email: req.user!.email,
+      characterId: req.params.characterId,
+      skillId: body.skillId,
+      delta: body.delta,
+      sessionId: openSession.id,
+    })
+    await recordSessionAction({
+      sessionId: openSession.id,
+      actorEmail: req.user!.email,
+      characterId: result.character.id,
+      characterName: result.character.name,
+      kind: 'skill',
+      summary: result.summary,
+    }).catch(() => undefined)
+
+    res.json({
+      ...result,
+      character: redactCharacterForPlayer(result.character, req.user!.email),
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Grimório filtrado por Classe, Espécie e Religião no servidor. */
+meRouter.get('/characters/:characterId/grimoire', async (req, res, next) => {
+  try {
+    await ensureProfileCharactersMigrated(req.user!.email)
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const hasAccess = canAccessGrimoireTab({
+      species: ch.species,
+      clan: ch.clan,
+      otherSpeciesType: ch.identity?.lineageCondition,
+      characterClass: ch.characterClass,
+      subclass: ch.subclass,
+      secondarySubclass: ch.secondarySubclass,
+    })
+    if (!hasAccess) {
+      res.json({ accessible: false, entries: [] })
+      return
+    }
+    await refreshEntitiesFromDatabase()
+    const contexts = resolveCatalogScopeForViewer(req.user!.email, undefined, req.user!.role)
+    const archiveGrimoire = listEntities({ kind: 'archive' }).filter(
+      (e) =>
+        e.visibility === 'published' &&
+        (e.classification === 'grimoire' || e.archiveCategory === 'rituals') &&
+        (req.user!.role === 'admin' || entityMatchesCatalogScope(e, contexts)),
+    )
+    const spellsRef = [
+      ...listEffectiveReference('magic', { includeProposed: true }),
+      ...listEffectiveReference('grimoire', { includeProposed: true }),
+    ]
+    const seenNames = new Set<string>()
+    const combined = [
+      ...archiveGrimoire.map((e) => ({
+        id: e.id,
+        itemKey: e.id,
+        name: e.name,
+        description: e.description ?? '',
+        groupName: e.statsText || 'Grimório',
+        kind: e.classification || 'grimoire',
+        metadata: { Classe: e.clan ?? '', Raridade: e.rarity ?? 'comum' } as Record<string, unknown>,
+      })),
+      ...spellsRef.map((r) => ({
+        id: r.id,
+        itemKey: r.itemKey,
+        name: r.name,
+        description: r.description ?? '',
+        groupName: r.groupName ?? 'Magia',
+        kind: r.kind,
+        metadata: r.metadata ?? {},
+      })),
+    ].filter((row) => {
+      const k = foldLookup(row.name)
+      if (!k || seenNames.has(k)) return false
+      seenNames.add(k)
+      return true
+    })
+
+    const filtered = combined
+      .map((entry) => {
+        const evalRes = isGrimoireEntryAllowedForCharacter(entry, {
+          species: ch.species,
+          clan: ch.clan,
+          otherSpeciesType: ch.identity?.lineageCondition,
+          characterClass: ch.characterClass,
+          subclass: ch.subclass,
+          secondarySubclass: ch.secondarySubclass,
+          religion: ch.identity?.faith,
+          level: ch.level,
+        })
+        if (!evalRes.visible) return null
+        return {
+          ...entry,
+          lockedByLevel: evalRes.lockedByLevel,
+          requiredLevel: evalRes.requiredLevel,
+          lockReason: evalRes.reason ?? null,
+        }
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+
+    res.json({ accessible: true, entries: filtered })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Etapa 2.4 & 2.5: Bancada de Crafting e Alquimia de Campo com trava rígida por nível de especialidade — 0 a 5. */
 meRouter.post('/characters/:characterId/craft', async (req, res, next) => {
   try {
     const body = z
@@ -1008,6 +1344,32 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
       if (entity.clan && (!ch.clan || entity.clan.trim().toLowerCase() !== ch.clan.trim().toLowerCase())) {
         throw new ValidationError(`Este artefato é restrito ao clã ${entity.clan}.`)
       }
+      if (entity.classification === 'grimoire') {
+        const grimEval = isGrimoireEntryAllowedForCharacter(
+          {
+            name: entity.name,
+            description: entity.description,
+            groupName: entity.archiveCategory,
+            kind: entity.classification,
+            metadata: { Classe: entity.clan ?? '', Raridade: entity.rarity ?? 'comum' },
+          },
+          {
+            species: ch.species,
+            clan: ch.clan,
+            otherSpeciesType: ch.identity?.lineageCondition,
+            characterClass: ch.characterClass,
+            subclass: ch.subclass,
+            secondarySubclass: ch.secondarySubclass,
+            religion: ch.identity?.faith,
+            level: ch.level,
+          },
+        )
+        if (!grimEval.visible) {
+          throw new ValidationError(
+            grimEval.reason || 'Este grimório pertence a outra classe, espécie ou religião.',
+          )
+        }
+      }
       return linkPublishedArchiveItemToCharacter({
         email: req.user!.email,
         characterId: req.params.characterId,
@@ -1076,7 +1438,7 @@ meRouter.put('/filters', async (req, res, next) => {
   try {
     const body = z
       .object({
-        shopCategory: z.enum(['gear', 'consumables', 'services']).optional(),
+        shopCategory: z.enum(['gear', 'consumables', 'food', 'materials', 'services']).optional(),
         shopQuery: z.string().max(80).optional(),
         archiveQuery: z.string().max(80).optional(),
         archiveRarity: z.string().max(40).optional(),
@@ -1216,7 +1578,7 @@ meRouter.post('/characters/:characterId/spend-reward', async (req, res, next) =>
     }
 
     const updated = await spendCharacterPendingReward(req.user!.email, req.params.characterId, body)
-    res.json(redactCharacterForPlayer(updated))
+    res.json(redactCharacterForPlayer(updated, req.user!.email))
   } catch (e) {
     next(e)
   }
@@ -1234,6 +1596,17 @@ meRouter.post('/characters/:characterId/remove-condition', async (req, res, next
       })
       .parse(req.body ?? {})
 
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const openSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+    })
+
     const result = await removePersistentConditionValidated({
       targetEmail: req.user!.email,
       targetCharacterId: req.params.characterId,
@@ -1243,9 +1616,10 @@ meRouter.post('/characters/:characterId/remove-condition', async (req, res, next
       actorEmail: req.user!.email,
       actorCharacterId: req.params.characterId,
       itemId: body.itemId,
+      sessionId: openSession.id,
     })
     res.json({
-      character: redactCharacterForPlayer(result.targetCharacter),
+      character: redactCharacterForPlayer(result.targetCharacter, req.user!.email),
       removed: result.removed,
       removedBy: result.removedBy,
       consumedItemName: result.consumedItemName ?? null,
@@ -1309,22 +1683,28 @@ meRouter.get('/dashboard', async (req, res, next) => {
           canEnterLive: nextSession.canEnterLive,
         }
         : null,
-      characters: displayChars.map((c) => ({
-        id: c.id,
-        name: c.name,
-        species: c.species,
-        clan: c.clan,
-        level: c.level,
-        subclass: c.subclass ?? null,
-        secondarySubclass: c.secondarySubclass ?? null,
-        needsRuleReview: Boolean(c.needsRuleReview),
-        selected: c.isPrimary,
-        showOnHome: c.showOnHome,
-        hp: c.hp,
-        blood: c.blood,
-        will: c.will ?? { current: 0, max: 0 },
-        xp: { current: c.xp?.current ?? 0, max: c.xp?.toNext ?? 0 },
-      })),
+      characters: displayChars.map((c) => {
+        const activeTable = findActiveTableForCharacter(req.user!.email, c.id)
+        return {
+          id: c.id,
+          name: c.name,
+          species: c.species,
+          clan: c.clan,
+          level: c.level,
+          subclass: c.subclass ?? null,
+          secondarySubclass: c.secondarySubclass ?? null,
+          needsRuleReview: Boolean(c.needsRuleReview),
+          selected: c.isPrimary,
+          isPrimary: Boolean(c.isPrimary),
+          activeTable,
+          isActiveInTable: Boolean(activeTable && activeTable.status === 'open'),
+          showOnHome: c.showOnHome,
+          hp: c.hp,
+          blood: c.blood,
+          will: c.will ?? { current: 0, max: 0 },
+          xp: { current: c.xp?.current ?? 0, max: c.xp?.toNext ?? 0 },
+        }
+      }),
     })
   } catch (e) {
     next(e)
@@ -1514,6 +1894,31 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
   }
 })
 
+/** Pós-morte na sessão aberta: substitui por outro personagem transferindo inventário e moedas ou entra como Espectador. */
+meRouter.post('/sessions/:sessionId/death-choice', async (req, res, next) => {
+  try {
+    const body = z
+      .discriminatedUnion('mode', [
+        z.object({ mode: z.literal('spectator') }),
+        z.object({ mode: z.literal('replace'), nextCharacterId: z.string().trim().min(1).max(160) }),
+      ])
+      .parse(req.body ?? {})
+
+    const result = await handleSessionDeathChoice(req.params.sessionId, req.user!, body)
+    res.json({
+      session: toParticipantSessionDTO(result.session, req.user!.email),
+      mode: result.mode,
+      summary: result.summary,
+      transferredItemsCount: result.transferredItemsCount ?? 0,
+      replacementCharacter: result.replacementCharacter
+        ? redactCharacterForPlayer(result.replacementCharacter, req.user!.email)
+        : null,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
 meRouter.get('/export', async (req, res, next) => {
   try {
     const email = req.user!.email
@@ -1552,7 +1957,7 @@ meRouter.get('/export', async (req, res, next) => {
         accountMetrics: profile.accountMetrics,
         lineageStats: profile.lineageStats,
       },
-      characters: profile.characters,
+      characters: redactProfileForPlayer(profile).characters,
       court,
       savedFilters,
       operations,

@@ -127,7 +127,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     vi.restoreAllMocks()
   })
 
-  it('T07/T08: exibe tooltips dos dados da classe, Ofícios/Especializações, Renda de Ofício, selos +1/+2 e rolagem direta', async () => {
+  it('T07/T08: exibe tooltips dos dados da classe, Ofícios e Especialidades, Renda de Ofício, selos +1/+2 e rolagem direta', async () => {
     const { CharacterResourceBars } = await import('../../frontend/src/components/characters/CharacterResourceBars')
     const { CharacterSheetPanel } = await import('../../frontend/src/components/characters/CharacterSheetPanel')
 
@@ -138,16 +138,17 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
       </>,
     )
 
-    // Barras exibem dados da classe e tooltips
+    // Barras exibem dados da classe e tooltips; classe marcial não mágica oculta Mana
     expect(await screen.findByText(/HP · 1d10/i)).toBeInTheDocument()
-    expect(screen.getByText(/Mana · 1d6/i)).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar', { name: 'Mana' })).toBeNull()
     expect(screen.getByText(/CA · 1d8/i)).toBeInTheDocument()
-    expect(screen.getAllByTitle(/CA Base: 7 · Itens defensivos equipados: \+3 · Total: 10/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByTitle(/CA Base: 3 · Itens defensivos equipados: \+3 · Total: 6/i).length).toBeGreaterThanOrEqual(1)
 
-    // Identidade exibe Ofícios & Especializações e Iniciativa por classe
-    expect(screen.getByText('Ofícios & Especializações')).toBeInTheDocument()
-    expect(screen.getByText(/Ferreiro \(Metalurgia e Armamento\) · Herbalista \(Saúde e Herbalismo\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/1d20 \+ Destreza \+ 2 \(\+6\)/i)).toBeInTheDocument()
+    // Identidade exibe Ofícios e Especialidades e Iniciativa por classe
+    expect(screen.getByText('Ofícios e Especialidades')).toBeInTheDocument()
+    expect(screen.getAllByText(/Ferreiro/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/Herbalista/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/1d20 \+ Destreza \+ 2 · \+6/i)).toBeInTheDocument()
 
     // Renda de Ofício exibida em Antecedentes
     expect(screen.getByText(/Renda de Ofício: 15 a 30 Bronze/i)).toBeInTheDocument()
@@ -171,7 +172,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
         onChangeInventory={vi.fn().mockResolvedValue(undefined)}
       />,
     )
-    expect(screen.getByText(/CA 10 \(base 7 \+3\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/CA 6 — base 3 · \+3/i)).toBeInTheDocument()
     expect(screen.getByText('+3 CA')).toBeInTheDocument()
     expect(screen.getAllByText('Reparo · Ofício')).toHaveLength(2)
     cleanup()
@@ -233,7 +234,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     wrap(<ShopPage />)
     expect(await screen.findByText(/−15% Ofício/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Ver detalhes/i }))
-    expect((await screen.findAllByText(/17 moedas de bronze/i)).length).toBeGreaterThanOrEqual(1)
+    expect((await screen.findAllByText(/17 bronze/i)).length).toBeGreaterThanOrEqual(1)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Confirmar compra/i })).not.toBeDisabled()
     })
@@ -335,7 +336,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     wrap(<PlayerSessionWorkbench sessionId="sess-live" />)
 
     const initBtn = await screen.findByRole('button', { name: /Rolar Iniciativa/i })
-    expect(screen.getByText(/1d20 \+ Destreza \+ 2 \(mod \+6\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Fórmula:\s*1d20 \+ Destreza \+ 2 · bônus \+6/i)).toBeInTheDocument()
     fireEvent.click(initBtn)
 
     await waitFor(() => expect(rollSpy).toHaveBeenCalledWith('sess-live', { formula: '1d20+6', characterName: SAMPLE_CHAR.name }))
@@ -345,7 +346,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     )
 
     // Botão rápido de ofício com selo +1 Ofício
-    expect(screen.getByRole('button', { name: /Ferreiro \(\+1 Ofício\)/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Ferreiro · \+1 Ofício/i })).toBeInTheDocument()
   })
 
   it('T12: Mesa do Narrador oferece Rolar iniciativa da cena e Creditar Renda de Ofício no modo descanso', async () => {

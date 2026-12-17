@@ -33,7 +33,7 @@ export function StatBar({ label, current, max, bonus = 0, tooltip, variant = 'he
           {label}
         </span>
         <span className="shrink-0 font-numeric-stat text-on-surface">
-          {current}/{max}
+          {current} de {max}
           {bonus ? (
             <span className={bonus > 0 ? 'text-secondary' : 'text-primary'}>{formatBonus(bonus)}</span>
           ) : null}

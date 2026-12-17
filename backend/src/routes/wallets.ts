@@ -49,9 +49,23 @@ const ledgerQuerySchema = z.object({
 walletsRouter.get(
   '/active',
   requireUser,
-  wrapAsync(async (_req, res, _next, user) => {
-    await syncCourtIfStale()
-    res.json(getCourtWallet(user.email))
+  wrapAsync(async (req, res, _next, user) => {
+    await Promise.all([syncCourtIfStale(), syncProfilesIfStale(), syncSessionsIfStale()])
+    const requestedCharId = typeof req.query.characterId === 'string' ? req.query.characterId.trim() : ''
+    const seats = openSeatsFor(user.email.toLowerCase())
+    const activeSeat = seats.length === 1 ? seats[0] : undefined
+    const chars = listCharacters(user.email)
+    const fallbackChar = chars.find((c) => c.isPrimary) ?? chars[0] ?? null
+    const targetChar =
+      (requestedCharId ? chars.find((c) => c.id === requestedCharId) : null) ??
+      (activeSeat ? getCharacter(user.email, activeSeat.characterId) : null) ??
+      fallbackChar
+    const wallet = getCourtWallet(user.email, targetChar?.id)
+    res.json({
+      ...wallet,
+      characterId: targetChar?.id ?? null,
+      characterName: targetChar?.name ?? null,
+    })
   }),
 )
 
@@ -77,6 +91,7 @@ walletsRouter.get(
       syncProfilesIfStale(),
       refreshEntitiesFromDatabase(),
     ])
+    const requestedCharId = typeof req.query.characterId === 'string' ? req.query.characterId.trim() : ''
     const seats = openSeatsFor(user.email.toLowerCase())
     const activeSeat = seats.length === 1 ? seats[0] : undefined
     const openSession = activeSeat ? getScheduledSession(activeSeat.sessionId) : null
@@ -93,8 +108,9 @@ walletsRouter.get(
       return
     }
     const userChars = listCharacters(user.email)
+    const requestedChar = requestedCharId ? userChars.find((c) => c.id === requestedCharId) ?? null : null
     const activeCharacterForDiscount =
-      seatedChar ?? userChars.find((c) => c.isPrimary) ?? userChars[0] ?? null
+      requestedChar ?? seatedChar ?? userChars.find((c) => c.isPrimary) ?? userChars[0] ?? null
     const discountMatch = matchCharacterCraftForShopItem(activeCharacterForDiscount, entity)
     const rawParts = entityPriceParts(entity)
     const discountedParts = discountMatch

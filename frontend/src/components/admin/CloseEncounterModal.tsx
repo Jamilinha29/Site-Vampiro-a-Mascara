@@ -255,7 +255,7 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
         {lootRows.length > 0 ? (
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase text-on-surface-variant">
-              Ganhos e espólios dos monstros derrotados ({lootRows.length})
+              Ganhos e espólios dos monstros derrotados · {lootRows.length}
             </p>
             <ul className="space-y-1.5">
               {lootRows.map((row) => (
@@ -265,7 +265,7 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
                 >
                   <div>
                     <span className="font-medium text-on-surface">{row.label}</span>
-                    <span className="ml-2 text-[10px] text-on-surface-variant">({row.source})</span>
+                    <span className="ml-2 text-[10px] text-on-surface-variant">— {row.source}</span>
                   </div>
                   <select
                     aria-label={`Destino do espólio ${row.label}`}

@@ -68,13 +68,23 @@ export function SubclassSelectorPanel({
     enabled: Boolean(characterClass) && canChoosePrimary,
   })
 
+  const eligibleItems = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          item.religionEligible !== false &&
+          (!item.className ||
+            item.className.trim().toLowerCase() === characterClass.trim().toLowerCase()),
+      ),
+    [items, characterClass],
+  )
   const focusedItems = useMemo(
-    () => items.filter((item) => item.focused && item.eligible),
-    [items],
+    () => eligibleItems.filter((item) => item.focused && item.eligible),
+    [eligibleItems],
   )
   const otherItems = useMemo(
-    () => items.filter((item) => !(item.focused && item.eligible)),
-    [items],
+    () => eligibleItems.filter((item) => !(item.focused && item.eligible)),
+    [eligibleItems],
   )
 
   const currentSelection = slot === 'primary' ? selectedPrimary : selectedSecondary
@@ -91,23 +101,23 @@ export function SubclassSelectorPanel({
             onClick={() => setInternalSlot('primary')}
             className={`tab-feudal text-xs ${slot === 'primary' ? 'tab-feudal--active' : ''}`}
           >
-            Subclasse I (nível {sub1Level}+){selectedPrimary ? ` · ${selectedPrimary}` : ''}
+            Subclasse I · nível {sub1Level}+{selectedPrimary ? ` · ${selectedPrimary}` : ''}
           </button>
           <button
             type="button"
             onClick={() => setInternalSlot('secondary')}
             className={`tab-feudal text-xs ${slot === 'secondary' ? 'tab-feudal--active' : ''}`}
           >
-            Subclasse II (nível {sub2Level}+){selectedSecondary ? ` · ${selectedSecondary}` : ''}
+            Subclasse II · nível {sub2Level}+{selectedSecondary ? ` · ${selectedSecondary}` : ''}
           </button>
         </div>
       ) : null}
 
       {isLoading ? (
         <p className="text-xs text-on-surface-variant">Calculando afinidade de subclasses para {characterClass}…</p>
-      ) : items.length === 0 ? (
+      ) : eligibleItems.length === 0 ? (
         <p className="text-xs text-on-surface-variant">
-          Nenhuma subclasse cadastrada no catálogo para a classe {characterClass}.
+          Nenhuma subclasse compatível com a classe {characterClass} e a religião atual foi encontrada no catálogo.
         </p>
       ) : (
         <>
@@ -115,7 +125,7 @@ export function SubclassSelectorPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="font-label-sm text-xs tracking-wider text-secondary uppercase">
-                  Subclasses focadas para seus atributos ({focusedItems.length})
+                  Subclasses focadas para seus atributos · {focusedItems.length}
                 </h4>
                 <p className="mt-0.5 text-[11px] text-on-surface-variant">
                   Ordenadas por afinidade com os atributos desenvolvidos na ficha e compatíveis com sua religião.
@@ -162,7 +172,7 @@ export function SubclassSelectorPanel({
                   <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">
                     folder_open
                   </span>
-                  <span>Outras subclasses da classe ({otherItems.length})</span>
+                  <span>Outras subclasses elegíveis da classe · {otherItems.length}</span>
                 </span>
                 <span className="material-symbols-outlined text-base text-on-surface-variant" aria-hidden="true">
                   {showOther ? 'expand_less' : 'expand_more'}
@@ -266,7 +276,7 @@ function SubclassCard({
         {item.requirements ? (
           <p className={`text-xs ${item.eligible ? 'text-success' : 'text-on-surface-variant'}`}>
             <span className="font-semibold">Requisitos:</span> {item.requirements}
-            {item.eligible ? ' (atendidos)' : ''}
+            {item.eligible ? ' — atendidos' : ''}
           </p>
         ) : null}
 

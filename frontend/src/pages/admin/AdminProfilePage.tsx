@@ -37,11 +37,11 @@ export default function AdminProfilePage() {
    setMigrationSummary(summary)
    void qc.invalidateQueries({ queryKey: ['admin-character-reviews'] })
    void qc.invalidateQueries({ queryKey: ['me-profile'] })
-   const draftNote = summary.draftsUpdated > 0 ? ` (${summary.draftsUpdated} em rascunho/revisão)` : ''
+    const draftNote = summary.draftsUpdated > 0 ? ` — ${summary.draftsUpdated} em rascunho ou revisão` : ''
    push(
-    summary.updated > 0
-     ? `${summary.updated} ficha(s) atualizada(s) com sucesso${draftNote}, ${summary.errors} erro(s).`
-     : `Todas as ${summary.totalScanned} ficha(s) da campanha já estavam atualizadas (${summary.errors} erro(s)).`,
+     summary.updated > 0
+      ? `${summary.updated} fichas atualizadas com sucesso${draftNote}, ${summary.errors} erros.`
+      : `Todas as ${summary.totalScanned} fichas da campanha já estavam atualizadas — ${summary.errors} erros.`,
     summary.errors > 0 ? 'error' : 'success',
    )
   },
@@ -183,7 +183,7 @@ export default function AdminProfilePage() {
    {migrationSummary ? (
     <p className="pt-1 text-xs font-medium text-on-surface">
      Resultado: {migrationSummary.updated} fichas atualizadas com sucesso
-     {migrationSummary.draftsUpdated > 0 ? ` (${migrationSummary.draftsUpdated} em rascunho/revisão)` : ''},{' '}
+     {migrationSummary.draftsUpdated > 0 ? ` — ${migrationSummary.draftsUpdated} em rascunho ou revisão` : ''},{' '}
      {migrationSummary.alreadyUpToDate} já atualizadas, {migrationSummary.errors} erros.
     </p>
    ) : null}

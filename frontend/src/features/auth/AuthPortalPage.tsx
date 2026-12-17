@@ -538,7 +538,7 @@ function RegisterColumn({
  </Field>
  <Field label="Senha" required id={regPassId}>
  <span className="material-symbols-outlined pointer-events-none absolute left-3 text-lg text-outline" aria-hidden="true">lock</span>
- <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" placeholder="Mín. 8 caracteres" title="Mínimo 8 caracteres (letras e números)" />
+ <input id={regPassId} type="password" className="input-feudal" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} maxLength={72} autoComplete="new-password" placeholder="Mín. 8 caracteres" title="Mínimo 8 caracteres — letras e números" />
  </Field>
  </div>
  <div className="space-y-2">

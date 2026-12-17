@@ -466,7 +466,7 @@ export default function HomePage() {
                 to="/auth/login"
                 className="btn-auth-submit px-3.5 py-2 text-xs sm:px-4 sm:text-[13px]"
               >
-                Entrar / Cadastrar
+                Entrar ou Cadastrar
               </Link>
             )}
           </div>
@@ -881,7 +881,7 @@ export default function HomePage() {
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-5 text-xs text-text-muted">
             <span>© 2026 As Crônicas de Beladona · Desenvolvido por Jamili Gabriela</span>
-            <span>Projeto de fã não oficial (World of Darkness Dark Pack) · Mesa ao vivo</span>
+            <span>Projeto de fã não oficial — World of Darkness Dark Pack · Mesa ao vivo</span>
           </div>
         </div>
       </footer>

@@ -78,7 +78,7 @@ contentRouter.get('/archive', async (req, res, next) => {
 contentRouter.get('/shop', async (req, res, next) => {
   try {
     await Promise.all([refreshEntitiesFromDatabase(), syncSecretsIfStale()])
-    const category = z.enum(['gear', 'consumables', 'services']).parse(req.query.category ?? 'gear')
+    const category = z.enum(['gear', 'consumables', 'food', 'materials', 'services']).parse(req.query.category ?? 'gear')
     const { sessionId } = optionalSession.parse(req.query)
     if (sessionId) requireSessionParticipant(sessionId, req.user!)
     const rows = withTableSecrets(
@@ -253,12 +253,16 @@ contentRouter.get('/sessions/:sessionId/live-state', async (req, res, next) => {
           characterId: s.characterId,
           characterName: s.characterName,
           displayName: s.displayName,
+          mode: s.mode ?? 'player',
+          hp: ch?.hp ?? null,
           isMe: s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
           effects: (ch?.effects ?? []).filter((eff) => !isConditionHidden(eff.visibility)),
         }
       })
     res.json({
       serverNow: new Date().toISOString(),
+      mySeatMode: mySeat?.mode ?? 'player',
+      myCharacterDead: Boolean(myChar && myChar.hp.current <= 0),
       sessionTiming: {
         startedAt: access.session.startedAt ?? null,
         lastOpenedAt: access.session.lastOpenedAt ?? null,
@@ -415,6 +419,18 @@ contentRouter.post('/sessions/:sessionId/rolls', async (req, res, next) => {
         secret: z.boolean().optional(),
       })
       .parse(req.body)
+    const isManager = canManageMesa(req.params.sessionId, req.user!).ok
+    const activeSeat = (access.session.seats ?? []).find(
+      (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+    )
+    if (!isManager && activeSeat?.mode === 'spectator') {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Participantes em modo Espectador não podem rolar dados na mesa.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const row = await rollForSession({
       email: req.user!.email,
       role: req.user!.role,
@@ -473,6 +489,14 @@ contentRouter.post('/sessions/:sessionId/actions', async (req, res, next) => {
     const seat = (sess?.seats ?? []).find(
       (s) => !s.leftAt && s.email.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
     )
+    if (!isManager && seat?.mode === 'spectator') {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Participantes em modo Espectador não podem registrar ações na mesa.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const safeCharacterName = isManager
       ? (body.characterName ?? req.user!.displayName)
       : (seat?.characterName ?? req.user!.displayName)
@@ -503,6 +527,8 @@ contentRouter.post('/sessions/:sessionId/combat/attack-roll', async (req, res, n
     const body = z
       .object({
         targetThreatId: z.string().min(1).max(160),
+        weaponId: z.string().max(160).optional(),
+        skillId: z.string().max(160).optional(),
         weaponName: z.string().max(120).optional(),
         weaponType: z.string().max(80).nullable().optional(),
         hitRoll: z.number().int().min(1).max(100).optional(),
@@ -531,7 +557,9 @@ contentRouter.post('/sessions/:sessionId/combat/roll-damage', async (req, res, n
     }
     const body = z
       .object({
-        rawDamage: z.number().int().min(0).max(10_000),
+        rawDamage: z.number().int().min(0).max(10_000).optional(),
+        weaponId: z.string().max(160).optional(),
+        skillId: z.string().max(160).optional(),
         skillName: z.string().max(120).optional(),
       })
       .parse(req.body ?? {})

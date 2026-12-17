@@ -55,7 +55,7 @@ export type TableSecret = {
 }
 
 type SavedFilter = {
-  shopCategory?: 'gear' | 'consumables' | 'services'
+  shopCategory?: 'gear' | 'consumables' | 'food' | 'materials' | 'services'
   shopQuery?: string
   archiveQuery?: string
   archiveRarity?: string

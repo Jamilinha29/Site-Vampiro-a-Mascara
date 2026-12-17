@@ -131,6 +131,7 @@ export default function SessionsPage() {
  setPublicJoin(false)
  setAccessCode('')
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  if (id) navigate(`/user/sessions/${id}/table`)
@@ -262,6 +263,7 @@ export default function SessionsPage() {
  }
  if (found.status === 'open' && timeReached) {
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  if (found.mySeat) {
@@ -283,6 +285,7 @@ export default function SessionsPage() {
  push('Participação confirmada! Aguardando o narrador abrir a mesa ao vivo.', 'info')
  }
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
  void qc.invalidateQueries({ queryKey: ['session-board'] })
  },
@@ -654,7 +657,7 @@ export default function SessionsPage() {
  </p>
  {publicJoin ? null : (
  <label className="block text-xs uppercase text-on-surface-variant">
- Código / senha
+ Código ou senha
  <input
  className="input-feudal mt-1 uppercase tracking-widest"
  value={accessCode}

@@ -15,6 +15,7 @@ import {
   MAX_SPECIALIZATIONS_PER_ORIGIN,
   normalizeCraftCompetenceKey,
   resolveCanonicalCraftFamily,
+  dieSidesFromNotation,
 } from '../lib/valdombraRules'
 import type { CraftSpecializationSelection, CreatedSkill } from '../types/profile'
 
@@ -64,6 +65,7 @@ type WizardState = {
   startLevel: 0 | 1
   sire: string
   concept: string
+  lore: string
   origin: string
   extraLanguage: string
   archetype: string | null
@@ -79,12 +81,16 @@ type WizardState = {
   hpDie: string
   hpRoll: number | null
   hpValue: number | null
+  hpRolledLocked: boolean
   manaDie: string
   manaRoll: number | null
   manaValue: number | null
+  manaRolledLocked: boolean
   caDie: string | null
   caBaseRoll: number | null
   caValue: number | null
+  caRolledLocked: boolean
+  draftRollToken: string | null
   oathAccepted: boolean
   selectedBlock: SelectedWizardBlock | null
   setSelectedBlock: (block: SelectedWizardBlock | null) => void
@@ -113,7 +119,7 @@ type WizardState = {
     patch: Partial<
       Pick<
         WizardState,
-        'name' | 'title' | 'sire' | 'concept' | 'origin' | 'extraLanguage' | 'ambition' | 'secretWeakness' | 'sireRelation'
+        'name' | 'title' | 'sire' | 'concept' | 'lore' | 'origin' | 'extraLanguage' | 'ambition' | 'secretWeakness' | 'sireRelation'
       >
     >,
   ) => void
@@ -128,7 +134,19 @@ type WizardState = {
     patch: Partial<
       Pick<
         WizardState,
-        'hpDie' | 'hpRoll' | 'hpValue' | 'manaDie' | 'manaRoll' | 'manaValue' | 'caDie' | 'caBaseRoll' | 'caValue'
+        | 'hpDie'
+        | 'hpRoll'
+        | 'hpValue'
+        | 'hpRolledLocked'
+        | 'manaDie'
+        | 'manaRoll'
+        | 'manaValue'
+        | 'manaRolledLocked'
+        | 'caDie'
+        | 'caBaseRoll'
+        | 'caValue'
+        | 'caRolledLocked'
+        | 'draftRollToken'
       >
     >,
   ) => void
@@ -234,6 +252,19 @@ function sanitizePersistedSkills(skills: CreatedSkill[] | undefined): CreatedSki
       attribute: typeof s.attribute === 'string' && s.attribute.trim() ? s.attribute.trim().slice(0, 80) : 'Força',
       attributeMod: Math.max(-10, Math.min(10, Math.floor(Number(s.attributeMod) || 0))),
       howItWorks: typeof s.howItWorks === 'string' ? s.howItWorks.slice(0, 2000) : '',
+      ...(typeof s.description === 'string' && s.description.trim() ? { description: s.description.slice(0, 2000) } : {}),
+      ...(typeof s.readySkillKey === 'string' && s.readySkillKey.trim()
+        ? { readySkillKey: s.readySkillKey.trim().slice(0, 120) }
+        : {}),
+      ...(typeof s.resourceName === 'string' && s.resourceName.trim()
+        ? { resourceName: s.resourceName.trim().slice(0, 80) }
+        : {}),
+      ...(s.maxCharges !== undefined
+        ? { maxCharges: Math.max(0, Math.min(5, Math.floor(Number(s.maxCharges) || 0))) }
+        : {}),
+      ...(s.currentCharges !== undefined
+        ? { currentCharges: Math.max(0, Math.min(5, Math.floor(Number(s.currentCharges) || 0))) }
+        : {}),
       ...(s.manaCost !== undefined ? { manaCost: Math.max(0, Math.min(100, Math.floor(Number(s.manaCost) || 0))) } : {}),
       ...(s.bloodCost !== undefined ? { bloodCost: Math.max(0, Math.min(10, Math.floor(Number(s.bloodCost) || 0))) } : {}),
       ...(typeof s.prerequisiteKey === 'string' && s.prerequisiteKey.trim()
@@ -264,9 +295,10 @@ const initial = {
   craftName: null as string | null,
   craftFamilies: [] as string[],
   craftSpecializations: [] as CraftSpecializationSelection[],
-  startLevel: 1 as 0 | 1,
+  startLevel: 0 as 0 | 1,
   sire: '',
   concept: '',
+  lore: '',
   origin: '',
   extraLanguage: '',
   archetype: null as string | null,
@@ -282,12 +314,16 @@ const initial = {
   hpDie: '1d10',
   hpRoll: null as number | null,
   hpValue: null as number | null,
+  hpRolledLocked: false,
   manaDie: '1d8',
   manaRoll: null as number | null,
   manaValue: null as number | null,
+  manaRolledLocked: false,
   caDie: null as string | null,
   caBaseRoll: null as number | null,
   caValue: null as number | null,
+  caRolledLocked: false,
+  draftRollToken: null as string | null,
   oathAccepted: false,
   selectedBlock: null as SelectedWizardBlock | null,
 }
@@ -358,18 +394,30 @@ export const useCharacterWizardStore = create<WizardState>()(
           sire: socialRank === 'Nobre' ? get().sire : '',
         }),
       setCharacterClass: (characterClass) => {
-        const profile = getOfficialClassProfile(characterClass)
+        const prev = get()
+        const oldProfile = getOfficialClassProfile(prev.characterClass)
+        const nextProfile = getOfficialClassProfile(characterClass)
+        const rescale = (val: number | null, oldDie: string | null | undefined, newDie: string | null | undefined) => {
+          if (val == null || !prev.draftRollToken) return null
+          const oldSides = dieSidesFromNotation(oldDie) ?? 8
+          const newSides = dieSidesFromNotation(newDie) ?? 8
+          if (oldSides <= 0 || newSides <= 0) return null
+          return Math.max(1, Math.min(newSides, Math.floor((val * newSides) / oldSides)))
+        }
+        const nextHp = rescale(prev.hpRoll, oldProfile?.hpDie ?? prev.hpDie, nextProfile?.hpDie ?? '1d8')
+        const nextMana = rescale(prev.manaRoll, oldProfile?.manaDie ?? prev.manaDie, nextProfile?.manaDie ?? '1d8')
+        const nextCa = rescale(prev.caBaseRoll, oldProfile?.caDie ?? prev.caDie, nextProfile?.caDie ?? null)
         set({
           characterClass,
-          hpDie: profile?.hpDie ?? '1d8',
-          manaDie: profile?.manaDie ?? '1d8',
-          caDie: profile?.caDie ?? null,
-          hpRoll: null,
-          hpValue: null,
-          manaRoll: null,
-          manaValue: null,
-          caBaseRoll: null,
-          caValue: null,
+          hpDie: nextProfile?.hpDie ?? '1d8',
+          manaDie: nextProfile?.manaDie ?? '1d8',
+          caDie: nextProfile?.caDie ?? null,
+          hpRoll: nextHp,
+          hpValue: nextHp,
+          manaRoll: nextMana,
+          manaValue: nextMana,
+          caBaseRoll: nextCa,
+          caValue: nextCa,
           virtues: initialVirtuesForClass(characterClass),
         })
       },
@@ -531,13 +579,18 @@ export const useCharacterWizardStore = create<WizardState>()(
           craftSpecializations: [],
           virtues: { ...defaultVirtues },
           createdSkills: [],
+          lore: '',
           hpRoll: null,
           hpValue: null,
+          hpRolledLocked: false,
           manaRoll: null,
           manaValue: null,
+          manaRolledLocked: false,
           caDie: null,
           caBaseRoll: null,
           caValue: null,
+          caRolledLocked: false,
+          draftRollToken: null,
         }),
     }),
     {
@@ -546,7 +599,7 @@ export const useCharacterWizardStore = create<WizardState>()(
         const persisted = (persistedState ?? {}) as Partial<WizardState>
         const merged = { ...currentState, ...persisted }
         const legacySocialRank =
-          merged.socialRank && /fera de baixo escal/i.test(merged.socialRank) ? 'Livre' : merged.socialRank
+          merged.socialRank && /fera de baixo escal/i.test(merged.socialRank) ? 'Pessoa livre' : merged.socialRank
         const validClass =
           merged.characterClass &&
           (CHARACTER_CLASS_OPTIONS as readonly string[]).includes(merged.characterClass)
@@ -588,10 +641,16 @@ export const useCharacterWizardStore = create<WizardState>()(
           caDie: classProfile?.caDie ?? null,
           hpRoll,
           hpValue: hpRoll,
+          hpRolledLocked: Boolean(merged.hpRolledLocked && hpRoll != null && merged.draftRollToken),
           manaRoll,
           manaValue: manaRoll,
+          manaRolledLocked: Boolean(merged.manaRolledLocked && manaRoll != null && merged.draftRollToken),
           caBaseRoll,
           caValue: caBaseRoll,
+          caRolledLocked: Boolean(merged.caRolledLocked && caBaseRoll != null && merged.draftRollToken),
+          draftRollToken: merged.draftRollToken ?? null,
+          startLevel: merged.startLevel === 1 ? (1 as const) : (0 as const),
+          lore: typeof merged.lore === 'string' ? merged.lore.slice(0, 4000) : '',
           craftFamilies,
           craftSpecializations,
           socialRank: legacySocialRank,
@@ -665,7 +724,7 @@ export const ABILITY_GROUPS = [
   {
     category: 'Perícias' as AbilityCategory,
     items: [
-      { key: 'empatiaAnimais', label: 'Empatia c/ Animais' },
+      { key: 'empatiaAnimais', label: 'Empatia com Animais' },
       { key: 'oficios', label: 'Ofícios' },
       { key: 'etiqueta', label: 'Etiqueta' },
       { key: 'armasBrancas', label: 'Armas Brancas' },

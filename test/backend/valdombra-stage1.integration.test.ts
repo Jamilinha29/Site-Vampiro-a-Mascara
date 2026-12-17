@@ -216,29 +216,117 @@ describe('Etapa 1 — Valdombra 1242: Fonte Única de Verdade, Catálogos e Vali
       })
     expect(badCa.status).toBe(400)
 
-    // Aceita rolagens válidas com Vigor + Inteligência somados aos totais
+    // 1) Rejeita hpRoll/manaRoll/caBaseRoll enviados manualmente sem token oficial do servidor
+    const spoofed = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Bardo Fraudado',
+        species: 'Mortal',
+        characterClass: 'Bardo',
+        hp: { current: 6, max: 6 },
+        vitals: { hpDie: '1d6', hpRoll: 6, caDie: '1d6', caBaseRoll: 6 },
+        balanceStats: { vigor: 2, inteligencia: 2 },
+      })
+    expect(spoofed.status).toBe(400)
+
+    // 2) Sorteio único oficial de HP, Mana e CA Base para Elementalista + trava de 1 única rolagem (409 na segunda)
+    const rHp = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ vitalKind: 'hp', characterClass: 'Elementalista', species: 'Mortal' })
+      .expect(200)
+    await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        draftRollToken: rHp.body.draftRollToken,
+        vitalKind: 'hp',
+        characterClass: 'Elementalista',
+        species: 'Mortal',
+      })
+      .expect(409)
+
+    const rMana = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        draftRollToken: rHp.body.draftRollToken,
+        vitalKind: 'mana',
+        characterClass: 'Elementalista',
+        species: 'Mortal',
+      })
+      .expect(200)
+
+    const rCa = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        draftRollToken: rMana.body.draftRollToken,
+        vitalKind: 'ca',
+        characterClass: 'Elementalista',
+        species: 'Mortal',
+      })
+      .expect(200)
+
+    const { hpRoll, manaRoll, caBaseRoll } = rCa.body.rolls
+    const expectedCaValue = Math.max(1, Math.floor(caBaseRoll / 2))
+
+    // Rejeita tentativa de adulterar o hpRoll assinado
+    await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Adulterado',
+        species: 'Mortal',
+        characterClass: 'Elementalista',
+        hp: { current: 9, max: 9 },
+        mana: { current: 9, max: 9 },
+        vitals: {
+          draftRollToken: rCa.body.draftRollToken,
+          hpDie: '1d6',
+          hpRoll: hpRoll === 6 ? 5 : 6,
+          manaDie: '1d12',
+          manaRoll,
+          caDie: '1d6',
+          caBaseRoll,
+        },
+        balanceStats: { vigor: 3, inteligencia: 2, forca: 1 },
+      })
+      .expect(403)
+
+    // Aceita rolagens oficiais assinadas somando Vigor/Inteligência e calcula CA = floor(caBaseRoll / 2)
     const valid = await request(app)
       .post('/api/v1/me/characters')
       .set('Authorization', `Bearer ${playerToken}`)
       .send({
-        name: 'Sir Roland',
+        name: 'Magus Valdombra',
         species: 'Mortal',
-        characterClass: 'Cavaleiro',
-        hp: { current: 14, max: 14 },
-        mana: { current: 7, max: 7 },
-        vitals: { hpDie: '1d12', hpRoll: 11, manaDie: '1d6', manaRoll: 5, caDie: '1d10', caBaseRoll: 8, caValue: 8 },
+        characterClass: 'Elementalista',
+        hp: { current: hpRoll + 3, max: hpRoll + 3 },
+        mana: { current: manaRoll + 2, max: manaRoll + 2 },
+        vitals: {
+          draftRollToken: rCa.body.draftRollToken,
+          hpDie: '1d6',
+          hpRoll,
+          manaDie: '1d12',
+          manaRoll,
+          caDie: '1d6',
+          caBaseRoll,
+          caValue: expectedCaValue,
+        },
         balanceStats: { vigor: 3, inteligencia: 2, forca: 1 },
       })
       .expect(201)
 
     expect(valid.body.vitals).toMatchObject({
-      hpDie: '1d12',
-      hpRoll: 11,
-      manaDie: '1d6',
-      manaRoll: 5,
-      caDie: '1d10',
-      caBaseRoll: 8,
-      caValue: 8,
+      hpDie: '1d6',
+      hpRoll,
+      manaDie: '1d12',
+      manaRoll,
+      caDie: '1d6',
+      caBaseRoll,
+      caValue: expectedCaValue,
       locked: true,
     })
   })
@@ -319,6 +407,16 @@ describe('Etapa 1 — Valdombra 1242: Fonte Única de Verdade, Catálogos e Vali
     expect(sameApt.status).toBe(400)
 
     // 5) Aceita exatamente 2 especializações de 2 ofícios distintos + 2 especialidades de 2 aptidões distintas
+    const okHp = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ vitalKind: 'hp', characterClass: 'Artífice', species: 'Mortal' })
+      .expect(200)
+    const okCa = await request(app)
+      .post('/api/v1/me/characters/creation-roll')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ draftRollToken: okHp.body.draftRollToken, vitalKind: 'ca', characterClass: 'Artífice', species: 'Mortal' })
+      .expect(200)
     const ok = await request(app)
       .post('/api/v1/me/characters')
       .set('Authorization', `Bearer ${playerToken}`)
@@ -326,9 +424,15 @@ describe('Etapa 1 — Valdombra 1242: Fonte Única de Verdade, Catálogos e Vali
         name: 'Mestre Artesão',
         species: 'Mortal',
         characterClass: 'Artífice',
-        hp: { current: 9, max: 9 },
+        hp: { current: okCa.body.rolls.hpRoll + 2, max: okCa.body.rolls.hpRoll + 2 },
         balanceStats: { vigor: 2, inteligencia: 2, labia: 1, prontidao: 1 },
-        vitals: { hpDie: '1d8', hpRoll: 7, manaDie: '1d8', manaRoll: 6, caDie: '1d8', caBaseRoll: 6 },
+        vitals: {
+          draftRollToken: okCa.body.draftRollToken,
+          hpDie: okCa.body.rolls.hpDie,
+          hpRoll: okCa.body.rolls.hpRoll,
+          caDie: okCa.body.rolls.caDie,
+          caBaseRoll: okCa.body.rolls.caBaseRoll,
+        },
         identityPatch: {
           craftFamilies: ['Metalurgia e Armamento', 'Saúde e Herbalismo'],
           craftSpecializations: [

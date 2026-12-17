@@ -10,9 +10,19 @@ function resolveInventoryMeta(entity: ChronicleEntity): {
   const relicLower = (entity.relicAmuletType ?? '').toLowerCase()
   const nameLower = entity.name.toLowerCase()
 
-  if (entity.consumableKind === 'food' || entity.shopCategory === 'consumables' || entity.kind === 'consumable') {
+  if (entity.shopCategory === 'materials') {
+    return { category: 'material' }
+  }
+  if (entity.shopCategory === 'food' || entity.consumableKind === 'food') {
+    return { category: 'food' }
+  }
+  if (entity.shopCategory === 'consumables' || entity.kind === 'consumable') {
     if (entity.shopCategory === 'services') return { category: 'other' }
+    if (equipLower.includes('aliment')) return { category: 'food' }
     return { category: 'elixir' }
+  }
+  if (equipLower === 'material' || equipLower === 'materiais' || equipLower.includes('reagente') || equipLower.includes('planta')) {
+    return { category: 'material' }
   }
   if (entity.classification === 'relic' || Boolean(entity.relicAmuletType)) {
     const isRing = /anel|aneis|anéis/.test(`${relicLower} ${nameLower}`)
@@ -60,9 +70,16 @@ export async function grantEntityToCharacter(
     .map((m) => `${m.value > 0 ? '+' : ''}${m.value} ${m.attr}`)
     .join(', ')
   const statsLabel = modLabel || entity.statsText || undefined
+  const healHp = entity.healHp
+  const healMana = entity.healMana
+  const healBlood = entity.healBlood
+  const firstMod = entity.attributeMods?.[0]
+  const bonusAttr = entity.bonusAttribute ?? firstMod?.attr
+  const bonusVal = entity.bonusValue ?? firstMod?.value
   for (let i = 0; i < copiesToAdd; i++) {
     inventory.push({
       id: randomUUID(),
+      sourceEntityId: entity.id,
       name: entity.name,
       description: entity.description,
       category: meta.category,
@@ -71,6 +88,13 @@ export async function grantEntityToCharacter(
       weightKg: entity.weightKg ?? 0.5,
       equipped: false,
       statsLabel,
+      quantity: 1,
+      ...(typeof healHp === 'number' && healHp > 0 ? { healHp: Math.floor(healHp) } : {}),
+      ...(typeof healMana === 'number' && healMana > 0 ? { healMana: Math.floor(healMana) } : {}),
+      ...(typeof healBlood === 'number' && healBlood > 0 ? { healBlood: Math.floor(healBlood) } : {}),
+      ...(meta.category === 'food' && bonusAttr && typeof bonusVal === 'number'
+        ? { bonusAttribute: bonusAttr, bonusValue: Math.floor(bonusVal) }
+        : {}),
     })
   }
   await upsertCharacter(email, { ...character, inventory })

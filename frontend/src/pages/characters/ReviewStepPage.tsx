@@ -9,6 +9,7 @@ import {
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import { normalizeKeySlug } from '../../lib/spreadsheetImport'
 import {
+  computeCaBaseFromRoll,
   computeInitiativeSpec,
   computeMaxHp,
   computeMaxMana,
@@ -33,9 +34,9 @@ const SPECIES_LABELS: Record<string, string> = {
 }
 
 function bondLabelForSpecies(species: string | null): string {
-  if (species === 'mortal') return 'Juramento / Alvo da Caçada'
+  if (species === 'mortal') return 'Juramento e Alvo da Caçada'
   if (species === 'outros') return 'Pacto ou Código de Origem'
-  return 'Vínculo com o Criador (Sire)'
+  return 'Vínculo com o Criador — Sire'
 }
 
 function normalizeGroupTitle(raw: string | null | undefined): string | null {
@@ -56,7 +57,7 @@ export default function ReviewStepPage() {
   const setOathAccepted = useCharacterWizardStore((s) => s.setOathAccepted)
 
   const virtues = useMemo(() => initialVirtuesForClass(store.characterClass), [store.characterClass])
-  const humanity = virtues.conscience + virtues.selfControl
+  const humanity = store.species === 'vampiro' ? 0 : 10
 
   const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === store.otherSpeciesKind)?.label
   const speciesResolved =
@@ -67,7 +68,7 @@ export default function ReviewStepPage() {
         : otherLabel
           ? `Outras espécies · ${otherLabel}${store.otherSpeciesType ? ` · ${store.otherSpeciesType}` : ''}`
           : 'Outras espécies'
-  const resources = resolveResourceProfile(speciesResolved)
+  const resources = resolveResourceProfile(speciesResolved, store.characterClass)
   const startingXp = compendium.rules.startingXp ?? 0
 
   const abilityLabelMap = useMemo(() => {
@@ -150,29 +151,31 @@ export default function ReviewStepPage() {
       value: store.craftFamilies.length > 0 ? store.craftFamilies.join(' · ') : null,
     },
     {
-      label: 'Especializações de ofício (máx. 2)',
+      label: 'Especializações de ofício — até 2',
       value:
         store.craftSpecializations.length > 0
           ? store.craftSpecializations
-              .map((s) => `${s.craftName} (${s.oficioOrigemId}${s.competenceKey ? ` · +1 ${s.competenceKey}` : ''})`)
+              .map((s) => `${s.craftName} · ${s.oficioOrigemId}${s.competenceKey ? ` · +1 ${s.competenceKey}` : ''}`)
               .join(' · ')
           : store.craftName,
     },
     { label: 'Idioma adicional', value: store.extraLanguage },
     { label: 'Apelido ou alcunha', value: store.title },
     { label: 'Origem', value: store.origin },
+    { label: 'Lore e história', value: store.lore.trim() || null },
   ].filter((row) => Boolean(row.value?.trim()))
 
   const classProfile = getOfficialClassProfile(store.characterClass)
   const hpRollVal = store.hpRoll ?? store.hpValue
   const manaRollVal = store.manaRoll ?? store.manaValue
   const caRollVal = store.caBaseRoll ?? store.caValue
+  const caBaseCalculated = caRollVal != null ? computeCaBaseFromRoll(caRollVal) : null
   const vigorMod = Math.max(0, Math.floor(store.attributes.vigor ?? 0))
   const manaAttrKey = getManaAttributeForClass(store.characterClass)
   const manaAttrLabel = OFFICIAL_ATTRIBUTE_LABELS[manaAttrKey]
   const manaAttrMod = Math.max(0, Math.floor(store.attributes[manaAttrKey] ?? 0))
   const finalHp = hpRollVal != null ? computeMaxHp(hpRollVal, store.attributes) : null
-  const finalMana = manaRollVal != null ? computeMaxMana(manaRollVal, store.characterClass, store.attributes) : null
+  const finalMana = resources.showMana && manaRollVal != null ? computeMaxMana(manaRollVal, store.characterClass, store.attributes) : null
   const hpDieLabel = classProfile?.hpDie ?? store.hpDie
   const manaDieLabel = classProfile?.manaDie ?? store.manaDie
   const caDieLabel = classProfile?.caDie ?? store.caDie
@@ -201,7 +204,7 @@ export default function ReviewStepPage() {
       label: 'HP',
       value:
         finalHp != null && hpRollVal != null
-          ? `${finalHp} (${hpRollVal} + ${vigorMod} Vigor) · ${hpDieLabel}`
+          ? `${finalHp} — ${hpRollVal} + ${vigorMod} Vigor · ${hpDieLabel}`
           : null,
     },
     ...(resources.showMana
@@ -210,34 +213,37 @@ export default function ReviewStepPage() {
             label: resources.manaLabel,
             value:
               finalMana != null && manaRollVal != null
-                ? `${finalMana} (${manaRollVal} + ${manaAttrMod} ${manaAttrLabel}) · ${manaDieLabel}`
+                ? `${finalMana} — ${manaRollVal} + ${manaAttrMod} ${manaAttrLabel} · ${manaDieLabel}`
                 : null,
           },
         ]
       : []),
-    ...(resources.showBlood ? [{ label: 'Pontos de Sangue', value: '10 / 10' }] : []),
+    ...(resources.showBlood ? [{ label: 'Pontos de Sangue', value: '10 de 10' }] : []),
     ...(resources.showWill
       ? [
           {
             label: 'Força de Vontade',
-            value: `${virtues.courage} / ${Math.max(5, virtues.courage || 5)}`,
+            value: `${virtues.courage} de ${Math.max(5, virtues.courage || 5)}`,
           },
         ]
       : []),
-    ...(resources.showDreamEssence ? [{ label: 'Essência dos Sonhos', value: '10 / 10' }] : []),
+    ...(resources.showDreamEssence ? [{ label: 'Essência dos Sonhos', value: '10 de 10' }] : []),
     {
       label: 'CA Base',
-      value: caRollVal != null ? `${caRollVal}${caDieLabel ? ` · ${caDieLabel}` : ''}` : null,
+      value:
+        caBaseCalculated != null && caRollVal != null
+          ? `${caBaseCalculated} — metade inteira do dado ${caRollVal}${caDieLabel ? ` · ${caDieLabel}` : ''}`
+          : null,
     },
     {
-      label: `Iniciativa (${initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'})`,
-      value: `${initSpec.formula} (mod +${initSpec.modifier})`,
+      label: `Iniciativa — ${initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'}`,
+      value: `${initSpec.formula} · mod +${initSpec.modifier}`,
     },
     ...(starterTool
-      ? [{ label: 'Ferramenta inicial (Comum)', value: starterTool.name }]
+      ? [{ label: 'Ferramenta inicial — Comum', value: starterTool.name }]
       : []),
     ...(craftIncome
-      ? [{ label: 'Renda de ofício', value: `${craftIncome.label} (${craftIncome.family})` }]
+      ? [{ label: 'Renda de ofício', value: `${craftIncome.label} — ${craftIncome.family}` }]
       : []),
   ].filter((row) => Boolean(row.value?.trim()))
 
@@ -253,7 +259,7 @@ export default function ReviewStepPage() {
               {store.name.trim() || 'Personagem sem nome'}
             </h2>
             <span className="badge-gold">
-              Nível {compendium.rules.allowLevelZero ? store.startLevel : 1}
+              Nível {store.startLevel ?? 0}
             </span>
           </div>
           <p className="mt-1 text-sm text-on-surface-variant">
@@ -263,7 +269,7 @@ export default function ReviewStepPage() {
               : ''}
             {store.otherSpeciesType ? ` · ${store.otherSpeciesType}` : ''}
             {store.clanName ? ` · ${store.clanName}` : ''}
-            {store.bloodlineName ? ` (${store.bloodlineName})` : ''}
+            {store.bloodlineName ? ` · ${store.bloodlineName}` : ''}
             {store.title ? ` · ${store.title}` : ''}
           </p>
           <p className="mt-1 text-xs text-on-surface-variant">
@@ -271,7 +277,7 @@ export default function ReviewStepPage() {
               store.socialRank ? `Condição: ${store.socialRank}` : null,
               store.characterClass ? `Classe: ${store.characterClass}` : null,
               store.craftName ? `Ofício: ${store.craftName}` : null,
-              store.sire ? `Senhor / Sire: ${store.sire}` : null,
+              store.sire ? `Senhor e Sire: ${store.sire}` : null,
               store.concept ? `Conceito: ${store.concept}` : null,
             ]
               .filter(Boolean)
@@ -349,7 +355,7 @@ export default function ReviewStepPage() {
           </Panel>
 
           {store.createdSkills.length > 0 ? (
-            <Panel title="Habilidades personalizadas">
+            <Panel title="Habilidades da ficha">
               <ul className="space-y-3">
                 {store.createdSkills.map((skill) => (
                   <li key={skill.id} className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-3">
@@ -357,11 +363,17 @@ export default function ReviewStepPage() {
                     <p className="text-[10px] tracking-wide text-secondary uppercase">
                       {skill.die} · {skill.attribute}{' '}
                       {skill.attributeMod >= 0 ? `+${skill.attributeMod}` : skill.attributeMod}
-                      {skill.manaCost ? ` · ${skill.manaCost} ${resources.manaLabel}` : ''}
-                      {skill.bloodCost ? ` · ${skill.bloodCost} Sangue` : ''}
+                      {resources.showMana && skill.manaCost ? ` · ${skill.manaCost} ${resources.manaLabel}` : ''}
+                      {resources.showBlood && skill.bloodCost ? ` · ${skill.bloodCost} Sangue` : ''}
+                      {(skill.maxCharges ?? 0) > 0 && skill.resourceName
+                        ? ` · ${skill.resourceName} — até ${skill.maxCharges}`
+                        : ''}
                     </p>
+                    {skill.description ? (
+                      <p className="mt-1 text-xs text-on-surface-variant">{skill.description}</p>
+                    ) : null}
                     {skill.howItWorks ? (
-                      <p className="mt-1 text-xs text-on-surface-variant">{skill.howItWorks}</p>
+                      <p className="mt-1 text-xs text-on-surface">{skill.howItWorks}</p>
                     ) : null}
                   </li>
                 ))}
@@ -399,7 +411,7 @@ export default function ReviewStepPage() {
                 ))}
               </dl>
             ) : (
-              <p className="text-xs text-on-surface-variant">Informe os dados rolados na Etapa 04 (Atributos).</p>
+              <p className="text-xs text-on-surface-variant">Informe os dados rolados na Etapa 04 — Atributos.</p>
             )}
             <p className="mt-2 text-[11px] text-on-surface-variant">
               Após concluir, as rolagens base ficam travadas. Ao subir de nível, o HP rola novamente o Dado HP da classe + Vigor; armaduras e escudos equipados somam à CA Base no inventário.
@@ -419,7 +431,7 @@ export default function ReviewStepPage() {
           ) : null}
 
           {devotionRows.length > 0 ? (
-            <Panel title="Identidade & Devoção">
+            <Panel title="Identidade e Devoção">
               <dl className="space-y-2 text-sm">
                 {devotionRows.map((r) => (
                   <Row key={r.label} label={r.label} value={r.value} />
@@ -431,8 +443,8 @@ export default function ReviewStepPage() {
           <Panel title="Juramento de lealdade" className="flex-1">
             <p className="mb-3 text-xs text-on-surface-variant">
               Ao concluir, o personagem será inscrito nos registros feudais da crônica com as regras da campanha ativa
-              (nível 0–{compendium.rules.maxLevel ?? 10}, Subclasse I no {compendium.rules.subclassLevel ?? 5} e II no{' '}
-              {compendium.rules.secondarySubclassLevel ?? 7}).
+              — nível 0 a {compendium.rules.maxLevel ?? 10}, Subclasse I no {compendium.rules.subclassLevel ?? 5} e II no{' '}
+              {compendium.rules.secondarySubclassLevel ?? 7}.
             </p>
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-subtle bg-surface p-3.5 text-sm transition hover:border-border-strong">
               <input

@@ -81,42 +81,38 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  </Block>
 
  <Block title="Identidade da conta e do narrador">
- <div className="grid gap-3 sm:grid-cols-2">
- <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
- Nome de exibição no login
- <input className="input-feudal mt-1" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
- </label>
- <label className="block text-xs uppercase text-on-surface-variant">
- Nome de usuário @
- <input
- className="input-feudal mt-1"
- value={handle}
- onChange={(e) => setHandle(e.target.value)}
- placeholder="@seu_usuario"
- />
- </label>
- <label className="block text-xs uppercase text-on-surface-variant">
- <span className="inline-flex items-center gap-1">
- E-mail de acesso
- <span className="material-symbols-outlined text-xs text-text-muted" title="Somente leitura" aria-hidden="true">
- lock
- </span>
- </span>
- <div className="relative mt-1">
- <span
- className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted"
- aria-hidden="true"
- >
- lock
- </span>
- <input
- className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
- value={profile.email}
- readOnly
- disabled
- />
- </div>
- </label>
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="field-label">Nome de exibição no login</span>
+            <input className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="field-label">Nome de usuário @</span>
+            <input
+              className="input-feudal"
+              value={handle}
+              onChange={(e) => setHandle(e.target.value)}
+              placeholder="@seu_usuario"
+            />
+          </label>
+          <label className="block">
+            <span className="field-label">E-mail de acesso</span>
+            <div className="relative">
+              <span
+                className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[17px] text-text-muted"
+                title="Somente leitura"
+                aria-hidden="true"
+              >
+                lock
+              </span>
+              <input
+                className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
+                value={profile.email}
+                readOnly
+                disabled
+              />
+            </div>
+          </label>
  <label className="block text-xs uppercase text-on-surface-variant">
  Título público do narrador
  <input

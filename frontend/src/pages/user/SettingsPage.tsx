@@ -41,31 +41,31 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  mutationFn: () => api.exportMyData(),
  onSuccess: (data) => {
  const rec = data as Record<string, unknown>
- const lines = [
- 'RELATÓRIO DE DADOS PESSOAIS (LGPD) — AS CRÔNICAS DE BELADONA',
- `Exportado em: ${new Date().toLocaleString('pt-BR')}`,
- `Titular: ${profile.displayName} (${profile.handle})`,
- `E-mail: ${profile.email}`,
- `Membro desde: ${profile.memberSince}`,
- `Personagens registrados: ${profile.characters.length}`,
- '',
- '--- PERSONAGENS ---',
- ...profile.characters.map(
- (c) => `- ${c.name} (${c.species}${c.clan ? ` / ${c.clan}` : ''}) · Nível ${c.level} · HP ${c.hp.current}/${c.hp.max}`,
- ),
- '',
- `Seções incluídas no registro: ${Object.keys(rec).join(', ')}`,
- ]
- const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
- const url = URL.createObjectURL(blob)
- const link = document.createElement('a')
- link.href = url
- link.download = 'beladona-meus-dados.txt'
- document.body.appendChild(link)
- link.click()
- link.remove()
- URL.revokeObjectURL(url)
- setFeedback({ text: 'Relatório de dados exportado (beladona-meus-dados.txt).', isError: false })
+      const lines = [
+        'RELATÓRIO DE DADOS PESSOAIS LGPD — AS CRÔNICAS DE BELADONA',
+        `Exportado em: ${new Date().toLocaleString('pt-BR')}`,
+        `Titular: ${profile.displayName} — ${profile.handle}`,
+        `E-mail: ${profile.email}`,
+        `Membro desde: ${profile.memberSince}`,
+        `Personagens registrados: ${profile.characters.length}`,
+        '',
+        '--- PERSONAGENS ---',
+        ...profile.characters.map(
+          (c) => `- ${c.name} · ${c.species}${c.clan ? ` · ${c.clan}` : ''} · Nível ${c.level} · HP ${c.hp.current} de ${c.hp.max}`,
+        ),
+        '',
+        `Seções incluídas no registro: ${Object.keys(rec).join(', ')}`,
+      ]
+      const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'beladona-meus-dados.txt'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      setFeedback({ text: 'Relatório de dados exportado em beladona-meus-dados.txt.', isError: false })
  },
  onError: (e: Error) => setFeedback({ text: e.message || 'Falha ao exportar dados.', isError: true }),
  })
@@ -138,42 +138,38 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  </SettingsSection>
 
  <SettingsSection title="Identidade da conta">
- <div className="grid gap-3 sm:grid-cols-2">
- <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
- Nome de exibição
- <input className="input-feudal mt-1" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
- </label>
- <label className="block text-xs uppercase text-on-surface-variant">
- Nome de usuário @
- <input
- className="input-feudal mt-1"
- value={handle}
- onChange={(e) => setHandle(e.target.value)}
- placeholder="@seu_usuario"
- />
- </label>
- <label className="block text-xs uppercase text-on-surface-variant">
- <span className="inline-flex items-center gap-1">
- E-mail de acesso
- <span className="material-symbols-outlined text-xs text-text-muted" title="Somente leitura" aria-hidden="true">
- lock
- </span>
- </span>
- <div className="relative mt-1">
- <span
- className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-text-muted"
- aria-hidden="true"
- >
- lock
- </span>
- <input
- className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
- value={profile.email}
- readOnly
- disabled
- />
- </div>
- </label>
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="field-label">Nome de exibição</span>
+            <input className="input-feudal" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="field-label">Nome de usuário @</span>
+            <input
+              className="input-feudal"
+              value={handle}
+              onChange={(e) => setHandle(e.target.value)}
+              placeholder="@seu_usuario"
+            />
+          </label>
+          <label className="block">
+            <span className="field-label">E-mail de acesso</span>
+            <div className="relative">
+              <span
+                className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[17px] text-text-muted"
+                title="Somente leitura"
+                aria-hidden="true"
+              >
+                lock
+              </span>
+              <input
+                className="input-feudal input-feudal--icon cursor-not-allowed bg-bg-inset/60 text-text-secondary opacity-80"
+                value={profile.email}
+                readOnly
+                disabled
+              />
+            </div>
+          </label>
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
  Biografia do jogador
  <textarea
@@ -281,11 +277,11 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  </button>
  </footer>
 
- <SettingsSection title="Privacidade e dados pessoais (LGPD)">
- <p className="text-sm text-on-surface-variant">
- Exercite seus direitos garantidos pela Lei Geral de Proteção de Dados (Lei nº 13.709/2018): exporte uma cópia
- completa dos seus dados ou solicite a eliminação definitiva da conta.
- </p>
+      <SettingsSection title="Privacidade e dados pessoais — LGPD">
+        <p className="text-sm text-on-surface-variant">
+          Exercite seus direitos garantidos pela Lei Geral de Proteção de Dados — Lei nº 13.709 de 2018: exporte uma cópia
+          completa dos seus dados ou solicite a eliminação definitiva da conta.
+        </p>
  <div className="mt-3 flex flex-wrap gap-2">
  <button
  type="button"

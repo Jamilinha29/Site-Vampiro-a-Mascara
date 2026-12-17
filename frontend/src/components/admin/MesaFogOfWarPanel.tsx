@@ -209,7 +209,7 @@ export function MesaFogOfWarPanel({ sessionId, live, handout }: Props) {
           <input
             aria-label="Título no Diário do Grupo"
             className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-4"
-            placeholder="Título (ex: Cripta de Morvain)"
+            placeholder="Título — ex: Cripta de Morvain"
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
           />

@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { parseXlsxWorkbook, workbookToEntityCandidates } from '../../lib/spreadsheetImport'
 import { parseSpreadsheetFile } from '../../lib/spreadsheetParser'
 import { useToast } from '../ui/useToast'
 import { FileDropzone } from '../ui/FileDropzone'
+import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 
@@ -29,7 +31,7 @@ const DEFAULT_FIELD_MAP: Record<string, string> = {
 
 const TARGET_FIELDS = [
   { key: 'name', label: 'Nome' },
-  { key: 'kind', label: 'Tipo (npc, monster, equipment, consumable, archive)' },
+  { key: 'kind', label: 'Tipo do registro' },
   { key: 'description', label: 'Descrição' },
   { key: 'shopCategory', label: 'Categoria da loja' },
   { key: 'archiveCategory', label: 'Categoria do glossário' },
@@ -39,8 +41,12 @@ const TARGET_FIELDS = [
 
 type Preview = {
   preview: true
+  mode?: 'complement' | 'sync' | 'skip'
   create: number
+  completed?: number
+  kept?: number
   duplicate: number
+  removed?: number
   rejected: number
   rejections: Array<{ line: number; name?: string; message: string }>
   total: number
@@ -54,10 +60,28 @@ export function AdminEntityImportPanel() {
   const [columns, setColumns] = useState<string[]>([])
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({})
   const [defaultKind, setDefaultKind] = useState<'npc' | 'monster' | 'equipment' | 'consumable' | 'archive'>('equipment')
+  const [fromWorkbook, setFromWorkbook] = useState(false)
+  const [removeMissing, setRemoveMissing] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
 
   async function handleFileLoad(file: File) {
     try {
+      const lower = file.name.toLowerCase()
+      if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
+        const buffer = await file.arrayBuffer()
+        const wb = await parseXlsxWorkbook(buffer)
+        const entityCandidates = workbookToEntityCandidates(wb.sheets)
+        if (entityCandidates.length > 0) {
+          setRows(entityCandidates)
+          setColumns([])
+          setColumnMapping({})
+          setFromWorkbook(true)
+          setFileName(file.name)
+          setPreview(null)
+          push(`${entityCandidates.length} itens reconhecidos na planilha ${file.name}.`, 'success')
+          return
+        }
+      }
       const parsedRows = await parseSpreadsheetFile(file)
       if (parsedRows.length === 0) {
         push('A planilha selecionada está vazia ou sem linhas de dados.', 'error')
@@ -72,9 +96,10 @@ export function AdminEntityImportPanel() {
       setRows(parsedRows)
       setColumns(headers)
       setColumnMapping(initialMap)
+      setFromWorkbook(false)
       setFileName(file.name)
       setPreview(null)
-      push(`${parsedRows.length} linha(s) carregadas de ${file.name}.`, 'success')
+      push(`${parsedRows.length} linhas carregadas de ${file.name}.`, 'success')
     } catch {
       push('Não foi possível ler a planilha. Envie um arquivo .xlsx ou .csv válido.', 'error')
     }
@@ -82,34 +107,48 @@ export function AdminEntityImportPanel() {
 
   const importMutation = useMutation({
     mutationFn: async (previewOnly: boolean) => {
-      const prepared = rows.map((row) => ({
-        kind: defaultKind,
-        ...row,
-      }))
+      const prepared = fromWorkbook
+        ? rows
+        : rows.map((row) => ({
+            kind: defaultKind,
+            ...row,
+          }))
       const fieldMap: Record<string, string> = { ...DEFAULT_FIELD_MAP }
       for (const [colName, target] of Object.entries(columnMapping)) {
         if (target) fieldMap[colName] = target
       }
-      return api.adminImportEntities(prepared, { fieldMap, preview: previewOnly })
+      return api.adminImportEntities(prepared, {
+        ...(fromWorkbook ? {} : { fieldMap }),
+        preview: previewOnly,
+        mode: removeMissing ? 'sync' : 'complement',
+      })
     },
     onSuccess: (result, previewOnly) => {
       if (previewOnly && 'preview' in result && result.preview) {
         setPreview(result as Preview)
+        const comp = result.completed ?? 0
+        const kept = result.kept ?? result.duplicate
         push(
-          `Prévia: ${result.create} novos, ${result.duplicate} duplicados, ${result.rejected} rejeitados.`,
+          `Prévia: ${result.create} novos · ${comp} completados · ${kept} já existentes mantidos`,
           'success',
         )
         return
       }
-      const imported = 'imported' in result ? result.imported : 0
-      const skipped = 'skipped' in result ? result.skipped : 0
-      push(`Importados ${imported} itens · ${skipped} ignorados por duplicata.`, 'success')
+      const commit = 'imported' in result ? result : null
+      const imported = commit?.imported ?? 0
+      const completed = commit?.completed ?? 0
+      const kept = commit?.kept ?? commit?.skipped ?? 0
+      push(
+        `Importação concluída: ${imported} novos · ${completed} completados · ${kept} já existentes mantidos.`,
+        'success',
+      )
       void qc.invalidateQueries({ queryKey: ['admin-entities'] })
       void qc.invalidateQueries({ queryKey: ['admin-shop-levels'] })
       invalidatePlayerPublishedContent(qc)
       setPreview(null)
       setRows([])
       setColumns([])
+      setFromWorkbook(false)
       setFileName('')
     },
     onError: (error: Error) => push(error.message, 'error'),
@@ -121,38 +160,51 @@ export function AdminEntityImportPanel() {
         Importar catálogo por planilha
       </h2>
       <p className="text-xs text-on-surface-variant">
-        Envie uma planilha Excel (.xlsx / .xls) ou CSV e associe as colunas visualmente abaixo.
+        Envie a planilha mestra .xlsx, planilhas individuais de Monstros, Grimório, Equipamentos, Consumíveis e Materiais, ou CSV.
       </p>
 
-      <label className="block text-xs text-on-surface-variant">
-        Tipo padrão das linhas (quando não houver coluna Tipo)
-        <select
-          className="input-feudal mt-1 w-full text-xs normal-case"
-          value={defaultKind}
-          onChange={(e) => setDefaultKind(e.target.value as typeof defaultKind)}
-        >
-          <option value="equipment">Equipamento</option>
-          <option value="consumable">Consumível</option>
-          <option value="monster">Monstro</option>
-          <option value="npc">NPC</option>
-          <option value="archive">Glossário / Grimório</option>
-        </select>
-      </label>
+      {!fromWorkbook ? (
+        <label className="block text-xs text-on-surface-variant">
+          Tipo padrão das linhas — quando não houver coluna Tipo
+          <select
+            className="input-feudal mt-1 w-full text-xs normal-case"
+            value={defaultKind}
+            onChange={(e) => setDefaultKind(e.target.value as typeof defaultKind)}
+          >
+            <option value="equipment">Equipamento</option>
+            <option value="consumable">Consumível</option>
+            <option value="monster">Monstro</option>
+            <option value="npc">NPC</option>
+            <option value="archive">Grimório</option>
+          </select>
+        </label>
+      ) : null}
 
       <FileDropzone
         variant="compact"
         icon="table_view"
         ariaLabel="Selecionar planilha Excel ou CSV"
-        label={fileName ? `Planilha carregada: ${fileName} (${rows.length} linhas)` : 'Carregar planilha (.xlsx, .xls ou .csv)'}
-        hint="Importação 100% visual com prévia antes de confirmar"
-        accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        label={fileName ? `Planilha carregada: ${fileName} — ${rows.length} linhas` : 'Carregar planilha .xlsx ou .csv'}
+        hint="Modo Complementar padrão — prévia visual antes de confirmar"
+        accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onFilesSelected={(files) => {
           const file = files[0]
           if (file) void handleFileLoad(file)
         }}
       />
 
-      {columns.length > 0 ? (
+      <ToggleSwitch
+        checked={removeMissing}
+        disabled={importMutation.isPending}
+        onChange={(checked) => {
+          setRemoveMissing(checked)
+          setPreview(null)
+        }}
+        label="Remover itens ausentes desta planilha"
+        description="Desmarcado por padrão: cria novos itens e completa campos vazios sem apagar imagens salvas."
+      />
+
+      {columns.length > 0 && !fromWorkbook ? (
         <div className="space-y-2 rounded border border-outline-variant/35 bg-surface-container-low/40 p-3">
           <p className="text-[11px] font-semibold uppercase text-secondary">Associação visual de colunas</p>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -167,7 +219,7 @@ export function AdminEntityImportPanel() {
                     setPreview(null)
                   }}
                 >
-                  <option value="">Ignorar / automático</option>
+                  <option value="">Ignorar ou automático</option>
                   {TARGET_FIELDS.map((f) => (
                     <option key={f.key} value={f.key}>
                       {f.label}
@@ -183,7 +235,10 @@ export function AdminEntityImportPanel() {
       {preview ? (
         <div className="rounded border border-white/10 p-3 text-sm" role="status">
           <p>
-            Prévia: {preview.create} criar · {preview.duplicate} duplicados · {preview.rejected} rejeitados
+            Prévia: {preview.create} novos · {preview.completed ?? 0} completados ·{' '}
+            {preview.kept ?? preview.duplicate} já existentes mantidos
+            {preview.removed ? ` · ${preview.removed} removidos` : ''}
+            {preview.rejected ? ` · ${preview.rejected} rejeitados` : ''}
           </p>
           {preview.rejections.length ? (
             <ul className="mt-2 max-h-32 overflow-auto text-xs text-primary">

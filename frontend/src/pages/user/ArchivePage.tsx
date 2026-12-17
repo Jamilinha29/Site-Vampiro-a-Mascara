@@ -564,7 +564,7 @@ export default function ArchivePage() {
  />
  <DetailStat
  icon="hourglass_empty"
- label="Custo / recarga"
+ label="Custo e recarga"
  value={
  selected.cooldownText ??
  (selected.priceGold || selected.priceSilver || selected.priceCopper
