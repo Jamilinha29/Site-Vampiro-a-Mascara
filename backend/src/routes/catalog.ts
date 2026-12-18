@@ -27,6 +27,8 @@ import {
 import { ATTRIBUTE_KEYS } from '../services/characterCreationRules.js'
 import { getSupabaseAdmin } from '../services/supabaseClient.js'
 import { OFFICIAL_CLASS_PROFILES } from '../services/valdombraRules.js'
+import { resolveUserFromAuthHeader } from '../services/supabaseAuth.js'
+import { isStaffRole, projectReferenceForViewer, scrubForPlayer } from '../services/playerCatalogAccess.js'
 
 const CLANS = [
   'Banu Haqim',
@@ -72,11 +74,18 @@ catalogRouter.get('/progression', async (_req, res, next) => {
   }
 })
 
+async function catalogViewer(req: { headers: { authorization?: string } }) {
+  const user = await resolveUserFromAuthHeader(req.headers.authorization).catch(() => null)
+  return { staff: isStaffRole(user?.role) }
+}
+
 catalogRouter.get('/compendium', async (req, res, next) => {
   try {
     await Promise.all([syncRulesIfStale(), refreshReferenceFromDatabase()])
     const rules = readRules()
-    const includeProposed = req.query.includeProposed === '1' || req.query.includeProposed === 'true'
+    const viewer = await catalogViewer(req)
+    const includeProposed =
+      viewer.staff && (req.query.includeProposed === '1' || req.query.includeProposed === 'true')
     const eraFilter = (rules.era ?? 'fantasia_medieval') as 'medieval' | 'fantasia_medieval' | 'moderna' | 'todas'
     const allowEpochDependent = Boolean(rules.allowEpochDependent)
     const enabledGroups = new Set((rules.enabledOptionalGroups ?? []).map((g) => g.toLowerCase()))
@@ -98,26 +107,39 @@ catalogRouter.get('/compendium', async (req, res, next) => {
       })
     }
 
-    res.json({
-      rules,
-      attributes: listEffectiveReference('attribute', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+    const listed = {
+      attributes: listEffectiveReference('attribute', { era: eraFilter, allowEpochDependent, includeProposed }),
       aptitudes: listReference('aptitude'),
       abilities: filterOptionalByCampaign(
-        listEffectiveReference('ability', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+        listEffectiveReference('ability', { era: eraFilter, allowEpochDependent, includeProposed }),
       ),
       readySkills: listEffectiveReference('ready_skill', {
         era: eraFilter,
         allowEpochDependent,
-        includeProposed: true,
+        includeProposed,
       }),
-      crafts: listEffectiveReference('craft', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+      crafts: listEffectiveReference('craft', { era: eraFilter, allowEpochDependent, includeProposed }),
       resources: filterOptionalByCampaign(
-        listEffectiveReference('resource', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+        listEffectiveReference('resource', { era: eraFilter, allowEpochDependent, includeProposed }),
       ),
       conditions: filterOptionalByCampaign(
-        listEffectiveReference('condition', { era: eraFilter, allowEpochDependent, includeProposed: true }),
+        listEffectiveReference('condition', { era: eraFilter, allowEpochDependent, includeProposed }),
         'condition',
       ),
+    }
+    res.json({
+      rules,
+      ...(!viewer.staff
+        ? {
+            attributes: scrubForPlayer(listed.attributes),
+            aptitudes: scrubForPlayer(listed.aptitudes),
+            abilities: scrubForPlayer(listed.abilities),
+            readySkills: scrubForPlayer(listed.readySkills),
+            crafts: scrubForPlayer(listed.crafts),
+            resources: scrubForPlayer(listed.resources),
+            conditions: scrubForPlayer(listed.conditions),
+          }
+        : listed),
       classProfiles: OFFICIAL_CLASS_PROFILES,
       screens: listCompendiumScreens(),
     })
@@ -134,17 +156,22 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
       return
     }
     await Promise.all([syncRulesIfStale(), refreshReferenceFromDatabase()])
+    const viewer = await catalogViewer(req)
     if (kind.data === 'ready_skill' || isCompendiumKind(kind.data)) {
       const rules = readRules()
-      const includeProposed = req.query.includeProposed === '1' || req.query.includeProposed === 'true'
+      const includeProposed =
+        viewer.staff && (req.query.includeProposed === '1' || req.query.includeProposed === 'true')
       const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim() : undefined
       res.json(
-        listEffectiveReference(kind.data, {
-          era: rules.era ?? 'fantasia_medieval',
-          allowEpochDependent: Boolean(rules.allowEpochDependent),
-          group,
-          includeProposed,
-        }),
+        projectReferenceForViewer(
+          listEffectiveReference(kind.data, {
+            era: rules.era ?? 'fantasia_medieval',
+            allowEpochDependent: Boolean(rules.allowEpochDependent),
+            group,
+            includeProposed,
+          }),
+          viewer.staff,
+        ),
       )
       return
     }
@@ -160,43 +187,20 @@ catalogRouter.get('/reference/:kind', async (req, res, next) => {
         return cat.includes(categoryToken)
       })
       const seen = new Set(fromEquipment.map((r) => r.name.trim().toLowerCase()))
-      res.json([...fromEquipment, ...legacy.filter((r) => !seen.has(r.name.trim().toLowerCase()))])
+      res.json(
+        projectReferenceForViewer(
+          [...fromEquipment, ...legacy.filter((r) => !seen.has(r.name.trim().toLowerCase()))],
+          viewer.staff,
+        ),
+      )
       return
     }
     const rows = listReference(kind.data)
     const group = typeof req.query.group === 'string' && req.query.group.trim() ? req.query.group.trim().toLowerCase() : ''
     const filtered = group ? rows.filter((r) => (r.groupName ?? '').trim().toLowerCase() === group) : rows
-    if (kind.data === 'npc' || kind.data === 'monster_type') {
-      const secretMetaKeys = new Set([
-        'secret',
-        'secretNote',
-        'narratorNotes',
-        'hiddenAffiliation',
-        'organization',
-        'sceneTrigger',
-        'signs',
-        'weaknesses',
-        'resistances',
-        'phase2Posture',
-        'phase2Abilities',
-        'phase2Resistances',
-        'phase2TriggerText',
-        'publishToPlayers',
-      ])
-      const scrubbed = filtered
-        .filter((r) => kind.data !== 'npc' || String(r.metadata?.npcSection ?? '') !== 'campanha')
-        .map((r) => {
-          if (!r.metadata) return r
-          const cleanMeta: Record<string, unknown> = {}
-          for (const [k, v] of Object.entries(r.metadata)) {
-            if (!secretMetaKeys.has(k)) cleanMeta[k] = v
-          }
-          return { ...r, metadata: cleanMeta }
-        })
-      res.json(scrubbed)
-      return
-    }
-    res.json(filtered)
+    const withoutNpcCampaign =
+      kind.data === 'npc' ? filtered.filter((row) => String(row.metadata?.npcSection ?? '') !== 'campanha') : filtered
+    res.json(projectReferenceForViewer(withoutNpcCampaign, viewer.staff))
   } catch (e) {
     next(e)
   }
@@ -258,25 +262,28 @@ catalogRouter.get('/subclasses', async (req, res, next) => {
   }
 })
 
-catalogRouter.get('/clans', async (_req, res, next) => {
+catalogRouter.get('/clans', async (req, res, next) => {
   try {
     await refreshReferenceFromDatabase()
     const importedClans = listReference('vampire_clan')
     if (importedClans.length > 0) {
+      const viewer = await catalogViewer(req)
       res.json(
-        importedClans.map((row) => ({
-          id: row.id,
-          name: row.name,
-          slug: row.name
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, ''),
-          groupName: row.groupName ?? '',
-          description: row.description,
-          metadata: row.metadata ?? {},
-        })),
+        scrubForPlayer(
+          importedClans.map((row) => ({
+            id: row.id,
+            name: row.name,
+            slug: row.name
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, ''),
+            groupName: row.groupName ?? '',
+            description: row.description,
+            metadata: viewer.staff ? (row.metadata ?? {}) : scrubForPlayer(row.metadata ?? {}),
+          })),
+        ),
       )
       return
     }
@@ -309,12 +316,13 @@ catalogRouter.get('/cathedrals', async (req, res, next) => {
       return row.faithPath === path
     })
 
+    const viewer = await catalogViewer(req)
     res.json(
       faiths.map((row) => ({
         id: row.id,
         name: row.name,
         faithPath: row.faithPath,
-        metadata: row.metadata ?? {},
+        metadata: viewer.staff ? (row.metadata ?? {}) : scrubForPlayer(row.metadata ?? {}),
         precepts: (row.description ?? '')
           .split(/[·|;]/)
           .map((s) => s.trim())

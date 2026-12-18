@@ -34,7 +34,6 @@ import {
   resolveCanonicalCraftFamily,
   resolveEffectiveClassProfile,
   resolvePrimaryCraftFamily,
-  resolveSpeciesTraitRaceKey,
   sumEquippedDefenseBonus,
   type SubclassDiceOverride,
 } from './valdombraRules.js'
@@ -47,6 +46,7 @@ export type MigrationCatalogInput =
       equipment?: readonly ReferenceEntry[]
       subclasses?: readonly ReferenceEntry[]
       crafts?: readonly ReferenceEntry[]
+      mortalOrders?: readonly ReferenceEntry[]
     }
   | null
   | undefined
@@ -71,25 +71,29 @@ function normalizeCatalog(catalog: MigrationCatalogInput): {
   equipment: readonly ReferenceEntry[]
   subclasses: readonly ReferenceEntry[]
   crafts: readonly ReferenceEntry[]
+  mortalOrders: readonly ReferenceEntry[]
 } {
-  if (!catalog) return { equipment: [], subclasses: [], crafts: [] }
+  if (!catalog) return { equipment: [], subclasses: [], crafts: [], mortalOrders: [] }
   if (Array.isArray(catalog)) {
     const entries = catalog as readonly ReferenceEntry[]
     return {
       equipment: entries.filter((e) => e.kind === 'equipment_type'),
       subclasses: entries.filter((e) => e.kind === 'subclass'),
       crafts: entries.filter((e) => e.kind === 'craft'),
+      mortalOrders: entries.filter((e) => e.kind === 'mortal_order'),
     }
   }
   const obj = catalog as {
     equipment?: readonly ReferenceEntry[]
     subclasses?: readonly ReferenceEntry[]
     crafts?: readonly ReferenceEntry[]
+    mortalOrders?: readonly ReferenceEntry[]
   }
   return {
     equipment: obj.equipment ?? [],
     subclasses: obj.subclasses ?? [],
     crafts: obj.crafts ?? [],
+    mortalOrders: obj.mortalOrders ?? [],
   }
 }
 
@@ -352,8 +356,11 @@ function auditAndRebalanceCharacterStats(params: {
   rawStats: Record<string, number> | null | undefined
   safeLevel: number
   species?: string | null
+  hasExplicitClaimedRewardLevels?: boolean
   claimedRewardLevels?: number[]
+  levelUpHistory?: CharacterLevelUpEntry[]
   pendingRewards?: { aptitudePoints?: number; attributePoints?: number } | null
+  studyGrants?: ProfileCharacter['studyGrants']
   alreadyAudited?: boolean
   existingHistory?: CharacterProfileHistoryList
 }): {
@@ -373,26 +380,77 @@ function auditAndRebalanceCharacterStats(params: {
     working[k] = Math.max(0, Math.floor(num))
   }
 
-  const levelsToCount =
-    Array.isArray(params.claimedRewardLevels) && params.claimedRewardLevels.length > 0
-      ? new Set(params.claimedRewardLevels.map((n) => Math.trunc(n)))
-      : new Set(Array.from({ length: Math.min(20, params.safeLevel) }, (_, i) => i + 1))
+  const hasExplicitClaimed = Boolean(
+    params.hasExplicitClaimedRewardLevels && Array.isArray(params.claimedRewardLevels),
+  )
+  const recordedLevelUps = (params.levelUpHistory ?? [])
+    .map((entry) => Math.trunc(entry.level))
+    .filter((lv) => lv >= 1 && lv <= 20)
+  const hasReliableLevelHistory = hasExplicitClaimed || recordedLevelUps.length > 0
 
-  const earnedAttrFromLevels = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
+  const appliedStudyAttr = (params.studyGrants ?? [])
+    .filter((g) => g.status === 'applied' && g.targetKind === 'attribute' && g.delta > 0)
+    .reduce((sum, g) => sum + Math.floor(g.delta), 0)
+  const appliedStudyApt = (params.studyGrants ?? [])
+    .filter((g) => g.status === 'applied' && g.targetKind === 'aptitude' && g.delta > 0)
+    .reduce((sum, g) => sum + Math.floor(g.delta), 0)
+
+  // Seção 11: desconsiderar nível de criação (0 ou 1 sem evolução) e bônus presumidos de Humano ou Elfo.
+  const levelsToCount = new Set<number>()
+  if (hasExplicitClaimed) {
+    for (const lv of params.claimedRewardLevels ?? []) {
+      const clean = Math.trunc(lv)
+      if (clean >= 1 && clean <= 20) levelsToCount.add(clean)
+    }
+  } else {
+    for (const lv of recordedLevelUps) {
+      levelsToCount.add(lv)
+    }
+  }
+
+  const earnedAttrFromRecorded = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
     (s, e) => s + e.attributePoints,
     0,
   )
-  const earnedAptFromLevels = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
+  const earnedAptFromRecorded = LEVEL_PROGRESSION_TABLE.filter((e) => levelsToCount.has(e.level)).reduce(
     (s, e) => s + e.aptitudePoints,
     0,
   )
   const unspentAttr = Math.max(0, Math.floor(params.pendingRewards?.attributePoints ?? 0))
   const unspentApt = Math.max(0, Math.floor(params.pendingRewards?.aptitudePoints ?? 0))
-  const raceKey = resolveSpeciesTraitRaceKey(params.species)
-  const racialAptBonus = params.safeLevel >= 1 && (raceKey === 'humano' || raceKey === 'elfo') ? 1 : 0
 
-  const allowedAttrBudget = 6 + Math.max(0, earnedAttrFromLevels - unspentAttr)
-  const allowedAptBudget = INITIAL_APTITUDE_POINTS + Math.max(0, earnedAptFromLevels - unspentApt) + racialAptBonus
+  const provenAttrBudget = 6 + Math.max(0, earnedAttrFromRecorded - unspentAttr) + appliedStudyAttr
+  const provenAptBudget =
+    INITIAL_APTITUDE_POINTS + Math.max(0, earnedAptFromRecorded - unspentApt) + appliedStudyApt
+
+  // Seção 11: ficha de nível > 1 sem histórico confiável de evolução:
+  // - Só reduz excesso comprovado acima do máximo teórico para o nível (sem bônus racial presumido);
+  // - Se houver pontos acima do orçamento inicial mas dentro do teto teórico do nível, sinaliza revisão sem descontar.
+  let allowedAttrBudget = provenAttrBudget
+  let allowedAptBudget = provenAptBudget
+  let uncertainHistoryFlag = false
+  if (params.safeLevel > 1 && !hasReliableLevelHistory) {
+    const maxLevels = new Set(Array.from({ length: Math.min(20, params.safeLevel) }, (_, i) => i + 1))
+    const maxEarnedAttr = LEVEL_PROGRESSION_TABLE.filter((e) => maxLevels.has(e.level)).reduce(
+      (s, e) => s + e.attributePoints,
+      0,
+    )
+    const maxEarnedApt = LEVEL_PROGRESSION_TABLE.filter((e) => maxLevels.has(e.level)).reduce(
+      (s, e) => s + e.aptitudePoints,
+      0,
+    )
+    allowedAttrBudget = 6 + Math.max(0, maxEarnedAttr - unspentAttr) + appliedStudyAttr
+    allowedAptBudget =
+      INITIAL_APTITUDE_POINTS + Math.max(0, maxEarnedApt - unspentApt) + appliedStudyApt
+    const totalAttrNow = OFFICIAL_ATTRIBUTE_KEYS.reduce((s, k) => s + (working[k] ?? 0), 0)
+    const totalAptNow = OFFICIAL_APTITUDE_KEYS.reduce((s, k) => s + (working[k] ?? 0), 0)
+    if (
+      (totalAttrNow > provenAttrBudget && totalAttrNow <= allowedAttrBudget) ||
+      (totalAptNow > provenAptBudget && totalAptNow <= allowedAptBudget)
+    ) {
+      uncertainHistoryFlag = true
+    }
+  }
 
   const attrResult = rebalanceStatsToBudget(working, OFFICIAL_ATTRIBUTE_KEYS, allowedAttrBudget)
   working = attrResult.nextStats
@@ -406,7 +464,7 @@ function auditAndRebalanceCharacterStats(params: {
       (adj) => `${adj.key} de ${adj.from} para ${adj.to}`,
     )
     nextHistory.unshift({
-      id: `audit-${params.safeLevel}-${totalRemoved}`,
+      id: `audit-v2-${params.safeLevel}-${totalRemoved}`,
       at: new Date().toISOString(),
       kind: 'system',
       title: 'Auditoria automática de pontos da ficha',
@@ -417,7 +475,7 @@ function auditAndRebalanceCharacterStats(params: {
   return {
     stats: working,
     historyEntries: nextHistory.slice(0, 60),
-    needsNarratorStatsAudit: totalRemoved > 0 && params.safeLevel > 0,
+    needsNarratorStatsAudit: uncertainHistoryFlag || (totalRemoved > 0 && params.safeLevel > 0),
   }
 }
 
@@ -427,7 +485,7 @@ export function migrateCharacterSheet(
   rawSheet: LegacyCharacterMigrationInput,
   catalog?: MigrationCatalogInput,
 ): ProfileCharacter {
-  const { equipment, subclasses, crafts } = normalizeCatalog(catalog)
+  const { equipment, subclasses, crafts, mortalOrders } = normalizeCatalog(catalog)
   const equipmentById = new Map<string, ReferenceEntry>()
   const equipmentByName = new Map<string, ReferenceEntry>()
   for (const entry of equipment) {
@@ -446,17 +504,23 @@ export function migrateCharacterSheet(
   const safeHpMax = Math.max(1, toInt(cloned.hp?.max ?? 10, 10))
   const safeHpCurrent = Math.max(0, Math.min(safeHpMax, toInt(cloned.hp?.current ?? safeHpMax, safeHpMax)))
 
-  const existingClaimed = Array.isArray(cloned.claimedRewardLevels)
-    ? cloned.claimedRewardLevels.map((n) => Math.trunc(n)).filter((n) => n >= 1 && n <= 20)
-    : Array.from({ length: Math.min(20, safeLevel) }, (_, i) => i + 1)
+  const hasExplicitClaimed = Array.isArray(cloned.claimedRewardLevels)
+  const existingClaimed = hasExplicitClaimed
+    ? cloned.claimedRewardLevels!.map((n) => Math.trunc(n)).filter((n) => n >= 1 && n <= 20)
+    : Array.isArray(cloned.levelUpHistory) && cloned.levelUpHistory.length > 0
+      ? cloned.levelUpHistory.map((e) => Math.trunc(e.level)).filter((n) => n >= 1 && n <= 20)
+      : []
 
   const statsAudit = auditAndRebalanceCharacterStats({
     rawStats: cloned.balanceStats,
     safeLevel,
     species: cloned.species,
+    hasExplicitClaimedRewardLevels: hasExplicitClaimed,
     claimedRewardLevels: existingClaimed,
+    levelUpHistory: Array.isArray(cloned.levelUpHistory) ? cloned.levelUpHistory : [],
     pendingRewards: cloned.pendingRewards,
-    alreadyAudited: (cloned.statsAuditVersion ?? 0) >= 1,
+    studyGrants: cloned.studyGrants,
+    alreadyAudited: (cloned.statsAuditVersion ?? 0) >= 1 && (cloned.statsAuditRev ?? 0) >= 2,
     existingHistory: Array.isArray(cloned.history) ? cloned.history : [],
   })
   cloned.balanceStats = statsAudit.stats
@@ -577,6 +641,21 @@ export function migrateCharacterSheet(
     },
   }
   const { identity: migratedIdentity } = migrateCraftIdentity(baseIdentity, crafts)
+  // Reconciliação inequívoca de ordem de caçador em fichas antigas (sem alterar clã vampírico)
+  if (!speciesIsVampire && !migratedIdentity.hunterOrderKey && cloned.clan?.trim()) {
+    const clanFold = foldLookup(cloned.clan)
+    const exactMatches = mortalOrders.filter(
+      (order) =>
+        foldLookup(order.name) === clanFold ||
+        (order.itemKey && foldLookup(order.itemKey) === clanFold),
+    )
+    if (exactMatches.length === 1) {
+      const matched = exactMatches[0]!
+      migratedIdentity.hunterOrderKey =
+        matched.itemKey?.trim() || foldLookup(matched.name).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+      migratedIdentity.hunterOrderName = matched.name
+    }
+  }
   const initialToolGranted =
     Boolean(cloned.initialToolGranted) || hasExistingInitialTool(enrichedInventory, migratedIdentity)
 
@@ -664,6 +743,7 @@ export function migrateCharacterSheet(
     vitals: nextVitals,
     schemaVersion: CURRENT_CHARACTER_SCHEMA_VERSION,
     statsAuditVersion: 1,
+    statsAuditRev: 2,
     history: statsAudit.historyEntries,
     levelUpHistory,
     lastRolledLevel,

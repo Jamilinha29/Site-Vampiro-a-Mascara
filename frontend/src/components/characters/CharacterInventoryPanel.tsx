@@ -35,7 +35,7 @@ const rarityClass: Record<CharacterInventoryItem['rarity'], string> = {
   proibido: 'border-error-container bg-error-container/20 text-on-surface',
 }
 
-type ItemActionKind = 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
+type ItemActionKind = 'equip' | 'unequip' | 'use' | 'consume' | 'discard' | 'dismantle'
 
 type Props = {
   character: ProfileCharacterSummary
@@ -119,7 +119,7 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
     await onChangeInventory(next)
   }
 
-  async function runAction(item: CharacterInventoryItem, action: 'use' | 'consume' | 'discard') {
+  async function runAction(item: CharacterInventoryItem, action: 'use' | 'consume' | 'discard' | 'dismantle') {
     if (onItemAction) {
       const ok = await onItemAction(item, action)
       if (action === 'discard' && ok !== false) setInspectItem(null)
@@ -331,6 +331,15 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
               </p>
               {item.durability ? (
                 <div className="mt-2">
+                  <p className="text-[10px] uppercase text-on-surface-variant">
+                    {item.status === 'broken' || item.durability.current <= 0
+                      ? 'Quebrado'
+                      : item.status === 'cooldown'
+                        ? 'Em reparo'
+                        : item.durability.current < item.durability.max
+                          ? 'Desgastado'
+                          : 'Íntegro'}
+                  </p>
                   <StatBar
                     label={`Durabilidade ${item.durability.current} de ${item.durability.max}`}
                     current={item.durability.current}
@@ -491,6 +500,16 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
               >
                 Descartar item permanentemente
               </button>
+              {inspectItem.status === 'broken' && (inspectItem.salvageReturns?.length ?? 0) > 0 ? (
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  disabled={busy}
+                  onClick={() => void runAction(inspectItem, 'dismantle')}
+                >
+                  Quebrar e recuperar materiais
+                </button>
+              ) : null}
               <button type="button" className="btn-secondary text-xs" onClick={() => setInspectItem(null)}>
                 Concluir inspeção
               </button>

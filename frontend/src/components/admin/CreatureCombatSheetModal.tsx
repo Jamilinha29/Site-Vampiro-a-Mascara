@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
+import { useRef } from 'react'
 import type { ChronicleEntity } from '../../types/chronicle'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 
 function resolveDefenseValue(entity: ChronicleEntity): number {
  if (typeof entity.defense === 'number') return entity.defense
@@ -23,14 +24,8 @@ export function CreatureCombatSheetModal({
  entity: ChronicleEntity | null
  onClose: () => void
 }) {
- useEffect(() => {
- if (!entity) return
- const onKey = (e: KeyboardEvent) => {
- if (e.key === 'Escape') onClose()
- }
- window.addEventListener('keydown', onKey)
- return () => window.removeEventListener('keydown', onKey)
- }, [entity, onClose])
+ const dialogRef = useRef<HTMLDivElement | null>(null)
+ useAccessibleDialog(Boolean(entity), onClose, dialogRef)
 
  if (!entity) return null
 
@@ -77,7 +72,8 @@ export function CreatureCombatSheetModal({
  onClick={onClose}
  >
  <div
- className="mesa-panel max-h-[85vh] w-full max-w-2xl space-y-5 overflow-y-auto p-6"
+ ref={dialogRef}
+ className="mesa-panel max-h-[85dvh] w-full max-w-2xl space-y-5 overflow-y-auto p-6"
  onClick={(e) => e.stopPropagation()}
  >
  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-outline-variant/40 pb-3">

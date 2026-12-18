@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useCompendium } from '../../hooks/useCompendium'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
-import { evaluatePlayerSkillLimit, foldLookup } from '../../lib/valdombraRules'
+import { evaluatePlayerSkillLimit, foldLookup, inferReligionAlignment } from '../../lib/valdombraRules'
 import type { CraftSpecializationSelection, CreatedSkill } from '../../types/profile'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
@@ -27,6 +27,7 @@ type Props = {
   characterClass?: string | null
   subclass?: string | null
   secondarySubclass?: string | null
+  religion?: string | null
   abilities?: Record<string, number> | null
   craftSpecializations?: CraftSpecializationSelection[]
   onUse?: (skill: CreatedSkill) => void
@@ -85,6 +86,7 @@ export function CreatedSkillsPanel({
   characterClass,
   subclass,
   secondarySubclass,
+  religion,
   abilities,
   craftSpecializations,
   onUse,
@@ -136,15 +138,34 @@ export function CreatedSkillsPanel({
   const compatibleReadySkills = useMemo(() => {
     const list = compendium.readySkills ?? []
     const chosenKeys = new Set(skills.map((s) => foldLookup(s.readySkillKey ?? s.name)))
+    const charFaithAlign = inferReligionAlignment(religion)
+    const charFaithFold = foldLookup(religion)
     return list.filter((row) => {
       const m = row.metadata ?? {}
       const indClasses = typeof m.indicatedClasses === 'string' ? m.indicatedClasses : row.className
       const indSpecies = typeof m.indicatedSpecies === 'string' ? m.indicatedSpecies : ''
+      const reqReligion = foldLookup(String(m.religion ?? m.religiao ?? m.restriction ?? m.restricao ?? ''))
       if (characterClass && !matchesClassOrSpecies(indClasses, characterClass, false)) return false
       if (species && indSpecies && !matchesClassOrSpecies(indSpecies, species, true)) return false
+      if (
+        reqReligion &&
+        !reqReligion.includes('qualquer') &&
+        !reqReligion.includes('todas') &&
+        !reqReligion.includes('livre') &&
+        !reqReligion.includes('nenhuma')
+      ) {
+        const reqAlign = inferReligionAlignment(reqReligion)
+        if (reqAlign) {
+          if (!charFaithAlign || charFaithAlign !== reqAlign) return false
+        } else if (/(religiao|igreja|clero|ordem|devoto|fe )/.test(reqReligion)) {
+          if (!charFaithFold || (!reqReligion.includes(charFaithFold) && !charFaithFold.includes(reqReligion))) {
+            return false
+          }
+        }
+      }
       return !chosenKeys.has(foldLookup(row.itemKey || row.name))
     })
-  }, [compendium.readySkills, characterClass, species, skills])
+  }, [compendium.readySkills, characterClass, species, religion, skills])
 
   const selectedReadyEntry = useMemo(
     () => compatibleReadySkills.find((r) => r.id === selectedReadyId) ?? null,
@@ -196,9 +217,22 @@ export function CreatedSkillsPanel({
     const resourceName =
       typeof m.resourceName === 'string' && m.resourceName.trim() ? m.resourceName.trim() : undefined
     const usageCost = typeof m.usageCost === 'string' ? foldLookup(m.usageCost) : ''
-    const costNum = parseInt(/\d+/.exec(usageCost)?.[0] ?? '0', 10)
-    const manaCost = resources.showMana && usageCost.includes('mana') ? Math.max(0, Math.min(50, costNum || 1)) : 0
-    const bloodCost = resources.showBlood && usageCost.includes('sangue') ? Math.max(0, Math.min(10, costNum || 1)) : 0
+    const hasExplicitZero = /\b0\b/.test(usageCost) || usageCost.includes('sem custo') || usageCost.includes('gratuito') || usageCost.includes('passiva')
+    const costMatch = /\d+/.exec(usageCost)
+    const costNum = costMatch ? parseInt(costMatch[0], 10) : 0
+    const isMaterialOnlyCost =
+      (usageCost.includes('insumo') || usageCost.includes('material') || usageCost.includes('ingrediente')) &&
+      !usageCost.includes('mana') &&
+      !usageCost.includes('glamour')
+    const usesManaOrGlamourCost = !isMaterialOnlyCost && (usageCost.includes('mana') || usageCost.includes('glamour'))
+    const manaCost =
+      resources.showMana && usesManaOrGlamourCost && !hasExplicitZero
+        ? Math.max(0, Math.min(100, costMatch ? costNum : 1))
+        : 0
+    const bloodCost =
+      resources.showBlood && usageCost.includes('sangue') && !hasExplicitZero
+        ? Math.max(0, Math.min(10, costMatch ? costNum : 1))
+        : 0
     const next: CreatedSkill = {
       id: crypto.randomUUID(),
       readySkillKey: row.itemKey || row.name,

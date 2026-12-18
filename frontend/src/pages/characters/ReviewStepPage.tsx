@@ -14,11 +14,14 @@ import {
   computeMaxHp,
   computeMaxMana,
   craftIncomeTierForFamily,
+  foldLookup,
   getManaAttributeForClass,
   getOfficialClassProfile,
   initialToolForCraft,
+  isCaitiffLineageCondition,
   OFFICIAL_ATTRIBUTE_LABELS,
   resolveCanonicalCraftFamily,
+  virtueLabelsForClass,
 } from '../../lib/valdombraRules'
 import {
   ABILITY_GROUPS,
@@ -54,9 +57,9 @@ function normalizeGroupTitle(raw: string | null | undefined): string | null {
 export default function ReviewStepPage() {
   const { compendium } = useCompendium()
   const store = useCharacterWizardStore()
-  const setOathAccepted = useCharacterWizardStore((s) => s.setOathAccepted)
 
   const virtues = useMemo(() => initialVirtuesForClass(store.characterClass), [store.characterClass])
+  const virtueLabels = useMemo(() => virtueLabelsForClass(store.characterClass), [store.characterClass])
   const humanity = store.species === 'vampiro' ? 0 : 10
 
   const otherLabel = OTHER_SPECIES_OPTIONS.find((o) => o.id === store.otherSpeciesKind)?.label
@@ -125,7 +128,7 @@ export default function ReviewStepPage() {
     { label: 'Natureza', value: store.archetype },
     { label: 'Comportamento', value: store.demeanor },
     { label: 'Conceito', value: store.concept },
-    { label: 'Ambição', value: store.ambition },
+    { label: 'Objetivo', value: store.ambition },
     { label: 'Fraqueza pessoal', value: store.secretWeakness },
     { label: bondLabelForSpecies(store.species), value: store.sireRelation },
   ].filter((row) => Boolean(row.value?.trim()))
@@ -138,7 +141,7 @@ export default function ReviewStepPage() {
       ? [
           { label: 'Estágio vampírico', value: store.vampireStage },
           {
-            label: 'Condição de linhagem',
+            label: 'Natureza especial',
             value: store.lineageCondition && store.lineageCondition !== 'Nenhuma' ? store.lineageCondition : null,
           },
           { label: 'Bloodline', value: store.bloodlineName },
@@ -198,6 +201,18 @@ export default function ReviewStepPage() {
       })
     : null
   const craftIncome = craftIncomeTierForFamily(primaryFamily)
+  const clanWeaponLink =
+    store.species === 'vampiro' &&
+    store.clanName?.trim() &&
+    foldLookup(store.clanName) !== 'caitiff' &&
+    !isCaitiffLineageCondition(store.lineageCondition)
+      ? (compendium.rules.clanWeaponLinks ?? []).find(
+          (l) =>
+            l.active &&
+            (foldLookup(l.clanKey) === foldLookup(store.clanName) ||
+              foldLookup(l.clanName) === foldLookup(store.clanName)),
+        ) ?? null
+      : null
 
   const reserveRows = [
     {
@@ -241,6 +256,14 @@ export default function ReviewStepPage() {
     },
     ...(starterTool
       ? [{ label: 'Ferramenta inicial — Comum', value: starterTool.name }]
+      : []),
+    ...(clanWeaponLink
+      ? [
+          {
+            label: `Arma representativa do clã (${clanWeaponLink.clanName})`,
+            value: `${clanWeaponLink.weaponName}${clanWeaponLink.handsText ? ` · ${clanWeaponLink.handsText}` : ''} · entregue no Inventário sem equipar`,
+          },
+        ]
       : []),
     ...(craftIncome
       ? [{ label: 'Renda de ofício', value: `${craftIncome.label} — ${craftIncome.family}` }]
@@ -384,16 +407,16 @@ export default function ReviewStepPage() {
           <Panel title="Virtudes">
             <ul className="space-y-2">
               <li className="flex items-center justify-between gap-2 text-sm">
-                <span>Consciência</span>
-                <DotRating value={virtues.conscience} min={0} readOnly tone="gold" label="Consciência" />
+                <span>{virtueLabels.consciencia}</span>
+                <DotRating value={virtues.conscience} min={0} readOnly tone="gold" label={virtueLabels.consciencia} />
               </li>
               <li className="flex items-center justify-between gap-2 text-sm">
-                <span>Autocontrole</span>
-                <DotRating value={virtues.selfControl} min={0} readOnly tone="gold" label="Autocontrole" />
+                <span>{virtueLabels.autocontrole}</span>
+                <DotRating value={virtues.selfControl} min={0} readOnly tone="gold" label={virtueLabels.autocontrole} />
               </li>
               <li className="flex items-center justify-between gap-2 text-sm">
-                <span>Coragem</span>
-                <DotRating value={virtues.courage} min={0} readOnly tone="gold" label="Coragem" />
+                <span>{virtueLabels.coragem}</span>
+                <DotRating value={virtues.courage} min={0} readOnly tone="gold" label={virtueLabels.coragem} />
               </li>
             </ul>
             <div className="mt-4 grid grid-cols-3 gap-2 text-center">
@@ -431,7 +454,7 @@ export default function ReviewStepPage() {
           ) : null}
 
           {devotionRows.length > 0 ? (
-            <Panel title="Identidade e Devoção">
+            <Panel title="Identidade e Devoção" className="flex-1">
               <dl className="space-y-2 text-sm">
                 {devotionRows.map((r) => (
                   <Row key={r.label} label={r.label} value={r.value} />
@@ -439,25 +462,6 @@ export default function ReviewStepPage() {
               </dl>
             </Panel>
           ) : null}
-
-          <Panel title="Juramento de lealdade" className="flex-1">
-            <p className="mb-3 text-xs text-on-surface-variant">
-              Ao concluir, o personagem será inscrito nos registros feudais da crônica com as regras da campanha ativa
-              — nível 0 a {compendium.rules.maxLevel ?? 10}, Subclasse I no {compendium.rules.subclassLevel ?? 5} e II no{' '}
-              {compendium.rules.secondarySubclassLevel ?? 7}.
-            </p>
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-subtle bg-surface p-3.5 text-sm transition hover:border-border-strong">
-              <input
-                type="checkbox"
-                className="checkbox-feudal mt-0.5"
-                checked={store.oathAccepted}
-                onChange={(e) => setOathAccepted(e.target.checked)}
-              />
-              <span className="text-text-primary">
-                Concordo com as Seis Tradições configuradas para esta mesa e juro lealdade à crônica.
-              </span>
-            </label>
-          </Panel>
         </div>
       </div>
     </CharacterWizardLayout>

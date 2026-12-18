@@ -14,36 +14,23 @@ export type AbilitySlotLimits = {
 }
 
 /**
- * Quantas aptidões o personagem pode ter ativas em cada categoria conforme o nível.
- * Na criação inicial do Nível 0, o orçamento total de pontos distribuídos é de 6 pontos.
+ * Limites de pontos de aptidão por nível.
+ * Na criação inicial (Seção 11), não há cota por grupo nem trava de 1 ponto por opção:
+ * vale apenas o teto individual de 5 pontos por aptidão e o orçamento global de 6 pontos.
  */
-export function abilitySlotLimits(level: number): AbilitySlotLimits {
-  const lv = Math.max(0, Math.floor(level ?? 0))
-  if (lv <= 3) {
-    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
+export function abilitySlotLimits(_level: number): AbilitySlotLimits {
+  return {
+    Talentos: 99,
+    Perícias: 99,
+    Conhecimentos: 99,
+    maxDotsAtPick: MAX_APTITUDE_DOTS,
+    maxDotsEvolved: MAX_APTITUDE_DOTS,
   }
-  if (lv <= 5) {
-    return { Talentos: 3, Perícias: 5, Conhecimentos: 3, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
-  }
-  if (lv <= 10) {
-    return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
-  }
-  return { Talentos: 5, Perícias: 7, Conhecimentos: 5, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
 }
 
-/** Cota apenas da faixa atual para textos de ajuda. */
+/** Referência de faixa para textos de ajuda. */
 export function abilityBandAllotment(level: number): AbilitySlotLimits {
-  const lv = Math.max(0, Math.floor(level ?? 0))
-  if (lv <= 3) {
-    return { Talentos: 2, Perícias: 4, Conhecimentos: 2, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
-  }
-  if (lv <= 5) {
-    return { Talentos: 1, Perícias: 1, Conhecimentos: 1, maxDotsAtPick: 1, maxDotsEvolved: MAX_APTITUDE_DOTS }
-  }
-  if (lv <= 10) {
-    return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
-  }
-  return { Talentos: 2, Perícias: 2, Conhecimentos: 2, maxDotsAtPick: 2, maxDotsEvolved: MAX_APTITUDE_DOTS }
+  return abilitySlotLimits(level)
 }
 
 export function countActiveAbilities(
@@ -70,7 +57,7 @@ export function canRaiseAbility(opts: {
   categoryKeys: readonly { key: string }[]
   abilityKey: string
   nextValue: number
-  /** Na criação inicial usa maxDotsAtPick e teto global de 6 pontos. */
+  /** Na criação inicial usa teto individual de 5 por aptidão e orçamento global de 6 pontos. */
   creationMode?: boolean
   allAbilityKeys?: ReadonlyArray<{ key: string }>
 }) {
@@ -79,11 +66,6 @@ export function canRaiseAbility(opts: {
   if (opts.nextValue < 0 || opts.nextValue > maxDots) return false
 
   const current = opts.abilities[opts.abilityKey] ?? 0
-  const active = countActiveAbilities(opts.abilities, opts.categoryKeys)
-  const slotCap = limits[opts.category]
-
-  if (opts.nextValue > 0 && current === 0 && active >= slotCap) return false
-
   if (opts.creationMode) {
     const currentTotal = countTotalAbilityPoints(opts.abilities, opts.allAbilityKeys)
     const nextTotal = currentTotal - Math.max(0, current) + opts.nextValue

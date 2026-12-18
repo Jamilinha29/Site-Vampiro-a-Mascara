@@ -42,6 +42,7 @@ export type ReferenceEntry = {
   era?: 'medieval' | 'fantasia' | 'moderna' | 'depende_epoca'
   metadata?: Record<string, unknown>
   sortOrder: number
+  updatedAt?: string
 }
 
 export type CampaignRules = {
@@ -55,6 +56,9 @@ export type CampaignRules = {
   allowEpochDependent?: boolean
   allowLevelZero?: boolean
   initiativeRule?: 'uniform' | 'by_class'
+  combatTurnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+  defaultTimeZone?: string
+  clanWeaponLinks?: import('../lib/valdombraRules').ClanWeaponLink[]
   enabledOptionalGroups?: string[]
   updatedAt: string
 }
@@ -306,17 +310,32 @@ function targetIdentifierPayload(target: string) {
 }
 
 export const api = {
-  getActiveWallet: () =>
-    request<{ gold: number; silver: number; copper: number }>('/api/v1/wallets/active'),
+  getActiveWallet: (characterId?: string) =>
+    request<{ gold: number; silver: number; copper: number; characterId?: string | null; characterName?: string | null }>(
+      `/api/v1/wallets/active${characterId ? `?characterId=${encodeURIComponent(characterId)}` : ''}`,
+    ),
   getWalletLedger: () =>
     request<Array<{ id: string; kind: 'credit' | 'debit'; label: string; amount: string; at: string }>>(
       '/api/v1/wallets/ledger',
     ),
-  getShopStock: (entityId: string) =>
-    request<{
+  getShopStock: (
+    entityId: string,
+    opts?: { characterId?: string; sessionId?: string; quantity?: number },
+  ) => {
+    const qs = new URLSearchParams()
+    if (opts?.characterId) qs.set('characterId', opts.characterId)
+    if (opts?.sessionId) qs.set('sessionId', opts.sessionId)
+    if (opts?.quantity && opts.quantity > 0) qs.set('quantity', String(Math.floor(opts.quantity)))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<{
       remaining: number | null
+      stockInitial?: number | null
+      maxQuantity?: number
       ownedByYou: number
+      accountPurchasedTotal?: number
       requiredLevel?: number
+      consultationOnly?: boolean
+      priceText?: string | null
       openSeatCount?: number
       openSessionId?: string | null
       openSessionTitle?: string | null
@@ -330,15 +349,24 @@ export const api = {
       discountedPriceGold?: number
       discountedPriceSilver?: number
       discountedPriceCopper?: number
-    }>(`/api/v1/wallets/shop-stock/${encodeURIComponent(entityId)}`),
+      quotedQuantity?: number
+      quotedTotalGold?: number
+      quotedTotalSilver?: number
+      quotedTotalCopper?: number
+    }>(`/api/v1/wallets/shop-stock/${encodeURIComponent(entityId)}${suffix}`)
+  },
   buyShopItem: (body: { entityId: string; characterId?: string; sessionId?: string; quantity?: number; operationId?: string }) =>
     request<{
       remaining: number | null
       ownedByYou: number
+      accountPurchasedTotal?: number
       itemName: string
       replayed?: boolean
       discountPercent?: number
       discountCraftName?: string | null
+      chargedGold?: number
+      chargedSilver?: number
+      chargedCopper?: number
     }>('/api/v1/wallets/shop/buy', {
       method: 'POST',
       body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }),
@@ -405,12 +433,38 @@ export const api = {
     allowEpochDependent?: boolean
     allowLevelZero?: boolean
     initiativeRule?: 'uniform' | 'by_class'
+    combatTurnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+    defaultTimeZone?: string
+    clanWeaponLinks?: import('../lib/valdombraRules').ClanWeaponLink[]
     enabledOptionalGroups?: string[]
     decision: 'keep-existing' | 'mark-review'
   }) =>
     request<{ rules: CampaignRules; affected: Array<{ name: string; reason: string }> }>('/api/v1/admin/chronicle/rules', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  adminPreviewLegacyClanWeapons: () =>
+    request<{
+      activeLinksCount: number
+      candidates: Array<{
+        email: string
+        ownerName: string
+        characterId: string
+        characterName: string
+        clan: string
+        weaponEntityId: string
+        weaponName: string
+        alreadyGranted: boolean
+        hasMatchingCopyInInventory: boolean
+      }>
+    }>('/api/v1/admin/chronicle/clan-weapons/legacy-preview'),
+  adminGrantLegacyClanWeapons: (characterIds: string[]) =>
+    request<{
+      granted: Array<{ characterId: string; characterName: string; weaponName: string }>
+      skipped: Array<{ characterId: string; reason: string }>
+    }>('/api/v1/admin/chronicle/clan-weapons/legacy-grant', {
+      method: 'POST',
+      body: JSON.stringify({ characterIds }),
     }),
   adminListSecrets: () =>
     request<Array<{ id: string; sessionId: string; entityId: string; audienceEmail: string | null; text: string }>>(
@@ -494,6 +548,7 @@ export const api = {
         | 'grupo_pequeno'
         | 'grupo_organizado'
         | 'horda'
+        | 'horda_grande'
         | 'comandante'
         | 'mini_boss'
         | 'boss'
@@ -501,6 +556,7 @@ export const api = {
       playerCharacterIds?: string[]
       lootAssignments?: Array<{ label: string; target: string }>
       clearDefeatedThreats?: boolean
+      closeWithoutXp?: boolean
       operationId?: string
     },
   ) =>
@@ -886,15 +942,49 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  adminNpcCareOptions: (
+    sessionId: string,
+    query?: { characterId?: string; npcId?: string; careType?: 'baixa' | 'media' | 'completa' | 'gratis'; conditionIds?: string[] },
+  ) => {
+    const q = new URLSearchParams()
+    if (query?.characterId) q.set('characterId', query.characterId)
+    if (query?.npcId) q.set('npcId', query.npcId)
+    if (query?.careType) q.set('careType', query.careType)
+    if (query?.conditionIds?.length) q.set('conditionIds', query.conditionIds.join(','))
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return request<{
+      carers: Array<{
+        id: string
+        name: string
+        specialty: string
+        churchName: string | null
+        conditions: string[]
+        tariffs: Record<'baixa' | 'media' | 'completa', { coin: 'gold' | 'silver' | 'copper'; amount: number } | null>
+      }>
+      quote: {
+        quoteVersion: string
+        hpBefore: number
+        hpAfter: number
+        healBy: number
+        level: number
+        coin: 'gold' | 'silver' | 'copper' | null
+        amount: number
+        churchName: string | null
+        removed: Array<{ id: string; name: string }>
+        kept: Array<{ id: string; name: string }>
+        favorDifficulty: string | null
+      } | null
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-care/options${suffix}`)
+  },
   adminApplyNpcCare: (
     sessionId: string,
     body: {
       characterId: string
-      conditionIds: string[]
-      npcName: string
-      npcSpecialty?: string
-      costCoin?: 'gold' | 'silver' | 'copper'
-      costAmount?: number
+      npcId: string
+      careType: 'baixa' | 'media' | 'completa' | 'gratis'
+      conditionIds?: string[]
+      quoteVersion: string
+      operationId?: string
     },
   ) =>
     request<{
@@ -902,10 +992,19 @@ export const api = {
       removed: import('../types/profile').ActiveEffect[]
       removedBy: string
       feeLabel: string | null
+      hpCurrent: number
+      hpMax: number
+      favor: import('../types/profile').ChurchFavor | null
+      replayed?: boolean
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-care`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  adminSettleChurchFavor: (sessionId: string, favorId: string, characterId: string) =>
+    request<{ favor: import('../types/profile').ChurchFavor }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-care/favors/${encodeURIComponent(favorId)}/settle`,
+      { method: 'POST', body: JSON.stringify({ characterId }) },
+    ),
   playerSubmitAttackRoll: (
     sessionId: string,
     body: {
@@ -1045,6 +1144,8 @@ export const api = {
         displayName: string
         characterId: string
         name: string
+        species?: string
+        portraitUrl?: string | null
         level: number
         clan: string | null
         subclass?: string | null
@@ -1052,6 +1153,11 @@ export const api = {
         needsRuleReview?: boolean
         ruleReviewNote?: string | null
         sheetRevision?: number
+        deceased?: boolean
+        deathSessionId?: string | null
+        deathDate?: string | null
+        successorCharacterName?: string | null
+        inheritanceSummary?: string | null
         approval?: 'draft' | 'submitted' | 'changes' | 'approved'
         reviewNote: string | null
       }>
@@ -1459,6 +1565,8 @@ export const api = {
         sireRelation: string | null
         craftKey: string | null
         craftName: string | null
+        hunterOrderKey: string | null
+        hunterOrderName: string | null
         craftFamilies: string[]
         craftSpecializations: import('../types/profile').CraftSpecializationSelection[]
         socialRank: string | null
@@ -1510,13 +1618,66 @@ export const api = {
     }),
   getCharacterGrimoire: (characterId: string) =>
     request<{
-      canAccess: boolean
-      items: import('../types/chronicle').ChronicleEntity[]
+      accessible: boolean
+      entries: Array<{
+        id: string
+        itemKey?: string
+        name: string
+        description: string
+        groupName?: string
+        kind?: string
+        className?: string
+        suggestedClass?: string
+        magicType?: string
+        restrictionText?: string
+        metadata?: Record<string, unknown>
+        lockedByLevel?: boolean
+        requiredLevel?: number
+        lockReason?: string | null
+      }>
     }>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/grimoire`),
-  adjustSkillCharge: (characterId: string, skillId: string, delta: 1 | -1) =>
-    request<import('../types/profile').ProfileCharacterSummary>(
+  adjustSkillCharge: (characterId: string, skillId: string, delta: 1 | -1, sessionId?: string) =>
+    request<{
+      character: import('../types/profile').ProfileCharacterSummary
+      summary: string
+      currentCharges?: number
+      maxCharges?: number
+    }>(
       `/api/v1/me/characters/${encodeURIComponent(characterId)}/skill-charges`,
-      { method: 'POST', body: JSON.stringify({ skillId, delta }) },
+      { method: 'POST', body: JSON.stringify({ skillId, delta, ...(sessionId ? { sessionId } : {}) }) },
+    ),
+  executeSessionAction: (
+    characterId: string,
+    body:
+      | { kind: 'damage'; sessionId: string; amount: number; reason?: string }
+      | { kind: 'skill'; sessionId: string; skillId: string; note?: string },
+  ) =>
+    request<{
+      character: import('../types/profile').ProfileCharacterSummary
+      summary: string
+      detail: string
+    }>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/session-action`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  rollPlayerCombatInitiative: (sessionId: string, body: { characterId: string; fixedRoll?: number }) =>
+    request<{
+      entry: import('../lib/valdombraRules').CombatInitiativeParticipant
+      display: { badge: string; preview: string; breakdown: string | null }
+      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      initiativeOrder: string[]
+    }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/combat-initiative`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  respondNpcMission: (
+    sessionId: string,
+    missionId: string,
+    body: { decision: 'accept' | 'decline'; characterId?: string },
+  ) =>
+    request<{ mission: import('../types/chronicle').NpcMissionOffer }>(
+      `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/npc-missions/${encodeURIComponent(missionId)}/respond`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   createCharacter: (body: {
     name: string
@@ -1556,6 +1717,8 @@ export const api = {
       sireRelation: string | null
       craftKey: string | null
       craftName: string | null
+      hunterOrderKey: string | null
+      hunterOrderName: string | null
       craftFamilies: string[]
       craftSpecializations: import('../types/profile').CraftSpecializationSelection[]
       socialRank: string | null
@@ -1568,6 +1731,8 @@ export const api = {
       extraLanguage: string | null
     }>
     createdSkills?: import('../types/profile').CreatedSkill[]
+    replacingSessionId?: string
+    replacingCharacterId?: string
   }) =>
     request<import('../types/profile').ProfileCharacterSummary>('/api/v1/me/characters', {
       method: 'POST',
@@ -1577,7 +1742,7 @@ export const api = {
     characterId: string,
     itemId: string,
     body: {
-      action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
+      action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard' | 'dismantle'
       slot?: import('../types/profile').CharacterInventoryItem['slot']
       sessionId?: string
       operationId?: string
@@ -1703,11 +1868,24 @@ export const api = {
     ),
   sessionDeathChoice: (
     sessionId: string,
-    body: { mode: 'replace' | 'spectator'; replacementCharacterId?: string },
+    body: { mode: 'replace' | 'spectator'; nextCharacterId?: string; replacementCharacterId?: string },
   ) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<{
+      session: import('../types/chronicle').ScheduledSession
+      mode: 'replace' | 'spectator'
+      summary: string
+      transferredItemsCount?: number
+      replacementCharacter?: import('../types/profile').ProfileCharacterSummary | null
+    }>(
       `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/death-choice`,
-      { method: 'POST', body: JSON.stringify(body) },
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          body.mode === 'replace'
+            ? { mode: 'replace', nextCharacterId: body.nextCharacterId ?? body.replacementCharacterId }
+            : { mode: 'spectator' },
+        ),
+      },
     ),
   adminListHandouts: () => request<import('../types/chronicle').SessionHandout[]>('/api/v1/admin/chronicle/handouts'),
   adminCreateHandout: (body: Omit<import('../types/chronicle').SessionHandout, 'id' | 'createdAt' | 'status' | 'publishedToPlayers' | 'closedAt'>) =>
@@ -1736,10 +1914,13 @@ export const api = {
   adminCreateScheduledSession: (body: {
     title: string
     scheduledAt: string
+    timeZone?: string
     chronicleName?: string
     tableMeta?: import('../types/chronicle').SessionTableMeta
     listing?: 'public' | 'private'
     allowCoNarrator?: boolean
+    operationId?: string
+    validateFutureAndConflict?: boolean
   }) =>
     request<import('../types/chronicle').ScheduledSession>('/api/v1/admin/chronicle/scheduled-sessions', {
       method: 'POST',
@@ -1787,11 +1968,122 @@ export const api = {
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-threats/${encodeURIComponent(threatId)}`,
       { method: 'DELETE' },
     ),
-  adminAddSceneNpc: (sessionId: string, entityId: string) =>
+  adminAddSceneNpc: (
+    sessionId: string,
+    entityId: string,
+    options?: {
+      narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
+      attitude?: import('../lib/valdombraRules').NpcAttitude
+      combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment
+      services?: string[]
+    },
+  ) =>
     request<import('../types/chronicle').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs`,
-      { method: 'POST', body: JSON.stringify({ entityId }) },
+      { method: 'POST', body: JSON.stringify({ entityId, ...(options ?? {}) }) },
     ),
+  adminUpdateSceneNpcRole: (
+    sessionId: string,
+    npcId: string,
+    patch: {
+      narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
+      attitude?: import('../lib/valdombraRules').NpcAttitude
+      combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment | null
+      services?: string[]
+      privateNotes?: string
+    },
+  ) =>
+    request<{ npc: import('../types/chronicle').SceneNpc; handout: import('../types/chronicle').SessionHandout }>(
+      `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs/${encodeURIComponent(npcId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+  adminOfferNpcMission: (
+    sessionId: string,
+    body: {
+      npcId?: string
+      npcName?: string
+      title: string
+      objective?: string
+      description: string
+      difficulty?: string
+      deadlineText?: string
+      rewardSummary?: string
+      rewardXp?: number
+      rewardBronze?: number
+      rewardSilver?: number
+      rewardGold?: number
+      targetCharacterIds?: string[]
+    },
+  ) =>
+    request<{
+      mission: import('../types/chronicle').NpcMissionOffer
+      handout: import('../types/chronicle').SessionHandout
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-missions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminCompleteNpcMission: (sessionId: string, missionId: string, characterIds?: string[]) =>
+    request<{
+      mission: import('../types/chronicle').NpcMissionOffer
+      awardedCharacterIds: string[]
+      replayed: boolean
+      handout: import('../types/chronicle').SessionHandout
+    }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-missions/${encodeURIComponent(missionId)}/complete`,
+      { method: 'POST', body: JSON.stringify(characterIds ? { characterIds } : {}) },
+    ),
+  adminPublishTheater: (
+    sessionId: string,
+    body: { draftText?: string; privateNotes?: string; publish?: boolean },
+  ) =>
+    request<{ handout: import('../types/chronicle').SessionHandout; published: boolean }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/theater`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminAdjustCharacterStats: (
+    sessionId: string,
+    body: { characterId: string; changes: Record<string, number>; reason: string },
+  ) =>
+    request<{
+      character: import('../types/profile').ProfileCharacterSummary
+      summary: string
+      changes: Array<{ key: string; label: string; before: number; after: number }>
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/character-stats`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminRollEnemiesInitiative: (
+    sessionId: string,
+    body?: {
+      mode?: 'uniform' | 'by_class'
+      turnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+      resetRound?: boolean
+    },
+  ) =>
+    request<{
+      mode: 'uniform' | 'by_class'
+      turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode
+      entries: import('../lib/valdombraRules').CombatInitiativeParticipant[]
+      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      initiativeOrder: string[]
+      handout: import('../types/chronicle').SessionHandout
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/roll-enemies-initiative`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  adminSetCombatTurnOrderMode: (
+    sessionId: string,
+    turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode,
+  ) =>
+    request<{
+      turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode
+      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      initiativeOrder: string[]
+      handout: import('../types/chronicle').SessionHandout
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat-turn-mode`, {
+      method: 'POST',
+      body: JSON.stringify({ turnOrderMode }),
+    }),
   adminRemoveSceneNpc: (sessionId: string, npcId: string) =>
     request<import('../types/chronicle').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs/${encodeURIComponent(npcId)}`,
@@ -1821,8 +2113,10 @@ export const api = {
       month: { hoursActive: number; sessionsMarked: number; actsClosed: number }
     }>('/api/v1/admin/chronicle/analytics/mesa-activity'),
 
-  getArchiveContent: (category: 'chronicles' | 'relics' | 'rituals') =>
-    request<import('../types/chronicle').ChronicleEntity[]>(`/api/v1/content/archive?category=${category}`),
+  getArchiveContent: (category: 'chronicles' | 'relics' | 'rituals', sessionId?: string) =>
+    request<import('../types/chronicle').ChronicleEntity[]>(
+      `/api/v1/content/archive?category=${category}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
+    ),
   getShopContent: (
     category: 'gear' | 'consumables' | 'food' | 'materials' | 'services',
     sessionId?: string,
@@ -1872,10 +2166,22 @@ export const api = {
         activeDurationMs?: number
         chronicleAmbience: import('../types/chronicle').ChronicleAmbience
         missions?: import('../types/chronicle').SessionHandout['missions']
+        npcMissions?: import('../types/chronicle').NpcMissionOffer[]
+        theaterPublishedText?: string
+        theaterPublishedAt?: string
+        initiativeRound?: import('../types/chronicle').CombatInitiativeRound | null
         sceneNpcs: Array<{
           id: string
+          entityId?: string
           name: string
           description: string
+          narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
+          attitude?: import('../lib/valdombraRules').NpcAttitude
+          combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment
+          services?: string[]
+          secretNote?: string
+          hiddenAffiliation?: string
+          narratorNotes?: string
           conditions?: import('../types/chronicle').SceneCondition[]
         }>
       } | null
@@ -1899,6 +2205,21 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  playerD5Rights: (sessionId: string) =>
+    request<{
+      rights: Array<{
+        id: string
+        threatName: string
+        status: 'open' | 'pending_config' | 'pending_delivery' | 'delivered'
+        face?: number
+        resultLabel?: string
+      }>
+    }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/d5`),
+  playerClaimD5: (sessionId: string, rightId: string, face: number) =>
+    request<{ right: { id: string; status: string; face?: number; resultLabel?: string }; replayed: boolean }>(
+      `/api/v1/content/sessions/${encodeURIComponent(sessionId)}/d5/${encodeURIComponent(rightId)}`,
+      { method: 'POST', body: JSON.stringify({ face }) },
+    ),
   playerTransferTreasury: (
     sessionId: string,
     body: {
@@ -1997,6 +2318,211 @@ export const api = {
   getFerreiro: (sessionId: string, characterId?: string) =>
     request<FerreiroPayload>(
       `/api/v1/court/sessions/${encodeURIComponent(sessionId)}/ferreiro${characterId ? `?characterId=${encodeURIComponent(characterId)}` : ''}`,
+    ),
+  getWorkshops: (sessionId: string, opts?: { craftKey?: string; characterId?: string }) => {
+    const q = new URLSearchParams()
+    if (opts?.craftKey) q.set('craftKey', opts.craftKey)
+    if (opts?.characterId) q.set('characterId', opts.characterId)
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return request<WorkshopsPayload>(
+      `/api/v1/court/sessions/${encodeURIComponent(sessionId)}/workshops${suffix}`,
+    )
+  },
+  createWorkshopOrder: (
+    sessionId: string,
+    body: {
+      characterId: string
+      recipeId: string
+      artisanType: 'npc' | 'self'
+      artisanNpcId?: string
+      craftKey?: string
+      selectedAlternatives?: Record<string, string>
+      operationId?: string
+    },
+  ) =>
+    request<{ order: WorkshopOrderView; replayed: boolean }>(
+      `/api/v1/court/sessions/${encodeURIComponent(sessionId)}/workshop-orders`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }),
+      },
+    ),
+  cancelWorkshopOrder: (sessionId: string, orderId: string, body: { characterId: string; reason?: string }) =>
+    request<{ order: WorkshopOrderView; replayed: boolean }>(
+      `/api/v1/court/sessions/${encodeURIComponent(sessionId)}/workshop-orders/${encodeURIComponent(orderId)}/cancel`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  withdrawWorkshopOrder: (sessionId: string, orderId: string, body: { characterId: string }) =>
+    request<{
+      order: WorkshopOrderView
+      item: import('../types/profile').CharacterInventoryItem | null
+      failedCraft?: boolean
+      replayed: boolean
+    }>(
+      `/api/v1/court/sessions/${encodeURIComponent(sessionId)}/workshop-orders/${encodeURIComponent(orderId)}/withdraw`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  getCharacterStudies: (characterId: string, sessionId?: string) =>
+    request<CharacterStudiesWorkspace>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/studies${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`,
+    ),
+  recordHunterStudyEvidence: (
+    sessionId: string,
+    body: {
+      characterId: string
+      studyId: string
+      milestoneId: string
+      sourceType: import('../lib/valdombraRules').HunterStudySourceType
+      note: string
+      submitToNarrator?: boolean
+    },
+  ) =>
+    request<{ entry: HunterStudyEntry }>(
+      `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/studies/evidence`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  submitHunterStudy: (sessionId: string, entryId: string, body: { characterId: string }) =>
+    request<{ entry: HunterStudyEntry }>(
+      `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/studies/${encodeURIComponent(entryId)}/submit`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminGetWorkshopRecipes: () =>
+    request<{
+      config: WorkshopConfig
+      recipes: WorkshopRecipeItem[]
+      materials: Array<{
+        id: string
+        name: string
+        rarity: string
+        originalRarityLabel?: string
+        weightKg?: number
+        craftName?: string
+        visibility: string
+      }>
+      crafts: Array<{
+        itemKey: string
+        name: string
+        groupName: string
+      }>
+    }>('/api/v1/admin/chronicle/workshop-recipes'),
+  adminUpdateWorkshopConfig: (body: {
+    rarityDurationMinutes?: Record<string, number>
+    cancelPolicy?: 'refund_before_ready' | 'queue_only'
+  }) =>
+    request<{ config: WorkshopConfig }>('/api/v1/admin/chronicle/workshop-config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  adminSaveWorkshopRecipe: (body: {
+    id?: string
+    outputEntityId: string
+    craftMode?: 'any' | 'all'
+    requiredCrafts: string[]
+    requiredMasteryLevel?: number
+    ingredientGroups: WorkshopIngredientGroup[]
+    reusableTools?: WorkshopReusableTool[]
+    status?: 'review_required' | 'approved' | 'disabled'
+    npcFee?: { coin: CoinCode; amount: number } | null
+    durationMinutes?: number | null
+    attributeKey?: string
+    difficulty?: number
+    failurePolicy?: 'consume_materials' | 'keep_materials'
+    allowedSources?: Array<'npc' | 'self'>
+  }) =>
+    request<{ recipe: WorkshopRecipeItem }>('/api/v1/admin/chronicle/workshop-recipes', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  adminCreateWorkshopMaterial: (body: {
+    name: string
+    description?: string
+    rarity?: string
+    weightKg?: number
+    craftName?: string
+    publish?: boolean
+  }) =>
+    request<{ material: import('../types/chronicle').ChronicleEntity }>(
+      '/api/v1/admin/chronicle/workshop-recipes/create-material',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminListSessionWorkshopOrders: (sessionId: string) =>
+    request<{ orders: WorkshopOrderView[] }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/workshop-orders`,
+    ),
+  adminInterveneWorkshopOrder: (
+    sessionId: string,
+    orderId: string,
+    body: { action: 'pause' | 'resume' | 'complete_now' | 'cancel'; reason: string },
+  ) =>
+    request<{ order: WorkshopOrderView }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/workshop-orders/${encodeURIComponent(orderId)}/intervene`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminGetHunterStudiesConfig: () =>
+    request<AdminHunterStudiesConfigPayload>('/api/v1/admin/chronicle/hunter-studies/config'),
+  adminSaveHunterPreyMap: (body: {
+    orderKey: string
+    orderName: string
+    sourcePreyText?: string
+    allowedMonsterIds: string[]
+    allowedCategories: string[]
+    excludedMonsterIds?: string[]
+    clueTargets?: HunterClueTarget[]
+    approved: boolean
+  }) =>
+    request<{ preyConfig: HunterOrderPreyConfig }>('/api/v1/admin/chronicle/hunter-studies/prey-map', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  adminSaveHunterStudyDefinition: (body: {
+    id?: string
+    orderKey: string
+    targetKind: 'monster' | 'category' | 'clue'
+    targetId: string
+    targetLabel: string
+    stages: Array<{
+      milestoneId?: string
+      title: string
+      acceptedSources?: import('../lib/valdombraRules').HunterStudySourceType[]
+      requirementText?: string
+      pointsAmount?: number
+      relatedAptitudeKey?: string | null
+      fallbackAttributeKey?: import('../lib/valdombraRules').HunterFallbackAttributeKey
+      revealFields?: StudyRevealField[]
+      allowWeaknessReveal?: boolean
+    }>
+  }) =>
+    request<{ definition: HunterStudyDefinition }>('/api/v1/admin/chronicle/hunter-studies/definitions', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  adminListSessionHunterStudies: (sessionId: string) =>
+    request<{
+      preyConfigs: AdminHunterPreyConfigWithSuggestions[]
+      definitions: HunterStudyDefinition[]
+      entries: HunterStudyEntry[]
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/hunter-studies`),
+  adminReviewHunterStudy: (
+    sessionId: string,
+    entryId: string,
+    body: {
+      decision: 'approve' | 'request_more' | 'reject'
+      feedback?: string
+      pointsAmountOverride?: number
+      relatedAptitudeKeyOverride?: string | null
+      fallbackAttributeKeyOverride?: import('../lib/valdombraRules').HunterFallbackAttributeKey
+      revealFieldsOverride?: StudyRevealField[]
+      allowWeaknessReveal?: boolean
+      discoveryNote?: string
+    },
+  ) =>
+    request<{
+      entry: HunterStudyEntry
+      grant: import('../types/profile').CharacterStudyGrant | null
+      replayed: boolean
+    }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/hunter-studies/${encodeURIComponent(entryId)}/review`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   bidAuction: (auctionId: string, body: { amount: number; coin: CoinCode; characterId?: string }) =>
     request(`/api/v1/court/auctions/${encodeURIComponent(auctionId)}/bid`, {
@@ -2122,14 +2648,204 @@ export type AuctionCard = {
   leading: { displayName: string; amount: number; coin: CoinCode; npc: boolean } | null
 }
 
+export type WorkshopIngredientOption = {
+  materialEntityId: string
+  materialName: string
+  quantity: number
+}
+
+export type WorkshopIngredientGroup = {
+  id: string
+  label?: string
+  mode: 'all' | 'any'
+  items: WorkshopIngredientOption[]
+}
+
+export type WorkshopReusableTool = {
+  name: string
+  entityId?: string | null
+  craftKey?: string | null
+}
+
+export type WorkshopConfig = {
+  rarityDurationMinutes: Record<string, number>
+  cancelPolicy: 'refund_before_ready' | 'queue_only'
+  updatedAt: string
+}
+
+export type WorkshopNpcOption = {
+  id: string
+  name: string
+  description: string
+  roleText?: string
+  location?: string
+  crafts: string[]
+  fee: { coin: CoinCode; amount: number } | null
+  availableInSession: boolean
+}
+
+export type WorkshopRecipeAvailability = {
+  ready: boolean
+  missingTools: string[]
+  groups: Array<{
+    groupId: string
+    label?: string
+    mode: 'all' | 'any'
+    satisfied: boolean
+    options: Array<{
+      materialEntityId: string
+      materialName: string
+      required: number
+      inBag: number
+      reserved: number
+      available: number
+      missing: number
+    }>
+  }>
+}
+
+export type WorkshopRecipeItem = {
+  id: string
+  outputEntityId: string
+  outputName: string
+  outputKind: 'equipment' | 'consumable'
+  outputType?: string
+  imageUrl?: string | null
+  rarity: string
+  originalRarityLabel: string
+  rarityKey: string
+  craftMode: 'any' | 'all'
+  requiredCrafts: string[]
+  requiredMasteryLevel: 0 | 1 | 2 | 3 | 4 | 5
+  ingredientGroups: WorkshopIngredientGroup[]
+  reusableTools: WorkshopReusableTool[]
+  sourceMaterialsText?: string | null
+  sourceCraftText?: string | null
+  status: 'review_required' | 'approved' | 'disabled'
+  reviewReason?: string | null
+  npcFee?: { coin: CoinCode; amount: number } | null
+  durationMinutes: number | null
+  effectiveDurationMinutes: number
+  durationPreviewLabel: string
+  outputPublished?: boolean
+  outputDurabilityMax?: number | null
+  outputWeightKg?: number
+  outputPrice?: { gold: number; silver: number; copper: number }
+  outputDescription?: string
+  outputRestriction?: string
+  outputAttributeMods?: Record<string, number>
+  attributeKey: string
+  difficulty: number
+  failurePolicy: 'consume_materials' | 'keep_materials'
+  allowedSources: Array<'npc' | 'self'>
+  version: number
+  updatedAt: string
+  approvedBy?: string | null
+  approvedAt?: string | null
+  availability?: WorkshopRecipeAvailability
+}
+
+export type WorkshopOrderStatus = 'queued' | 'in_progress' | 'paused' | 'ready' | 'delivered' | 'cancelled'
+
+export type WorkshopOrderView = {
+  id: string
+  operationId?: string | null
+  sessionId: string
+  email: string
+  characterId: string
+  characterName: string
+  artisanType: 'npc' | 'self'
+  artisanNpcId?: string | null
+  artisanName: string
+  craftKey: string
+  recipeId: string
+  recipeVersion: number
+  recipeSnapshot: {
+    outputEntityId: string
+    outputName: string
+    outputKind: 'equipment' | 'consumable'
+    outputType?: string
+    rarity: string
+    originalRarityLabel: string
+    weightKg: number
+    durabilityMax: number | null
+    description: string
+    statsLabel?: string
+    requiredCrafts: string[]
+    requiredMasteryLevel: number
+    attributeKey: string
+    difficulty: number
+    failurePolicy: 'consume_materials' | 'keep_materials'
+  }
+  status: WorkshopOrderStatus
+  durationMinutes: number
+  durationMs: number
+  elapsedActiveMs: number
+  activeSinceIso: string | null
+  pausedReason?: string | null
+  manuallyPaused?: boolean
+  reservedMaterials: Array<{
+    itemId: string
+    materialEntityId: string
+    materialName: string
+    quantity: number
+  }>
+  materialsConsumed: boolean
+  reservedFee: { coin: CoinCode; amount: number } | null
+  feeRefunded: boolean
+  rollOutcome: {
+    d20: number
+    attribute: number
+    aptitude: number
+    specialtyBonus: number
+    conditionMod: number
+    total: number
+    difficulty: number
+    succeeded: boolean
+    rolledAt: string
+  } | null
+  deliveredItemId?: string | null
+  knowledgeGranted?: boolean
+  cancelPolicy: 'refund_before_ready' | 'queue_only'
+  createdAt: string
+  updatedAt: string
+  readyAt?: string | null
+  deliveredAt?: string | null
+  cancelledAt?: string | null
+  remainingMs: number
+  remainingMinutes: number
+  progressPercent: number
+  canCancel: boolean
+  canWithdraw: boolean
+}
+
+export type WorkshopShortcutItem = {
+  craftKey: string
+  craftName: string
+  oficioOrigemId: string
+  specialtyLevel: number
+  knowledgePoints: number
+  shortcutLabel: string
+  workshopTitle: string
+  icon: string
+}
+
 export type FerreiroPayload = {
   level: number
+  canAccessOwnForge?: boolean
+  blacksmithSpec?: import('../types/profile').CraftSpecializationSelection | null
+  workshopShortcuts?: WorkshopShortcutItem[]
+  blacksmithNpcs?: WorkshopNpcOption[]
+  workshopConfig?: WorkshopConfig
+  recipes?: WorkshopRecipeItem[]
+  orders?: WorkshopOrderView[]
   commerce: Array<{
     id: string
     name: string
     description: string
     shopCategory?: string
     rarity: string
+    originalRarityLabel?: string
     priceGold: number
     priceSilver: number
     priceCopper: number
@@ -2141,6 +2857,134 @@ export type FerreiroPayload = {
     requiredLevel: number
   }>
   auctions: AuctionCard[]
+}
+
+export type WorkshopsPayload = {
+  craftKey: string | null
+  hasOwnWorkshopAccess: boolean
+  activeSpec: import('../types/profile').CraftSpecializationSelection | null
+  shortcuts: WorkshopShortcutItem[]
+  npcs: WorkshopNpcOption[]
+  workshopConfig: WorkshopConfig
+  recipes: WorkshopRecipeItem[]
+  orders: WorkshopOrderView[]
+}
+
+export type StudyRevealField = 'signs' | 'habitat' | 'description' | 'resistances' | 'weaknesses'
+
+export type HunterClueTarget = {
+  key: string
+  label: string
+  kind: 'condition' | 'clue'
+}
+
+export type HunterOrderPreyConfig = {
+  orderKey: string
+  orderName: string
+  sourcePreyText: string
+  allowedMonsterIds: string[]
+  allowedCategories: string[]
+  excludedMonsterIds: string[]
+  clueTargets: HunterClueTarget[]
+  approved: boolean
+  updatedAt: string
+  approvedBy?: string | null
+}
+
+export type AdminHunterPreyConfigWithSuggestions = HunterOrderPreyConfig & {
+  suggestions: {
+    suggestedMonsterIds: string[]
+    suggestedCategories: string[]
+    suggestedClueTargets: HunterClueTarget[]
+    warnings: string[]
+  }
+}
+
+export type HunterStudyMilestone = {
+  milestoneId: string
+  title: string
+  acceptedSources: import('../lib/valdombraRules').HunterStudySourceType[]
+  requirementText: string
+  pointsAmount: number
+  relatedAptitudeKey: string | null
+  fallbackAttributeKey: import('../lib/valdombraRules').HunterFallbackAttributeKey
+  revealFields: StudyRevealField[]
+  allowWeaknessReveal?: boolean
+}
+
+export type HunterStudyDefinition = {
+  id: string
+  orderKey: string
+  targetKind: 'monster' | 'category' | 'clue'
+  targetId: string
+  targetLabel: string
+  stages: HunterStudyMilestone[]
+  updatedAt: string
+}
+
+export type HunterStudyEntry = {
+  id: string
+  campaignScope: string
+  email: string
+  characterId: string
+  characterName: string
+  orderKey: string
+  studyId: string
+  milestoneId: string
+  targetKind: 'monster' | 'category' | 'clue'
+  targetId: string
+  targetLabel: string
+  status: 'in_progress' | 'submitted' | 'needs_revision' | 'approved' | 'rejected'
+  evidences: Array<{
+    id: string
+    sourceType: import('../lib/valdombraRules').HunterStudySourceType
+    note: string
+    sessionId: string
+    createdAt: string
+  }>
+  revealedDetails: Array<{
+    field: StudyRevealField
+    label: string
+    content: string
+    revealedAt: string
+  }>
+  narratorFeedback?: string | null
+  grantKey?: string | null
+  grant?: import('../types/profile').CharacterStudyGrant | null
+  sessionId: string
+  createdAt: string
+  updatedAt: string
+  reviewedBy?: string | null
+  reviewedAt?: string | null
+}
+
+export type CharacterStudiesWorkspace = {
+  characterId: string
+  characterName: string
+  order: {
+    orderKey: string
+    orderName: string
+    preyApproved: boolean
+    sourcePreyText: string
+  } | null
+  allowedTargets: Array<{
+    targetKind: 'monster' | 'category' | 'clue'
+    targetId: string
+    targetLabel: string
+    creatureType?: string
+  }>
+  definitions: HunterStudyDefinition[]
+  entries: HunterStudyEntry[]
+  studyGrants: import('../types/profile').CharacterStudyGrant[]
+  canSubmitLive: boolean
+}
+
+export type AdminHunterStudiesConfigPayload = {
+  preyConfigs: AdminHunterPreyConfigWithSuggestions[]
+  definitions: HunterStudyDefinition[]
+  entries: HunterStudyEntry[]
+  monsters: Array<{ id: string; name: string; creatureType: string; threatLevel: string }>
+  aptitudes: Array<{ itemKey: string; name: string; groupName: string }>
 }
 
 export type NewsPost = {
@@ -2157,6 +3001,7 @@ export type DashboardPayload = {
     id: string
     title: string
     scheduledAt: string
+    timeZone?: string
     status?: string
     hasConfirmedPresence?: boolean
     hasUnlockedCode?: boolean
@@ -2164,6 +3009,7 @@ export type DashboardPayload = {
     canEnterLive?: boolean
     mySeat?: { characterId: string; characterName: string; joinedAt: string } | null
   } | null
+  deceasedCount?: number
   characters: Array<{
     id: string
     name: string

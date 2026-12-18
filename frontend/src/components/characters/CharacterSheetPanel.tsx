@@ -27,6 +27,7 @@ import {
   normalizeCraftCompetenceKey,
   resolvePrimaryCraftFamily,
   sumConditionRollModifiers,
+  virtueLabelsForClass,
 } from '../../lib/valdombraRules'
 import type { AbilityCategory } from '../../stores/characterWizardStore'
 
@@ -66,6 +67,8 @@ type Props = {
   onPatchIdentity?: (patch: ExtendedIdentityPatch) => Promise<void>
   onSelectSubclass?: (slot: SubclassSlot, subclassName: string) => Promise<void>
   saving?: boolean
+  /** Rolagens interativas de competência ficam liberadas apenas na mesa aberta (Seção 13). */
+  allowLiveRolls?: boolean
 }
 
 const SHEET_LOCK_TOOLTIP = 'Travado na ficha — evoluído apenas com recompensas de nível ou pelo Narrador em sessão'
@@ -513,20 +516,23 @@ function AttributesAndAbilities(props: Props) {
                 {g.title}
               </h4>
               <ul className="space-y-1.5">
-                {g.items.map((item) => (
-                  <li key={item.key} className="flex min-w-0 items-center justify-between gap-2 text-sm">
-                    <span className="min-w-0 truncate text-on-surface-variant" title={item.label}>
-                      {item.label}
-                    </span>
-                    <DotRating
-                      label={item.label}
-                      value={readSheetStat(stats, item.key, 0)}
-                      min={0}
-                      max={5}
-                      readOnly
-                    />
-                  </li>
-                ))}
+                {g.items.map((item) => {
+                  const val = readSheetStat(stats, item.key, 0)
+                  return (
+                    <li key={item.key} className="flex min-w-0 items-center justify-between gap-2 text-sm">
+                      <span className="min-w-0 truncate text-on-surface-variant" title={item.label}>
+                        {item.label}
+                      </span>
+                      <DotRating
+                        label={item.label}
+                        value={val}
+                        min={0}
+                        max={Math.max(5, val)}
+                        readOnly
+                      />
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           ))}
@@ -605,15 +611,17 @@ function AttributesAndAbilities(props: Props) {
                             max={limits.maxDotsEvolved}
                             readOnly
                           />
-                          <button
-                            type="button"
-                            aria-label={`Rolar ${item.label}`}
-                            title={`Rolar teste de ${item.label}${craftBonus ? ` · +${craftBonus.bonus} Ofício` : ''}${hasSpecialty ? ' · +2 Especialidade' : ''}`}
-                            onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
-                            className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
-                          >
-                            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
-                          </button>
+                          {props.allowLiveRolls ? (
+                            <button
+                              type="button"
+                              aria-label={`Rolar ${item.label}`}
+                              title={`Rolar teste de ${item.label}${craftBonus ? ` · +${craftBonus.bonus} Ofício` : ''}${hasSpecialty ? ' · +2 Especialidade' : ''}`}
+                              onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
+                              className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
+                            >
+                              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     </li>
@@ -696,15 +704,17 @@ function AttributesAndAbilities(props: Props) {
                         max={limits.maxDotsEvolved}
                         readOnly
                       />
-                      <button
-                        type="button"
-                        aria-label={`Rolar ${item.label}`}
-                        title={`Rolar teste de ${item.label}${craftBonus ? ` · +${craftBonus.bonus} Ofício` : ''}`}
-                        onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
-                        className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
-                      >
-                        <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
-                      </button>
+                      {props.allowLiveRolls ? (
+                        <button
+                          type="button"
+                          aria-label={`Rolar ${item.label}`}
+                          title={`Rolar teste de ${item.label}${craftBonus ? ` · +${craftBonus.bonus} Ofício` : ''}`}
+                          onClick={() => rollCompetenceTest(item.label, value, craftBonus?.bonus ?? 0, hasSpecialty)}
+                          className="rounded p-0.5 text-on-surface-variant transition hover:bg-surface-elevated hover:text-secondary"
+                        >
+                          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">casino</span>
+                        </button>
+                      ) : null}
                     </div>
                   </li>
                 )
@@ -815,7 +825,19 @@ function PathAndVirtues(
   },
 ) {
   const { stats } = useSheetStats(props)
-  const virtues = props.virtueLabels ?? SHEET_VIRTUES
+  const resolvedClass = resolveCharacterClass(props.character)
+  const classVirtueLabels = virtueLabelsForClass(resolvedClass)
+  const virtues =
+    props.virtueLabels ??
+    SHEET_VIRTUES.map((v) => ({
+      key: v.key,
+      label:
+        v.key === 'consciencia'
+          ? classVirtueLabels.consciencia
+          : v.key === 'autocontrole'
+            ? classVirtueLabels.autocontrole
+            : classVirtueLabels.coragem,
+    }))
   const path = readSheetStat(stats, PATH_KEY, 0)
 
   return (

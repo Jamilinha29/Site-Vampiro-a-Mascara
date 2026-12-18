@@ -277,9 +277,8 @@ describe('Funcionalidades Avançadas — Etapa 3: Mentores, Névoa de Informaç�
         currencyDeltas: { gold: 5, bloodCoins: 3, sealedContracts: 1 },
         addItem: { label: 'Mapa do Subsolo', quantity: 1 },
       })
-    expect(adj.status).toBe(200)
-    expect(adj.body.treasury.bloodCoins).toBe(3)
-    expect(adj.body.treasury.sealedContracts).toBe(1)
+    expect(adj.status).toBe(400)
+    expect(adj.body.treasury).toBeUndefined()
 
     // P1 transfere item da bolsa para o Tesouro do Grupo e depois P2 recebe item do Tesouro
     const toVault = await request(app)

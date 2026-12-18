@@ -4,7 +4,9 @@ import { requireUser } from '../../middlewares/optionalUser.js'
 import { requireAdmin, requireNarrator } from '../../middlewares/requireNarrator.js'
 import { errorPayload } from '../../services/errors.js'
 import { propagateReferenceWorkbookToChronicle } from '../../services/catalogSync.js'
-import { refreshEntitiesFromDatabase } from '../../services/chronicleStore.js'
+import { listEntities, refreshEntitiesFromDatabase } from '../../services/chronicleStore.js'
+import { hashImportPayload, readImportPreview, signImportPreview } from '../../services/importPreviewTicket.js'
+import { runIdempotent } from '../../services/idempotencyStore.js'
 import {
   REFERENCE_KINDS,
   deleteReference,
@@ -15,6 +17,7 @@ import {
   mergeReferenceKind,
   previewReferenceKind,
   refreshReferenceFromDatabase,
+  referenceCatalogStamp,
   seedCompendiumDefaults,
   upsertReference,
   type ReferenceEntry,
@@ -22,6 +25,15 @@ import {
   type ReferenceRemovedItem,
   type ReferenceSyncMode,
 } from '../../services/referenceCatalog.js'
+
+function entityStamp(): string {
+  const rows = listEntities()
+  let max = ''
+  for (const row of rows) {
+    if ((row.updatedAt ?? '') > max) max = row.updatedAt ?? ''
+  }
+  return `${rows.length}:${max}`
+}
 
 export const adminReferenceRouter = Router()
 adminReferenceRouter.use(requireUser, requireNarrator)
@@ -59,6 +71,7 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
     const body = z
       .object({
         preview: z.boolean().optional().default(false),
+        previewToken: z.string().max(4000).optional(),
         syncMode: syncModeSchema.optional().default('complement'),
         sheets: z
           .record(z.string(), z.array(entrySchema).max(1000))
@@ -67,6 +80,24 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
       .parse(req.body)
 
     await Promise.all([refreshReferenceFromDatabase(true), refreshEntitiesFromDatabase()])
+    const catalogVersion = `${referenceCatalogStamp()}|${entityStamp()}`
+    const payloadHash = hashImportPayload({ syncMode: body.syncMode, sheets: body.sheets })
+    const importClaims = !body.preview && body.previewToken ? readImportPreview(body.previewToken) : null
+    if (!body.preview && body.previewToken) {
+      const sameUser = importClaims?.email === req.user!.email.trim().toLowerCase()
+      const samePlan =
+        importClaims?.syncMode === body.syncMode &&
+        importClaims.payloadHash === payloadHash &&
+        importClaims.catalogVersion === catalogVersion
+      if (!importClaims || !sameUser || !samePlan) {
+        res.status(409).json(
+          errorPayload('CONFLICT', 'A prévia envelheceu ou não corresponde a esta planilha. Gere outra prévia antes de gravar.', {
+            requestId: req.requestId,
+          }),
+        )
+        return
+      }
+    }
     const sheetsReport: Record<
       string,
       {
@@ -154,24 +185,56 @@ adminReferenceRouter.post('/import-workbook', requireAdmin, async (req, res, nex
       }
     }
 
+    let previewToken: string | undefined
+    if (body.preview) {
+      previewToken = signImportPreview({
+        email: req.user!.email.trim().toLowerCase(),
+        syncMode: body.syncMode,
+        payloadHash,
+        catalogVersion,
+      })
+    }
+
     let chroniclePropagation: { create: number; completed: number; kept: number; removed: number } | undefined
     if (!body.preview) {
-      chroniclePropagation = await propagateReferenceWorkbookToChronicle(
-        body.sheets as Record<string, Array<Partial<Record<string, unknown>> & { name?: string }>>,
-        {
-          ownerEmail: req.user!.email,
-          canManage: (entity) =>
-            req.user!.role === 'admin' ||
-            !entity.narratorScope ||
-            entity.narratorScope.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
-          mode: body.syncMode === 'sync' ? 'complement' : body.syncMode === 'complement' ? 'complement' : 'complement',
-          kindFromSheet,
-        },
-      )
+      const allowWithdrawal = body.syncMode === 'sync' && totalRejected === 0 && Boolean(importClaims)
+      const propagate = async () => {
+        chroniclePropagation = await propagateReferenceWorkbookToChronicle(
+          body.sheets as Record<string, Array<Partial<Record<string, unknown>> & { name?: string }>>,
+          {
+            ownerEmail: req.user!.email,
+            canManage: (entity) =>
+              req.user!.role === 'admin' ||
+              !entity.narratorScope ||
+              entity.narratorScope.trim().toLowerCase() === req.user!.email.trim().toLowerCase(),
+            mode: body.syncMode === 'complement' ? 'complement' : body.syncMode === 'merge' ? 'update' : 'sync',
+            allowWithdrawal,
+            kindFromSheet,
+          },
+        )
+      }
+      if (importClaims) {
+        const replay = await runIdempotent({
+          actorEmail: req.user!.email,
+          operationId: `workbook:${importClaims.payloadHash}:${importClaims.catalogVersion}`,
+          kind: 'workbook-import',
+          requestPayload: { payloadHash, syncMode: body.syncMode },
+          execute: async () => {
+            await propagate()
+            return { status: 200, body: { chroniclePropagation } }
+          },
+        })
+        if (replay.body.replayed) {
+          chroniclePropagation = replay.body.chroniclePropagation as typeof chroniclePropagation
+        }
+      } else {
+        await propagate()
+      }
     }
 
     res.json({
       preview: body.preview,
+      ...(previewToken ? { previewToken } : {}),
       syncMode: body.syncMode,
       added: totalAdded,
       completed: totalCompleted,

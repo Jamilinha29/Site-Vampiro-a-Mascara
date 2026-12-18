@@ -1,6 +1,7 @@
 import type { ChronicleEntity } from './chronicleStore.js'
 import { PersistenceError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
+import { normalizeThreatLevelWithLabel } from './valdombraRules.js'
 
 const TABLE = 'EntidadesCronica'
 
@@ -61,12 +62,24 @@ export function entityFromDbRow(row: Record<string, unknown>): ChronicleEntity |
   if (!name || !KINDS.has(kind)) return null
   const rawVisibility = firstText(payload.visibility, row.visibility).toLowerCase()
   const visibility: ChronicleEntity['visibility'] = rawVisibility === 'published' ? 'published' : 'draft'
-  const placed = placeArchive(
-    firstText(payload.archiveCategory, row.archive_category),
-    firstText(payload.classification, row.classification),
-  )
+  const isMonster = kind === 'monster'
+  const isNpc = kind === 'npc'
+  const placed =
+    isMonster || isNpc
+      ? {
+          archiveCategory: isNpc ? ((firstText(payload.archiveCategory, row.archive_category) || undefined) as ChronicleEntity['archiveCategory']) : undefined,
+          classification: isMonster ? 'monster' : '',
+        }
+      : placeArchive(
+          firstText(payload.archiveCategory, row.archive_category),
+          firstText(payload.classification, row.classification),
+        )
   const classification = (placed.classification || undefined) as ChronicleEntity['classification']
-  const threatLevel = normalizeThreat(payload.threatLevel)
+  const rawThreat = firstText(payload.threatLevelLabel, payload.extraMetadata?.threatLevelLabel, payload.threatLevel)
+  const threatLevel = normalizeThreat(payload.threatLevel) ?? (rawThreat ? normalizeThreatLevelWithLabel(rawThreat).internal : undefined)
+  const threatLevelLabel =
+    firstText(payload.threatLevelLabel, payload.extraMetadata?.threatLevelLabel) ||
+    (rawThreat ? normalizeThreatLevelWithLabel(rawThreat).originalLabel : undefined)
   return {
     ...payload,
     id: firstText(payload.id, row.id),
@@ -74,9 +87,10 @@ export function entityFromDbRow(row: Record<string, unknown>): ChronicleEntity |
     name,
     description: firstText(payload.description, row.description),
     visibility,
-    archiveCategory: placed.archiveCategory,
-    bestiaryTier: kind === 'monster' ? payload.bestiaryTier ?? 'known' : payload.bestiaryTier,
+    archiveCategory: isMonster ? undefined : placed.archiveCategory,
+    bestiaryTier: isMonster ? payload.bestiaryTier ?? 'classified' : payload.bestiaryTier,
     threatLevel,
+    ...(threatLevelLabel ? { threatLevelLabel } : {}),
     shopCategory: (firstText(payload.shopCategory, row.shop_category) || undefined) as ChronicleEntity['shopCategory'],
     downloadCategory: (firstText(payload.downloadCategory, row.download_category) || undefined) as ChronicleEntity['downloadCategory'],
     classification,

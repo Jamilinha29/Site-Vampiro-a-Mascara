@@ -9,12 +9,14 @@ import {
 } from '../../lib/valdombraRules'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { useToast } from '../ui/useToast'
 
 type Props = {
   open: boolean
   session: ScheduledSession
   threats: SceneThreat[]
+  settledThreatIds?: string[]
   onClose: () => void
   onClosed?: (summary: string) => void
 }
@@ -24,20 +26,25 @@ export function CloseEncounterModal(props: Props) {
   return <CloseEncounterModalBody {...props} />
 }
 
-function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props) {
+function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onClose, onClosed }: Props) {
   const qc = useQueryClient()
   const { push } = useToast()
   const opRef = useRef<string | null>(null)
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(true, onClose, dialogRef)
+  const settledSet = useMemo(() => new Set(settledThreatIds), [settledThreatIds])
 
   const openSeats = useMemo(
-    () => (session.seats ?? []).filter((s) => !s.leftAt),
+    () => (session.seats ?? []).filter((s) => !s.leftAt && s.mode !== 'spectator'),
     [session.seats],
   )
 
-  const [selectedThreats, setSelectedThreats] = useState<string[]>(() => {
-    const defeated = threats.filter((t) => t.hpCurrent <= 0).map((t) => t.id)
-    return defeated.length > 0 ? defeated : threats.map((t) => t.id)
-  })
+  const isEligibleDefeat = (t: SceneThreat) =>
+    t.hpCurrent <= 0 && !(t.hasPhase2 && (t.activePhase ?? 1) < 2) && !settledSet.has(t.id)
+
+  const [selectedThreats, setSelectedThreats] = useState<string[]>(() =>
+    threats.filter(isEligibleDefeat).map((t) => t.id),
+  )
   const [selectedPlayers, setSelectedPlayers] = useState<string[]>(() =>
     openSeats.map((s) => s.characterId),
   )
@@ -52,6 +59,7 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
     return defaults
   })
   const [clearDefeated, setClearDefeated] = useState(true)
+  const [closeWithoutXp, setCloseWithoutXp] = useState(false)
 
   const chosenThreats = useMemo(
     () => threats.filter((t) => selectedThreats.includes(t.id)),
@@ -94,6 +102,7 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
         playerCharacterIds: selectedPlayers,
         lootAssignments,
         clearDefeatedThreats: clearDefeated,
+        closeWithoutXp: closeWithoutXp || selectedPlayers.length === 0,
         operationId: opRef.current,
       })
     },
@@ -128,8 +137,15 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
       role="dialog"
       aria-modal="true"
       aria-labelledby="close-encounter-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
     >
-      <div className="mesa-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto p-5 space-y-4">
+      <div
+        ref={dialogRef}
+        className="mesa-panel max-h-[90dvh] w-full max-w-2xl overflow-y-auto p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-secondary">Fechamento automático de encontro</p>
@@ -149,30 +165,46 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
           ) : (
             <div className="space-y-1.5">
               {threats.map((t) => {
-                const checked = selectedThreats.includes(t.id)
+                const settled = settledSet.has(t.id)
+                const awaitingPhase2 = Boolean(t.hasPhase2 && (t.activePhase ?? 1) < 2)
+                const alive = t.hpCurrent > 0
+                const disabled = settled || alive || awaitingPhase2
+                const checked = !disabled && selectedThreats.includes(t.id)
                 const baseXp = t.baseXp ?? defaultBaseXpForThreatLevel(t.threatLevel)
                 return (
                   <label
                     key={t.id}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded border border-outline-variant/35 bg-surface-container-low/40 px-3 py-2 text-xs"
+                    className={`flex items-center justify-between gap-2 rounded border border-outline-variant/35 bg-surface-container-low/40 px-3 py-2 text-xs ${
+                      disabled ? 'cursor-not-allowed opacity-65' : 'cursor-pointer'
+                    }`}
                   >
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() =>
+                        disabled={disabled}
+                        onChange={() => {
+                          if (disabled) return
                           setSelectedThreats((prev) =>
                             prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id],
                           )
-                        }
+                        }}
                       />
                       <span className="font-serif text-sm text-on-surface">{t.name}</span>
-                      {t.hpCurrent <= 0 ? (
-                        <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">0 HP</span>
-                      ) : (
-                        <span className="text-[10px] text-on-surface-variant">
-                          HP {t.hpCurrent}/{t.hpMax}
+                      {settled ? (
+                        <span className="rounded bg-surface-container-high px-1.5 py-0.5 text-[10px] text-on-surface-variant">
+                          Já contabilizado
                         </span>
+                      ) : awaitingPhase2 ? (
+                        <span className="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] text-warning">
+                          Aguardando Fase 2
+                        </span>
+                      ) : alive ? (
+                        <span className="text-[10px] text-on-surface-variant">
+                          Vivo · HP {t.hpCurrent}/{t.hpMax}
+                        </span>
+                      ) : (
+                        <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">0 HP</span>
                       )}
                     </span>
                     <span className="font-semibold text-secondary">+{baseXp} XP base</span>
@@ -206,9 +238,14 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
               <strong>+{xpPreview.bonusPercent}%</strong>
             </p>
             <p className="text-on-surface">
-              XP total: <strong>{xpPreview.xpTotal}</strong> ÷ {selectedPlayers.length || 1} jogador(es) ={' '}
+              XP total: <strong>{xpPreview.xpTotal}</strong> ÷ {selectedPlayers.length} jogador(es) ={' '}
               <strong className="text-secondary">{xpPreview.xpPerPlayer} XP / jogador</strong>
             </p>
+            {chosenThreats.length >= 10 && multiplierKey !== 'horda_grande' ? (
+              <p className="mt-1 text-[11px] text-secondary">
+                10+ criaturas derrotadas — considere <strong>Horda grande (+35%)</strong>.
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -299,6 +336,14 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
           />
           Remover inimigos derrotados da cena ao encerrar encontro
         </label>
+        <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+          <input
+            type="checkbox"
+            checked={closeWithoutXp}
+            onChange={(e) => setCloseWithoutXp(e.target.checked)}
+          />
+          Encerrar sem conceder XP
+        </label>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-outline-variant/30 pt-3">
           <button type="button" className="btn-secondary text-xs" onClick={onClose}>
@@ -307,7 +352,7 @@ function CloseEncounterModalBody({ session, threats, onClose, onClosed }: Props)
           <button
             type="button"
             className="btn-primary text-xs"
-            disabled={chosenThreats.length === 0 || closeMutation.isPending}
+            disabled={closeMutation.isPending || (selectedPlayers.length === 0 && !closeWithoutXp)}
             onClick={() => closeMutation.mutate()}
           >
             {closeMutation.isPending

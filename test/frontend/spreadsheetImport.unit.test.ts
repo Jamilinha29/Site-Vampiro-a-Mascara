@@ -1,6 +1,13 @@
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { parseXlsxWorkbook, sheetNameToReferenceKind } from '../../frontend/src/lib/spreadsheetImport'
+import {
+  extractSheetRows,
+  isCatalogIndexSheet,
+  normalizeRaritySafe,
+  parseXlsxWorkbook,
+  sheetNameToReferenceKind,
+  workbookToEntityCandidates,
+} from '../../frontend/src/lib/spreadsheetImport'
 
 /** Constrói um ZIP válido (.xlsx) com entradas comprimidas em deflate-raw (method=8). */
 function buildDeflatedZip(entries: Array<{ name: string; content: string }>): ArrayBuffer {
@@ -111,5 +118,76 @@ describe('spreadsheetImport — leitura de XLSX grande (>128 KB) sem deadlock no
     expect(sheetNameToReferenceKind('⚔️ Equipamentos (v13)')).toBe('equipment_type')
     expect(sheetNameToReferenceKind('08 - Habilidades & Especialidades')).toBe('ability')
     expect(sheetNameToReferenceKind('Regras de XP (0-20)')).toBe('xp_rule')
+    expect(isCatalogIndexSheet('Descrição')).toBe(true)
+  })
+
+  it('separa regras, tipos e patamares de XP e ignora o índice', () => {
+    const index = extractSheetRows(
+      [
+        ['Aba do Catálogo', 'Registros'],
+        ['Regras de XP', 'Tabela de multiplicadores'],
+        ['Total de Registros', 'Soma dinâmica'],
+      ],
+      null,
+      'Descrição',
+    )
+    expect(index.sheets.xp_rule ?? []).toHaveLength(0)
+
+    const xp = extractSheetRows(
+      [
+        ['REGRAS DE XP'],
+        ['Regra', 'Aplicação', 'Bônus', 'Observação'],
+        ['Divisão da recompensa', 'XP Base / jogadores', '—', 'Divisão inteira'],
+        ['Horda grande', '10+ criaturas', '+35% no XP total', 'Cerco'],
+        ['Tipo', 'Fases', 'Perigo', 'Faixa XP', 'Uso'],
+        ['Comum', '1 Fase', 'Baixo', '12–50 XP', 'Patrulha'],
+        ['Patamar', 'Classes', 'Habilidades', 'Armas', 'Aplicação'],
+        ['HP Baixo', '1 Classe', '2 Habilidades', '1 Arma', 'Patrulha inicial'],
+      ],
+      'xp_rule',
+      'Regras de XP',
+    )
+    const rows = xp.sheets.xp_rule ?? []
+    expect(rows.map((row) => row.name)).toEqual(['Divisão da recompensa', 'Horda grande', 'Comum', 'HP Baixo'])
+    expect(rows.map((row) => row.metadata?.xpSection)).toEqual(['regra', 'regra', 'tipo', 'patamar'])
+    expect(rows[2]?.metadata?.bonusText).toBeUndefined()
+    expect(rows[2]?.metadata?.xpRange).toBe('12–50 XP')
+    expect(rows[0]?.metadata?.bonusText).toBeUndefined()
+    expect(rows[1]?.metadata?.bonusText).toBe('+35% no XP total')
+    expect(rows.every((row) => row.name !== 'Total de Registros')).toBe(true)
+  })
+
+  it('normaliza raridade testando Incomum antes de Comum e preserva originalRarity na importação', () => {
+    expect(normalizeRaritySafe('Incomum')).toBe('incomum')
+    expect(normalizeRaritySafe('Comum')).toBe('comum')
+    expect(normalizeRaritySafe('Ritualístico')).toBe('raro')
+    expect(normalizeRaritySafe('Épico')).toBe('proibido')
+
+    const candidates = workbookToEntityCandidates({
+      equipment_type: [
+        {
+          name: 'Cálice Ritual',
+          description: 'Peça de culto.',
+          className: '',
+          faithPath: '',
+          groupName: 'Relíquias',
+          metadata: { rarity: 'Ritualístico', materials: 'Prata pura + incenso' },
+        },
+        {
+          name: 'Capa Cinza',
+          description: 'Manto reforçado.',
+          className: '',
+          faithPath: '',
+          groupName: 'Vestes',
+          metadata: { rarity: 'Incomum' },
+        },
+      ],
+    })
+    const calice = candidates.find((c) => c.name === 'Cálice Ritual')
+    const capa = candidates.find((c) => c.name === 'Capa Cinza')
+    expect(calice?.rarity).toBe('raro')
+    expect(calice?.extraMetadata?.originalRarity).toBe('Ritualístico')
+    expect(capa?.rarity).toBe('incomum')
+    expect(capa?.extraMetadata?.originalRarity).toBe('Incomum')
   })
 })

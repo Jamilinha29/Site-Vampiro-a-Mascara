@@ -18,7 +18,7 @@
   --color-border-strong: rgba(255, 255, 255, 0.14);
   --color-text-primary: #f3f2f5;
   --color-text-secondary: #a1a0ab;
-  --color-text-muted: #6e6d78;
+  --color-text-muted: #a1a0ab;
 
   /* 10% — Destaque (Foco e Ação) */
   --color-accent-primary: #9e2a2b;
@@ -32,6 +32,7 @@
   --color-semantic-warning-bg: rgba(184, 134, 45, 0.16);
   --color-semantic-danger: #c93b3b;
   --color-semantic-danger-bg: rgba(201, 59, 59, 0.16);
+  --color-danger: #f08a8a;
 }
 
 @theme {
@@ -44,13 +45,14 @@
   --color-border-strong: rgba(255, 255, 255, 0.14);
   --color-text-primary: #f3f2f5;
   --color-text-secondary: #a1a0ab;
-  --color-text-muted: #6e6d78;
+  --color-text-muted: #a1a0ab;
   --color-accent-primary: #9e2a2b;
   --color-accent-primary-hover: #b83335;
   --color-accent-gold: #c8a45d;
   --color-semantic-success: #2e7d5b;
   --color-semantic-warning: #b8862d;
   --color-semantic-danger: #c93b3b;
+  --color-danger: #f08a8a;
 
   /* Aliases semânticos compatíveis com utilitários existentes */
   --color-background: #0c0c0f;
@@ -64,7 +66,7 @@
   --color-on-background: #f3f2f5;
   --color-on-surface: #f3f2f5;
   --color-on-surface-variant: #a1a0ab;
-  --color-outline: #6e6d78;
+  --color-outline: #a1a0ab;
   --color-outline-variant: #343440;
   --color-primary: #e87a7c;
   --color-on-primary: #ffffff;
@@ -143,6 +145,13 @@
     background-color: var(--color-bg-inset);
     color: var(--color-text-primary);
     color-scheme: dark;
+  }
+
+  select,
+  input,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
   }
 
   input[type='checkbox'],
@@ -310,6 +319,8 @@
 @layer components {
   /* Superfícies 30% */
   .card-surface {
+    min-width: 0;
+    max-width: 100%;
     border-radius: 0.5rem;
     border: 1px solid var(--color-border-subtle);
     background-color: var(--color-surface);
@@ -317,6 +328,8 @@
   }
 
   .mesa-panel {
+    min-width: 0;
+    max-width: 100%;
     border-radius: 0.5rem;
     border: 1px solid var(--color-border-subtle);
     background-color: var(--color-surface);
@@ -325,7 +338,7 @@
 
   /* Formulários ADM: largura total; altura controlada via --compact */
   .admin-form-panel {
-    @apply w-full space-y-2.5 p-4;
+    @apply w-full min-w-0 max-w-full space-y-2.5 p-4;
     border-radius: 0.5rem;
     border: 1px solid var(--color-border-subtle);
     background-color: var(--color-surface);
@@ -339,7 +352,9 @@
 
   /* Botões 60-30-10 */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-white transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-center text-xs font-semibold uppercase tracking-wider text-white transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+    min-height: 2.25rem;
+    white-space: normal;
     border: 1px solid rgba(184, 51, 53, 0.75);
     background-color: var(--color-accent-primary);
     box-shadow: 0 2px 12px -3px rgba(158, 42, 43, 0.45);
@@ -352,7 +367,9 @@
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+    min-height: 2.25rem;
+    white-space: normal;
     border: 1px solid var(--color-border-strong);
     background-color: var(--color-surface);
     color: var(--color-text-primary);
@@ -365,7 +382,9 @@
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex max-w-full items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45;
+    min-height: 2rem;
+    white-space: normal;
     border: 1px solid var(--color-border-subtle);
     background-color: transparent;
     color: var(--color-text-secondary);
@@ -378,7 +397,9 @@
   }
 
   .btn-ghost-danger {
-    @apply inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium no-underline transition disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex max-w-full items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-center text-xs font-medium no-underline transition disabled:cursor-not-allowed disabled:opacity-45;
+    min-height: 2rem;
+    white-space: normal;
     border: 1px solid transparent;
     background-color: transparent;
     color: var(--color-text-secondary);
@@ -392,7 +413,9 @@
 
   /* Abas, sub-abas e filtros unificados (#9E2A2B ativo) */
   .tab-feudal {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+    min-height: 2.1rem;
+    white-space: normal;
     border: 1px solid var(--color-border-subtle);
     background-color: var(--color-surface);
     color: var(--color-text-secondary);
@@ -1090,17 +1113,48 @@
   }
 }
 
+@media (max-width: 600px) {
+  .admin-form-panel .grid,
+  .mesa-panel .grid:not(.grid-cols-4) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+  }
+
+  .admin-form-panel .grid > *,
+  .mesa-panel .grid > *,
+  .card-surface .grid > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .admin-form-panel select,
+  .mesa-panel select,
+  .card-surface select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+}
+
 .print-only {
   display: none;
 }
 
 @media print {
-  aside,
-  footer,
-  header,
-  nav,
+  aside:not(.gothic-sheet *),
+  footer:not(.gothic-sheet *),
+  header:not(.gothic-sheet *),
+  nav:not(.gothic-sheet *),
   .no-print {
     display: none !important;
+  }
+
+  .gothic-sheet .g-head {
+    display: block !important;
+  }
+
+  .gothic-sheet .g-compact-head,
+  .gothic-sheet .g-crest-footer {
+    display: flex !important;
   }
 
   main {

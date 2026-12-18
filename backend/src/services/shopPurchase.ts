@@ -41,18 +41,42 @@ import {
 } from './shopStore.js'
 import {
   COIN_CONVERSION,
-  applyCraftDiscountToPriceParts,
+  computeQuotedTotalPriceParts,
   matchCharacterCraftForShopItem,
   totalBronzeFromCoins,
 } from './valdombraRules.js'
 
+export function countOwnedEntityCopies(
+  character:
+    | {
+        inventory?: Array<{
+          sourceEntityId?: string | null
+          quantity?: number
+          itemState?: string
+        }>
+      }
+    | null
+    | undefined,
+  entityId: string,
+): number {
+  if (!character?.inventory?.length || !entityId) return 0
+  return character.inventory.reduce((sum, item) => {
+    if (item.sourceEntityId !== entityId) return sum
+    return sum + Math.max(1, Math.floor(item.quantity ?? 1))
+  }, 0)
+}
+
 export type PurchaseBody = {
   remaining: number | null
   ownedByYou: number
+  accountPurchasedTotal?: number
   itemName: string
   replayed?: boolean
   discountPercent?: number
   discountCraftName?: string | null
+  chargedGold?: number
+  chargedSilver?: number
+  chargedCopper?: number
 }
 
 export type ErrorBody = { error: { code: string; message: string } }
@@ -140,16 +164,30 @@ async function executeAtomicBuy(input: {
     return fail(403, 'LEVEL_TOO_LOW', `Nível ${required} necessário para comprar este item`)
   }
 
+  if (entity.consultationOnly) {
+    return fail(
+      400,
+      'CONSULTATION_ONLY',
+      `Oferta sob consulta (${entity.priceText || 'negociação em mesa'}). O débito automático está desabilitado.`,
+    )
+  }
+
   const stock = remainingStock(input.entityId)
   if (stock != null && stock < quantity) {
     return fail(409, 'OUT_OF_STOCK', 'Estoque esgotado nesta loja')
   }
 
-  const rawParts = entityPriceParts(entity).map((part) => ({ ...part, amount: part.amount * quantity }))
+  const unitParts = entityPriceParts(entity)
+  if (unitParts.length === 0 && entity.priceText?.trim()) {
+    return fail(
+      400,
+      'CONSULTATION_ONLY',
+      `Oferta sob consulta (${entity.priceText}). Negocie com o narrador em mesa.`,
+    )
+  }
   const discountMatch = matchCharacterCraftForShopItem(character, entity)
-  const parts = discountMatch
-    ? applyCraftDiscountToPriceParts(rawParts, discountMatch.discountPercent)
-    : rawParts
+  const quote = computeQuotedTotalPriceParts(unitParts, quantity, discountMatch?.discountPercent ?? 0)
+  const parts = quote.finalParts
   const totalCopper = parts.reduce((sum, p) => sum + p.amount * COIN_TO_COPPER[p.coin], 0)
   const purchaseLabel = discountMatch
     ? `Compra · ${entity.name} (-${discountMatch.discountPercent}% ${discountMatch.matchedCraftName})`
@@ -249,12 +287,19 @@ async function executeAtomicBuy(input: {
       after: String(result.owned),
     })
 
+    const updatedChar = getCharacter(email, seat.characterId)
+    const ownedInInventory = countOwnedEntityCopies(updatedChar, entity.id)
+
     return {
       status: 200,
       body: {
         remaining: result.remaining,
-        ownedByYou: result.owned,
+        ownedByYou: ownedInInventory,
+        accountPurchasedTotal: result.owned,
         itemName: result.entity.name,
+        chargedGold: parts.find((p) => p.coin === 'gold')?.amount ?? 0,
+        chargedSilver: parts.find((p) => p.coin === 'silver')?.amount ?? 0,
+        chargedCopper: parts.find((p) => p.coin === 'copper')?.amount ?? 0,
         ...(discountMatch
           ? {
               discountPercent: discountMatch.discountPercent,

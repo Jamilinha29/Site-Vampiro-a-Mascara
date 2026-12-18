@@ -177,14 +177,32 @@ export function useCompendium(opts?: { includeProposed?: boolean }) {
     retry: false,
   })
 
-  const data = query.data ?? FALLBACK_COMPENDIUM
+  const data = query.data
+  const empty: CompendiumPayload = {
+    ...FALLBACK_COMPENDIUM,
+    attributes: [],
+    aptitudes: [],
+    abilities: [],
+    readySkills: [],
+    crafts: [],
+    resources: [],
+    conditions: [],
+  }
   return {
     ...query,
-    compendium: {
-      ...data,
-      attributes: data.attributes.length ? data.attributes : FALLBACK_ATTRIBUTES,
-      crafts: data.crafts.length ? data.crafts : FALLBACK_CRAFTS,
-      classProfiles: data.classProfiles?.length ? data.classProfiles : [...OFFICIAL_CLASS_PROFILES],
-    },
+    catalogState: query.isError ? 'error' as const : query.isPending ? 'loading' as const : 'ready' as const,
+    compendium: data
+      ? {
+          ...data,
+          attributes: data.attributes ?? [],
+          aptitudes: data.aptitudes ?? [],
+          abilities: data.abilities ?? [],
+          readySkills: data.readySkills ?? [],
+          crafts: data.crafts ?? [],
+          resources: data.resources ?? [],
+          conditions: data.conditions ?? [],
+          classProfiles: data.classProfiles?.length ? data.classProfiles : [...OFFICIAL_CLASS_PROFILES],
+        }
+      : empty,
   }
 }

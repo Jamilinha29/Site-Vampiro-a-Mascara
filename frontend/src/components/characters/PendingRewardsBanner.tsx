@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { useCompendium } from '../../hooks/useCompendium'
@@ -7,8 +7,11 @@ import { resolveCharacterClass } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import {
   MAX_APTITUDE_DOTS,
+  OFFICIAL_APTITUDE_KEYS,
+  OFFICIAL_APTITUDE_LABELS,
   OFFICIAL_ATTRIBUTE_KEYS,
   OFFICIAL_ATTRIBUTE_LABELS,
+  canonicalizeAptitudeKey,
   evaluatePlayerSkillLimit,
   getManaAttributeForClass,
   type OfficialAttributeKey,
@@ -18,11 +21,10 @@ import { mergeCharacterIntoProfileCache } from './useCharacterPortraitEditor'
 import { SubclassSelectorPanel } from './SubclassSelectorPanel'
 import { useToast } from '../ui/useToast'
 
-const FALLBACK_APTITUDES = [
-  'Prontidão', 'Esportes', 'Briga', 'Esquiva', 'Empatia', 'Expressão', 'Intimidação', 'Liderança', 'Manha', 'Lábia',
-  'Empatia com Animais', 'Ofícios', 'Etiqueta', 'Armas Brancas', 'Arquearia', 'Performance', 'Furtividade', 'Sobrevivência',
-  'Erudição', 'Finanças', 'Investigação', 'Direito', 'Linguística', 'Medicina', 'Ocultismo', 'Política', 'Alquimia', 'Teologia',
-] as const
+const FALLBACK_APTITUDES = OFFICIAL_APTITUDE_KEYS.map((key) => ({
+  key,
+  label: OFFICIAL_APTITUDE_LABELS[key],
+}))
 
 type Props = {
   character: ProfileCharacterSummary
@@ -41,12 +43,14 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
 
   const hasAnyReward =
     aptitudePts > 0 || attributePts > 0 || needsSub1 || needsSub2 || skillLimit.remaining > 0
+  const openFavors = (character.churchFavors ?? []).filter((favor) => favor.status === 'open')
+  const pendingStudies = (character.studyGrants ?? []).filter((g) => g.status === 'pending_review')
 
-  if (!hasAnyReward) return null
+  if (!hasAnyReward && openFavors.length === 0 && pendingStudies.length === 0) return null
 
   return (
     <>
-      <section
+      {hasAnyReward ? <section
         aria-label="Recompensas pendentes de evolução"
         className="rounded-lg border border-primary/45 bg-primary/10 p-4 shadow-sm"
       >
@@ -115,7 +119,24 @@ export function PendingRewardsBanner({ character, onOpenSkillsTab }: Props) {
             </button>
           ) : null}
         </div>
-      </section>
+      </section> : null}
+      {openFavors.length > 0 || pendingStudies.length > 0 ? (
+        <section aria-label="Pendências" className="rounded-lg border border-outline-variant/50 bg-surface-container-low/40 p-4">
+          <p className="font-serif text-sm font-semibold text-on-surface">Pendências</p>
+          <ul className="mt-2 space-y-2 text-xs text-on-surface">
+            {openFavors.map((favor) => (
+              <li key={favor.id}>
+                Favor à igreja {favor.churchName}. Faixa {favor.levelBand}, dificuldade {favor.difficulty}. {favor.objective}
+              </li>
+            ))}
+            {pendingStudies.map((grant) => (
+              <li key={grant.grantKey}>
+                Estudo pendente de revisão do narrador ({grant.targetLabel}): {grant.reason || 'teto atingido ou aptidão não localizada — sem ponto solto automático.'}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {modal === 'attribute' ? (
         <SpendAttributeModal character={character} onClose={() => setModal(null)} />
@@ -255,29 +276,36 @@ function SpendAptitudeModal({
   const qc = useQueryClient()
   const { push } = useToast()
   const { compendium } = useCompendium()
-  const rawOptions =
-    compendium.aptitudes && compendium.aptitudes.length > 0
-      ? compendium.aptitudes.map((a) => ({ key: a.itemKey || a.name, label: a.name }))
-      : FALLBACK_APTITUDES.map((name) => ({ key: name.toLowerCase().replace(/\s+/g, '_'), label: name }))
+  const rawOptions = (() => {
+    if (compendium.aptitudes && compendium.aptitudes.length > 0) {
+      const seen = new Set<string>()
+      const mapped: Array<{ key: string; label: string }> = []
+      for (const a of compendium.aptitudes) {
+        const canonical = canonicalizeAptitudeKey(a.itemKey || a.name)
+        if (!canonical || seen.has(canonical)) continue
+        seen.add(canonical)
+        mapped.push({ key: canonical, label: a.name || OFFICIAL_APTITUDE_LABELS[canonical] })
+      }
+      if (mapped.length > 0) return mapped
+    }
+    return FALLBACK_APTITUDES
+  })()
 
   const stats = character.balanceStats ?? {}
   const options = rawOptions.filter((opt) => Math.trunc(stats[opt.key] ?? 0) < MAX_APTITUDE_DOTS)
   const [selected, setSelected] = useState(options[0]?.key ?? 'prontidao')
   const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    if (options.length > 0 && !options.some((opt) => opt.key === selected)) {
-      setSelected(options[0]!.key)
-    }
-  }, [options, selected])
+  const effectiveSelected = options.some((opt) => opt.key === selected)
+    ? selected
+    : (options[0]?.key ?? '')
 
   async function confirm() {
-    if (busy || !selected) return
+    if (busy || !effectiveSelected) return
     setBusy(true)
     try {
       const updated = await api.spendCharacterPendingReward(character.id, {
         kind: 'aptitude',
-        aptitudeKey: selected,
+        aptitudeKey: effectiveSelected,
       })
       mergeCharacterIntoProfileCache(qc, updated)
       void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
@@ -315,7 +343,7 @@ function SpendAptitudeModal({
           Escolha a Aptidão
           <select
             className="input-feudal mt-1 w-full normal-case"
-            value={selected}
+            value={effectiveSelected}
             onChange={(e) => setSelected(e.target.value)}
           >
             {options.map((opt) => {

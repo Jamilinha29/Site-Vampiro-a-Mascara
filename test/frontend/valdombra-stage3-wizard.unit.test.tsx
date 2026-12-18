@@ -212,7 +212,7 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     expect(screen.getByText('2 de 2 escolhidas')).toBeInTheDocument()
 
     // Zerar Prontidão remove Emboscadas automaticamente com alerta visual
-    fireEvent.click(screen.getByRole('button', { name: 'Prontidão: 1 de 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Prontidão: 1 de 5' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/Emboscadas.*removida automaticamente/i)
     expect(screen.getByText('1 de 2 escolhidas')).toBeInTheDocument()
   })
@@ -260,7 +260,7 @@ describe('Valdombra 1242 — Etapa 3: Wizard de Criação (T02, T04, T05, T06)',
     expect(screen.getByText(/Ferramentas de ferreiro/i)).toBeInTheDocument()
     expect(screen.getByText(/15 a 30 Bronze/i)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Concluir Personagem/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar ficha/i }))
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
     expect(createSpy).toHaveBeenCalledWith(

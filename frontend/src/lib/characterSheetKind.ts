@@ -12,16 +12,7 @@ export type ResourceProfile = {
   secondaryEssenceLabel?: string
 }
 
-const BLOOD_WILL_KEYWORDS = [
-  'vampiro',
-  'cainita',
-  'licantropo',
-  'garou',
-  'lobisomem',
-  'wraith',
-  'espectro',
-  'demonio',
-]
+const BLOOD_WILL_KEYWORDS = ['vampiro', 'cainita']
 
 const MANA_KEYWORDS = [
   'mortal',
@@ -97,7 +88,7 @@ export function resolveResourceProfile(
       showHp: true,
       showMana: usesMagicByClass,
       showBlood: false,
-      showWill: false,
+      showWill: true,
       showDreamEssence: false,
       manaLabel: 'Mana',
     }
@@ -111,17 +102,6 @@ export function resolveResourceProfile(
     norm.includes('glamour') ||
     norm.includes('arcano') ||
     MANA_KEYWORDS.some((k) => k !== 'mortal' && k !== 'cacador' && k !== 'humano' && k !== 'humana' && k !== 'mutante' && norm.includes(k))
-
-  if (usesBlood && !usesMagicByClass && !explicitMagicSpecies) {
-    return {
-      showHp: true,
-      showMana: false,
-      showBlood: true,
-      showWill: true,
-      showDreamEssence: false,
-      manaLabel: 'Mana',
-    }
-  }
 
   const showMana = usesMagicByClass || explicitMagicSpecies
   return {

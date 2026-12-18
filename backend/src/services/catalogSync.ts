@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
   createEntity,
-  deleteEntity,
   listEntities,
   updateEntity,
   type ArchiveCategory,
@@ -10,9 +9,15 @@ import {
   type EntityKind,
   type ShopCategory,
 } from './chronicleStore.js'
-import { foldLookup } from './valdombraRules.js'
+import { foldPublishDecision } from './playerCatalogAccess.js'
+import {
+  foldLookup,
+  normalizeRarityWithOriginal,
+  normalizeThreatLevelWithLabel,
+  parseOfferPriceText,
+} from './valdombraRules.js'
 
-export type CatalogImportMode = 'complement' | 'sync' | 'skip'
+export type CatalogImportMode = 'complement' | 'update' | 'sync' | 'skip'
 
 export type EntityImportCandidate = Omit<ChronicleEntity, 'id' | 'createdAt' | 'updatedAt' | 'visibility'> & {
   visibility?: 'draft' | 'published'
@@ -71,30 +76,16 @@ export function parseCoinsFromText(raw: unknown): {
   priceGold?: number
   priceSilver?: number
   priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
 } {
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
-    return { priceCopper: Math.floor(raw) }
-  }
-  if (typeof raw !== 'string') return {}
-  const txt = foldLookup(raw)
-  if (!txt || txt.includes('inestimavel') || txt.includes('nao vendavel')) return {}
-  let gold = 0
-  let silver = 0
-  let copper = 0
-  const goldMatch = /(\d+)\s*(?:ouro|moedas? de ouro)/i.exec(txt)
-  const silverMatch = /(\d+)\s*(?:prata|moedas? de prata)/i.exec(txt)
-  const copperMatch = /(\d+)\s*(?:bronze|cobre|moedas? de (?:bronze|cobre))/i.exec(txt)
-  if (goldMatch) gold = Math.floor(Number(goldMatch[1]))
-  if (silverMatch) silver = Math.floor(Number(silverMatch[1]))
-  if (copperMatch) copper = Math.floor(Number(copperMatch[1]))
-  if (!goldMatch && !silverMatch && !copperMatch) {
-    const bare = parseIntFloor(raw)
-    if (bare !== undefined && bare > 0) copper = bare
-  }
+  const parsed = parseOfferPriceText(typeof raw === 'number' || typeof raw === 'string' ? raw : null)
   return {
-    ...(gold > 0 ? { priceGold: gold } : {}),
-    ...(silver > 0 ? { priceSilver: silver } : {}),
-    ...(copper > 0 ? { priceCopper: copper } : {}),
+    ...(parsed.priceGold ? { priceGold: parsed.priceGold } : {}),
+    ...(parsed.priceSilver ? { priceSilver: parsed.priceSilver } : {}),
+    ...(parsed.priceCopper ? { priceCopper: parsed.priceCopper } : {}),
+    ...(parsed.priceText ? { priceText: parsed.priceText } : {}),
+    ...(parsed.consultationOnly ? { consultationOnly: true } : {}),
   }
 }
 
@@ -122,27 +113,11 @@ export function parseAttributeModsFromText(
 }
 
 export function normalizeRarity(raw: string): ChronicleEntity['rarity'] {
-  const f = foldLookup(raw)
-  if (!f || f.includes('comum')) return 'comum'
-  if (f.includes('incomum')) return 'incomum'
-  if (f.includes('raro') || f.includes('ritualist')) return 'raro'
-  if (f.includes('ancestr') || f.includes('lendari')) return 'ancestral'
-  if (f.includes('proib') || f.includes('epic') || f.includes('unico')) return 'proibido'
-  return 'comum'
+  return normalizeRarityWithOriginal(raw).internal
 }
 
 export function normalizeThreatLevel(raw: string): ChronicleEntity['threatLevel'] {
-  const f = foldLookup(raw)
-  if (!f) return 'comum'
-  if (f.includes('inofens')) return 'inofensivo'
-  if (f.includes('cataclis') || f.includes('chefe') || f.includes('boss') || f.includes('mortal')) {
-    return 'cataclismico'
-  }
-  if (f.includes('letal') || f.includes('alto') || f.includes('elite') || f.includes('extrem')) {
-    return 'letal'
-  }
-  if (f.includes('perig') || f.includes('medio')) return 'perigoso'
-  return 'comum'
+  return normalizeThreatLevelWithLabel(raw).internal
 }
 
 function splitListValues(raw: unknown, max: number): string[] | undefined {
@@ -165,10 +140,32 @@ function metadataString(meta: Record<string, unknown> | undefined, key: string):
   return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : ''
 }
 
+function withPublishGate(
+  meta: Record<string, unknown>,
+  base: Record<string, string> | undefined,
+  whenAbsent: 'draft' | 'published',
+): { visibility: 'draft' | 'published'; extraMetadata?: Record<string, string> } {
+  const extra = { ...(base ?? {}) }
+  const raw = metadataString(meta, 'publishToPlayers') || metadataString(meta, 'publicar_para_jogadores')
+  if (!raw) {
+    return { visibility: whenAbsent, extraMetadata: Object.keys(extra).length ? extra : undefined }
+  }
+  const decision = foldPublishDecision(raw)
+  extra.publishDecision = decision
+  if (decision !== 'sim') {
+    extra.publishRevoked = 'sim'
+    return { visibility: 'draft', extraMetadata: extra }
+  }
+  return { visibility: 'published', extraMetadata: extra }
+}
+
 const CONFIDENTIAL_FOG_METADATA_KEYS = new Set([
   'ownerEmail',
   'secret',
   'secretNote',
+  'notas_secretas_do_narrador',
+  'notasSecretas',
+  'notasSecretasDoNarrador',
   'narratorNotes',
   'hiddenAffiliation',
   'organization',
@@ -207,12 +204,25 @@ export function referenceRowToEntityCandidate(
 
   if (kind === 'monster_type') {
     const threatRaw = metadataString(meta, 'danger') || metadataString(meta, 'type') || row.groupName || ''
-    const threatLevel = normalizeThreatLevel(threatRaw)
+    const threatNormalized = normalizeThreatLevelWithLabel(threatRaw)
+    const threatLevel = threatNormalized.internal
+    const threatLevelLabel = threatNormalized.originalLabel
     const hpMax = parseIntFloor(metadataString(meta, 'hp')) ?? 40
     const manaMax = parseIntFloor(metadataString(meta, 'mana')) ?? 0
     const baseXp = parseIntFloor(metadataString(meta, 'baseXp'))
     const phasesRaw = metadataString(meta, 'phases')
     const phase2Name = sanitizeNoSlashParens(metadataString(meta, 'phase2Posture'))
+    const phase2TriggerText = sanitizeNoSlashParens(
+      metadataString(meta, 'phase2TriggerText') || metadataString(meta, 'gatilho_fase_2'),
+    )
+    const phase2Abilities = splitListValues(
+      meta.phase2Abilities ?? meta.habilidades_fase_2,
+      12,
+    )
+    const phase2Resistances = sanitizeNoSlashParens(
+      metadataString(meta, 'phase2Resistances') || metadataString(meta, 'resistencias_fase_2'),
+    )
+    const phase2HpBonus = parseIntFloor(metadataString(meta, 'phase2HpBonus') || metadataString(meta, 'hp_fase_2'))
     const phasesCount = phasesRaw.includes('2') || Boolean(phase2Name && phase2Name !== '—') ? 2 : 1
     const stats = {
       for: Math.max(1, Math.min(10, parseIntFloor(metadataString(meta, 'statFor') || metadataString(meta, 'for')) ?? 3)),
@@ -222,25 +232,34 @@ export function referenceRowToEntityCandidate(
       sab: Math.max(1, Math.min(10, parseIntFloor(metadataString(meta, 'statSab') || metadataString(meta, 'sab')) ?? 2)),
       car: Math.max(1, Math.min(10, parseIntFloor(metadataString(meta, 'statCar') || metadataString(meta, 'car')) ?? 1)),
     }
-    const publishStr = foldLookup(metadataString(meta, 'publishToPlayers'))
-    const visibility: 'draft' | 'published' =
-      publishStr === 'sim' || publishStr === 'true' || publishStr === 'published' ? 'published' : 'draft'
-    const bestiaryTier: BestiaryTier = visibility === 'published' ? 'known' : 'classified'
+    const publishGate = withPublishGate(meta, collectExtraMetadata(meta), 'draft')
+    const visibility = publishGate.visibility
+    const explicitTier = foldLookup(metadataString(meta, 'bestiaryTier'))
+    const bestiaryTier: BestiaryTier =
+      explicitTier === 'known' || explicitTier === 'conhecido'
+        ? 'known'
+        : explicitTier === 'rumors' || explicitTier === 'rumores'
+          ? 'rumors'
+          : 'classified'
     const creatureType = sanitizeNoSlashParens(metadataString(meta, 'category') || row.groupName || 'Monstro')
     const weapons = splitListValues(metadataString(meta, 'weapons'), 5)
     const abilities = splitListValues(metadataString(meta, 'abilities'), 20)
     const lootTable = splitListValues(metadataString(meta, 'loot'), 30)
     const passiveTraits = splitListValues(metadataString(meta, 'passiveTraits'), 12)
+    const monsterExtra = {
+      ...(publishGate.extraMetadata ?? {}),
+      ...(threatLevelLabel ? { threatLevelLabel } : {}),
+    }
     return {
       kind: 'monster',
       name,
-      description: desc || `${creatureType} de ameaça ${threatLevel}`,
+      description: desc || `${creatureType} de ameaça ${threatLevelLabel}`,
       visibility,
-      archiveCategory: 'relics',
       bestiaryTier,
       classification: 'monster',
       creatureType,
       threatLevel,
+      threatLevelLabel,
       hpMax,
       manaMax,
       statsText: `HP ${hpMax} · Mana ${manaMax} · Tipo ${creatureType}`,
@@ -264,11 +283,15 @@ export function referenceRowToEntityCandidate(
       resistances: sanitizeNoSlashParens(metadataString(meta, 'resistances')) || undefined,
       phasesCount,
       phase2Name: phase2Name || undefined,
+      ...(phase2TriggerText ? { phase2TriggerText } : {}),
+      ...(phase2Abilities ? { phase2Abilities } : {}),
+      ...(phase2Resistances ? { phase2Resistances } : {}),
+      ...(phase2HpBonus !== undefined && phase2HpBonus > 0 ? { phase2HpBonus } : {}),
       regionText: sanitizeNoSlashParens(metadataString(meta, 'region')) || undefined,
       habitatText: sanitizeNoSlashParens(metadataString(meta, 'habitat')) || undefined,
       originText: sanitizeNoSlashParens(metadataString(meta, 'origin')) || undefined,
       suggestedClass: sanitizeNoSlashParens(metadataString(meta, 'suggestedClass')) || undefined,
-      extraMetadata: collectExtraMetadata(meta),
+      extraMetadata: Object.keys(monsterExtra).length ? monsterExtra : undefined,
     }
   }
 
@@ -279,14 +302,21 @@ export function referenceRowToEntityCandidate(
     const rawDesc = sanitizeNoSlashParens(metadataString(meta, 'rawDescription') || desc)
     const application = sanitizeNoSlashParens(metadataString(meta, 'application'))
     const origin = sanitizeNoSlashParens(metadataString(meta, 'origin') || metadataString(meta, 'acquisition'))
+    const rawRarity = metadataString(meta, 'rarity')
+    const rarityMeta = normalizeRarityWithOriginal(rawRarity)
+    const publishGate = withPublishGate(meta, collectExtraMetadata(meta), 'draft')
+    const materialExtra = {
+      ...(publishGate.extraMetadata ?? {}),
+      ...(rawRarity ? { originalRarity: rarityMeta.originalLabel } : {}),
+    }
     return {
       kind: 'equipment',
       name,
       description: rawDesc || application || origin || 'Material de ofício e melhoria',
-      visibility: 'published',
+      visibility: publishGate.visibility,
       shopCategory: 'materials',
       equipmentType: category || 'Material',
-      rarity: normalizeRarity(metadataString(meta, 'rarity')),
+      rarity: rarityMeta.internal,
       weightKg,
       craftName: sanitizeNoSlashParens(metadataString(meta, 'craft') || application) || undefined,
       originText: origin || undefined,
@@ -294,7 +324,7 @@ export function referenceRowToEntityCandidate(
       habitatText: sanitizeNoSlashParens(metadataString(meta, 'location')) || undefined,
       stockTotal: parseIntFloor(metadataString(meta, 'stock')) ?? 10,
       ...coins,
-      extraMetadata: collectExtraMetadata(meta),
+      extraMetadata: Object.keys(materialExtra).length ? materialExtra : undefined,
     }
   }
 
@@ -335,39 +365,74 @@ export function referenceRowToEntityCandidate(
   const healMana = parseIntFloor(metadataString(meta, 'healMana'))
   const healBlood = parseIntFloor(metadataString(meta, 'healBlood'))
   const mods = parseAttributeModsFromText(metadataString(meta, 'attribute'))
-  const rarity = normalizeRarity(metadataString(meta, 'rarity'))
+  const rawRarity = metadataString(meta, 'rarity')
+  const rarityMeta = normalizeRarityWithOriginal(rawRarity)
+  const rarity = rarityMeta.internal
   const weightKg = parseWeightKg(metadataString(meta, 'weight')) ?? 0.5
   const suggestedClass = sanitizeNoSlashParens(metadataString(meta, 'suggestedClass') || row.className || '')
   const roleText = sanitizeNoSlashParens(metadataString(meta, 'role'))
   const restrictionText = sanitizeNoSlashParens(metadataString(meta, 'restriction'))
-  const publishStr = foldLookup(metadataString(meta, 'publishToPlayers'))
-  const explicitPublished =
-    publishStr === 'sim' || publishStr === 'true' || publishStr === 'published'
-      ? ('published' as const)
-      : publishStr === 'nao' || publishStr === 'false' || publishStr === 'draft'
-        ? ('draft' as const)
-        : undefined
+  const publishGate = withPublishGate(meta, undefined, 'draft')
 
-  const isRelic = kind === 'relic' || catFold.includes('reliquia')
-  const isAmulet = catFold.includes('amuleto') || typeFold.includes('amuleto')
+  const classifRaw = metadataString(meta, 'classification') || metadataString(meta, 'classificacao')
+  const classifFold = foldLookup(classifRaw)
+  const explicitClassifGrimoire =
+    classifFold.includes('grimorio') || classifFold.includes('grimoire') || classifFold.includes('ritual') || classifFold === 'magia'
+  const explicitClassifRelic = classifFold.includes('reliquia') || classifFold.includes('relic')
+  const explicitClassifAmulet = classifFold.includes('amuleto') || classifFold.includes('amulet')
+
+  const isRelic = explicitClassifRelic || (!explicitClassifGrimoire && !explicitClassifAmulet && (kind === 'relic' || catFold.includes('reliquia')))
+  const isAmulet = explicitClassifAmulet || (!explicitClassifGrimoire && !explicitClassifRelic && (catFold.includes('amuleto') || typeFold.includes('amuleto')))
   const isGrimoire =
-    kind === 'grimoire' ||
-    kind === 'magic' ||
-    catFold === 'magia' ||
-    catFold.includes('grimorio') ||
-    typeFold.includes('runa') ||
-    typeFold.includes('grimorio')
-  const isFood = catFold.includes('aliment') || typeFold.includes('aliment') || typeFold.includes('provis')
+    explicitClassifGrimoire ||
+    (!explicitClassifRelic &&
+      !explicitClassifAmulet &&
+      (kind === 'grimoire' ||
+        kind === 'magic' ||
+        catFold === 'magia' ||
+        catFold.includes('grimorio') ||
+        typeFold.includes('runa') ||
+        typeFold.includes('grimorio')))
+  const isFood =
+    catFold.includes('aliment') ||
+    catFold.includes('provis') ||
+    catFold.includes('racao') ||
+    catFold.includes('comida') ||
+    catFold.includes('sustento') ||
+    typeFold.includes('aliment') ||
+    typeFold.includes('provis')
+  const isExplicitEquipmentCategory =
+    catFold.includes('arma') ||
+    catFold.includes('armadura') ||
+    catFold.includes('escudo') ||
+    catFold.includes('elmo') ||
+    catFold.includes('bota') ||
+    catFold.includes('greva') ||
+    catFold.includes('manopla') ||
+    catFold.includes('manto') ||
+    catFold.includes('capa') ||
+    catFold.includes('veste') ||
+    catFold.includes('equipamento') ||
+    typeFold.includes('arma') ||
+    typeFold.includes('armadura') ||
+    typeFold.includes('escudo')
   const isConsumable =
-    isFood ||
-    catFold.includes('pocao') ||
-    catFold.includes('veneno') ||
-    catFold.includes('anti-') ||
-    catFold.includes('anti ') ||
-    catFold.includes('consumiv') ||
-    (healHp !== undefined && healHp > 0) ||
-    (healMana !== undefined && healMana > 0) ||
-    (healBlood !== undefined && healBlood > 0)
+    !isGrimoire &&
+    !isRelic &&
+    !isAmulet &&
+    !isExplicitEquipmentCategory &&
+    (isFood ||
+      catFold.includes('pocao') ||
+      catFold.includes('veneno') ||
+      catFold.includes('elixir') ||
+      catFold.includes('unguento') ||
+      catFold.includes('antidoto') ||
+      catFold.includes('consumiv') ||
+      typeFold.includes('pocao') ||
+      typeFold.includes('consumiv') ||
+      (healHp !== undefined && healHp > 0) ||
+      (healMana !== undefined && healMana > 0) ||
+      (healBlood !== undefined && healBlood > 0))
   const isMaterial = catFold === 'material' || catFold === 'materiais'
 
   let entityKind: EntityKind = 'equipment'
@@ -375,7 +440,22 @@ export function referenceRowToEntityCandidate(
   let archiveCategory: ArchiveCategory | undefined
   let classification: ChronicleEntity['classification']
 
-  if (isFood) {
+  if (isGrimoire) {
+    entityKind = 'archive'
+    shopCategory = undefined
+    archiveCategory = 'rituals'
+    classification = 'grimoire'
+  } else if (isRelic) {
+    entityKind = 'archive'
+    shopCategory = undefined
+    archiveCategory = 'relics'
+    classification = 'relic'
+  } else if (isAmulet) {
+    entityKind = 'archive'
+    shopCategory = undefined
+    archiveCategory = 'chronicles'
+    classification = 'amulet'
+  } else if (isFood) {
     entityKind = 'consumable'
     shopCategory = 'food'
   } else if (isConsumable) {
@@ -384,34 +464,9 @@ export function referenceRowToEntityCandidate(
   } else if (isMaterial) {
     entityKind = 'equipment'
     shopCategory = 'materials'
-  } else if (isRelic && !hasPrice) {
-    entityKind = 'archive'
-    shopCategory = undefined
-    archiveCategory = 'relics'
-    classification = 'relic'
-  } else if (isAmulet && !hasPrice) {
-    entityKind = 'archive'
-    shopCategory = undefined
-    archiveCategory = 'chronicles'
-    classification = 'amulet'
-  } else if (isGrimoire && !hasPrice) {
-    entityKind = 'archive'
-    shopCategory = undefined
-    archiveCategory = 'rituals'
-    classification = 'grimoire'
   } else {
     entityKind = 'equipment'
     shopCategory = 'gear'
-    if (isRelic) {
-      archiveCategory = 'relics'
-      classification = 'relic'
-    } else if (isAmulet) {
-      archiveCategory = 'chronicles'
-      classification = 'amulet'
-    } else if (isGrimoire) {
-      archiveCategory = 'rituals'
-      classification = 'grimoire'
-    }
   }
 
   const stockRaw = parseIntFloor(metadataString(meta, 'stock'))
@@ -428,7 +483,7 @@ export function referenceRowToEntityCandidate(
     kind: entityKind,
     name,
     description: desc || roleText || sanitizeNoSlashParens(metadataString(meta, 'ability')) || name,
-    visibility: explicitPublished ?? (hasPrice || isFood || isConsumable || isMaterial ? 'published' : 'draft'),
+    visibility: publishGate.visibility,
     ...(shopCategory ? { shopCategory } : {}),
     ...(archiveCategory ? { archiveCategory } : {}),
     ...(classification ? { classification } : {}),
@@ -457,7 +512,11 @@ export function referenceRowToEntityCandidate(
     roleText: roleText || undefined,
     ...(stockTotal !== undefined ? { stockTotal } : {}),
     ...coins,
-    extraMetadata: collectExtraMetadata(meta),
+    extraMetadata: {
+      ...(collectExtraMetadata(meta) ?? {}),
+      ...(publishGate.extraMetadata ?? {}),
+      ...(rawRarity ? { originalRarity: rarityMeta.originalLabel } : {}),
+    },
   }
 }
 
@@ -487,6 +546,9 @@ const COMPLEMENT_FIELDS: Array<keyof ChronicleEntity> = [
   'classification',
   'creatureType',
   'threatLevel',
+  'threatLevelLabel',
+  'priceText',
+  'consultationOnly',
   'rarity',
   'weightKg',
   'hpMax',
@@ -595,6 +657,60 @@ export function buildComplementaryEntityPatch(
     changed = true
   }
 
+  if (incoming.extraMetadata?.publishRevoked === 'sim' && existing.visibility !== 'draft') {
+    patch.visibility = 'draft'
+    changed = true
+  }
+
+  return changed ? (patch as Partial<Omit<ChronicleEntity, 'id' | 'createdAt'>>) : null
+}
+
+/** Atualiza campos de origem e preserva retrato, estoque já movimentado e descrição editada à mão. */
+export function buildImportedEntityPatch(
+  existing: ChronicleEntity,
+  incoming: Partial<ChronicleEntity>,
+): Partial<Omit<ChronicleEntity, 'id' | 'createdAt'>> | null {
+  const patch: Record<string, unknown> = {}
+  let changed = false
+  for (const field of COMPLEMENT_FIELDS) {
+    if (field === 'stockTotal' || field === 'imageUrl') continue
+    const incomingVal = incoming[field]
+    if (isEmptyVal(incomingVal)) continue
+    if (field === 'description') {
+      const stamped = existing.extraMetadata?.importDescription
+      const current = (existing.description ?? '').trim()
+      const manual = stamped !== undefined && current !== stamped.trim()
+      if (manual) continue
+    }
+    if (existing[field] !== incomingVal) {
+      patch[field] = incomingVal
+      changed = true
+    }
+  }
+  if (incoming.extraMetadata?.publishRevoked === 'sim' && existing.visibility !== 'draft') {
+    patch.visibility = 'draft'
+    changed = true
+  } else if (incoming.visibility === 'published' && existing.visibility !== 'published' && incoming.extraMetadata?.publishDecision === 'sim') {
+    patch.visibility = 'published'
+    changed = true
+  }
+  const nextMeta = { ...(existing.extraMetadata ?? {}) }
+  let metaChanged = false
+  if (typeof patch.description === 'string') {
+    nextMeta.importDescription = patch.description
+    metaChanged = true
+  }
+  for (const key of ['importOrigin', 'importSheet', 'publishDecision', 'publishRevoked'] as const) {
+    const value = incoming.extraMetadata?.[key]
+    if (value && nextMeta[key] !== value) {
+      nextMeta[key] = value
+      metaChanged = true
+    }
+  }
+  if (metaChanged) {
+    patch.extraMetadata = nextMeta
+    changed = true
+  }
   return changed ? (patch as Partial<Omit<ChronicleEntity, 'id' | 'createdAt'>>) : null
 }
 
@@ -605,6 +721,8 @@ export async function applyComplementaryEntityImport(
     ownerEmail: string
     canManage: (entity: ChronicleEntity) => boolean
     previewOnly?: boolean
+    /** Retira da oferta só entidades já marcadas como vindas da mesma aba. Nunca apaga a ficha. */
+    allowWithdrawal?: boolean
     resolveCreate?: (candidate: EntityImportCandidate, id: string) => Promise<EntityImportCandidate>
   },
 ): Promise<ComplementaryMergeResult> {
@@ -636,7 +754,10 @@ export async function applyComplementaryEntityImport(
         keptCount += 1
         continue
       }
-      const patch = buildComplementaryEntityPatch(existing, candidate)
+      const patch =
+        mode === 'update' || mode === 'sync'
+          ? buildImportedEntityPatch(existing, candidate)
+          : buildComplementaryEntityPatch(existing, candidate)
       if (!patch) {
         keptCount += 1
         continue
@@ -679,13 +800,23 @@ export async function applyComplementaryEntityImport(
   }
 
   let removedCount = 0
-  if (mode === 'sync' && candidates.length > 0) {
+  if (mode === 'sync' && opts.allowWithdrawal && candidates.length > 0) {
+    const importedSheets = new Set(
+      candidates.map((row) => row.extraMetadata?.importSheet).filter((sheet): sheet is string => Boolean(sheet)),
+    )
     for (const item of editable) {
+      if (item.extraMetadata?.importOrigin !== 'workbook') continue
+      const sheet = item.extraMetadata?.importSheet
+      if (!sheet || !importedSheets.has(sheet)) continue
       if (!importedKinds.has(item.kind)) continue
       if (matchedIds.has(item.id)) continue
+      if (item.visibility === 'draft' && item.extraMetadata?.publishRevoked === 'sim') continue
       removedCount += 1
       if (!opts.previewOnly) {
-        await deleteEntity(item.id)
+        await updateEntity(item.id, {
+          visibility: 'draft',
+          extraMetadata: { ...(item.extraMetadata ?? {}), publishRevoked: 'sim', publishDecision: 'nao' },
+        })
       }
     }
   }
@@ -708,6 +839,7 @@ export async function propagateReferenceWorkbookToChronicle(
     ownerEmail: string
     canManage: (entity: ChronicleEntity) => boolean
     mode?: CatalogImportMode
+    allowWithdrawal?: boolean
     kindFromSheet: (sheetName: string) => string | null
   },
 ) {
@@ -729,14 +861,23 @@ export async function propagateReferenceWorkbookToChronicle(
             row.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : undefined,
         },
       )
-      if (candidate) candidates.push(candidate)
+      if (candidate) {
+        candidate.extraMetadata = {
+          ...(candidate.extraMetadata ?? {}),
+          importOrigin: 'workbook',
+          importSheet: sheetName,
+        }
+        candidates.push(candidate)
+      }
     }
   }
   if (!candidates.length) {
     return { create: 0, completed: 0, kept: 0, removed: 0 }
   }
+  const requested = opts.mode ?? 'complement'
   const result = await applyComplementaryEntityImport(candidates, {
-    mode: opts.mode === 'sync' ? 'complement' : (opts.mode ?? 'complement'),
+    mode: requested === 'sync' ? 'sync' : requested === 'update' ? 'update' : requested === 'skip' ? 'skip' : 'complement',
+    allowWithdrawal: requested === 'sync' && opts.allowWithdrawal === true,
     ownerEmail: opts.ownerEmail,
     canManage: opts.canManage,
     previewOnly: false,

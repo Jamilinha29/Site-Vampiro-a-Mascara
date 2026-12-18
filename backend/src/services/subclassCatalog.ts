@@ -1,7 +1,7 @@
 import { ATTRIBUTE_KEYS } from './characterCreationRules.js'
 import { listReference, refreshReferenceFromDatabase, type ReferenceEntry } from './referenceCatalog.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
-import { resolveEffectiveClassProfile } from './valdombraRules.js'
+import { foldLookup, OFFICIAL_APTITUDE_KEYS, type OfficialAptitudeKey, resolveEffectiveClassProfile } from './valdombraRules.js'
 
 export const CHARACTER_CLASSES = [
   'Alquimista',
@@ -223,6 +223,94 @@ export function parseAttributeRequirements(raw: string | null | undefined): Pars
       label: def.label,
       min: reqMap.get(def.key)!.min,
     }))
+}
+
+export type ParsedAptitudeRequirement = {
+  key: OfficialAptitudeKey
+  label: string
+  min: number
+}
+
+const APTITUDE_REQUIREMENTS: Array<{ key: OfficialAptitudeKey; label: string; aliases: string[] }> = [
+  { key: 'armasBrancas', label: 'Armas Brancas', aliases: ['armas brancas', 'armas_brancas'] },
+  { key: 'empatiaAnimais', label: 'Empatia com Animais', aliases: ['empatia com animais', 'empatia_com_animais'] },
+  { key: 'estrategia', label: 'Estratégia', aliases: ['estrategia e logistica', 'estrategia_e_logistica', 'estrategia'] },
+  { key: 'esportes', label: 'Esportes', aliases: ['atletismo', 'esportes'] },
+  { key: 'academicos', label: 'Acadêmicos', aliases: ['erudicao', 'academicos'] },
+  { key: 'sobrevivencia', label: 'Sobrevivência', aliases: ['sobrevivencia'] },
+  { key: 'furtividade', label: 'Furtividade', aliases: ['furtividade'] },
+  { key: 'esquiva', label: 'Esquiva', aliases: ['esquiva'] },
+  { key: 'arremesso', label: 'Arremesso', aliases: ['arremesso'] },
+  { key: 'ocultismo', label: 'Ocultismo', aliases: ['ocultismo'] },
+  { key: 'politica', label: 'Política', aliases: ['politica'] },
+  { key: 'ciencia', label: 'Ciência', aliases: ['ciencia'] },
+  { key: 'labia', label: 'Lábia', aliases: ['labia'] },
+  { key: 'medicina', label: 'Medicina', aliases: ['medicina'] },
+  { key: 'investigacao', label: 'Investigação', aliases: ['investigacao'] },
+  { key: 'expressao', label: 'Expressão', aliases: ['expressao'] },
+  { key: 'oficios', label: 'Ofícios', aliases: ['oficios'] },
+  { key: 'prontidao', label: 'Prontidão', aliases: ['prontidao', 'vigilancia'] },
+  { key: 'briga', label: 'Briga', aliases: ['briga'] },
+  { key: 'empatia', label: 'Empatia', aliases: ['empatia'] },
+  { key: 'intimidacao', label: 'Intimidação', aliases: ['intimidacao'] },
+  { key: 'lideranca', label: 'Liderança', aliases: ['lideranca'] },
+  { key: 'manha', label: 'Manha', aliases: ['manha'] },
+  { key: 'improviso', label: 'Improviso', aliases: ['improviso'] },
+  { key: 'etiqueta', label: 'Etiqueta', aliases: ['etiqueta'] },
+  { key: 'performance', label: 'Performance', aliases: ['performance'] },
+  { key: 'seguranca', label: 'Segurança', aliases: ['seguranca'] },
+  { key: 'prestidigitacao', label: 'Prestidigitação', aliases: ['prestidigitacao'] },
+  { key: 'arqueiria', label: 'Arqueiria', aliases: ['arqueiria'] },
+  { key: 'financas', label: 'Finanças', aliases: ['financas'] },
+  { key: 'direito', label: 'Direito', aliases: ['direito'] },
+  { key: 'linguistica', label: 'Linguística', aliases: ['linguistica'] },
+]
+
+export function parseProgressionRequirements(raw: string | null | undefined): {
+  attributes: ParsedAttributeRequirement[]
+  aptitudes: ParsedAptitudeRequirement[]
+  unresolved: string[]
+} {
+  const attributes = parseAttributeRequirements(raw)
+  const norm = foldLookup(raw)
+  const aptMap = new Map<OfficialAptitudeKey, { min: number; index: number; label: string }>()
+  const defs = [...APTITUDE_REQUIREMENTS].sort(
+    (a, b) => Math.max(...b.aliases.map((x) => x.length)) - Math.max(...a.aliases.map((x) => x.length)),
+  )
+  for (const def of defs) {
+    if (!OFFICIAL_APTITUDE_KEYS.includes(def.key)) continue
+    for (const alias of def.aliases) {
+      const token = escapeRegex(alias)
+      const after = new RegExp(`(?:^|[^a-z])(?:${token})(?:[^a-z0-9]{1,4}|\\s+)(?:>=|=>|:)?\\s*(\\d+)\\+?`, 'gi')
+      const before = new RegExp(`(?:^|[^a-z0-9])(\\d+)\\+?\\s*(?:em|de)\\s+(?:${token})(?:[^a-z]|$)`, 'gi')
+      for (const rx of [after, before]) {
+        let m: RegExpExecArray | null
+        while ((m = rx.exec(norm)) !== null) {
+          const val = Number(m[1])
+          if (!Number.isFinite(val) || val <= 0) continue
+          const prev = aptMap.get(def.key)
+          if (!prev || val > prev.min) aptMap.set(def.key, { min: val, index: m.index, label: def.label })
+        }
+      }
+    }
+  }
+  const aptitudes = [...aptMap.entries()]
+    .sort((a, b) => a[1].index - b[1].index)
+    .map(([key, row]) => ({ key, label: row.label, min: row.min }))
+
+  const known = new Set<string>([
+    ...attributes.map((a) => foldLookup(a.label)),
+    ...aptitudes.flatMap((a) => {
+      const def = defs.find((d) => d.key === a.key)
+      return [foldLookup(a.label), ...(def?.aliases ?? [])]
+    }),
+  ])
+  const unresolved = norm
+    .split(/\s+e\s+|,|;/)
+    .map((part) => part.trim())
+    .filter((part) => /\d/.test(part) && ![...known].some((token) => token && part.includes(token)))
+
+  return { attributes, aptitudes, unresolved }
 }
 
 export function parseUnlockLevel(raw: string | null | undefined): number | null {
@@ -475,7 +563,8 @@ export async function evaluateSubclassesForCharacter(
   }
 
   const evaluated: DraftEval[] = rawList.map((item) => {
-    const parsedReqs = parseAttributeRequirements(item.requirements)
+    const progression = parseProgressionRequirements(item.requirements)
+    const parsedReqs = progression.attributes
     const focusFromColumn = parseFocusAttributes(item.focusRaw)
     const focusAttributes: AttributeKey[] =
       focusFromColumn.length > 0
@@ -499,6 +588,15 @@ export async function evaluateSubclassesForCharacter(
       if (currentVal < req.min) {
         missingRequirements.push(`${req.label} ${req.min} (atual: ${currentVal})`)
       }
+    }
+    for (const req of progression.aptitudes) {
+      const currentVal = Math.max(0, Math.floor(attributes?.[req.key] ?? 0))
+      if (currentVal < req.min) {
+        missingRequirements.push(`${req.label} ${req.min} (atual: ${currentVal})`)
+      }
+    }
+    for (const pending of progression.unresolved) {
+      missingRequirements.push(`Requisito sem vínculo aprovado: ${pending}`)
     }
 
     const matchedScore = focusAttributes.reduce((sum, key) => sum + readAttrValue(attributes, key), 0)

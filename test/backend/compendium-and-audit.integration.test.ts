@@ -90,14 +90,21 @@ describe('Beladona Compendium medieval seed, spreadsheet parser, relic linking &
       condition: 112,
     })
 
-    // With era='medieval', fantasy-only abilities (5) and fantasy-only crafts (14) are filtered out
+    // Jogador não recebe includeProposed. Narrador autenticado ainda vê o conjunto medieval completo.
     const medievalRes = await request(app).get('/api/v1/catalog/compendium?includeProposed=1').expect(200)
     expect(medievalRes.body.attributes).toHaveLength(9)
-    expect(medievalRes.body.abilities).toHaveLength(73)
-    expect(medievalRes.body.crafts).toHaveLength(116)
-    expect(medievalRes.body.resources).toHaveLength(68)
-    expect(medievalRes.body.conditions).toHaveLength(112)
+    expect(medievalRes.body.abilities.length).toBeLessThanOrEqual(73)
     expect(medievalRes.body.screens).toHaveLength(28)
+    const narratorTok = devToken('narrador.comp@ci.local')
+    await ensureProfile('narrador.comp@ci.local', 'Narrador Compêndio', 'narrator')
+    const narratorRes = await request(app)
+      .get('/api/v1/catalog/compendium?includeProposed=1')
+      .set('Authorization', `Bearer ${narratorTok}`)
+      .expect(200)
+    expect(narratorRes.body.abilities).toHaveLength(73)
+    expect(narratorRes.body.crafts).toHaveLength(116)
+    expect(narratorRes.body.resources).toHaveLength(68)
+    expect(narratorRes.body.conditions).toHaveLength(112)
 
     // Enabling era='todas' exposes all 78 abilities and 130 crafts
     writeRules({
@@ -110,7 +117,10 @@ describe('Beladona Compendium medieval seed, spreadsheet parser, relic linking &
       era: 'todas',
       allowEpochDependent: false,
     })
-    const fullRes = await request(app).get('/api/v1/catalog/compendium?includeProposed=1').expect(200)
+    const fullRes = await request(app)
+      .get('/api/v1/catalog/compendium?includeProposed=1')
+      .set('Authorization', `Bearer ${narratorTok}`)
+      .expect(200)
     expect(fullRes.body.abilities).toHaveLength(78)
     expect(fullRes.body.crafts).toHaveLength(130)
 

@@ -13,6 +13,7 @@ import {
   resetReferenceCatalogForTests,
   upsertReference,
 } from '../../backend/src/services/referenceCatalog.js'
+import { normalizeRarity } from '../../backend/src/services/catalogSync.js'
 import { readJsonFile, writeJsonFile } from '../../backend/src/services/localJson.js'
 
 const FILE = 'reference-catalog.json'
@@ -231,5 +232,15 @@ describe('reference catalog file snapshot', () => {
     for (const [sheetName, expected] of cases) {
       expect(kindFromSheet(sheetName)).toBe(expected)
     }
+  })
+})
+
+describe('normalizeRarity', () => {
+  it('reconhece Incomum antes de Comum e guarda o mapeamento interno', () => {
+    expect(normalizeRarity('Incomum')).toBe('incomum')
+    expect(normalizeRarity('Comum')).toBe('comum')
+    expect(normalizeRarity('Raro')).toBe('raro')
+    expect(normalizeRarity('Ritualístico')).toBe('raro')
+    expect(normalizeRarity('Épico')).toBe('proibido')
   })
 })

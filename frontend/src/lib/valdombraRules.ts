@@ -86,6 +86,95 @@ export const OFFICIAL_APTITUDE_KEYS = [
 
 export type OfficialAptitudeKey = (typeof OFFICIAL_APTITUDE_KEYS)[number]
 
+export const OFFICIAL_APTITUDE_LABELS: Readonly<Record<OfficialAptitudeKey, string>> = Object.freeze({
+  prontidao: 'Prontidão',
+  esportes: 'Esportes',
+  briga: 'Briga',
+  esquiva: 'Esquiva',
+  empatia: 'Empatia',
+  expressao: 'Expressão',
+  intimidacao: 'Intimidação',
+  lideranca: 'Liderança',
+  manha: 'Manha',
+  labia: 'Lábia',
+  improviso: 'Improviso',
+  empatiaAnimais: 'Empatia com Animais',
+  oficios: 'Ofícios',
+  etiqueta: 'Etiqueta',
+  armasBrancas: 'Armas Brancas',
+  performance: 'Performance',
+  seguranca: 'Segurança',
+  furtividade: 'Furtividade',
+  sobrevivencia: 'Sobrevivência',
+  arremesso: 'Arremesso',
+  prestidigitacao: 'Prestidigitação',
+  arqueiria: 'Arqueiria',
+  academicos: 'Acadêmicos',
+  financas: 'Finanças',
+  investigacao: 'Investigação',
+  direito: 'Direito',
+  linguistica: 'Linguística',
+  medicina: 'Medicina',
+  ocultismo: 'Ocultismo',
+  politica: 'Política',
+  ciencia: 'Ciência',
+  estrategia: 'Estratégia',
+})
+
+/** Equivalências centralizadas da v7 (Seção 10) para normalizar referências por ID/chave oficial. */
+export const APTITUDE_KEY_ALIASES: Readonly<Record<string, OfficialAptitudeKey>> = Object.freeze({
+  erudicao: 'academicos',
+  academicos: 'academicos',
+  armas_brancas: 'armasBrancas',
+  'armas brancas': 'armasBrancas',
+  armasbrancas: 'armasBrancas',
+  empatia_com_animais: 'empatiaAnimais',
+  'empatia com animais': 'empatiaAnimais',
+  empatiaanimais: 'empatiaAnimais',
+  atletismo: 'esportes',
+  esportes: 'esportes',
+  estrategia_e_logistica: 'estrategia',
+  'estrategia e logistica': 'estrategia',
+  estrategia: 'estrategia',
+  arquearia: 'arqueiria',
+  arqueiria: 'arqueiria',
+  vigilancia: 'prontidao',
+  prontidao: 'prontidao',
+})
+
+export function canonicalizeAptitudeKey(raw: string | null | undefined): OfficialAptitudeKey | null {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return null
+  if ((OFFICIAL_APTITUDE_KEYS as readonly string[]).includes(trimmed)) {
+    return trimmed as OfficialAptitudeKey
+  }
+  const folded = trimmed
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const snake = folded.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  const compact = folded.replace(/[^a-z0-9]+/g, '')
+
+  if (APTITUDE_KEY_ALIASES[folded]) return APTITUDE_KEY_ALIASES[folded]!
+  if (APTITUDE_KEY_ALIASES[snake]) return APTITUDE_KEY_ALIASES[snake]!
+  if (APTITUDE_KEY_ALIASES[compact]) return APTITUDE_KEY_ALIASES[compact]!
+
+  for (const key of OFFICIAL_APTITUDE_KEYS) {
+    const keyFold = key.toLowerCase()
+    const labelFold = OFFICIAL_APTITUDE_LABELS[key]
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+    const labelSnake = labelFold.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    if (folded === keyFold || compact === keyFold || folded === labelFold || snake === labelSnake) {
+      return key
+    }
+  }
+  return null
+}
+
 export const OFFICIAL_VIRTUE_AND_PATH_KEYS = [
   'consciencia',
   'autocontrole',
@@ -95,7 +184,17 @@ export const OFFICIAL_VIRTUE_AND_PATH_KEYS = [
   'humanidade',
 ] as const
 
-export const OFFICIAL_BACKGROUND_KEYS = ['recursos', 'aliados', 'contatos'] as const
+export const OFFICIAL_BACKGROUND_KEYS = [
+  'recursos',
+  'refugio',
+  'dominio',
+  'aliados',
+  'contatos',
+  'influencia',
+  'reputacao',
+  'mentor',
+  'criados',
+] as const
 
 export const OFFICIAL_ATTRIBUTE_KEYS: readonly OfficialAttributeKey[] = [
   'forca',
@@ -1346,6 +1445,100 @@ export function applyCraftDiscountToPriceParts(
     }))
 }
 
+/**
+ * Política única de cotação (Seção 9): multiplica o preço unitário pela quantidade primeiro
+ * e aplica o desconto percentual uma única vez sobre o total por denominação.
+ */
+export function computeQuotedTotalPriceParts(
+  unitParts: CoinPricePart[],
+  quantity: number,
+  discountPercent: number,
+): {
+  subtotalParts: CoinPricePart[]
+  finalParts: CoinPricePart[]
+  discountPercent: number
+} {
+  const safeQty = Math.max(1, Math.min(20, Math.floor(quantity || 1)))
+  const subtotalParts = unitParts
+    .filter((p) => p.amount > 0)
+    .map((p) => ({ coin: p.coin, amount: Math.floor(p.amount) * safeQty }))
+  const pct = Math.max(0, Math.min(100, Math.floor(discountPercent || 0)))
+  const finalParts = pct > 0 ? applyCraftDiscountToPriceParts(subtotalParts, pct) : subtotalParts
+  return { subtotalParts, finalParts, discountPercent: pct }
+}
+
+export type ParsedOfferPrice = {
+  priceGold?: number
+  priceSilver?: number
+  priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
+  currencyKind?: 'standard_coins' | 'blood_coins' | 'contract' | 'barter' | 'alternative' | 'consultation'
+}
+
+/**
+ * Interpreta texto de preço da planilha/catálogo sem converter Moedas de Sangue,
+ * contratos, permutas, pactos ou alternativas ("ou") em Bronze.
+ */
+export function parseOfferPriceText(raw?: string | number | null): ParsedOfferPrice {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return { priceCopper: Math.floor(raw), currencyKind: 'standard_coins' }
+  }
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return {}
+  const folded = foldLookup(trimmed)
+  if (!folded || folded === '-' || folded === '—' || folded === 'n/a') return {}
+
+  if (
+    folded.includes('inestimav') ||
+    folded.includes('nao vendavel') ||
+    folded.includes('sob consulta') ||
+    folded.includes('a combinar') ||
+    folded.includes('negociav')
+  ) {
+    return { priceText: trimmed, consultationOnly: true, currencyKind: 'consultation' }
+  }
+
+  // Moedas de Sangue JAMAIS podem virar Bronze nem drenar a reserva vital de Sangue.
+  if (/moedas?\s+de\s+sangue|sangue\s+selad|gota[s]?\s+de\s+sangue|\bsangue\b/.test(folded)) {
+    return { priceText: trimmed, consultationOnly: true, currencyKind: 'blood_coins' }
+  }
+
+  // Contratos, pactos, favores, permutas e trocas ficam Sob consulta (sem débito automático).
+  if (/(contrato|pacto|permuta|troca|favor|juramento|servi[cç]o|reliquia|alma|segredo)/.test(folded)) {
+    return { priceText: trimmed, consultationOnly: true, currencyKind: /(contrato|pacto)/.test(folded) ? 'contract' : 'barter' }
+  }
+
+  // Preços alternativos com "ou" (ex.: "2 Ouro ou 50 Prata") preservam o texto e desabilitam débito automático.
+  if (/\bou\b/.test(folded)) {
+    return { priceText: trimmed, consultationOnly: true, currencyKind: 'alternative' }
+  }
+
+  const goldM = /(\d+)\s*(?:moedas?\s*de\s*)?(?:ouro|po\b|gold|au\b)/.exec(folded)
+  const silverM = /(\d+)\s*(?:moedas?\s*de\s*)?(?:prata|pp\b|silver|ag\b)/.exec(folded)
+  const copperM = /(\d+)\s*(?:moedas?\s*de\s*)?(?:bronze|cobre|pc\b|pb\b|copper|cu\b)/.exec(folded)
+
+  const out: ParsedOfferPrice = {}
+  if (goldM) out.priceGold = Number(goldM[1])
+  if (silverM) out.priceSilver = Number(silverM[1])
+  if (copperM) out.priceCopper = Number(copperM[1])
+
+  if (out.priceGold || out.priceSilver || out.priceCopper) {
+    out.currencyKind = 'standard_coins'
+    return out
+  }
+
+  // Número puro sem outra moeda desconhecida: assume Bronze apenas se não houver texto alfabético conflitante
+  if (/^\d+$/.test(folded)) {
+    const val = Number(folded)
+    if (val > 0) return { priceCopper: val, currencyKind: 'standard_coins' }
+    return {}
+  }
+
+  // Qualquer outro texto de pagamento não padronizado fica Sob consulta (nunca grátis nem Bronze inventado)
+  return { priceText: trimmed, consultationOnly: true, currencyKind: 'consultation' }
+}
+
 /** Verifica se o personagem pode reparar ou produzir/evoluir um item compatível com seus ofícios. */
 export function canCharacterRepairOrCraftItem(
   character: CharacterCraftProfileLike | null | undefined,
@@ -1519,6 +1712,7 @@ export type EncounterMultiplierKey =
   | 'grupo_pequeno'
   | 'grupo_organizado'
   | 'horda'
+  | 'horda_grande'
   | 'comandante'
   | 'mini_boss'
   | 'boss'
@@ -1535,11 +1729,44 @@ export const ENCOUNTER_XP_MULTIPLIERS: readonly EncounterMultiplierOption[] = [
   { key: 'grupo_pequeno', label: 'Grupo pequeno — +10%', bonusPercent: 10 },
   { key: 'grupo_organizado', label: 'Grupo organizado — +20%', bonusPercent: 20 },
   { key: 'horda', label: 'Horda — +25%', bonusPercent: 25 },
+  { key: 'horda_grande', label: 'Horda grande (10+ criaturas) — +35%', bonusPercent: 35 },
   { key: 'comandante', label: 'Comandante — +25%', bonusPercent: 25 },
   { key: 'mini_boss', label: 'Mini Boss — +40%', bonusPercent: 40 },
   { key: 'boss', label: 'Boss — +50%', bonusPercent: 50 },
   { key: 'calamidade', label: 'Boss Calamidade — +75%', bonusPercent: 75 },
 ] as const
+
+export type InternalThreatLevel = 'inofensivo' | 'comum' | 'perigoso' | 'letal' | 'cataclismico'
+
+/**
+ * Preserva os seis níveis oficiais de perigo da v7 (Baixo, Médio, Alto, Extremo, Lendário, Calamidade)
+ * e fornece a equivalência interna documentada sem rebaixar Lendário ou Calamidade para `comum`.
+ */
+export function normalizeThreatLevelWithLabel(raw: string | null | undefined): {
+  internal: InternalThreatLevel
+  originalLabel: string
+} {
+  const trimmed = (raw ?? '').trim()
+  const f = foldLookup(trimmed)
+  if (!f) return { internal: 'comum', originalLabel: 'Baixo' }
+  if (f.includes('inofens')) return { internal: 'inofensivo', originalLabel: 'Inofensivo' }
+  if (f.includes('calamid')) return { internal: 'cataclismico', originalLabel: 'Calamidade' }
+  if (f.includes('lendari')) return { internal: 'cataclismico', originalLabel: 'Lendário' }
+  if (f.includes('cataclis') || f.includes('chefe') || f.includes('boss') || f.includes('mortal')) {
+    return { internal: 'cataclismico', originalLabel: trimmed || 'Calamidade' }
+  }
+  if (f.includes('extrem')) return { internal: 'letal', originalLabel: 'Extremo' }
+  if (f.includes('alto') || f.includes('letal') || f.includes('elite')) {
+    return { internal: 'letal', originalLabel: f.includes('alto') ? 'Alto' : trimmed || 'Alto' }
+  }
+  if (f.includes('medio') || f.includes('perig')) {
+    return { internal: 'perigoso', originalLabel: f.includes('medio') ? 'Médio' : trimmed || 'Médio' }
+  }
+  if (f.includes('baixo') || f.includes('comum')) {
+    return { internal: 'comum', originalLabel: f.includes('baixo') ? 'Baixo' : 'Baixo' }
+  }
+  return { internal: 'comum', originalLabel: trimmed }
+}
 
 export function defaultBaseXpForThreatLevel(threatLevel?: string | null): number {
   switch (foldLookup(threatLevel)) {
@@ -3792,6 +4019,11 @@ export function isGrimoireEntryAllowedForCharacter(
     groupName?: string | null
     category?: string | null
     kind?: string | null
+    visibility?: string | null
+    suggestedClass?: string | null
+    className?: string | null
+    magicType?: string | null
+    restrictionText?: string | null
     metadata?: Record<string, unknown> | null
   },
   character: {
@@ -3805,6 +4037,56 @@ export function isGrimoireEntryAllowedForCharacter(
     level?: number | null
   },
 ): { visible: boolean; lockedByLevel: boolean; requiredLevel: number; reason?: string } {
+  const meta = entry.metadata ?? {}
+
+  // 1. Filtrar publicação antes de qualquer regra de ficha
+  if (entry.visibility && foldLookup(entry.visibility) !== 'published') {
+    return {
+      visible: false,
+      lockedByLevel: true,
+      requiredLevel: 0,
+      reason: 'Entrada de Grimório ainda não publicada para jogadores.',
+    }
+  }
+  const pubFlag = foldLookup(
+    String(meta.publishToPlayers ?? meta.publicar_para_jogadores ?? meta.publicar ?? ''),
+  )
+  if (pubFlag === 'nao' || pubFlag === 'false' || pubFlag === '0' || pubFlag === 'rascunho' || pubFlag === 'draft') {
+    return {
+      visible: false,
+      lockedByLevel: true,
+      requiredLevel: 0,
+      reason: 'Entrada de Grimório reservada ao narrador.',
+    }
+  }
+
+  // 2. Filtrar tipo antes de aplicar classe, espécie, afinidade ou religião
+  const rawKind = foldLookup(
+    `${entry.kind ?? ''} ${String(meta.classification ?? meta.classificacao ?? '')}`,
+  )
+  if (
+    rawKind &&
+    (rawKind.includes('relic') ||
+      rawKind.includes('reliquia') ||
+      rawKind.includes('amulet') ||
+      rawKind.includes('equipment') ||
+      rawKind.includes('consumable') ||
+      rawKind.includes('material') ||
+      rawKind.includes('monster') ||
+      rawKind.includes('npc')) &&
+    !rawKind.includes('grimoire') &&
+    !rawKind.includes('grimorio') &&
+    !rawKind.includes('magic') &&
+    !rawKind.includes('ritual')
+  ) {
+    return {
+      visible: false,
+      lockedByLevel: true,
+      requiredLevel: 0,
+      reason: 'Tipo de registro não pertence ao Grimório de rituais.',
+    }
+  }
+
   if (!canAccessGrimoireTab(character)) {
     return {
       visible: false,
@@ -3814,18 +4096,96 @@ export function isGrimoireEntryAllowedForCharacter(
     }
   }
 
-  const meta = entry.metadata ?? {}
-  const metaClasse = foldLookup(String(meta.Classe ?? meta.classe ?? meta.allowedClasses ?? ''))
-  const metaTipoMagia = foldLookup(String(meta['Tipo de Magia'] ?? meta.magicType ?? meta.school ?? ''))
-  const metaRestricao = foldLookup(String(meta['Restrição'] ?? meta.restricao ?? meta.restriction ?? ''))
+  const metaClasse = foldLookup(
+    String(
+      meta.Classe ??
+        meta.classe ??
+        meta.allowedClasses ??
+        meta.suggestedClass ??
+        entry.suggestedClass ??
+        entry.className ??
+        '',
+    ),
+  )
+  const metaEspecie = foldLookup(
+    String(
+      meta.especie ??
+        meta.Especie ??
+        meta['Espécie'] ??
+        meta.species ??
+        meta.raca ??
+        meta['Raça'] ??
+        meta.indicatedSpecies ??
+        '',
+    ),
+  )
+  const metaTipoMagia = foldLookup(
+    String(
+      meta['Tipo de Magia'] ??
+        meta.magicType ??
+        entry.magicType ??
+        meta.afinidade ??
+        meta.Afinidade ??
+        meta.affinity ??
+        meta.school ??
+        '',
+    ),
+  )
+  const metaReligiao = foldLookup(
+    String(
+      meta.religiao ??
+        meta.Religiao ??
+        meta['Religião'] ??
+        meta.religion ??
+        meta.alinhamento ??
+        meta.Alinhamento ??
+        '',
+    ),
+  )
+  const metaRestricao = foldLookup(
+    String(meta['Restrição'] ?? meta.restricao ?? meta.restriction ?? entry.restrictionText ?? ''),
+  )
   const fullText = foldLookup(
-    `${entry.name ?? ''} ${entry.groupName ?? ''} ${entry.category ?? ''} ${metaClasse} ${metaTipoMagia} ${metaRestricao} ${entry.description ?? ''}`,
+    `${entry.name ?? ''} ${entry.groupName ?? ''} ${entry.category ?? ''} ${metaClasse} ${metaEspecie} ${metaTipoMagia} ${metaReligiao} ${metaRestricao} ${entry.description ?? ''}`,
   )
 
   const raceKey = resolveSpeciesTraitRaceKey(character.species)
   const charTokens = expandCharacterClassTokens(character)
   const faithAlign = inferReligionAlignment(character.religion)
   const charFaith = foldLookup(character.religion)
+  const varFold = foldLookup(`${character.otherSpeciesType ?? ''} ${character.species ?? ''} ${character.clan ?? ''}`)
+
+  // 3. Restrição explícita de espécie / raça
+  if (
+    metaEspecie &&
+    !metaEspecie.includes('todas') &&
+    !metaEspecie.includes('todos') &&
+    !metaEspecie.includes('qualquer') &&
+    !metaEspecie.includes('livre') &&
+    metaEspecie !== '-'
+  ) {
+    const speciesTokens = metaEspecie
+      .split(/[,;/|]+|\s+ou\s+|\s+e\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+    const speciesMatch = speciesTokens.some((tk) => {
+      if (tk.includes('vampir') || tk.includes('cainit')) return raceKey === 'vampiro'
+      if (tk.includes('feer') || tk.includes('fada')) return raceKey === 'feerico'
+      if (tk.includes('elf')) return raceKey === 'elfo'
+      if (tk.includes('ana')) return raceKey === 'anao'
+      if (tk.includes('licantr') || tk.includes('lobisom') || tk.includes('garou')) return raceKey === 'licantropo'
+      if (tk.includes('human') || tk.includes('mortal') || tk.includes('cacad')) return raceKey === 'humano'
+      return varFold.includes(tk)
+    })
+    if (!speciesMatch) {
+      return {
+        visible: false,
+        lockedByLevel: true,
+        requiredLevel: 0,
+        reason: 'Restrito a outra espécie ou linhagem.',
+      }
+    }
+  }
 
   // Filtragem estrita de magia específica de espécie ou religião oposta
   if (/(hemomanc|taumaturg|disciplina vampirica|sede de sangue)/.test(fullText) && raceKey !== 'vampiro') {
@@ -3834,13 +4194,48 @@ export function isGrimoireEntryAllowedForCharacter(
     }
   }
   if (/(magia feerica|encanto das fadas|corte feerica)/.test(fullText) && raceKey !== 'feerico') {
-    const varFold = foldLookup(`${character.otherSpeciesType ?? ''} ${character.species ?? ''}`)
     if (!(raceKey === 'elfo' && varFold.includes('lunar')) && !charTokens.has('druida') && !charTokens.has('bardo')) {
       return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Exclusivo de linhagem feérica.' }
     }
   }
   if (/(dialeto runico|runa anã|runa ana)/.test(fullText) && raceKey !== 'anao' && !charTokens.has('runista') && !charTokens.has('artifice')) {
     return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Exclusivo de anões rúnicos ou runistas.' }
+  }
+
+  // 4. Restrição de religião / fé (inclusive quando o personagem não declarou fé)
+  if (
+    metaReligiao &&
+    !metaReligiao.includes('qualquer') &&
+    !metaReligiao.includes('todas') &&
+    !metaReligiao.includes('livre') &&
+    !metaReligiao.includes('nenhuma') &&
+    metaReligiao !== '-'
+  ) {
+    const reqAlign = inferReligionAlignment(metaReligiao)
+    if (!charFaith) {
+      return {
+        visible: false,
+        lockedByLevel: true,
+        requiredLevel: 0,
+        reason: 'Requer alinhamento ou ordem religiosa compatível.',
+      }
+    }
+    if (reqAlign && faithAlign && reqAlign !== faithAlign) {
+      return {
+        visible: false,
+        lockedByLevel: true,
+        requiredLevel: 0,
+        reason: 'Incompatível com a fé do personagem.',
+      }
+    }
+    if (!reqAlign && !charFaith.includes(metaReligiao) && !metaReligiao.includes(charFaith)) {
+      return {
+        visible: false,
+        lockedByLevel: true,
+        requiredLevel: 0,
+        reason: 'Requer religião específica.',
+      }
+    }
   }
 
   // Oposição estrita de religião Luz vs Trevas
@@ -3850,17 +4245,36 @@ export function isGrimoireEntryAllowedForCharacter(
   if (faithAlign === 'trevas' && /(luz sagrada|bencao da igreja imperial|exorcismo da luz branca|paladino solar)/.test(fullText)) {
     return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Incompatível com a doutrina do personagem.' }
   }
-  if (charFaith && /(restricao de ordem|exclusivo da ordem|somente clero)/.test(metaRestricao)) {
-    if (!metaRestricao.includes(charFaith) && !charTokens.has('devoto')) {
-      return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Ordem religiosa distinta.' }
+  if (/(restricao de ordem|exclusivo da ordem|somente clero|apenas clero)/.test(metaRestricao)) {
+    if (!charFaith || (!metaRestricao.includes(charFaith) && !charTokens.has('devoto'))) {
+      return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Restrito a ordem religiosa específica.' }
     }
   }
+  if (metaRestricao && /(somente vampir|apenas vampir|exclusivo de vampir)/.test(metaRestricao) && raceKey !== 'vampiro') {
+    return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Restrito a vampiros.' }
+  }
+  if (metaRestricao && /(somente narrador|exclusivo do narrador|proibido a jogadores)/.test(metaRestricao)) {
+    return { visible: false, lockedByLevel: true, requiredLevel: 0, reason: 'Restrito ao narrador.' }
+  }
 
-  // Verificação da coluna Classe / Tipo quando preenchida e não "Todas"
-  if (metaClasse && !metaClasse.includes('todas') && !metaClasse.includes('qualquer')) {
-    const hasMatch = Array.from(charTokens).some(
-      (tk) => tk.length >= 3 && metaClasse.includes(tk),
-    )
+  // 5. Verificação da coluna Classe / Tipo quando preenchida e não "Todas"
+  if (
+    metaClasse &&
+    !metaClasse.includes('todas') &&
+    !metaClasse.includes('todos') &&
+    !metaClasse.includes('qualquer') &&
+    !metaClasse.includes('livre') &&
+    metaClasse !== '-'
+  ) {
+    const classParts = metaClasse
+      .split(/[,;/|]+|\s+ou\s+|\s+e\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+    const hasMatch = classParts.some((part) => {
+      if (part === 'vampiro' || part === 'vampiros') return raceKey === 'vampiro'
+      if (part === 'feerico' || part === 'feericos') return raceKey === 'feerico'
+      return Array.from(charTokens).some((tk) => tk.length >= 3 && (part.includes(tk) || tk.includes(part)))
+    })
     if (!hasMatch) {
       return {
         visible: false,
@@ -4107,3 +4521,661 @@ export function describeConditionCurePaths(condition: { conditionKey?: string | 
   }
   return 'Removível por: Habilidade compatível de aliado, consumível purificador ou atendimento de NPC especialista.'
 }
+
+// ============================================================================
+// FASE 4: OFÍCIOS EXATOS, ATALHOS DE OFICINAS, RARIDADE ORIGINAL E ESTUDOS
+// ============================================================================
+
+export type WorkshopShortcutDefinition = {
+  craftKey: string
+  shortcutLabel: string
+  workshopTitle: string
+  suggestion: string
+  icon: string
+  exclusiveToBlacksmith?: boolean
+}
+
+export const WORKSHOP_SHORTCUT_CATALOG: Readonly<Record<string, WorkshopShortcutDefinition>> = Object.freeze({
+  ferreiro: {
+    craftKey: 'ferreiro',
+    shortcutLabel: 'Acessar sua ferraria',
+    workshopTitle: 'Sua Ferraria',
+    suggestion: 'Armas, armaduras e peças metálicas',
+    icon: 'hardware',
+    exclusiveToBlacksmith: true,
+  },
+  alquimista: {
+    craftKey: 'alquimista',
+    shortcutLabel: 'Acessar seu laboratório',
+    workshopTitle: 'Seu Laboratório',
+    suggestion: 'Poções e elixires',
+    icon: 'science',
+  },
+  herbalista: {
+    craftKey: 'herbalista',
+    shortcutLabel: 'Acessar seu herbário',
+    workshopTitle: 'Seu Herbário',
+    suggestion: 'Chás e preparados',
+    icon: 'spa',
+  },
+  cozinheiro: {
+    craftKey: 'cozinheiro',
+    shortcutLabel: 'Acessar sua cozinha',
+    workshopTitle: 'Sua Cozinha',
+    suggestion: 'Refeições e provisões',
+    icon: 'restaurant',
+  },
+  alfaiate: {
+    craftKey: 'alfaiate',
+    shortcutLabel: 'Acessar seu ateliê',
+    workshopTitle: 'Seu Ateliê',
+    suggestion: 'Vestes e peças de tecido',
+    icon: 'checkroom',
+  },
+  flecheiro: {
+    craftKey: 'flecheiro',
+    shortcutLabel: 'Acessar sua oficina',
+    workshopTitle: 'Sua Oficina',
+    suggestion: 'Flechas e munições',
+    icon: 'gps_fixed',
+  },
+})
+
+/** Normaliza uma chave de ofício para comparação estrita por igualdade (nunca por substring). */
+export function normalizeCraftExactKey(raw?: string | null): string {
+  return foldLookup(raw)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+}
+
+export function getWorkshopShortcutMeta(
+  craftKey: string,
+  craftName?: string | null,
+): WorkshopShortcutDefinition {
+  const exact = normalizeCraftExactKey(craftKey) || normalizeCraftExactKey(craftName)
+  if (exact && WORKSHOP_SHORTCUT_CATALOG[exact]) {
+    return WORKSHOP_SHORTCUT_CATALOG[exact]!
+  }
+  const displayName = (craftName ?? craftKey).trim() || 'Ofício'
+  return {
+    craftKey: exact || 'oficio',
+    shortcutLabel: `Acessar sua oficina de ${displayName}`,
+    workshopTitle: `Oficina de ${displayName}`,
+    suggestion: `Produção especializada de ${displayName}`,
+    icon: 'handyman',
+  }
+}
+
+export type CharacterExactCraftSpec = {
+  exactKey: string
+  craftKey: string
+  craftName: string
+  oficioOrigemId: string
+  competenceKey?: string | null
+  role: 'primary' | 'secondary'
+  specialtyLevel: number
+  knowledgePoints: number
+  unlockedRecipes: string[]
+}
+
+export type CharacterCraftIdentityLike = {
+  craftKey?: string | null
+  craftName?: string | null
+  craftFamilies?: string[] | null
+  craftSpecializations?: Array<{
+    oficioOrigemId: string
+    craftKey: string
+    craftName: string
+    competenceKey?: string | null
+    role?: 'primary' | 'secondary'
+    specialtyLevel?: number
+    knowledgePoints?: number
+    unlockedRecipes?: string[]
+  }> | null
+} | null | undefined
+
+/**
+ * Extrai apenas as especializações de ofício efetivamente possuídas pelo personagem.
+ * Pertencer à família (ex.: Metalurgia e Armamento), carregar um martelo ou ter
+ * "ferreiro" no nome NÃO concede uma especialização.
+ */
+export function listCharacterCraftSpecializationsExact(
+  identity: CharacterCraftIdentityLike,
+): CharacterExactCraftSpec[] {
+  if (!identity) return []
+  const specs = identity.craftSpecializations ?? []
+  const out: CharacterExactCraftSpec[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < specs.length; i += 1) {
+    const s = specs[i]
+    if (!s) continue
+    const exactKey = normalizeCraftExactKey(s.craftKey) || normalizeCraftExactKey(s.craftName)
+    if (!exactKey || seen.has(exactKey)) continue
+    seen.add(exactKey)
+    out.push({
+      exactKey,
+      craftKey: s.craftKey,
+      craftName: s.craftName || s.craftKey,
+      oficioOrigemId: s.oficioOrigemId || 'Ofício',
+      competenceKey: s.competenceKey ?? null,
+      role: s.role ?? (i === 0 ? 'primary' : 'secondary'),
+      specialtyLevel: Math.max(0, Math.min(5, Math.floor(s.specialtyLevel ?? 0))),
+      knowledgePoints: Math.max(0, Math.floor(s.knowledgePoints ?? 0)),
+      unlockedRecipes: Array.isArray(s.unlockedRecipes) ? [...s.unlockedRecipes] : [],
+    })
+  }
+  if (out.length === 0 && (identity.craftKey || identity.craftName)) {
+    const exactKey = normalizeCraftExactKey(identity.craftKey) || normalizeCraftExactKey(identity.craftName)
+    if (exactKey) {
+      out.push({
+        exactKey,
+        craftKey: identity.craftKey || exactKey,
+        craftName: identity.craftName || identity.craftKey || 'Ofício',
+        oficioOrigemId: identity.craftFamilies?.[0] ?? 'Ofício',
+        competenceKey: 'oficios',
+        role: 'primary',
+        specialtyLevel: 0,
+        knowledgePoints: 0,
+        unlockedRecipes: [],
+      })
+    }
+  }
+  return out
+}
+
+export function findExactCraftSpecialization(
+  identity: CharacterCraftIdentityLike,
+  requiredCraftKey: string,
+): CharacterExactCraftSpec | null {
+  const target = normalizeCraftExactKey(requiredCraftKey)
+  if (!target) return null
+  const list = listCharacterCraftSpecializationsExact(identity)
+  return (
+    list.find(
+      (spec) =>
+        spec.exactKey === target || normalizeCraftExactKey(spec.craftName) === target,
+    ) ?? null
+  )
+}
+
+/** Acesso à ferraria própria é estritamente exclusivo do ofício exato `ferreiro`. */
+export function hasExactBlacksmithCraft(identity: CharacterCraftIdentityLike): boolean {
+  return Boolean(findExactCraftSpecialization(identity, 'ferreiro'))
+}
+
+export type ResolvedWorkshopShortcut = WorkshopShortcutDefinition & {
+  craftName: string
+  oficioOrigemId: string
+  role: 'primary' | 'secondary'
+  specialtyLevel: number
+  knowledgePoints: number
+}
+
+export function resolveCharacterWorkshopShortcuts(
+  identity: CharacterCraftIdentityLike,
+): ResolvedWorkshopShortcut[] {
+  return listCharacterCraftSpecializationsExact(identity).map((spec) => {
+    const meta = getWorkshopShortcutMeta(spec.exactKey, spec.craftName)
+    return {
+      ...meta,
+      craftKey: spec.exactKey,
+      craftName: spec.craftName,
+      oficioOrigemId: spec.oficioOrigemId,
+      role: spec.role,
+      specialtyLevel: spec.specialtyLevel,
+      knowledgePoints: spec.knowledgePoints,
+    }
+  })
+}
+
+export type InternalRarityCode = 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
+
+export type OfficialRarityLabel =
+  | 'Comum'
+  | 'Incomum'
+  | 'Raro'
+  | 'Ritualístico'
+  | 'Épico'
+  | 'Ancestral'
+  | 'Proibido'
+
+export const RARITY_INTERNAL_MAPPING: Readonly<Record<string, { internal: InternalRarityCode; display: OfficialRarityLabel }>> =
+  Object.freeze({
+    comum: { internal: 'comum', display: 'Comum' },
+    incomum: { internal: 'incomum', display: 'Incomum' },
+    raro: { internal: 'raro', display: 'Raro' },
+    ritualistico: { internal: 'raro', display: 'Ritualístico' },
+    epico: { internal: 'proibido', display: 'Épico' },
+    ancestral: { internal: 'ancestral', display: 'Ancestral' },
+    lendario: { internal: 'ancestral', display: 'Ancestral' },
+    proibido: { internal: 'proibido', display: 'Proibido' },
+    unico: { internal: 'proibido', display: 'Proibido' },
+  })
+
+/**
+ * Normaliza raridade priorizando igualdade normalizada ("incomum" antes de "comum")
+ * e preservando o rótulo oficial original para exibição e prazos de fabricação.
+ */
+export function normalizeRarityWithOriginal(raw?: string | null): {
+  internal: InternalRarityCode
+  originalLabel: OfficialRarityLabel
+  rarityKey: 'comum' | 'incomum' | 'raro' | 'ritualistico' | 'epico' | 'ancestral' | 'proibido'
+} {
+  const f = foldLookup(raw)
+  if (!f) return { internal: 'comum', originalLabel: 'Comum', rarityKey: 'comum' }
+  if (f === 'incomum') return { internal: 'incomum', originalLabel: 'Incomum', rarityKey: 'incomum' }
+  if (f === 'comum') return { internal: 'comum', originalLabel: 'Comum', rarityKey: 'comum' }
+  if (f === 'raro') return { internal: 'raro', originalLabel: 'Raro', rarityKey: 'raro' }
+  if (f === 'ritualistico') return { internal: 'raro', originalLabel: 'Ritualístico', rarityKey: 'ritualistico' }
+  if (f === 'epico') return { internal: 'proibido', originalLabel: 'Épico', rarityKey: 'epico' }
+  if (f === 'ancestral') return { internal: 'ancestral', originalLabel: 'Ancestral', rarityKey: 'ancestral' }
+  if (f === 'proibido') return { internal: 'proibido', originalLabel: 'Proibido', rarityKey: 'proibido' }
+  // Fallbacks compostos, ainda testando "incomum" antes de "comum"
+  if (f.includes('incomum')) return { internal: 'incomum', originalLabel: 'Incomum', rarityKey: 'incomum' }
+  if (f.includes('ritualist')) return { internal: 'raro', originalLabel: 'Ritualístico', rarityKey: 'ritualistico' }
+  if (f.includes('epic')) return { internal: 'proibido', originalLabel: 'Épico', rarityKey: 'epico' }
+  if (f.includes('raro')) return { internal: 'raro', originalLabel: 'Raro', rarityKey: 'raro' }
+  if (f.includes('ancestr') || f.includes('lendari')) {
+    return { internal: 'ancestral', originalLabel: 'Ancestral', rarityKey: 'ancestral' }
+  }
+  if (f.includes('proib') || f.includes('unico')) {
+    return { internal: 'proibido', originalLabel: 'Proibido', rarityKey: 'proibido' }
+  }
+  return { internal: 'comum', originalLabel: 'Comum', rarityKey: 'comum' }
+}
+
+/** Durações iniciais editáveis (em minutos de mesa ativa) por raridade. */
+export const DEFAULT_RARITY_PRODUCTION_MINUTES: Readonly<Record<string, number>> = Object.freeze({
+  comum: 30,
+  incomum: 60,
+  raro: 120,
+  ritualistico: 240,
+  ancestral: 240,
+  epico: 480,
+  proibido: 480,
+})
+
+export function formatCampaignDurationMinutes(minutes?: number | null): string {
+  const safe = Math.max(0, Math.floor(Number(minutes ?? 0)))
+  if (safe === 0) return 'Imediato · relógio da mesa'
+  const hours = Math.floor(safe / 60)
+  const mins = safe % 60
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m de mesa ativa`
+  if (hours > 0) return `${hours}h de mesa ativa`
+  return `${mins} min de mesa ativa`
+}
+
+export const HUNTER_FALLBACK_ATTRIBUTE_KEYS = ['raciocinio', 'percepcao', 'inteligencia'] as const
+export type HunterFallbackAttributeKey = (typeof HUNTER_FALLBACK_ATTRIBUTE_KEYS)[number]
+
+export const HUNTER_STUDY_SOURCE_TYPES = [
+  'tomo',
+  'rastros',
+  'observacao',
+  'relatos',
+  'mentoria',
+] as const
+export type HunterStudySourceType = (typeof HUNTER_STUDY_SOURCE_TYPES)[number]
+
+export const HUNTER_STUDY_SOURCE_LABELS: Readonly<Record<HunterStudySourceType, string>> = Object.freeze({
+  tomo: 'Pesquisa em tomos',
+  rastros: 'Análise de rastros',
+  observacao: 'Observação de encontro',
+  relatos: 'Relatos e testemunhos',
+  mentoria: 'Mentoria',
+})
+
+/** Filtra ordens da aba Caçadores conforme `metadata.race` na criação de personagem mortal/caçador. */
+export function isHunterOrderCompatibleWithMortalCreation(raceRaw?: string | null): boolean {
+  const f = foldLookup(raceRaw)
+  if (!f) return true
+  if (
+    f.includes('humano') ||
+    f.includes('humana') ||
+    f.includes('mortal') ||
+    f.includes('cacador') ||
+    f.includes('qualquer') ||
+    f.includes('todas') ||
+    f.includes('todos') ||
+    f.includes('misto') ||
+    f.includes('mista')
+  ) {
+    return true
+  }
+  return false
+}
+
+export const PLAYABLE_OTHER_RACE_IDS = ['licantropo', 'feerico', 'elfo', 'anao'] as const
+export type PlayableOtherRaceId = (typeof PLAYABLE_OTHER_RACE_IDS)[number]
+
+/** Reconhece exclusivamente as 4 outras espécies jogáveis oficiais (rejeita Hidra, monstros etc.). */
+export function resolveCanonicalPlayableOtherRaceId(raw: string | null | undefined): PlayableOtherRaceId | null {
+  const f = foldLookup(raw)
+  if (!f) return null
+  if (f.includes('licantrop') || f.includes('lobisom') || f.includes('garou')) return 'licantropo'
+  if (f.includes('feeric') || f.includes('fada') || f.includes('changeling')) return 'feerico'
+  if (f.includes('elfo') || f.includes('elfic')) return 'elfo'
+  if (f.includes('anao') || f.includes('anoes') || f.includes('ana ')) return 'anao'
+  return null
+}
+
+export function isCaitiffLineageCondition(condition: string | null | undefined): boolean {
+  const f = foldLookup(condition)
+  return f === 'caitiff' || f === 'caitiff ou sem cla' || f === 'caitiff / sem cla' || f === 'sem cla'
+}
+
+export function virtueLabelsForClass(characterClass: string | null | undefined): {
+  consciencia: string
+  autocontrole: string
+  coragem: string
+} {
+  if (foldLookup(characterClass) === 'cavaleiro') {
+    return {
+      consciencia: 'Convicção',
+      autocontrole: 'Instinto',
+      coragem: 'Coragem',
+    }
+  }
+  return {
+    consciencia: 'Consciência',
+    autocontrole: 'Autocontrole',
+    coragem: 'Coragem',
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* FASE 5B — Combate/Iniciativa (13.3), Condições (13.4), Clãs (13.8), Bronze */
+/* -------------------------------------------------------------------------- */
+
+export const STARTING_CHARACTER_BRONZE = 40
+
+export type CombatTurnOrderMode = 'alternate_1_1' | 'alternate_2_1' | 'initiative_overall'
+
+export const COMBAT_TURN_ORDER_MODES: ReadonlyArray<{
+  key: CombatTurnOrderMode
+  label: string
+  description: string
+}> = [
+  {
+    key: 'alternate_1_1',
+    label: 'Alternância 1 para 1',
+    description: 'Age 1 jogador e depois 1 adversário, começando pelos jogadores.',
+  },
+  {
+    key: 'alternate_2_1',
+    label: 'Alternância 2 para 1',
+    description: 'Agem 2 jogadores (um de cada vez) e depois 1 adversário, sem duplicar ações.',
+  },
+  {
+    key: 'initiative_overall',
+    label: 'Ordem geral por iniciativa',
+    description: 'Ordena todos os combatentes pelo total de iniciativa decrescente.',
+  },
+] as const
+
+export type CombatInitiativeParticipant = {
+  id: string
+  side: 'player' | 'enemy'
+  kind: 'pc' | 'threat' | 'npc'
+  label: string
+  subtitle?: string
+  roll: number
+  attributeKey: OfficialAttributeKey
+  attributeLabel: string
+  attributeValue: number
+  classBonus: number
+  conditionMod: number
+  modifier: number
+  total: number
+  raciocinio: number
+  destreza: number
+  formula: string
+  rolledAt?: string
+}
+
+export function formatSignedBonus(value: number): string {
+  const n = Math.trunc(value)
+  if (n > 0) return `+ ${n}`
+  if (n < 0) return `- ${Math.abs(n)}`
+  return '+ 0'
+}
+
+/**
+ * Formata previsão e memória de cálculo da iniciativa (Seção 13.3):
+ * - Badge: "Iniciativa 14"
+ * - Previsão: "1d20 + 2 (Raciocínio) + 1 (classe)"
+ * - Resultado: "11 + 2 + 1 = 14"
+ */
+export function formatInitiativeDisplay(params: {
+  roll?: number | null
+  attributeLabel: string
+  attributeValue: number
+  classBonus: number
+  conditionMod?: number
+  total?: number | null
+}): {
+  badge: string
+  preview: string
+  breakdown: string | null
+} {
+  const attrVal = Math.trunc(params.attributeValue || 0)
+  const clsVal = Math.trunc(params.classBonus || 0)
+  const condVal = Math.trunc(params.conditionMod || 0)
+  const parts: string[] = ['1d20']
+  parts.push(`${attrVal >= 0 ? '+' : '-'} ${Math.abs(attrVal)} (${params.attributeLabel})`)
+  if (clsVal !== 0) parts.push(`${clsVal >= 0 ? '+' : '-'} ${Math.abs(clsVal)} (classe)`)
+  if (condVal !== 0) parts.push(`${condVal >= 0 ? '+' : '-'} ${Math.abs(condVal)} (condição)`)
+  const preview = parts.join(' ')
+
+  if (typeof params.roll === 'number' && Number.isFinite(params.roll)) {
+    const r = Math.trunc(params.roll)
+    const computedTotal =
+      typeof params.total === 'number' && Number.isFinite(params.total)
+        ? Math.trunc(params.total)
+        : r + attrVal + clsVal + condVal
+    const numParts: string[] = [String(r)]
+    numParts.push(`${attrVal >= 0 ? '+' : '-'} ${Math.abs(attrVal)}`)
+    if (clsVal !== 0) numParts.push(`${clsVal >= 0 ? '+' : '-'} ${Math.abs(clsVal)}`)
+    if (condVal !== 0) numParts.push(`${condVal >= 0 ? '+' : '-'} ${Math.abs(condVal)}`)
+    return {
+      badge: `Iniciativa ${computedTotal}`,
+      preview,
+      breakdown: `${numParts.join(' ')} = ${computedTotal}`,
+    }
+  }
+
+  return {
+    badge: 'Iniciativa pendente',
+    preview,
+    breakdown: null,
+  }
+}
+
+function compareInitiativeParticipants(a: CombatInitiativeParticipant, b: CombatInitiativeParticipant): number {
+  if (b.total !== a.total) return b.total - a.total
+  if (b.raciocinio !== a.raciocinio) return b.raciocinio - a.raciocinio
+  if (b.destreza !== a.destreza) return b.destreza - a.destreza
+  return a.label.localeCompare(b.label, 'pt-BR')
+}
+
+/**
+ * Monta a ordem de turnos de combate conforme o modo da mesa (Seção 13.3):
+ * - alternate_1_1: J1, M1, J2, M2, J3
+ * - alternate_2_1: J1, J2, M1, J3, M2 (com 1 jogador: J1, M1, M2 sem duplicar)
+ * - initiative_overall: ordem geral decrescente por iniciativa
+ */
+export function buildCombatTurnOrder(params: {
+  mode: CombatTurnOrderMode
+  participants: readonly CombatInitiativeParticipant[]
+}): CombatInitiativeParticipant[] {
+  const players = params.participants.filter((p) => p.side === 'player').sort(compareInitiativeParticipants)
+  const enemies = params.participants.filter((p) => p.side === 'enemy').sort(compareInitiativeParticipants)
+
+  if (params.mode === 'initiative_overall') {
+    return [...players, ...enemies].sort(compareInitiativeParticipants)
+  }
+
+  const playersPerEnemy = params.mode === 'alternate_2_1' ? 2 : 1
+  const out: CombatInitiativeParticipant[] = []
+  let pi = 0
+  let ei = 0
+  while (pi < players.length || ei < enemies.length) {
+    let takenPlayers = 0
+    while (pi < players.length && takenPlayers < playersPerEnemy) {
+      out.push(players[pi++]!)
+      takenPlayers += 1
+    }
+    if (ei < enemies.length) {
+      out.push(enemies[ei++]!)
+    }
+  }
+  return out
+}
+
+export type ConditionTargetDomain = 'character' | 'npc' | 'threat' | 'equipment' | 'location'
+
+export type ConditionDomainValidation = {
+  allowed: boolean
+  allowedTargets: ConditionTargetDomain[]
+  primaryBlock: string
+  dealsDamage: boolean
+  reason?: string
+}
+
+/**
+ * Valida domínio, alvo e fisiologia de uma condição (Seção 13.4):
+ * - Rejeita estados de equipamento (Item quebrado, Em recarga, Espólio) sobre personagens/NPCs/monstros.
+ * - Rejeita atitudes de NPC (Hostil, Indiferente, Amigável) sobre personagens de jogador.
+ * - Mantém `npc_morto` separado da morte de personagem de jogador.
+ */
+export function evaluateConditionDomainForTarget(params: {
+  conditionKey?: string | null
+  conditionName?: string | null
+  groupName?: string | null
+  description?: string | null
+  metadata?: Record<string, unknown> | null
+  targetType: 'character' | 'npc' | 'threat'
+  targetSpecies?: string | null
+}): ConditionDomainValidation {
+  const keyFold = foldLookup(params.conditionKey)
+  const nameFold = foldLookup(params.conditionName)
+  const grpFold = foldLookup(params.groupName)
+  const descFold = foldLookup(params.description)
+  const metaText = foldLookup(
+    `${String(params.metadata?.target ?? '')} ${String(params.metadata?.appliesTo ?? '')} ${String(params.metadata?.aplicacao ?? '')} ${String(params.metadata?.vinculo ?? '')} ${String(params.metadata?.telas ?? '')}`,
+  )
+  const combined = `${keyFold} ${nameFold} ${grpFold}`
+
+  const dealsDamage = /(venen|envenen|sangr|hemorrag|queim|chama|fogo|acido|apodrec|corros|dano por turno|dano recorrente|maldicao letal|doenca grave)/.test(
+    `${combined} ${descFold}`,
+  )
+
+  // 1. Estados exclusivos de equipamento / inventário (linhas 15-17 da v7)
+  if (
+    /(item[_\s-]?quebrado|equipamento[_\s-]?quebrado|quebrado|em[_\s-]?recarga|recarga|espolio|item[_\s-]?marcado)/.test(
+      combined,
+    ) ||
+    (grpFold.includes('inventario') && /(quebr|recarg|espolio|drop)/.test(combined))
+  ) {
+    return {
+      allowed: false,
+      allowedTargets: ['equipment'],
+      primaryBlock: 'Inventário',
+      dealsDamage: false,
+      reason: `"${params.conditionName || params.conditionKey}" é um estado de equipamento e pertence à cópia do item no Inventário, não à saúde do personagem.`,
+    }
+  }
+
+  // 2. Atitudes exclusivas de NPC em cena (linhas 106-108 da v7)
+  if (
+    /^(hostil|indiferente|amigavel|npc[_\s-]?(hostil|indiferente|amigavel))$/.test(keyFold) ||
+    /^(hostil|indiferente|amigavel)$/.test(nameFold) ||
+    (grpFold.includes('atitude') && /(hostil|indiferente|amigavel)/.test(combined))
+  ) {
+    if (params.targetType === 'character') {
+      return {
+        allowed: false,
+        allowedTargets: ['npc'],
+        primaryBlock: 'NPC em cena → Atitude',
+        dealsDamage: false,
+        reason: `"${params.conditionName || params.conditionKey}" é uma atitude de NPC em cena e não pode ser aplicada como condição a um personagem jogador.`,
+      }
+    }
+    return {
+      allowed: true,
+      allowedTargets: ['npc'],
+      primaryBlock: 'NPC em cena → Atitude',
+      dealsDamage: false,
+    }
+  }
+
+  // 3. `npc_morto` (linha 14 da v7) é restrito a NPCs e monstros
+  if (keyFold === 'npc_morto' || keyFold === 'monstro_morto') {
+    if (params.targetType === 'character') {
+      return {
+        allowed: false,
+        allowedTargets: ['npc', 'threat'],
+        primaryBlock: 'Vitalidade (NPC/Monstro)',
+        dealsDamage: false,
+        reason: 'Use o fluxo oficial de queda, torpor e morte definitiva para personagens jogadores em vez de npc_morto.',
+      }
+    }
+    return {
+      allowed: true,
+      allowedTargets: ['npc', 'threat'],
+      primaryBlock: 'Vitalidade (NPC/Monstro)',
+      dealsDamage: false,
+    }
+  }
+
+  // 4. Restrição fisiológica: estados exclusivamente vampíricos
+  const speciesFold = foldLookup(params.targetSpecies)
+  const isVamp = speciesFold.includes('vampir') || speciesFold.includes('cainit')
+  if (
+    params.targetType === 'character' &&
+    params.targetSpecies &&
+    /(fome[_\s-]?de[_\s-]?sangue|frenesi|torpor)/.test(combined) &&
+    !isVamp
+  ) {
+    return {
+      allowed: false,
+      allowedTargets: ['character'],
+      primaryBlock: 'Sobrenatural e pactos',
+      dealsDamage,
+      reason: `"${params.conditionName || params.conditionKey}" aplica-se apenas à fisiologia vampírica.`,
+    }
+  }
+
+  // 5. Restrição explícita no metadata (ex.: somente local/ambiente)
+  if (metaText.includes('somente local') || metaText.includes('apenas local')) {
+    return {
+      allowed: false,
+      allowedTargets: ['location'],
+      primaryBlock: 'Ambiente e local',
+      dealsDamage,
+      reason: 'Esta condição aplica-se apenas ao ambiente/local da cena.',
+    }
+  }
+
+  return {
+    allowed: true,
+    allowedTargets: ['character', 'npc', 'threat'],
+    primaryBlock: params.groupName?.trim() || 'Estado em cena',
+    dealsDamage,
+  }
+}
+
+export type ClanWeaponLink = {
+  clanKey: string
+  clanName: string
+  weaponEntityId: string
+  weaponName: string
+  active: boolean
+  handsText?: string | null
+  note?: string | null
+  updatedAt?: string
+}
+
+export type NpcNarrativeRole = 'social' | 'quest_giver' | 'combatant'
+export type NpcAttitude = 'hostil' | 'indiferente' | 'amigavel'
+export type NpcCombatAlignment = 'ally' | 'neutral' | 'enemy'

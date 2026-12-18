@@ -37,7 +37,6 @@ export function PartyTreasuryPanel({ sessionId, treasury, seats, mode, myCharact
   const [toCharId, setToCharId] = useState(openSeats[0]?.characterId ?? '')
   const [coin, setCoin] = useState<TreasuryCurrencyKey>('copper')
   const [amount, setAmount] = useState(5)
-  const [newItemLabel, setNewItemLabel] = useState('')
 
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaHandout(sessionId) })
@@ -47,18 +46,6 @@ export function PartyTreasuryPanel({ sessionId, treasury, seats, mode, myCharact
     void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
     void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
   }
-
-  const adjustMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof api.adminAdjustPartyTreasury>[1]) =>
-      api.adminAdjustPartyTreasury(sessionId, payload),
-    onSuccess: (res) => {
-      qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), res.handout)
-      invalidateAll()
-      setNewItemLabel('')
-      push('Tesouro do Grupo atualizado.', 'success')
-    },
-    onError: (err: Error) => push(err.message || 'Falha ao ajustar Tesouro.', 'error'),
-  })
 
   const transferMutation = useMutation({
     mutationFn: (payload: {
@@ -86,7 +73,7 @@ export function PartyTreasuryPanel({ sessionId, treasury, seats, mode, myCharact
           Tesouro do Grupo & Transferências
         </p>
         <span className="text-[11px] text-on-surface-variant">
-          {vault.items.length} espólio(s) / pista(s)
+          {vault.items.length} item(ns) depositado(s)
         </span>
       </div>
 
@@ -100,26 +87,6 @@ export function PartyTreasuryPanel({ sessionId, treasury, seats, mode, myCharact
           >
             <p className="text-[10px] uppercase text-on-surface-variant">{TREASURY_CURRENCY_LABELS[key]}</p>
             <p className="mt-0.5 font-serif text-base font-semibold text-secondary">{vault[key] ?? 0}</p>
-            {mode === 'admin' && live ? (
-              <div className="mt-1 flex justify-center gap-1">
-                <button
-                  type="button"
-                  className="rounded border border-outline-variant/40 px-1.5 text-[10px] hover:border-secondary"
-                  disabled={adjustMutation.isPending}
-                  onClick={() => adjustMutation.mutate({ currencyDeltas: { [key]: 1 } })}
-                >
-                  +1
-                </button>
-                <button
-                  type="button"
-                  className="rounded border border-outline-variant/40 px-1.5 text-[10px] hover:border-secondary"
-                  disabled={adjustMutation.isPending}
-                  onClick={() => adjustMutation.mutate({ currencyDeltas: { [key]: 10 } })}
-                >
-                  +10
-                </button>
-              </div>
-            ) : null}
           </div>
         ))}
       </div>
@@ -256,34 +223,8 @@ export function PartyTreasuryPanel({ sessionId, treasury, seats, mode, myCharact
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-on-surface-variant">Nenhum espólio ou pista guardado no cofre ainda.</p>
+        <p className="text-xs text-on-surface-variant">Nenhum item depositado no cofre ainda.</p>
       )}
-
-      {mode === 'admin' && live ? (
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!newItemLabel.trim()) return
-            adjustMutation.mutate({ addItem: { label: newItemLabel.trim(), quantity: 1 } })
-          }}
-        >
-          <input
-            aria-label="Adicionar espólio ou pista ao Tesouro"
-            className="input-feudal flex-1 py-1.5 pl-2 text-xs normal-case"
-            placeholder="Adicionar espólio, chave ou pista ao Tesouro do Grupo…"
-            value={newItemLabel}
-            onChange={(e) => setNewItemLabel(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn-secondary text-xs"
-            disabled={!newItemLabel.trim() || adjustMutation.isPending}
-          >
-            Guardar no cofre
-          </button>
-        </form>
-      ) : null}
     </div>
   )
 }

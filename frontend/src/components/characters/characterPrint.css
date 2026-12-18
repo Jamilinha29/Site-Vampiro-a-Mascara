@@ -68,26 +68,57 @@
   pointer-events: none;
 }
 
-.gothic-sheet[data-theme='dark'] .g-orn {
-  filter: invert(1);
-}
-
 .g-star {
-  width: 6mm;
-  height: 6mm;
+  width: 5.5mm;
+  height: 5.5mm;
   flex: 0 0 auto;
 }
 
 .g-divider {
-  width: 78mm;
-  height: 8.5mm;
-  margin: 0.6mm auto 0.2mm;
+  width: 74mm;
+  height: 7.5mm;
+  margin: 0.4mm auto 0.2mm;
 }
 
 .g-head {
   flex: 0 0 auto;
   text-align: center;
-  margin-bottom: 1.2mm;
+  margin-bottom: 1mm;
+}
+
+.g-compact-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2mm;
+  padding-bottom: 1.2mm;
+  margin-bottom: 1.6mm;
+  border-bottom: 0.8px solid var(--g-ink);
+}
+
+.g-compact-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.6mm;
+  font-size: 9pt;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.g-compact-star {
+  width: 3.6mm;
+  height: 3.6mm;
+  flex: 0 0 auto;
+}
+
+.g-compact-meta {
+  font-size: 7pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--g-muted);
+  text-align: right;
 }
 
 .g-body {
@@ -194,15 +225,16 @@
 .g-id {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 3.5mm;
+  gap: 0 3mm;
   align-content: stretch;
   border: 1px solid var(--g-ink);
-  padding: 1mm 2mm 1.4mm;
+  padding: 0.8mm 1.8mm 1mm;
 }
 
 .g-id > div {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .g-id .g-line {
@@ -210,8 +242,10 @@
 }
 
 .g-id .g-lab {
-  flex-basis: 30mm;
-  width: 30mm;
+  flex-basis: 23mm;
+  width: 23mm;
+  min-width: 21mm;
+  max-width: 25mm;
 }
 
 .g-panel {
@@ -238,19 +272,19 @@
   display: flex;
   align-items: baseline;
   gap: 1.2mm;
-  min-height: 4.3mm;
+  min-height: 3.9mm;
   border-bottom: 0.6px solid var(--g-rule);
-  font-size: 7.5pt;
+  font-size: 7.2pt;
 }
 
 .g-lab {
   flex: 0 0 auto;
-  min-width: 24mm;
-  max-width: 34mm;
+  min-width: 21mm;
+  max-width: 28mm;
   overflow-wrap: break-word;
   word-break: normal;
-  line-height: 1.32;
-  font-size: 6pt;
+  line-height: 1.26;
+  font-size: 5.8pt;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--g-muted);
@@ -259,10 +293,10 @@
 .g-val {
   flex: 1;
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
-  line-height: 1.32;
-  font-size: 7.8pt;
+  line-height: 1.26;
+  font-size: 7.4pt;
 }
 
 .g-split {
@@ -354,26 +388,26 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.8mm;
+  gap: 0.65mm;
   flex: 0 0 auto;
 }
 
 .g-dot,
 .g-sq {
   box-sizing: border-box;
-  width: 2.8mm;
-  height: 2.8mm;
-  min-width: 2.8mm;
-  min-height: 2.8mm;
-  flex: 0 0 2.8mm;
+  width: 2.35mm;
+  height: 2.35mm;
+  min-width: 2.35mm;
+  min-height: 2.35mm;
+  flex: 0 0 2.35mm;
   border: 0.7px solid var(--g-ink);
   display: block;
 }
 
 .g-dot { border-radius: 50%; }
 .g-drop {
-  width: 2.3mm;
-  height: 2.9mm;
+  width: 2.1mm;
+  height: 2.65mm;
   border: 0.7px solid var(--g-ink);
   border-radius: 50% 50% 50% 50% / 35% 35% 65% 65%;
   display: inline-block;
@@ -513,32 +547,91 @@
 }
 
 .g-sheet-2 {
-  justify-content: stretch;
-  gap: 1.4mm;
+  justify-content: flex-start;
+  gap: 1.6mm;
 }
 
 .g-pair {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1.6mm;
+  align-items: start;
 }
 
 .g-pair.g-tall {
-  flex: 1.35 1 0;
+  flex: 0 0 auto;
 }
 
 .g-from-next {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
 }
 
 .g-pair .g-box {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: auto;
   min-height: 0;
+  overflow: hidden;
+}
+
+.g-pair .g-line {
+  min-height: 3.5mm;
+}
+
+.g-write-lines {
+  display: flex;
+  flex-direction: column;
+  margin-top: 1mm;
+}
+
+.g-write-line {
+  min-height: 6mm;
+  border-bottom: 0.6px solid var(--g-rule);
+}
+
+.g-table tr.g-table-blank td {
+  height: 6mm;
+  padding: 0.4mm 1mm;
+}
+
+.g-crest-footer {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: 1.8mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3mm;
+  position: relative;
+}
+
+.g-crest-img {
+  width: 10mm;
+  height: 10mm;
+  object-fit: contain;
+  display: block;
+}
+
+.g-page-meta {
+  position: absolute;
+  right: 0;
+  bottom: 0.6mm;
+  font-size: 6pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--g-muted);
+}
+
+.g-page-stamp {
+  position: absolute;
+  left: 0;
+  bottom: 0.6mm;
+  font-size: 5.8pt;
+  letter-spacing: 0.04em;
+  color: var(--g-muted);
 }
 
 .g-lines {
@@ -712,7 +805,8 @@ body.sheet-theme-dark { --g-paper: #141311; }
     min-height: 0 !important;
   }
 
-  .character-screen {
+  .character-screen,
+  .no-print {
     display: none !important;
   }
 
@@ -744,7 +838,9 @@ body.sheet-theme-dark { --g-paper: #141311; }
     color: #f4f0e6 !important;
   }
 
+  .character-print-sheet .gothic-page,
   .gothic-page {
+    display: flow-root;
     box-sizing: border-box;
     width: 210mm;
     min-height: 297mm;

@@ -267,6 +267,9 @@ export async function proposeRules(
     allowEpochDependent?: boolean
     allowLevelZero?: boolean
     initiativeRule?: CampaignRules['initiativeRule']
+    combatTurnOrderMode?: CampaignRules['combatTurnOrderMode']
+    defaultTimeZone?: string
+    clanWeaponLinks?: CampaignRules['clanWeaponLinks']
     enabledOptionalGroups?: string[]
   },
   decision: 'keep-existing' | 'mark-review',
@@ -292,6 +295,9 @@ export async function proposeRules(
       allowEpochDependent: next.allowEpochDependent ?? prevRules.allowEpochDependent ?? false,
       allowLevelZero: next.allowLevelZero ?? prevRules.allowLevelZero ?? false,
       initiativeRule: next.initiativeRule ?? prevRules.initiativeRule ?? 'by_class',
+      combatTurnOrderMode: next.combatTurnOrderMode ?? prevRules.combatTurnOrderMode ?? 'alternate_1_1',
+      defaultTimeZone: next.defaultTimeZone?.trim() || prevRules.defaultTimeZone || 'America/Sao_Paulo',
+      clanWeaponLinks: next.clanWeaponLinks ?? prevRules.clanWeaponLinks ?? [],
       enabledOptionalGroups: next.enabledOptionalGroups ?? prevRules.enabledOptionalGroups ?? [],
       updatedAt: new Date().toISOString(),
     }

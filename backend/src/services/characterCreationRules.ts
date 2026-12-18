@@ -10,6 +10,7 @@ import {
   OFFICIAL_ATTRIBUTE_KEYS,
   OFFICIAL_BACKGROUND_KEYS,
   OFFICIAL_VIRTUE_AND_PATH_KEYS,
+  canonicalizeAptitudeKey,
   dieSidesFromNotation,
   foldLookup,
   getOfficialClassProfile,
@@ -18,6 +19,7 @@ import {
   normalizeCraftCompetenceKey,
   normalizeDieNotation,
   resolveCanonicalCraftFamily,
+  resolveCanonicalPlayableOtherRaceId,
 } from './valdombraRules.js'
 import type { CraftSpecializationSelection } from './profileStore.js'
 
@@ -56,13 +58,67 @@ function normalizeClassKey(characterClass: string | null | undefined): string {
  */
 export function initialVirtuesForClass(characterClass: string | null | undefined): InitialVirtues {
   const key = normalizeClassKey(characterClass)
-  if (key === 'assassino' || key === 'cacador' || key === 'ladino') {
+  if (key === 'assassino' || key === 'cacador' || key === 'ladino' || key === 'ladrao') {
     return { conscience: 0, selfControl: 0, courage: 2 }
   }
   if (key === 'cavaleiro') {
     return { conscience: 3, selfControl: 1, courage: 2 }
   }
   return { conscience: 0, selfControl: 0, courage: 0 }
+}
+
+/**
+ * Valida a espécie informada na criação (Seção 12):
+ * para Outras espécies, aceita apenas Licantropo, Feérico, Elfo ou Anão habilitados no catálogo.
+ * Se o catálogo desabilitou todas as outras raças, não restaura lista padrão.
+ */
+export function validatePlayableOtherSpecies(species: string | null | undefined): void {
+  const folded = foldLookup(species)
+  if (!folded) return
+  if (
+    folded.includes('vampir') ||
+    folded.includes('cainit') ||
+    folded.includes('mortal') ||
+    folded.includes('mortai') ||
+    folded.includes('human') ||
+    folded.includes('cacad')
+  ) {
+    return
+  }
+  const canonicalId = resolveCanonicalPlayableOtherRaceId(species)
+  if (!canonicalId) {
+    throw new ValidationError(
+      `A espécie "${species?.trim() || 'informada'}" não é uma raça jogável autorizada.`,
+    )
+  }
+  const catalogRaces = listEffectiveReference('race', { includeProposed: false })
+  if (catalogRaces.length > 0) {
+    const enabledCanonicals = new Set<string>()
+    for (const row of catalogRaces) {
+      const rid = resolveCanonicalPlayableOtherRaceId(row.name)
+      if (!rid) continue
+      const playableFlag = foldLookup(
+        String(row.metadata?.playable ?? row.metadata?.jogavel ?? row.groupName ?? ''),
+      )
+      if (
+        playableFlag &&
+        (playableFlag.startsWith('nao') ||
+          playableFlag.includes('monstro') ||
+          playableFlag === 'false' ||
+          playableFlag === '0' ||
+          playableFlag.includes('desativ') ||
+          playableFlag.includes('bloque'))
+      ) {
+        continue
+      }
+      enabledCanonicals.add(rid)
+    }
+    if (!enabledCanonicals.has(canonicalId)) {
+      throw new ValidationError(
+        `A raça "${species?.trim()}" não está habilitada no catálogo da campanha para criação.`,
+      )
+    }
+  }
 }
 
 /**
@@ -362,7 +418,8 @@ export function validateAptitudeSpecialties(input: {
   const seenAptitudes = new Set<string>()
 
   for (const [rawAptKey, rawList] of Object.entries(specialties)) {
-    const aptKey = rawAptKey.trim()
+    const rawTrimmed = rawAptKey.trim()
+    const aptKey = canonicalizeAptitudeKey(rawTrimmed) ?? rawTrimmed
     const list = (rawList ?? []).map((s) => s.trim()).filter(Boolean)
     if (list.length === 0) continue
 
@@ -406,7 +463,7 @@ export function validateAptitudeSpecialties(input: {
     }
 
     if (input.balanceStats && input.enforceMinDots && input.enforceMinDots > 0) {
-      const currentDots = Number(input.balanceStats[aptKey] ?? 0)
+      const currentDots = Number(input.balanceStats[aptKey] ?? input.balanceStats[rawTrimmed] ?? 0)
       if (!Number.isFinite(currentDots) || currentDots < input.enforceMinDots) {
         throw new ValidationError(
           `A aptidão "${aptKey}" precisa ter ao menos ${input.enforceMinDots} ponto para receber especialidade.`,

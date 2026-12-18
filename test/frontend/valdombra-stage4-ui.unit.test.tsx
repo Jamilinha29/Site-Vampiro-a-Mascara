@@ -134,7 +134,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     wrap(
       <>
         <CharacterResourceBars character={SAMPLE_CHAR} />
-        <CharacterSheetPanel character={SAMPLE_CHAR} />
+        <CharacterSheetPanel character={SAMPLE_CHAR} allowLiveRolls />
       </>,
     )
 
@@ -242,23 +242,39 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
 
   it('T11: Mesa do Jogador oferece botão Rolar Iniciativa (por classe) e selo +1 Ofício no rolador', async () => {
     const { PlayerSessionWorkbench } = await import('../../frontend/src/components/session/PlayerSessionWorkbench')
-    const rollSpy = vi.spyOn(api, 'rollAtSession').mockResolvedValue({
-      id: 'roll-1',
-      at: '2026-12-20T21:00:00.000Z',
-      characterName: SAMPLE_CHAR.name,
-      formula: '1d20+6',
-      total: 21,
-      secret: false,
-    })
-    const actionSpy = vi.spyOn(api, 'postSessionAction').mockResolvedValue({
-      id: 'act-1',
-      sessionId: 'sess-live',
-      actorName: SAMPLE_CHAR.name,
-      characterName: SAMPLE_CHAR.name,
-      kind: 'declaration',
-      summary: 'Iniciativa',
-      detail: '',
-      createdAt: '2026-12-20T21:00:00.000Z',
+    const combatInitSpy = vi.spyOn(api, 'rollPlayerCombatInitiative').mockResolvedValue({
+      entry: {
+        id: SAMPLE_CHAR.id,
+        side: 'player',
+        kind: 'pc',
+        label: SAMPLE_CHAR.name,
+        subtitle: 'Jogadora',
+        roll: 15,
+        attributeKey: 'destreza',
+        attributeLabel: 'Destreza',
+        attributeValue: 4,
+        classBonus: 2,
+        conditionMod: 0,
+        modifier: 6,
+        total: 21,
+        formula: '1d20 + Destreza + 2',
+        raciocinio: 2,
+        destreza: 4,
+      },
+      display: {
+        badge: 'Iniciativa 21',
+        preview: '1d20 + 4 (Destreza) + 2 (classe)',
+        breakdown: '15 + 4 + 2 = 21',
+      },
+      initiativeRound: {
+        roundId: 'rnd-1',
+        ruleMode: 'by_class',
+        turnOrderMode: 'alternate_1_1',
+        entries: [],
+        orderedIds: [SAMPLE_CHAR.id],
+        updatedAt: '2026-12-20T21:00:00.000Z',
+      },
+      initiativeOrder: [SAMPLE_CHAR.name],
     })
     vi.spyOn(api, 'getScheduledSessions').mockResolvedValue([
       {
@@ -335,21 +351,17 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
 
     wrap(<PlayerSessionWorkbench sessionId="sess-live" />)
 
-    const initBtn = await screen.findByRole('button', { name: /Rolar Iniciativa/i })
-    expect(screen.getByText(/Fórmula:\s*1d20 \+ Destreza \+ 2 · bônus \+6/i)).toBeInTheDocument()
+    const initBtn = await screen.findByRole('button', { name: /Rolar minha iniciativa/i })
+    expect(screen.getByText(/1d20 \+ 4 \(Destreza\) \+ 2 \(classe\)/i)).toBeInTheDocument()
     fireEvent.click(initBtn)
 
-    await waitFor(() => expect(rollSpy).toHaveBeenCalledWith('sess-live', { formula: '1d20+6', characterName: SAMPLE_CHAR.name }))
-    expect(actionSpy).toHaveBeenCalledWith(
-      'sess-live',
-      expect.objectContaining({ summary: expect.stringMatching(/Iniciativa.*21/i) }),
-    )
+    await waitFor(() => expect(combatInitSpy).toHaveBeenCalledWith('sess-live', { characterId: SAMPLE_CHAR.id }))
 
-    // Botão rápido de ofício com selo +1 Ofício
-    expect(screen.getByRole('button', { name: /Ferreiro · \+1 Ofício/i })).toBeInTheDocument()
+    // Botão rápido de ofício com rótulo Testar Ofício e selo +1 Ofício
+    expect(screen.getByRole('button', { name: /Testar Ofício · Ferreiro/i })).toBeInTheDocument()
   })
 
-  it('T12: Mesa do Narrador oferece Rolar iniciativa da cena e Creditar Renda de Ofício no modo descanso', async () => {
+  it('T12: Mesa do Narrador oferece Rolar adversários e Creditar Renda de Ofício no modo descanso', async () => {
     const { AdminMesaWorkbench } = await import('../../frontend/src/components/admin/AdminMesaWorkbench')
     useAuthStore.setState({
       session: {
@@ -387,15 +399,22 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     vi.spyOn(api, 'adminListEntities').mockResolvedValue([])
     vi.spyOn(api, 'adminListAuctions').mockResolvedValue([])
 
-    const rollInitSpy = vi.spyOn(api, 'adminRollMesaInitiative').mockResolvedValue({
+    const rollInitSpy = vi.spyOn(api, 'adminRollEnemiesInitiative').mockResolvedValue({
       mode: 'by_class',
+      turnOrderMode: 'alternate_1_1',
       entries: [
         {
           id: SAMPLE_CHAR.id,
+          side: 'player',
           kind: 'pc',
           label: SAMPLE_CHAR.name,
           subtitle: 'Jogadora',
           roll: 14,
+          attributeKey: 'destreza',
+          attributeLabel: 'Destreza',
+          attributeValue: 4,
+          classBonus: 2,
+          conditionMod: 0,
           modifier: 6,
           total: 20,
           formula: '1d20 + Destreza + 2',
@@ -403,6 +422,14 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
           destreza: 4,
         },
       ],
+      initiativeRound: {
+        roundId: 'rnd-adm',
+        ruleMode: 'by_class',
+        turnOrderMode: 'alternate_1_1',
+        entries: [],
+        orderedIds: [SAMPLE_CHAR.id],
+        updatedAt: '2026-12-01T18:00:00.000Z',
+      },
       initiativeOrder: [SAMPLE_CHAR.name],
       handout: { ...mockHandout, initiativeOrder: [SAMPLE_CHAR.name] },
     })
@@ -448,9 +475,11 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
       />,
     )
 
-    const rollSceneBtn = await screen.findByRole('button', { name: /Rolar iniciativa da cena/i })
+    const rollSceneBtn = await screen.findByRole('button', { name: /Rolar adversários/i })
     fireEvent.click(rollSceneBtn)
-    await waitFor(() => expect(rollInitSpy).toHaveBeenCalledWith('sess-adm', { mode: 'by_class' }))
+    await waitFor(() =>
+      expect(rollInitSpy).toHaveBeenCalledWith('sess-adm', { mode: 'by_class', turnOrderMode: 'alternate_1_1' }),
+    )
 
     const incomeButtons = screen.getAllByRole('button', { name: /Creditar Renda de Ofício/i })
     expect(incomeButtons.length).toBeGreaterThanOrEqual(2)

@@ -24,6 +24,7 @@ export function MesaFogOfWarPanel({ sessionId, live, handout }: Props) {
   const [noteCategory, setNoteCategory] = useState<'locais' | 'pistas'>('pistas')
   const [noteTitle, setNoteTitle] = useState('')
   const [noteContent, setNoteContent] = useState('')
+  const [excerpt, setExcerpt] = useState('')
 
   const { data: npcs = [] } = useQuery({
     queryKey: adminQueryKeys.entities('npc'),
@@ -35,7 +36,7 @@ export function MesaFogOfWarPanel({ sessionId, live, handout }: Props) {
   })
 
   const revealMutation = useMutation({
-    mutationFn: (payload: { entityId: string; fieldKey: FogOfWarFieldKey; reveal: boolean }) =>
+    mutationFn: (payload: { entityId: string; fieldKey: FogOfWarFieldKey; reveal: boolean; customContent?: string }) =>
       api.adminRevealEntityField(sessionId, payload),
     onSuccess: (res) => {
       qc.setQueryData(adminQueryKeys.mesaHandout(sessionId), res.handout)
@@ -116,6 +117,16 @@ export function MesaFogOfWarPanel({ sessionId, live, handout }: Props) {
         </div>
       </div>
 
+      <label className="block text-xs text-on-surface-variant">
+        Trecho a revelar
+        <input
+          aria-label="Trecho a revelar ao grupo"
+          className="input-feudal mt-1 w-full py-1.5 pl-2.5 text-xs normal-case"
+          placeholder="Ex.: Fogo intenso. Vazio revela ou oculta o campo inteiro."
+          value={excerpt}
+          onChange={(e) => setExcerpt(e.target.value)}
+        />
+      </label>
       <input
         aria-label="Filtrar NPCs ou Monstros na Névoa"
         className="input-feudal w-full py-1.5 pl-2.5 text-xs normal-case"
@@ -170,7 +181,8 @@ export function MesaFogOfWarPanel({ sessionId, live, handout }: Props) {
                           revealMutation.mutate({
                             entityId: entity.id,
                             fieldKey: f.key,
-                            reveal: !isUnlocked,
+                            reveal: excerpt.trim() ? true : !isUnlocked,
+                            customContent: excerpt.trim() || undefined,
                           })
                         }
                       >

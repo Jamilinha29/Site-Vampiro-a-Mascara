@@ -19,10 +19,10 @@ import {
 } from '../services/courtStore.js'
 import { errorPayload } from '../services/errors.js'
 import { getCharacter, listCharacters, syncProfilesIfStale } from '../services/profileStore.js'
-import { buyAtTable, openSeatsFor } from '../services/shopPurchase.js'
+import { buyAtTable, countOwnedEntityCopies, openSeatsFor } from '../services/shopPurchase.js'
 import { getPurchaseCount, remainingStock, syncShopIfStale } from '../services/shopStore.js'
 import {
-  applyCraftDiscountToPriceParts,
+  computeQuotedTotalPriceParts,
   matchCharacterCraftForShopItem,
 } from '../services/valdombraRules.js'
 
@@ -92,8 +92,15 @@ walletsRouter.get(
       refreshEntitiesFromDatabase(),
     ])
     const requestedCharId = typeof req.query.characterId === 'string' ? req.query.characterId.trim() : ''
+    const requestedSessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : ''
+    const requestedQtyRaw = Number(req.query.quantity ?? 1)
+    const requestedQty = Number.isFinite(requestedQtyRaw) ? Math.max(1, Math.min(20, Math.floor(requestedQtyRaw))) : 1
     const seats = openSeatsFor(user.email.toLowerCase())
-    const activeSeat = seats.length === 1 ? seats[0] : undefined
+    const activeSeat = requestedSessionId
+      ? seats.find((s) => s.sessionId === requestedSessionId)
+      : seats.length === 1
+        ? seats[0]
+        : undefined
     const openSession = activeSeat ? getScheduledSession(activeSeat.sessionId) : null
     const seatedChar = activeSeat ? getCharacter(user.email, activeSeat.characterId) : null
     const brief = activeSeat ? getSessionLiveBrief(activeSeat.sessionId) : null
@@ -112,18 +119,22 @@ walletsRouter.get(
     const activeCharacterForDiscount =
       requestedChar ?? seatedChar ?? userChars.find((c) => c.isPrimary) ?? userChars[0] ?? null
     const discountMatch = matchCharacterCraftForShopItem(activeCharacterForDiscount, entity)
-    const rawParts = entityPriceParts(entity)
-    const discountedParts = discountMatch
-      ? applyCraftDiscountToPriceParts(rawParts, discountMatch.discountPercent)
-      : rawParts
-    const discountedGold = discountedParts.find((p) => p.coin === 'gold')?.amount ?? 0
-    const discountedSilver = discountedParts.find((p) => p.coin === 'silver')?.amount ?? 0
-    const discountedCopper = discountedParts.find((p) => p.coin === 'copper')?.amount ?? 0
+    const unitParts = entityPriceParts(entity)
+    const unitQuote = computeQuotedTotalPriceParts(unitParts, 1, discountMatch?.discountPercent ?? 0)
+    const totalQuote = computeQuotedTotalPriceParts(unitParts, requestedQty, discountMatch?.discountPercent ?? 0)
+    const rem = remainingStock(entityId)
+    const ownedInInventory = countOwnedEntityCopies(activeCharacterForDiscount, entityId)
+    const consultationOnly = Boolean(entity.consultationOnly || (unitParts.length === 0 && entity.priceText?.trim()))
 
     res.json({
-      remaining: remainingStock(entityId),
-      ownedByYou: getPurchaseCount(user.email, entityId),
+      remaining: rem,
+      stockInitial: typeof entity.stockTotal === 'number' ? entity.stockTotal : null,
+      maxQuantity: rem != null ? Math.max(0, Math.min(20, rem)) : 20,
+      ownedByYou: ownedInInventory,
+      accountPurchasedTotal: getPurchaseCount(user.email, entityId),
       requiredLevel: shopLevelOf(entity),
+      consultationOnly,
+      priceText: entity.priceText ?? null,
       openSeatCount: seats.length,
       openSessionId: openSession?.id ?? null,
       openSessionTitle: openSession?.title ?? null,
@@ -134,9 +145,13 @@ walletsRouter.get(
       discountPercent: discountMatch?.discountPercent ?? 0,
       discountCraftName: discountMatch?.matchedCraftName ?? null,
       discountFamily: discountMatch ? String(discountMatch.matchedFamily) : null,
-      discountedPriceGold: discountedGold,
-      discountedPriceSilver: discountedSilver,
-      discountedPriceCopper: discountedCopper,
+      discountedPriceGold: unitQuote.finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+      discountedPriceSilver: unitQuote.finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+      discountedPriceCopper: unitQuote.finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
+      quotedQuantity: requestedQty,
+      quotedTotalGold: totalQuote.finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+      quotedTotalSilver: totalQuote.finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+      quotedTotalCopper: totalQuote.finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
     })
   }),
 )

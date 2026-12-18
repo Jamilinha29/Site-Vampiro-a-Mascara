@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
 import { AdminHandoutSummaryEditor } from '../../components/admin/AdminHandoutSummaryEditor'
 import { SessionTableMetaForm } from '../../components/session/SessionTableInfoPanel'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
@@ -44,6 +44,11 @@ function initialTableMetaFromStorage(): SessionTableMeta {
 }
 
 export default function AdminSessionsPage() {
+  const [searchParams] = useSearchParams()
+  const actionParam = searchParams.get('action')
+  const tabParam = searchParams.get('tab')
+  const createSectionRef = useRef<HTMLElement | null>(null)
+  const historySectionRef = useRef<HTMLElement | null>(null)
   const [expandedHandoutId, setExpandedHandoutId] = useState<string | null>(null)
   const [tableMeta, setTableMeta] = useState<SessionTableMeta>(initialTableMetaFromStorage)
   const [scheduledLocal, setScheduledLocal] = useState(defaultScheduledLocalValue)
@@ -52,6 +57,16 @@ export default function AdminSessionsPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { push } = useToast()
+
+  useEffect(() => {
+    if (actionParam === 'new') {
+      createSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+      const firstInput = createSectionRef.current?.querySelector<HTMLElement>('input, select')
+      firstInput?.focus?.()
+    } else if (tabParam === 'history') {
+      historySectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+  }, [actionParam, tabParam])
 
   const { data: scheduled = [] } = useQuery({
     queryKey: adminQueryKeys.scheduledSessions,
@@ -204,7 +219,10 @@ export default function AdminSessionsPage() {
  </p>
  </header>
 
- <section className="admin-form-panel">
+ <section
+ ref={createSectionRef}
+ className={`admin-form-panel ${actionParam === 'new' ? 'ring-1 ring-secondary/50' : ''}`}
+ >
  <p className="font-label-sm text-xs text-secondary uppercase">Criar outra mesa</p>
  <SessionTableMetaForm columns="row" value={tableMeta} onChange={setTableMeta} />
  <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -394,7 +412,10 @@ export default function AdminSessionsPage() {
  </section>
  </div>
 
- <section className="mesa-panel p-5">
+ <section
+ ref={historySectionRef}
+ className={`mesa-panel p-5 ${tabParam === 'history' ? 'ring-1 ring-secondary/50' : ''}`}
+ >
  <h2 className="font-headline-sm text-lg">Resumos dos atos</h2>
  <p className="mt-1 text-sm text-on-surface-variant">
  Clique em ver resumo para ler e editar. Jogadores só veem após encerrar a mesa e publicar.

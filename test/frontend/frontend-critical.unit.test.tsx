@@ -2019,7 +2019,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(await screen.findByText('SHARAM')).toBeInTheDocument()
     expect(screen.getAllByRole('progressbar', { name: 'HP' })).toHaveLength(2)
     expect(screen.getByRole('progressbar', { name: 'Sangue' })).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Vontade' })).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar', { name: 'Vontade' })).toHaveLength(2)
     expect(screen.getByRole('progressbar', { name: 'Mana' })).toBeInTheDocument()
     expect(screen.getAllByRole('progressbar', { name: 'CA' })).toHaveLength(2)
     expect(screen.getAllByRole('progressbar', { name: 'XP' })).toHaveLength(2)
@@ -2239,9 +2239,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     fireEvent.click(ventrueBtn)
     expect(screen.getByText('Dominação, Fortitude, Presença')).toBeInTheDocument()
     expect(screen.getByText('Paladar refinado')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Expulso' }))
+    fireEvent.click(screen.getByRole('button', { name: /Sangue Fraco/i }))
     expect(useCharacterWizardStore.getState().clanName).toBe('Ventrue')
-    expect(useCharacterWizardStore.getState().lineageCondition).toBe('Expulso')
+    expect(useCharacterWizardStore.getState().lineageCondition).toBe('Sangue Fraco')
     // Bloodlines collapsed by default, expands on click
     expect(screen.queryByText('Gárgulas')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Bloodlines — Opcional/i }))
@@ -2270,9 +2270,9 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByRole('option', { name: 'Runista' })).toBeInTheDocument()
     cleanup()
 
-    // 4) Step 3 Archetype: 14 natures + 14 demeanors + adaptive "Vínculo e Motivação"
-    expect(WIZARD_NATURES).toHaveLength(14)
-    expect(WIZARD_DEMEANORS).toHaveLength(14)
+    // 4) Step 3 Archetype: 20 natures + 20 demeanors (Seção 12) + adaptive "Vínculo e Motivação"
+    expect(WIZARD_NATURES).toHaveLength(20)
+    expect(WIZARD_DEMEANORS).toHaveLength(20)
     useCharacterWizardStore.getState().setSpecies('mortal')
     render(
       <QueryClientProvider client={queryClient}>

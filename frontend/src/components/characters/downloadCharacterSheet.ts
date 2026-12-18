@@ -1,6 +1,17 @@
 import characterPrintCss from './characterPrint.css?raw'
+import { resolveSheetKind } from '../../lib/characterSheetKind'
+import type { ProfileCharacterSummary } from '../../types/profile'
 
 export type SheetPrintTheme = 'white' | 'beige' | 'dark'
+
+export function resolvePrintSpeciesBanner(character: ProfileCharacterSummary): string {
+  const kind = resolveSheetKind(character.species)
+  if (kind === 'vampire') return 'VAMPÍRICO'
+  if (kind === 'mortal') return 'MORTAL'
+  const explicit = (character.identity?.otherSpeciesType || character.species || '').trim()
+  if (!explicit || /^outras?\s+ra[çc]as?$/i.test(explicit)) return 'ESPÉCIE'
+  return explicit.toLocaleUpperCase('pt-BR')
+}
 
 function slugifySheetName(name: string): string {
   return (
@@ -35,8 +46,129 @@ const SHEET_ORNAMENT_PATHS = [
   '/Impressão_A4/frame.png',
   '/Impressão_A4/frame-light.png',
   '/Impressão_A4/star.png',
+  '/Impressão_A4/star-light.png',
   '/Impressão_A4/divider.png',
+  '/Impressão_A4/divider-light.png',
+  '/Impressão_A4/crest.png',
+  '/Impressão_A4/crest-light.png',
 ] as const
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | void> {
+  return Promise.race([
+    promise,
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, ms)
+    }),
+  ])
+}
+
+function waitForImageElement(img: HTMLImageElement): Promise<void> {
+  if (img.complete && img.naturalWidth > 0) {
+    if (typeof img.decode === 'function') {
+      return img.decode().catch(() => undefined)
+    }
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      img.removeEventListener('load', done)
+      img.removeEventListener('error', done)
+      resolve()
+    }
+    img.addEventListener('load', done, { once: true })
+    img.addEventListener('error', done, { once: true })
+    if (img.complete) done()
+  })
+}
+
+function preloadAssetUrl(src: string): Promise<void> {
+  if (typeof Image === 'undefined') return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve()
+    img.onerror = () => resolve()
+    img.src = src
+  })
+}
+
+/**
+ * Aguarda fontes web, imagens da ficha e ornamentos do tema ativo antes de imprimir ou gerar PDF (Seção 16).
+ */
+export async function waitForPrintAssets(
+  sheetContainer: HTMLElement | null,
+  theme: SheetPrintTheme = 'white',
+): Promise<void> {
+  const tasks: Promise<unknown>[] = []
+
+  const fontSet = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts
+  if (fontSet?.ready) {
+    tasks.push(withTimeout(fontSet.ready.catch(() => undefined), 2500))
+  }
+
+  const themeAssets =
+    theme === 'dark'
+      ? ['/Impressão_A4/frame-light.png', '/Impressão_A4/star-light.png', '/Impressão_A4/divider-light.png', '/Impressão_A4/crest-light.png']
+      : ['/Impressão_A4/frame.png', '/Impressão_A4/star.png', '/Impressão_A4/divider.png', '/Impressão_A4/crest.png']
+
+  for (const asset of themeAssets) {
+    tasks.push(withTimeout(preloadAssetUrl(asset), 2000))
+  }
+
+  if (sheetContainer) {
+    const imgs = Array.from(sheetContainer.querySelectorAll('img'))
+    for (const img of imgs) {
+      tasks.push(withTimeout(waitForImageElement(img), 2000))
+    }
+  }
+
+  await Promise.all(tasks)
+
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => resolve())
+      })
+    })
+  }
+}
+
+/**
+ * Prepara o documento A4 (tema, título sugerido do PDF, fontes e ornamentos) e abre a exportação PDF nativa.
+ */
+export async function exportCharacterSheetPdf(
+  sheetContainer: HTMLElement | null,
+  options: { characterName: string; theme: SheetPrintTheme },
+): Promise<string> {
+  const filename = `ficha-${slugifySheetName(options.characterName)}-${options.theme}.pdf`
+  const previousTitle = document.title
+  const suggestedTitle = filename.replace(/\.pdf$/i, '')
+
+  document.body.classList.remove('sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
+  document.body.classList.add('sheet-print', `sheet-theme-${options.theme}`)
+  document.title = suggestedTitle
+
+  const restore = () => {
+    document.title = previousTitle
+    document.body.classList.remove('sheet-print', 'sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
+    window.removeEventListener('afterprint', restore)
+  }
+
+  window.addEventListener('afterprint', restore, { once: true })
+
+  try {
+    await waitForPrintAssets(sheetContainer, options.theme)
+    window.print()
+  } finally {
+    // Em ambientes headless/jsdom onde afterprint não dispara automaticamente, restaura no próximo ciclo.
+    window.setTimeout(() => {
+      if (document.title === suggestedTitle) {
+        document.title = previousTitle
+      }
+    }, 500)
+  }
+
+  return filename
+}
 
 export async function downloadCharacterSheetFile(
   sheetContainer: HTMLElement | null,

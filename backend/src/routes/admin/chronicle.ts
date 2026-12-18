@@ -40,6 +40,7 @@ import {
   adjustThreatReactionsInCombat,
   closeMesaEncounter,
   closeScheduledSession,
+  completeNpcMission,
   createEntity,
   createHandout,
   createScheduledSession,
@@ -59,12 +60,14 @@ import {
   listScheduledSessionsForManager,
   listSessionActions,
   listSessionUndoStack,
+  offerNpcMission,
   openScheduledSession,
   openSeats,
   patchMesaAmbience,
   patchMesaHandoutNarrative,
   patchMesaHandoutWhisper,
   publishEntity,
+  publishTheaterScene,
   pushSessionUndoEntry,
   recordSessionAction,
   refreshEntitiesFromDatabase,
@@ -75,8 +78,10 @@ import {
   rescheduleSameTable,
   resolveEnemyReactionInCombat,
   revealEntityFieldInSession,
+  rollEnemyCombatInitiative,
   rotateSessionAccessCode,
   sessionActivityLineSeries,
+  setCombatTurnOrderMode,
   setMesaRestMode,
   setMesaTurnEconomy,
   sharesAnyManagedSession,
@@ -87,6 +92,7 @@ import {
   undoLastMesaAction,
   updateEntity,
   updateHandout,
+  updateSceneNpcRole,
   updateScheduledSession,
 } from '../../services/chronicleStore.js'
 import { COIN_LABEL, areFriends, creditCoins, debitCoins, syncCourtIfStale } from '../../services/courtStore.js'
@@ -105,16 +111,45 @@ import {
   storeCatalogImage,
   withReadableImages,
 } from '../../services/mediaStorage.js'
+import {
+  createMaterialFromRecipeReview,
+  getWorkshopConfig,
+  listAllWorkshopRecipesForAdmin,
+  saveWorkshopRecipe,
+  syncWorkshopRecipesIfStale,
+  updateWorkshopConfig,
+} from '../../services/workshopRecipes.js'
+import {
+  interveneWorkshopOrderByNarrator,
+  listWorkshopOrdersForSessionAdmin,
+} from '../../services/workshopOrders.js'
+import {
+  listHunterStudyQueueForAdmin,
+  reviewHunterStudyByNarrator,
+  saveHunterOrderPreyConfig,
+  saveHunterStudyDefinition,
+  syncHunterStudiesIfStale,
+} from '../../services/hunterStudies.js'
+import {
+  HUNTER_FALLBACK_ATTRIBUTE_KEYS,
+  HUNTER_STUDY_SOURCE_TYPES,
+  OFFICIAL_ATTRIBUTE_KEYS,
+  type HunterFallbackAttributeKey,
+  type HunterStudySourceType,
+  type OfficialAttributeKey,
+} from '../../services/valdombraRules.js'
 import { listOperationsForSession, recordOperation, syncOperationsIfStale } from '../../services/operationLog.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateLimitStore.js'
 import {
   MAX_CHARACTER_LEVEL,
+  adjustCharacterNarratorStats,
   adminPlayerCharactersByUser,
   appendCharacterHistoryEvent,
   applyCharacterRest,
   applyCharacterXp,
   ensureProfileCharactersMigrated,
   getProfile,
+  grantClanWeaponToCharacter,
   listCharacterRevisions,
   listProfiles,
   listRegisteredPlayers,
@@ -122,6 +157,8 @@ import {
   publicPlayerId,
   removePersistentConditionValidated,
   restoreCharacterRevision,
+  restoreNpcCareSnapshot,
+  settleChurchFavor,
   reviewCharacter,
   syncProfilesIfStale,
   trainCharacterSpecialtyWithMentor,
@@ -132,6 +169,7 @@ import {
   type EntityImportCandidate,
 } from '../../services/catalogSync.js'
 import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
+import { listSessionCareNpcs, performNpcCare, quoteNpcCare, type CareType } from '../../services/npcCare.js'
 import { readRules } from '../../services/rulesState.js'
 import { forgetRollsForSession } from '../../services/sessionRolls.js'
 import { publishGlobalShopEvent, publishSessionEvent } from '../../services/sessionRealtime.js'
@@ -140,8 +178,11 @@ import {
   computeInitiativeSpec,
   craftIncomeTierForFamily,
   foldLookup,
+  isCaitiffLineageCondition,
+  isVampireSpecies,
   resolvePrimaryCraftFamily,
   scaleCraftIncomeBySpecialtyLevel,
+  type CombatTurnOrderMode,
   type InitiativeRuleMode,
   type SubclassDiceOverride,
 } from '../../services/valdombraRules.js'
@@ -842,14 +883,24 @@ const scheduledSchema = z.object({
     .trim()
     .min(1)
     .refine((v) => !Number.isNaN(Date.parse(v)), 'Data/hora da sessão inválida.'),
+  timeZone: z.string().trim().min(1).max(80).optional(),
   chronicleName: z.string().min(1).max(120).optional(),
   tableMeta: sessionTableMetaSchema.optional(),
   listing: z.enum(['public', 'private']).optional(),
   allowCoNarrator: z.boolean().optional(),
+  operationId: z.string().trim().min(4).max(160).optional(),
+  validateFutureAndConflict: z.boolean().optional(),
 })
 
 const patchScheduledSchema = z.object({
   title: z.string().min(1).max(200).optional(),
+  scheduledAt: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Data/hora da sessão inválida.')
+    .optional(),
+  timeZone: z.string().trim().min(1).max(80).optional(),
   chronicleName: z.string().min(1).max(120).optional(),
   tableMeta: sessionTableMetaSchema.optional(),
   listing: z.enum(['public', 'private']).optional(),
@@ -872,16 +923,32 @@ adminChronicleRouter.post('/scheduled-sessions', async (req, res, next) => {
           sessionOrdinal: body.tableMeta.sessionOrdinal,
         }
       : undefined
-    const created = await createScheduledSession({
-      title: body.title,
-      scheduledAt: body.scheduledAt,
-      chronicleName: body.chronicleName,
-      tableMeta,
-      narratorEmail: req.user!.email,
-      listing: body.listing,
-      allowCoNarrator: body.allowCoNarrator,
+    const op = await runIdempotent({
+      actorEmail: req.user!.email,
+      operationId: body.operationId,
+      kind: 'schedule-session',
+      requestPayload: {
+        title: body.title,
+        scheduledAt: body.scheduledAt,
+        timeZone: body.timeZone ?? null,
+        chronicleName: body.chronicleName ?? null,
+      },
+      execute: async () => {
+        const created = await createScheduledSession({
+          title: body.title,
+          scheduledAt: body.scheduledAt,
+          timeZone: body.timeZone,
+          chronicleName: body.chronicleName,
+          tableMeta,
+          narratorEmail: req.user!.email,
+          listing: body.listing,
+          allowCoNarrator: body.allowCoNarrator,
+          validateFutureAndConflict: body.validateFutureAndConflict,
+        })
+        return { status: 201, body: toNarratorSessionDTO(created) }
+      },
     })
-    res.status(201).json(toNarratorSessionDTO(created))
+    res.status(op.status).json(op.body)
   } catch (e) {
     next(e)
   }
@@ -1155,8 +1222,21 @@ adminChronicleRouter.post('/scheduled-sessions/:sessionId/scene-npcs', async (re
   try {
     await refreshEntitiesFromDatabase()
     requireSessionManager(req.params.sessionId, req.user!)
-    const { entityId } = z.object({ entityId: z.string().min(1) }).parse(req.body)
-    const result = await addSceneNpc(req.params.sessionId, entityId, req.user!)
+    const body = z
+      .object({
+        entityId: z.string().min(1),
+        narrativeRole: z.enum(['social', 'quest_giver', 'combatant']).optional(),
+        attitude: z.enum(['amigavel', 'indiferente', 'hostil']).optional(),
+        combatAlignment: z.enum(['ally', 'neutral', 'enemy']).optional(),
+        services: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
+      })
+      .parse(req.body)
+    const result = await addSceneNpc(req.params.sessionId, body.entityId, req.user!, {
+      narrativeRole: body.narrativeRole,
+      attitude: body.attitude,
+      combatAlignment: body.combatAlignment,
+      services: body.services,
+    })
     if (!result.ok) {
       if (result.reason === 'forbidden') {
         res.status(403).json(
@@ -1176,6 +1256,120 @@ adminChronicleRouter.post('/scheduled-sessions/:sessionId/scene-npcs', async (re
       return
     }
     res.status(201).json(result.handout)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.patch('/scheduled-sessions/:sessionId/scene-npcs/:npcId', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        narrativeRole: z.enum(['social', 'quest_giver', 'combatant']).optional(),
+        attitude: z.enum(['amigavel', 'indiferente', 'hostil']).optional(),
+        combatAlignment: z.enum(['ally', 'neutral', 'enemy']).nullable().optional(),
+        services: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
+        privateNotes: z.string().max(4000).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await updateSceneNpcRole(req.params.sessionId, req.params.npcId, req.user!, body)
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/npc-missions', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        npcId: z.string().trim().max(160).optional(),
+        npcName: z.string().trim().max(120).optional(),
+        title: z.string().trim().min(2).max(180),
+        objective: z.string().trim().max(400).optional(),
+        description: z.string().trim().min(2).max(2000),
+        difficulty: z.string().trim().max(80).optional(),
+        deadlineText: z.string().trim().max(120).optional(),
+        rewardSummary: z.string().trim().max(400).optional(),
+        rewardXp: z.number().int().min(0).max(5000).optional(),
+        rewardBronze: z.number().int().min(0).max(100_000).optional(),
+        rewardSilver: z.number().int().min(0).max(10_000).optional(),
+        rewardGold: z.number().int().min(0).max(1_000).optional(),
+        targetCharacterIds: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await offerNpcMission(req.params.sessionId, req.user!, body)
+    res.status(201).json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/npc-missions/:missionId/complete', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        characterIds: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+    const result = await completeNpcMission(req.params.sessionId, req.user!, req.params.missionId, body)
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/theater', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        draftText: z.string().max(20_000).optional(),
+        privateNotes: z.string().max(20_000).optional(),
+        publish: z.boolean().optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await publishTheaterScene(req.params.sessionId, req.user!, body)
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/character-stats', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z
+      .object({
+        characterId: z.string().trim().min(1).max(160),
+        changes: z.record(z.string(), z.number().int().min(0).max(10)),
+        reason: z.string().trim().min(3).max(400),
+      })
+      .parse(req.body ?? {})
+    const seat = openSeats(req.params.sessionId).find((s) => s.characterId === body.characterId)
+    if (!seat) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não está sentado nesta mesa.', { requestId: req.requestId }))
+      return
+    }
+    const result = await adjustCharacterNarratorStats({
+      email: seat.email,
+      characterId: seat.characterId,
+      updates: body.changes,
+      reason: body.reason,
+      actorEmail: req.user!.email,
+      sessionId: req.params.sessionId,
+    })
+    await recordSessionAction({
+      sessionId: req.params.sessionId,
+      actorEmail: req.user!.email,
+      characterId: seat.characterId,
+      characterName: seat.characterName,
+      kind: 'system',
+      summary: result.summary,
+      detail: body.reason,
+    }).catch(() => undefined)
+    publishSessionEvent(req.params.sessionId, 'vitals_update', { characterId: seat.characterId })
+    res.json(result)
   } catch (e) {
     next(e)
   }
@@ -1406,13 +1600,15 @@ adminChronicleRouter.get('/character-reviews', (req, res) => {
     .filter((profile) => canInspectPlayer(req.user!, profile.email))
     .flatMap((profile) =>
       profile.characters
-        .filter((character) => character.approval || character.needsRuleReview)
+        .filter((character) => character.approval || character.needsRuleReview || character.deceased)
         .map((character) => ({
           ...(isAdmin ? { email: profile.email } : {}),
           playerId: publicPlayerId(profile.email),
           displayName: profile.displayName,
           characterId: character.id,
           name: character.name,
+          species: character.species,
+          portraitUrl: character.portraitUrl ?? null,
           level: character.level,
           clan: character.clan ?? null,
           subclass: character.subclass ?? null,
@@ -1422,6 +1618,11 @@ adminChronicleRouter.get('/character-reviews', (req, res) => {
           sheetRevision: character.sheetRevision ?? 1,
           approval: character.approval,
           reviewNote: character.reviewNote ?? null,
+          deceased: Boolean(character.deceased),
+          deathSessionId: character.deathSessionId ?? null,
+          deathDate: character.deathDate ?? null,
+          successorCharacterName: character.successorCharacterName ?? null,
+          inheritanceSummary: character.inheritanceSummary ?? null,
         })),
     )
   rows.sort((a, b) => {
@@ -1670,6 +1871,15 @@ adminChronicleRouter.get('/rules', async (req, res, next) => {
 
 adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
   try {
+    const clanWeaponLinkSchema = z.object({
+      clanKey: z.string().trim().min(1).max(120),
+      clanName: z.string().trim().min(1).max(120),
+      weaponEntityId: z.string().trim().min(1).max(160),
+      weaponName: z.string().trim().min(1).max(180),
+      active: z.boolean(),
+      handsText: z.string().trim().max(80).optional(),
+      note: z.string().trim().max(300).optional(),
+    })
     const body = z
       .object({
         maxLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL),
@@ -1681,6 +1891,9 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
         allowEpochDependent: z.boolean().optional(),
         allowLevelZero: z.boolean().optional(),
         initiativeRule: z.enum(['uniform', 'by_class']).optional(),
+        combatTurnOrderMode: z.enum(['alternate_1_1', 'alternate_2_1', 'initiative_overall']).optional(),
+        defaultTimeZone: z.string().trim().min(1).max(80).optional(),
+        clanWeaponLinks: z.array(clanWeaponLinkSchema).max(40).optional(),
         enabledOptionalGroups: z.array(z.string().max(60)).max(40).optional(),
         decision: z.enum(['keep-existing', 'mark-review']),
       })
@@ -1697,11 +1910,127 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
           allowEpochDependent: body.allowEpochDependent,
           allowLevelZero: body.allowLevelZero,
           initiativeRule: body.initiativeRule,
+          combatTurnOrderMode: body.combatTurnOrderMode,
+          defaultTimeZone: body.defaultTimeZone,
+          clanWeaponLinks: body.clanWeaponLinks,
           enabledOptionalGroups: body.enabledOptionalGroups,
         },
         body.decision,
       ),
     )
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Seção 13.8: Prévia e concessão controlada de arma representativa de clã para fichas legadas. */
+adminChronicleRouter.get('/clan-weapons/legacy-preview', requireAdmin, async (_req, res, next) => {
+  try {
+    await Promise.all([syncRulesIfStale(), syncProfilesIfStale(), refreshEntitiesFromDatabase()])
+    const rules = readRules()
+    const activeLinks = (rules.clanWeaponLinks ?? []).filter((l) => l.active)
+    const candidates: Array<{
+      email: string
+      ownerName: string
+      characterId: string
+      characterName: string
+      clan: string
+      weaponEntityId: string
+      weaponName: string
+      alreadyGranted: boolean
+      hasMatchingCopyInInventory: boolean
+    }> = []
+    for (const profile of listProfiles()) {
+      for (const ch of profile.characters) {
+        if (ch.deceased || !isVampireSpecies(ch.species) || !ch.clan?.trim()) continue
+        if (foldLookup(ch.clan) === 'caitiff' || isCaitiffLineageCondition(ch.identity?.lineageCondition)) continue
+        const clanFold = foldLookup(ch.clan)
+        const link = activeLinks.find(
+          (l) => foldLookup(l.clanKey) === clanFold || foldLookup(l.clanName) === clanFold,
+        )
+        if (!link) continue
+        const hasCopy = (ch.inventory ?? []).some((i) => i.sourceEntityId === link.weaponEntityId)
+        candidates.push({
+          email: profile.email,
+          ownerName: profile.displayName,
+          characterId: ch.id,
+          characterName: ch.name,
+          clan: ch.clan,
+          weaponEntityId: link.weaponEntityId,
+          weaponName: link.weaponName,
+          alreadyGranted: Boolean(ch.clanWeaponGrantedKey),
+          hasMatchingCopyInInventory: hasCopy,
+        })
+      }
+    }
+    res.json({ activeLinksCount: activeLinks.length, candidates })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/clan-weapons/legacy-grant', requireAdmin, async (req, res, next) => {
+  try {
+    await Promise.all([syncRulesIfStale(), syncProfilesIfStale({ fresh: true }), refreshEntitiesFromDatabase()])
+    const body = z
+      .object({
+        characterIds: z.array(z.string().trim().min(1).max(160)).min(1).max(100),
+      })
+      .parse(req.body ?? {})
+    const rules = readRules()
+    const activeLinks = (rules.clanWeaponLinks ?? []).filter((l) => l.active)
+    const idSet = new Set(body.characterIds)
+    const granted: Array<{ characterId: string; characterName: string; weaponName: string }> = []
+    const skipped: Array<{ characterId: string; reason: string }> = []
+    for (const profile of listProfiles()) {
+      for (const ch of profile.characters) {
+        if (!idSet.has(ch.id)) continue
+        if (ch.clanWeaponGrantedKey) {
+          skipped.push({ characterId: ch.id, reason: 'Concessão de arma de clã já registrada nesta ficha.' })
+          continue
+        }
+        if (ch.deceased || !isVampireSpecies(ch.species) || !ch.clan?.trim()) {
+          skipped.push({ characterId: ch.id, reason: 'Ficha não elegível.' })
+          continue
+        }
+        const clanFold = foldLookup(ch.clan)
+        const link = activeLinks.find(
+          (l) => foldLookup(l.clanKey) === clanFold || foldLookup(l.clanName) === clanFold,
+        )
+        if (!link) {
+          skipped.push({ characterId: ch.id, reason: 'Sem vínculo ativo configurado para o clã.' })
+          continue
+        }
+        const entity = getEntity(link.weaponEntityId)
+        if (!entity || entity.kind !== 'equipment') {
+          skipped.push({ characterId: ch.id, reason: 'Arma vinculada não encontrada no catálogo.' })
+          continue
+        }
+        const result = await grantClanWeaponToCharacter({
+          email: profile.email,
+          characterId: ch.id,
+          clanKey: link.clanKey,
+          actorEmail: req.user!.email,
+          weaponItem: {
+            name: entity.name,
+            description: entity.description,
+            category: 'weapon',
+            rarity: entity.rarity ?? 'comum',
+            weightKg: entity.weightKg ?? 1.5,
+            status: 'ok',
+            statsLabel: entity.statsText || entity.handsText || undefined,
+            durability: { current: 10, max: 10 },
+            sourceEntityId: entity.id,
+          },
+        })
+        if (result.granted) {
+          granted.push({ characterId: ch.id, characterName: ch.name, weaponName: entity.name })
+        } else {
+          skipped.push({ characterId: ch.id, reason: 'Concessão já registrada anteriormente.' })
+        }
+      }
+    }
+    res.json({ granted, skipped })
   } catch (e) {
     next(e)
   }
@@ -1813,6 +2142,7 @@ adminChronicleRouter.post('/sessions/:sessionId/threats/:threatId/phase-2', asyn
         phase2Name: z.string().max(160).optional(),
         phase2Abilities: z.array(z.string().max(300)).max(20).optional(),
         phase2Resistances: z.string().max(500).optional(),
+        manualReason: z.string().trim().min(4).max(300).optional(),
       })
       .optional()
       .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
@@ -1846,6 +2176,7 @@ adminChronicleRouter.post('/sessions/:sessionId/close-encounter', async (req, re
             'grupo_pequeno',
             'grupo_organizado',
             'horda',
+            'horda_grande',
             'comandante',
             'mini_boss',
             'boss',
@@ -1863,6 +2194,7 @@ adminChronicleRouter.post('/sessions/:sessionId/close-encounter', async (req, re
           .max(60)
           .optional(),
         clearDefeatedThreats: z.boolean().optional(),
+        closeWithoutXp: z.boolean().optional(),
         operationId: z.string().trim().min(4).max(160).optional(),
       })
       .optional()
@@ -1884,10 +2216,49 @@ adminChronicleRouter.post('/sessions/:sessionId/close-encounter', async (req, re
   }
 })
 
+/** Seção 13.3: Narrador rola iniciativa APENAS dos adversários e NPCs combatentes, preservando as rolagens dos jogadores. */
+adminChronicleRouter.post('/sessions/:sessionId/roll-enemies-initiative', async (req, res, next) => {
+  try {
+    await syncRulesIfStale().catch(() => undefined)
+    const body = z
+      .object({
+        mode: z.enum(['uniform', 'by_class']).optional(),
+        turnOrderMode: z.enum(['alternate_1_1', 'alternate_2_1', 'initiative_overall']).optional(),
+        resetRound: z.boolean().optional(),
+        fixedRolls: z.record(z.string(), z.number().int().min(1).max(20)).optional(),
+      })
+      .optional()
+      .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
+    const result = await rollEnemyCombatInitiative(req.params.sessionId, req.user!, {
+      ruleMode: body?.mode,
+      turnOrderMode: body?.turnOrderMode as CombatTurnOrderMode | undefined,
+      resetRound: body?.resetRound,
+      fixedRolls: body?.fixedRolls,
+    })
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Seção 13.3: Alternar modo de ordem de turnos (1 para 1, 2 para 1, Ordem geral) sem re-rolar dados. */
+adminChronicleRouter.post('/sessions/:sessionId/combat-turn-mode', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        turnOrderMode: z.enum(['alternate_1_1', 'alternate_2_1', 'initiative_overall']),
+      })
+      .parse(req.body ?? {})
+    const result = await setCombatTurnOrderMode(req.params.sessionId, req.user!, body.turnOrderMode)
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
 /**
- * T12: Rola iniciativa para todos os participantes sentados e ameaças em cena,
- * respeitando o modo da campanha (`uniform` ou `by_class`), ordenando do maior para o menor
- * com desempate por Raciocínio e depois Destreza.
+ * T12 / Seção 13.3: Rola iniciativa. Quando `scope === 'enemies'` ou quando jogadores já rolaram
+ * sua própria iniciativa na rodada, preserva todas as rolagens dos jogadores e rola apenas adversários/combatentes.
  */
 adminChronicleRouter.post('/sessions/:sessionId/roll-initiative', async (req, res, next) => {
   try {
@@ -1896,13 +2267,30 @@ adminChronicleRouter.post('/sessions/:sessionId/roll-initiative', async (req, re
     const body = z
       .object({
         mode: z.enum(['uniform', 'by_class']).optional(),
+        scope: z.enum(['enemies', 'all']).optional(),
+        turnOrderMode: z.enum(['alternate_1_1', 'alternate_2_1', 'initiative_overall']).optional(),
+        fixedRolls: z.record(z.string(), z.number().int().min(1).max(20)).optional(),
       })
       .optional()
       .parse(req.body && Object.keys(req.body as object).length ? req.body : undefined)
 
+    const handoutCheck = await ensureHandoutForScheduledSession(req.params.sessionId)
+    const playersAlreadyRolled = Boolean(
+      handoutCheck?.initiativeRound?.entries.some((entry) => entry.side === 'player'),
+    )
+    if (body?.scope === 'enemies' || playersAlreadyRolled) {
+      const result = await rollEnemyCombatInitiative(req.params.sessionId, req.user!, {
+        ruleMode: body?.mode,
+        turnOrderMode: body?.turnOrderMode as CombatTurnOrderMode | undefined,
+        fixedRolls: body?.fixedRolls,
+      })
+      res.json(result)
+      return
+    }
+
     const rules = readRules()
     const mode: InitiativeRuleMode = body?.mode ?? rules.initiativeRule ?? 'by_class'
-    const handout = await ensureHandoutForScheduledSession(req.params.sessionId)
+    const handout = handoutCheck
     if (!handout) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Handout da mesa não encontrado.', { requestId: req.requestId }))
       return
@@ -2395,6 +2783,7 @@ adminChronicleRouter.post('/sessions/:sessionId/reveal-field', async (req, res, 
         ]),
         reveal: z.boolean(),
         customContent: z.string().max(2000).optional(),
+        detailId: z.string().max(80).optional(),
       })
       .parse(req.body)
     res.json(await revealEntityFieldInSession(req.params.sessionId, req.user!, body))
@@ -2721,75 +3110,174 @@ adminChronicleRouter.post('/sessions/:sessionId/combat/resolve-reaction', async 
   }
 })
 
-/** Etapa 5.2: Atendimento / Purificação por NPC Especialista para remover condições persistentes. */
+adminChronicleRouter.get('/sessions/:sessionId/npc-care/options', async (req, res, next) => {
+  try {
+    const session = requireSessionManager(req.params.sessionId, req.user!)
+    if (session.status !== 'open') {
+      res.status(409).json(errorPayload('CONFLICT', 'O atendimento exige a sessão aberta.', { requestId: req.requestId }))
+      return
+    }
+    const characterId = typeof req.query.characterId === 'string' ? req.query.characterId : ''
+    const npcId = typeof req.query.npcId === 'string' ? req.query.npcId : ''
+    const careType = typeof req.query.careType === 'string' ? req.query.careType : ''
+    const seats = openSeats(req.params.sessionId)
+    const carers = listSessionCareNpcs()
+    let quote: Record<string, unknown> | null = null
+    if (characterId && npcId && (careType === 'baixa' || careType === 'media' || careType === 'completa' || careType === 'gratis')) {
+      const seat = seats.find((row) => row.characterId === characterId)
+      if (!seat) {
+        res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado entre os sentados na mesa.'))
+        return
+      }
+      const conditionIds = typeof req.query.conditionIds === 'string' && req.query.conditionIds
+        ? req.query.conditionIds.split(',').filter(Boolean)
+        : []
+      const planned = quoteNpcCare({
+        email: seat.email,
+        characterId,
+        npcId,
+        careType,
+        conditionIds,
+      })
+      quote = {
+        quoteVersion: planned.quoteVersion,
+        hpBefore: planned.hpBefore,
+        hpAfter: planned.hpAfter,
+        healBy: planned.healBy,
+        level: planned.level,
+        coin: planned.tariff?.coin ?? null,
+        amount: planned.tariff?.amount ?? 0,
+        churchName: planned.churchName,
+        removed: planned.removed.map((effect) => ({ id: effect.id, name: effect.name })),
+        kept: planned.kept.map((effect) => ({ id: effect.id, name: effect.name })),
+        wallet: planned.wallet,
+        favorDifficulty:
+          careType === 'gratis'
+            ? planned.npc.favorDifficulty || (planned.level <= 4 ? 'serviço local' : 'missão de risco maior')
+            : null,
+      }
+    }
+    res.json({ carers, quote })
+  } catch (e) {
+    next(e)
+  }
+})
+
 adminChronicleRouter.post('/sessions/:sessionId/npc-care', async (req, res, next) => {
   try {
-    requireSessionManager(req.params.sessionId, req.user!)
+    const session = requireSessionManager(req.params.sessionId, req.user!)
+    if (session.status !== 'open') {
+      res.status(409).json(errorPayload('CONFLICT', 'O atendimento exige a sessão aberta.', { requestId: req.requestId }))
+      return
+    }
     const body = z
       .object({
         characterId: z.string().min(1).max(160),
-        conditionIds: z.array(z.string().min(1).max(160)).min(1).max(20),
-        npcName: z.string().trim().min(1).max(120),
-        npcSpecialty: z.string().trim().max(120).optional(),
-        costCoin: z.enum(['gold', 'silver', 'copper']).optional(),
-        costAmount: z.number().int().min(0).max(100_000).optional(),
+        npcId: z.string().min(1).max(160),
+        careType: z.enum(['baixa', 'media', 'completa', 'gratis']),
+        conditionIds: z.array(z.string().min(1).max(160)).max(20).optional().default([]),
+        quoteVersion: z.string().min(8).max(80),
+        operationId: z.string().min(8).max(120).optional(),
       })
       .parse(req.body ?? {})
 
     const seats = openSeats(req.params.sessionId)
-    const seat = seats.find((s) => s.characterId === body.characterId)
+    const seat = seats.find((row) => row.characterId === body.characterId)
     if (!seat) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado entre os sentados na mesa.'))
       return
     }
 
-    let feeLabel: string | undefined
-    if (body.costCoin && body.costAmount && body.costAmount > 0) {
-      const amt = Math.floor(body.costAmount)
-      feeLabel = `${amt} ${COIN_LABEL[body.costCoin]}`
-      const debit = await debitCoins(
-        seat.email,
-        body.costCoin,
-        amt,
-        `Atendimento com ${body.npcName}: -${feeLabel}`,
-        { actorEmail: req.user!.email, sessionId: req.params.sessionId, characterId: seat.characterId },
-      )
-      if (!debit.ok) {
-        res.status(409).json(errorPayload('INSUFFICIENT_FUNDS', 'Saldo insuficiente para a taxa do atendimento.'))
-        return
-      }
-    }
-
-    const result = await removePersistentConditionValidated({
-      targetEmail: seat.email,
-      targetCharacterId: seat.characterId,
-      conditionIds: body.conditionIds,
-      method: 'npc_care',
+    const op = await runIdempotent({
       actorEmail: req.user!.email,
-      npcName: body.npcName,
-      npcSpecialty: body.npcSpecialty,
-      feeLabel,
-      sessionId: req.params.sessionId,
+      operationId: body.operationId,
+      kind: 'npc-care',
+      requestPayload: body,
+      execute: async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const outcome = await performNpcCare({
+          email: seat.email,
+          characterId: seat.characterId,
+          npcId: body.npcId,
+          careType: body.careType as CareType,
+          conditionIds: body.conditionIds,
+          quoteVersion: body.quoteVersion,
+          operationId: body.operationId,
+          sessionId: req.params.sessionId,
+          actorEmail: req.user!.email,
+        })
+        if (outcome.quote.tariff && outcome.quote.tariff.amount > 0) {
+          const debit = await debitCoins(
+            seat.email,
+            outcome.quote.tariff.coin,
+            outcome.quote.tariff.amount,
+            `Atendimento com ${outcome.quote.npc.name}`,
+            { actorEmail: req.user!.email, sessionId: req.params.sessionId, characterId: seat.characterId, operationId: body.operationId },
+          )
+          if (!debit.ok) {
+            await restoreNpcCareSnapshot({
+              email: seat.email,
+              characterId: seat.characterId,
+              hp: outcome.snapshot.hp,
+              effects: outcome.snapshot.effects,
+              churchFavors: outcome.snapshot.churchFavors,
+              history: outcome.snapshot.history,
+              sheetRevision: outcome.snapshot.sheetRevision,
+            })
+            return { status: 409, body: { ok: false, message: 'Saldo insuficiente para a tarifa do atendimento.' } }
+          }
+        }
+        await recordSessionAction({
+          sessionId: req.params.sessionId,
+          actorEmail: req.user!.email,
+          characterName: outcome.quote.npc.name,
+          kind: 'system',
+          summary: `Atendimento por ${outcome.quote.npc.name} (${body.careType}) em ${seat.characterName}: HP ${outcome.applied.hpCurrent}/${outcome.applied.hpMax}${
+            outcome.applied.removed.length ? `; removeu ${outcome.applied.removed.map((row) => row.name).join(', ')}` : ''
+          }${outcome.feeLabel ? ` (${outcome.feeLabel})` : ''}`,
+        }).catch(() => undefined)
+        return {
+          status: 200,
+          body: {
+            ok: true as const,
+            characterId: seat.characterId,
+            removed: outcome.applied.removed,
+            removedBy: 'npc_care',
+            feeLabel: outcome.feeLabel,
+            hpCurrent: outcome.applied.hpCurrent,
+            hpMax: outcome.applied.hpMax,
+            favor: outcome.favor,
+          },
+        }
+      },
     })
-
-    await recordSessionAction({
-      sessionId: req.params.sessionId,
-      actorEmail: req.user!.email,
-      characterName: body.npcName,
-      kind: 'system',
-      summary: `Atendimento por ${body.npcName}: removeu ${result.removed.map((r) => r.name).join(', ')} de ${seat.characterName}${
-        feeLabel ? ` (${feeLabel})` : ''
-      }`,
-    }).catch(() => undefined)
+    if (op.status >= 400) {
+      res.status(op.status).json(errorPayload('INSUFFICIENT_FUNDS', String(op.body.message ?? 'Atendimento recusado.'), { requestId: req.requestId }))
+      return
+    }
     publishSessionEvent(req.params.sessionId, 'condition_update', { targetCharacterId: seat.characterId })
     publishSessionEvent(req.params.sessionId, 'vitals_update', { characterId: seat.characterId })
+    res.status(op.status).json(op.body)
+  } catch (e) {
+    next(e)
+  }
+})
 
-    res.json({
+adminChronicleRouter.post('/sessions/:sessionId/npc-care/favors/:favorId/settle', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z.object({ characterId: z.string().min(1).max(160) }).parse(req.body ?? {})
+    const seats = openSeats(req.params.sessionId)
+    const seat = seats.find((row) => row.characterId === body.characterId)
+    if (!seat) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado entre os sentados na mesa.'))
+      return
+    }
+    const favor = await settleChurchFavor({
+      email: seat.email,
       characterId: seat.characterId,
-      removed: result.removed,
-      removedBy: result.removedBy,
-      feeLabel: feeLabel ?? null,
+      favorId: req.params.favorId,
     })
+    res.json({ favor })
   } catch (e) {
     next(e)
   }
@@ -2818,4 +3306,315 @@ adminChronicleRouter.get('/registered-players', (req, res) => {
       ...(req.user!.role === 'admin' ? { email: p.email } : {}),
     }))
   res.json(rows)
+})
+
+// ============================================================================
+// FASE 4: RECEITAS DE OFICINAS, PEDIDOS DO FERREIRO E ESTUDOS DOS CAÇADORES
+// ============================================================================
+
+adminChronicleRouter.get('/workshop-recipes', async (_req, res, next) => {
+  try {
+    await Promise.all([refreshEntitiesFromDatabase(), syncWorkshopRecipesIfStale().catch(() => undefined)])
+    const materials = listEntities({ kind: 'equipment' })
+      .filter((e) => e.shopCategory === 'materials')
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        rarity: m.rarity ?? 'comum',
+        originalRarityLabel: m.extraMetadata?.originalRarity ?? null,
+        craftName: m.craftName ?? null,
+        visibility: m.visibility,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    const crafts = listEffectiveReference('craft', { includeProposed: true }).map((c) => ({
+      id: c.id,
+      itemKey: c.itemKey ?? c.name,
+      name: c.name,
+      groupName: c.groupName ?? '',
+    }))
+    res.json({
+      config: getWorkshopConfig(),
+      recipes: listAllWorkshopRecipesForAdmin(),
+      materials,
+      crafts,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.put('/workshop-config', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        rarityDurationMinutes: z.record(z.string(), z.number().int().min(0).max(10_080)).optional(),
+        cancelPolicy: z.enum(['refund_before_ready', 'queue_only']).optional(),
+      })
+      .parse(req.body ?? {})
+    const config = await updateWorkshopConfig(body)
+    res.json({ config })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.put('/workshop-recipes', async (req, res, next) => {
+  try {
+    await refreshEntitiesFromDatabase()
+    const body = z
+      .object({
+        id: z.string().max(160).optional(),
+        outputEntityId: z.string().min(1).max(160),
+        craftMode: z.enum(['any', 'all']).optional(),
+        requiredCrafts: z.array(z.string().min(1).max(120)).min(1).max(10),
+        requiredMasteryLevel: z.number().int().min(0).max(5).optional(),
+        ingredientGroups: z
+          .array(
+            z.object({
+              id: z.string().max(120).optional(),
+              label: z.string().max(120).optional(),
+              mode: z.enum(['all', 'any']),
+              items: z
+                .array(
+                  z.object({
+                    materialEntityId: z.string().min(1).max(160),
+                    materialName: z.string().max(160).optional().default(''),
+                    quantity: z.number().int().min(1).max(999),
+                  }),
+                )
+                .min(1)
+                .max(20),
+            }),
+          )
+          .max(20),
+        reusableTools: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(120),
+              entityId: z.string().max(160).nullable().optional(),
+              craftKey: z.string().max(120).nullable().optional(),
+            }),
+          )
+          .max(10)
+          .optional(),
+        status: z.enum(['review_required', 'approved', 'disabled']).optional(),
+        npcFee: z
+          .object({
+            coin: z.enum(['gold', 'silver', 'copper']),
+            amount: z.number().int().min(0).max(100_000),
+          })
+          .nullable()
+          .optional(),
+        durationMinutes: z.number().int().min(0).max(10_080).nullable().optional(),
+        attributeKey: z
+          .enum(OFFICIAL_ATTRIBUTE_KEYS as [OfficialAttributeKey, ...OfficialAttributeKey[]])
+          .optional(),
+        difficulty: z.number().int().min(0).max(30).optional(),
+        failurePolicy: z.enum(['consume_materials', 'keep_materials']).optional(),
+        allowedSources: z.array(z.enum(['npc', 'self'])).min(1).max(2).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const recipe = await saveWorkshopRecipe({
+      ...body,
+      ingredientGroups: body.ingredientGroups.map((g) => ({
+        id: g.id ?? randomUUID(),
+        label: g.label,
+        mode: g.mode,
+        items: g.items,
+      })),
+      actorEmail: req.user!.email,
+    })
+    res.json({ recipe })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/workshop-recipes/create-material', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        name: z.string().trim().min(2).max(120),
+        description: z.string().max(500).optional(),
+        rarity: z.string().max(40).optional(),
+        weightKg: z.number().min(0).max(100).optional(),
+        craftName: z.string().max(120).optional(),
+        publish: z.boolean().optional(),
+      })
+      .parse(req.body ?? {})
+    const material = await createMaterialFromRecipeReview({
+      ...body,
+      ownerEmail: req.user!.email,
+    })
+    res.status(201).json({ material })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.get('/sessions/:sessionId/workshop-orders', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const orders = await listWorkshopOrdersForSessionAdmin(req.params.sessionId)
+    res.json({ orders })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/workshop-orders/:orderId/intervene', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z
+      .object({
+        action: z.enum(['pause', 'resume', 'complete_now', 'cancel']),
+        reason: z.string().trim().min(3).max(400),
+      })
+      .parse(req.body ?? {})
+    const order = await interveneWorkshopOrderByNarrator({
+      sessionId: req.params.sessionId,
+      orderId: req.params.orderId,
+      action: body.action,
+      reason: body.reason,
+      actorEmail: req.user!.email,
+    })
+    res.json({ order })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.get('/hunter-studies/config', async (_req, res, next) => {
+  try {
+    await Promise.all([refreshEntitiesFromDatabase(), syncHunterStudiesIfStale().catch(() => undefined)])
+    const queue = listHunterStudyQueueForAdmin()
+    const monsters = listEntities({ kind: 'monster' })
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        creatureType: m.creatureType ?? 'Monstro',
+        visibility: m.visibility,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    const aptitudes = listEffectiveReference('aptitude', { includeProposed: true }).map((a) => ({
+      key: a.itemKey ?? a.name,
+      name: a.name,
+    }))
+    res.json({ ...queue, monsters, aptitudes })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.put('/hunter-studies/prey-map', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        orderKey: z.string().min(1).max(120),
+        orderName: z.string().min(1).max(160),
+        sourcePreyText: z.string().max(500).optional(),
+        allowedMonsterIds: z.array(z.string().min(1).max(160)).max(500).default([]),
+        allowedCategories: z.array(z.string().min(1).max(120)).max(100).default([]),
+        excludedMonsterIds: z.array(z.string().min(1).max(160)).max(200).optional(),
+        clueTargets: z
+          .array(
+            z.object({
+              key: z.string().max(120).optional().default(''),
+              label: z.string().min(1).max(120),
+              kind: z.enum(['condition', 'clue']),
+            }),
+          )
+          .max(50)
+          .optional(),
+        approved: z.boolean(),
+      })
+      .parse(req.body ?? {})
+    const preyConfig = await saveHunterOrderPreyConfig({
+      ...body,
+      actorEmail: req.user!.email,
+    })
+    res.json({ preyConfig })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.put('/hunter-studies/definitions', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        id: z.string().max(160).optional(),
+        orderKey: z.string().min(1).max(120),
+        targetKind: z.enum(['monster', 'category', 'clue']),
+        targetId: z.string().min(1).max(160),
+        targetLabel: z.string().min(1).max(160),
+        stages: z
+          .array(
+            z.object({
+              milestoneId: z.string().max(120).optional(),
+              title: z.string().min(1).max(160),
+              acceptedSources: z
+                .array(z.enum([...HUNTER_STUDY_SOURCE_TYPES] as [HunterStudySourceType, ...HunterStudySourceType[]]))
+                .optional(),
+              requirementText: z.string().max(400).optional(),
+              pointsAmount: z.number().int().min(1).max(5).optional(),
+              relatedAptitudeKey: z.string().max(120).nullable().optional(),
+              fallbackAttributeKey: z
+                .enum([...HUNTER_FALLBACK_ATTRIBUTE_KEYS] as [HunterFallbackAttributeKey, ...HunterFallbackAttributeKey[]])
+                .optional(),
+              revealFields: z.array(z.enum(['signs', 'habitat', 'description', 'resistances', 'weaknesses'])).optional(),
+              allowWeaknessReveal: z.boolean().optional(),
+            }),
+          )
+          .min(1)
+          .max(10),
+      })
+      .parse(req.body ?? {})
+    const definition = await saveHunterStudyDefinition(body)
+    res.json({ definition })
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.get('/sessions/:sessionId/hunter-studies', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    await Promise.all([refreshEntitiesFromDatabase(), syncHunterStudiesIfStale().catch(() => undefined)])
+    res.json(listHunterStudyQueueForAdmin(req.params.sessionId))
+  } catch (e) {
+    next(e)
+  }
+})
+
+adminChronicleRouter.post('/sessions/:sessionId/hunter-studies/:entryId/review', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const body = z
+      .object({
+        decision: z.enum(['approve', 'request_more', 'reject']),
+        feedback: z.string().max(1000).optional(),
+        pointsAmountOverride: z.number().int().min(1).max(5).optional(),
+        relatedAptitudeKeyOverride: z.string().max(120).nullable().optional(),
+        fallbackAttributeKeyOverride: z
+          .enum([...HUNTER_FALLBACK_ATTRIBUTE_KEYS] as [HunterFallbackAttributeKey, ...HunterFallbackAttributeKey[]])
+          .optional(),
+        revealFieldsOverride: z
+          .array(z.enum(['signs', 'habitat', 'description', 'resistances', 'weaknesses']))
+          .optional(),
+        allowWeaknessReveal: z.boolean().optional(),
+        discoveryNote: z.string().max(1000).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await reviewHunterStudyByNarrator({
+      sessionId: req.params.sessionId,
+      entryId: req.params.entryId,
+      ...body,
+      actorEmail: req.user!.email,
+    })
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
 })

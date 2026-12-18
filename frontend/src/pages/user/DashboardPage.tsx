@@ -44,6 +44,7 @@ export default function DashboardPage() {
   const activeFull = profile?.characters.find((c) => c.id === active?.id) ?? null
   const chronicleTitle = data.activeChronicle?.name ?? 'As Crônicas de Beladona'
   const isLiveSeated = Boolean(activeFull?.isActiveInTable && activeFull?.activeTable?.status === 'open')
+  const isNextSessionOpen = Boolean(data.nextSession?.canEnterLive)
 
   function characterBlurb(id: string) {
     const ch = profile?.characters.find((c) => c.id === id)
@@ -53,9 +54,9 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-4 pb-4">
+    <div className="min-w-0 space-y-4 pb-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="font-label-sm text-[11px] font-semibold tracking-[0.18em] text-secondary uppercase">
             Sua história continua
           </p>
@@ -63,33 +64,68 @@ export default function DashboardPage() {
             Bem-vindo, {session?.displayName ?? 'jogador'}.
           </h1>
           <p className="mt-0.5 text-xs text-on-surface-variant sm:text-sm">
-            Seus personagens, seus vínculos e o próximo capítulo da crônica.
+            Seus personagens, sua carteira e o próximo capítulo da crônica.
           </p>
         </div>
-        <Link to="/user/characters/new/lineage" className="btn-secondary text-xs">
-          <span className="material-symbols-outlined text-base text-secondary" aria-hidden="true">person_add</span>
-          Novo personagem
-        </Link>
       </div>
 
       <header className="mesa-panel overflow-hidden">
         <div className="border-b border-outline-variant/30 bg-surface-container-low/60 px-3.5 py-3 sm:px-4">
-          <p className="font-label-sm text-[0.65rem] text-secondary uppercase tracking-[0.2em]">{chronicleTitle}</p>
-          <h2 className="font-headline-lg mt-0.5 text-lg text-on-surface sm:text-xl">
-            {data.nextSession
-              ? `Próximo encontro · ${new Date(data.nextSession.scheduledAt).toLocaleDateString('pt-BR')}`
-              : (data.activeChronicle?.act ?? 'Início da crônica')}
-          </h2>
-          <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-on-surface-variant">
-            <span>
-              Jogador · <span className="text-on-surface">{session?.displayName ?? '—'}</span>
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-label-sm text-[0.65rem] text-secondary uppercase tracking-[0.2em]">{chronicleTitle}</p>
             {data.nextSession ? (
-              <span>
-                Próxima mesa · {formatNotificationDateTime(data.nextSession.scheduledAt)}
+              <span
+                className={
+                  isNextSessionOpen
+                    ? 'badge-crimson text-[10px]'
+                    : data.nextSession.hasConfirmedPresence
+                      ? 'badge-success text-[10px]'
+                      : 'badge-gold text-[10px]'
+                }
+              >
+                {isNextSessionOpen
+                  ? 'Sessão aberta ao vivo'
+                  : data.nextSession.hasConfirmedPresence
+                    ? 'Presença confirmada'
+                    : 'Próxima agendada'}
               </span>
             ) : null}
           </div>
+          {data.nextSession ? (
+            <>
+              <h2 className="font-headline-lg mt-1 text-lg text-on-surface sm:text-xl">
+                {data.nextSession.title}
+              </h2>
+              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-on-surface-variant">
+                <span>
+                  Data e hora ·{' '}
+                  <strong className="text-on-surface">
+                    {formatScheduledDateTime(data.nextSession.scheduledAt)}
+                  </strong>
+                </span>
+                <span>
+                  Lembrete · {formatNotificationDateTime(data.nextSession.scheduledAt)}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs text-secondary">
+                {isNextSessionOpen
+                  ? 'Participação confirmada · Mesa aberta ao vivo'
+                  : data.nextSession.hasConfirmedPresence
+                    ? data.nextSession.scheduledTimeReached
+                      ? 'Participação confirmada · Aguardando o mestre abrir'
+                      : 'Participação confirmada · Abre ao vivo no horário marcado'
+                    : 'Confirme sua participação em Sessões para liberar ao vivo'}
+              </p>
+            </>
+          ) : (
+            <EmptyState
+              compact
+              icon="event_upcoming"
+              title={data.activeChronicle?.act ?? 'Nenhuma sessão agendada'}
+              description="Aguardando nova data na agenda do narrador."
+              className="mt-2"
+            />
+          )}
           {active ? (
             <p className="mt-1.5 text-xs text-on-surface-variant sm:text-sm">
               {isLiveSeated
@@ -100,17 +136,30 @@ export default function DashboardPage() {
           ) : null}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4">
-          <span className="badge-gold normal-case tracking-normal font-medium" title="Modo descanso pode restringir combates e feira conforme mesa ao vivo">
+          <span
+            className="badge-gold normal-case tracking-normal font-medium"
+            title="Modo descanso pode restringir combates e feira conforme mesa ao vivo"
+          >
             <span className="material-symbols-outlined text-xs" aria-hidden="true">bedtime</span>
             Modo descanso conforme mesa ao vivo
           </span>
-          <Link to="/user/sessions" className="btn-secondary text-xs">
-            Ver sessões
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {data.nextSession?.canEnterLive && data.nextSession.mySeat ? (
+              <Link
+                to={`/user/sessions/${data.nextSession.id}/table`}
+                className="btn-primary text-xs"
+              >
+                Voltar à mesa ao vivo
+              </Link>
+            ) : null}
+            <Link to="/user/sessions" className="btn-secondary text-xs">
+              Ver sessões
+            </Link>
+          </div>
         </div>
       </header>
 
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
         <section className="mesa-panel flex h-full flex-col justify-center p-4">
           {active ? (
             <div className="flex flex-col gap-4 sm:flex-row">
@@ -164,73 +213,25 @@ export default function DashboardPage() {
               </div>
             </div>
           ) : (
-            <div className="flex min-h-[13.5rem] flex-col items-center justify-center gap-2 px-4 py-6 text-center">
+            <div className="flex min-h-[12rem] flex-col items-center justify-center gap-2 px-4 py-6 text-center">
               <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-secondary/35 bg-surface-container-high text-secondary">
                 <span className="material-symbols-outlined text-2xl" aria-hidden="true">person_add</span>
               </span>
               <h2 className="font-serif text-lg text-on-surface">Nenhum personagem principal</h2>
               <p className="max-w-sm text-xs leading-relaxed text-on-surface-variant">
-                Crie um personagem para acompanhar vitalidade, atributos, equipamentos e vínculo com a mesa aqui.
+                Crie um personagem abaixo em Meus personagens para acompanhar vitalidade, atributos, equipamentos e vínculo com a mesa.
               </p>
-              <Link to="/user/characters/new/lineage" className="btn-primary mt-2 text-xs">
-                Forjar primeiro personagem
-              </Link>
             </div>
           )}
         </section>
 
-        <aside className="grid h-full gap-3.5 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2">
-          <div className="mesa-panel flex h-full flex-col justify-between p-4">
-            <div>
-              <h2 className="font-label-sm text-xs text-secondary uppercase">Carteira imperial</h2>
-              <p className="mt-1 text-[11px] text-on-surface-variant">Recebimentos e gastos recentes</p>
-            </div>
-            <div className="mt-2.5">
-              <WalletLedgerPanel />
-            </div>
+        <aside className="mesa-panel flex h-full flex-col justify-between p-4">
+          <div>
+            <h2 className="font-label-sm text-xs text-secondary uppercase">Carteira imperial</h2>
+            <p className="mt-1 text-[11px] text-on-surface-variant">Recebimentos e gastos recentes</p>
           </div>
-          <div className="mesa-panel flex h-full flex-col justify-between p-4">
-            <div>
-              <h2 className="font-label-sm text-xs text-secondary uppercase">Próxima sessão</h2>
-              {data.nextSession ? (
-                <>
-                  <p className="mt-2 font-serif text-lg text-on-surface">{data.nextSession.title}</p>
-                  <p className="text-sm text-on-surface-variant">
-                    {formatScheduledDateTime(data.nextSession.scheduledAt)}
-                  </p>
-                  <p className="mt-1.5 text-xs text-secondary">
-                    {data.nextSession.canEnterLive
-                      ? 'Participação confirmada · Mesa aberta ao vivo'
-                      : data.nextSession.hasConfirmedPresence
-                        ? data.nextSession.scheduledTimeReached
-                          ? 'Participação confirmada · Aguardando o mestre abrir'
-                          : 'Participação confirmada · Abre ao vivo no horário marcado'
-                        : 'Confirme sua participação em Sessões para liberar ao vivo'}
-                  </p>
-                </>
-              ) : (
-                <EmptyState
-                  compact
-                  icon="event_upcoming"
-                  title="Nenhuma sessão agendada"
-                  description="Aguardando agenda do narrador."
-                  className="mt-3"
-                />
-              )}
-            </div>
-            <div className="mt-3 flex flex-col gap-2">
-              {data.nextSession?.canEnterLive && data.nextSession.mySeat ? (
-                <Link
-                  to={`/user/sessions/${data.nextSession.id}/table`}
-                  className="btn-primary w-full text-center text-xs"
-                >
-                  Voltar à mesa ao vivo
-                </Link>
-              ) : null}
-              <Link to="/user/sessions" className="btn-secondary w-full text-center text-xs">
-                Central de sessões
-              </Link>
-            </div>
+          <div className="mt-2.5 flex-1">
+            <WalletLedgerPanel />
           </div>
         </aside>
       </div>
@@ -238,58 +239,66 @@ export default function DashboardPage() {
       <AchievementMural />
 
       <section>
-        <h2 className="mb-3 font-headline-sm text-lg">Meus personagens</h2>
-        <div className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {data.characters.map((ch) => {
-            const full = profile?.characters.find((p) => p.id === ch.id)
-            return (
-              <Link
-                key={ch.id}
-                to={`/user/characters/${ch.id}?view=inventario`}
-                className={`mesa-panel flex h-full min-h-[7.5rem] items-center p-4 transition hover:border-secondary/40 ${
-                  full?.isActiveInTable ? 'border-primary/50' : ch.selected ? 'border-secondary/50' : ''
-                }`}
-              >
-                <div className="flex w-full gap-3">
-                  <div className="flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-outline-variant/50 bg-surface-container-high">
-                    {full?.portraitUrl ? (
-                      <img src={full.portraitUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
-                        face
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <p className="truncate font-serif text-on-surface">{ch.name}</p>
-                      {full?.isActiveInTable ? (
-                        <span className="badge-crimson text-[9px]">Ativo na mesa</span>
-                      ) : full?.activeTable?.status === 'scheduled' ? (
-                        <span className="badge-warning text-[9px]">Inscrito</span>
-                      ) : null}
-                    </div>
-                    <p className="text-xs text-primary">
-                      {ch.species}
-                      {ch.clan ? ` · ${ch.clan}` : ''}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">
-                      {characterBlurb(ch.id) || 'Sem notas de natureza ou comportamento.'}
-                    </p>
-                  </div>
-                </div>
-              </Link>
-            )
-          })}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-headline-sm text-lg">Meus personagens</h2>
           <button
             type="button"
             onClick={() => navigate('/user/characters/new/lineage')}
-            className="group flex h-full min-h-[7.5rem] flex-col items-center justify-center rounded-lg border-2 border-dashed border-border-strong bg-bg-inset/50 p-4 text-text-secondary transition hover:border-accent-primary-hover hover:bg-surface-elevated hover:text-text-primary"
+            className="btn-primary text-xs"
           >
-            <span className="material-symbols-outlined text-3xl text-accent-gold transition group-hover:scale-105" aria-hidden="true">add</span>
-            <span className="mt-1.5 text-center text-xs font-medium">+ Criar novo personagem</span>
+            <span className="material-symbols-outlined text-base" aria-hidden="true">person_add</span>
+            Criar novo personagem
           </button>
         </div>
+        {data.characters.length === 0 ? (
+          <div className="mesa-panel p-5 text-center text-xs text-on-surface-variant">
+            Nenhum personagem ativo nesta conta. Use o botão <strong className="text-on-surface">Criar novo personagem</strong> acima para iniciar sua ficha.
+          </div>
+        ) : (
+          <div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {data.characters.map((ch) => {
+              const full = profile?.characters.find((p) => p.id === ch.id)
+              return (
+                <Link
+                  key={ch.id}
+                  to={`/user/characters/${ch.id}?view=ficha`}
+                  className={`mesa-panel flex h-full min-h-[7.5rem] items-center p-4 transition hover:border-secondary/40 ${
+                    full?.isActiveInTable ? 'border-primary/50' : ch.selected ? 'border-secondary/50' : ''
+                  }`}
+                >
+                  <div className="flex w-full gap-3">
+                    <div className="flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-outline-variant/50 bg-surface-container-high">
+                      {full?.portraitUrl ? (
+                        <img src={full.portraitUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
+                          face
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <p className="truncate font-serif text-on-surface">{ch.name}</p>
+                        {full?.isActiveInTable ? (
+                          <span className="badge-crimson text-[9px]">Ativo na mesa</span>
+                        ) : full?.activeTable?.status === 'scheduled' ? (
+                          <span className="badge-warning text-[9px]">Inscrito</span>
+                        ) : null}
+                      </div>
+                      <p className="text-xs text-primary">
+                        {ch.species}
+                        {ch.clan ? ` · ${ch.clan}` : ''}
+                      </p>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">
+                        {characterBlurb(ch.id) || 'Sem notas de natureza ou comportamento.'}
+                      </p>
+                    </div>
+                  </div>
+                </Link>
+              )
+            })}
+          </div>
+        )}
       </section>
     </div>
   )

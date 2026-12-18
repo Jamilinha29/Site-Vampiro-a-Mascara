@@ -354,6 +354,18 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
       const w = ensureWalletForCredit(email)
       before = String(w[coin])
       w[coin] += qty
+      if (coin === 'copper' || coin === 'silver' || coin === 'gold') {
+        const bronzeGroups = Math.floor(w.copper / 100)
+        if (bronzeGroups > 0) {
+          w.copper -= bronzeGroups * 100
+          w.silver += bronzeGroups
+        }
+        const silverGroups = Math.floor(w.silver / 500)
+        if (silverGroups > 0) {
+          w.silver -= silverGroups * 500
+          w.gold += silverGroups
+        }
+      }
       after = String(w[coin])
       pushLedger(email, 'credit', coin, qty, label)
       adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)

@@ -65,7 +65,7 @@ export default function ArchetypeStepPage() {
       <Section
         number="01"
         title="Selecionar Natureza"
-        hint="A verdadeira alma · 14 arquétipos"
+        hint={`A verdadeira alma · ${WIZARD_NATURES.length} arquétipos`}
         action={
           <div className="relative w-full max-w-xs">
             <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
@@ -108,7 +108,7 @@ export default function ArchetypeStepPage() {
       <Section
         number="02"
         title="Selecionar Comportamento"
-        hint="A máscara social · 14 arquétipos"
+        hint={`A máscara social · ${WIZARD_DEMEANORS.length} arquétipos`}
         action={
           <div className="relative w-full max-w-xs">
             <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
@@ -184,7 +184,7 @@ export default function ArchetypeStepPage() {
         <div className="grid gap-4">
           <label className="block">
             <span className="field-label">
-              Ambição e Objetivo na Crônica
+              Objetivo
             </span>
             <input
               className="input-feudal mt-1 normal-case"

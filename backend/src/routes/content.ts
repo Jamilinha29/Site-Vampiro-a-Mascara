@@ -4,6 +4,8 @@ import { requireUser } from '../middlewares/optionalUser.js'
 import { syncSecretsIfStale, withTableSecrets } from '../services/campaignExtras.js'
 import {
   canManageMesa,
+  claimD5Right,
+  ensureHandoutForScheduledSession,
   completePlayerCombatTurn,
   getPlayerSessionActCanon,
   getPlayerSessionActSummary,
@@ -360,6 +362,36 @@ contentRouter.patch('/sessions/:sessionId/turn-economy', async (req, res, next) 
     })
     publishSessionEvent(req.params.sessionId, 'economy_update', { actorKey: updated.actorKey })
     res.json({ actorKey: updated.actorKey, slot: updated.slot, turnEconomy: updated.handout.turnEconomy ?? {} })
+  } catch (e) {
+    next(e)
+  }
+})
+
+contentRouter.get('/sessions/:sessionId/d5', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const handout = await ensureHandoutForScheduledSession(req.params.sessionId)
+    const email = req.user!.email.trim().toLowerCase()
+    const rights = (handout?.d5Rights ?? []).filter((row) => row.email.trim().toLowerCase() === email)
+    res.json({ rights })
+  } catch (e) {
+    next(e)
+  }
+})
+
+contentRouter.post('/sessions/:sessionId/d5/:rightId', async (req, res, next) => {
+  try {
+    const access = sessionLiveAccess(req.params.sessionId, req.user!)
+    if (!access.ok) {
+      denySession(res, access.reason, req.requestId)
+      return
+    }
+    const body = z.object({ face: z.number().int().min(1).max(5) }).parse(req.body)
+    res.json(await claimD5Right(req.params.sessionId, req.user!, req.params.rightId, body.face))
   } catch (e) {
     next(e)
   }

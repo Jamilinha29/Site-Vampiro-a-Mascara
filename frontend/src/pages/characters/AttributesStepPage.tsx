@@ -18,6 +18,7 @@ import {
   getManaAttributeForClass,
   getOfficialClassProfile,
   OFFICIAL_ATTRIBUTE_LABELS,
+  virtueLabelsForClass,
 } from '../../lib/valdombraRules'
 import { api } from '../../services/api'
 import { ATTRIBUTE_GROUPS, useCharacterWizardStore } from '../../stores/characterWizardStore'
@@ -25,14 +26,15 @@ import { CharacterWizardLayout } from './CharacterWizardLayout'
 
 function virtueHintForClass(characterClass: string | null): string {
   const v = initialVirtuesForClass(characterClass)
+  const labels = virtueLabelsForClass(characterClass)
   if (v.conscience > 0 || v.selfControl > 0 || v.courage > 0) {
     const parts: string[] = []
-    if (v.conscience > 0) parts.push(`Consciência +${v.conscience}`)
-    if (v.selfControl > 0) parts.push(`Autocontrole +${v.selfControl}`)
-    if (v.courage > 0) parts.push(`Coragem +${v.courage}`)
+    if (v.conscience > 0) parts.push(`${labels.consciencia} +${v.conscience}`)
+    if (v.selfControl > 0) parts.push(`${labels.autocontrole} +${v.selfControl}`)
+    if (v.courage > 0) parts.push(`${labels.coragem} +${v.courage}`)
     return `Virtudes travadas na criação · Bônus automático de ${characterClass}: ${parts.join(', ')}.`
   }
-  return 'Virtudes iniciam zeradas e travadas na criação. Apenas Assassino, Caçador, Ladino (+2 Coragem) e Cavaleiro (+3 Consciência, +1 Autocontrole, +2 Coragem) recebem bônus inicial automático.'
+  return 'Virtudes iniciam zeradas e travadas na criação. Apenas Assassino, Caçador, Ladino ou Ladrão (+2 Coragem) e Cavaleiro (+3 Convicção, +1 Instinto, +2 Coragem) recebem bônus inicial automático.'
 }
 
 export default function AttributesStepPage() {
@@ -68,6 +70,7 @@ export default function AttributesStepPage() {
 
   const resources = resolveResourceProfile(speciesResolved, characterClass)
   const virtues = useMemo(() => initialVirtuesForClass(characterClass), [characterClass])
+  const virtueLabels = useMemo(() => virtueLabelsForClass(characterClass), [characterClass])
   const humanity = species === 'vampiro' ? 0 : 10
   const willpower = virtues.courage
 
@@ -221,9 +224,9 @@ export default function AttributesStepPage() {
         <div className="grid gap-3">
           {(
             [
-              { key: 'conscience' as const, label: 'Consciência' },
-              { key: 'selfControl' as const, label: 'Autocontrole' },
-              { key: 'courage' as const, label: 'Coragem' },
+              { key: 'conscience' as const, label: virtueLabels.consciencia },
+              { key: 'selfControl' as const, label: virtueLabels.autocontrole },
+              { key: 'courage' as const, label: virtueLabels.coragem },
             ] as const
           ).map((v) => (
             <div

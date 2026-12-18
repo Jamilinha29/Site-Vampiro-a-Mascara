@@ -46,7 +46,8 @@ export function GrimoireRitualsPanel({
   })
 
   const spells = useMemo(() => {
-    const entries = grimoireData?.items ?? []
+    if (grimoireData && grimoireData.accessible === false) return []
+    const entries = grimoireData?.entries ?? []
     const out: Array<{
       ritual: AnalyzedRitual
       rarity: string
@@ -55,20 +56,22 @@ export function GrimoireRitualsPanel({
       lockReason?: string
     }> = []
     for (const entry of entries) {
+      const meta = (entry.metadata ?? {}) as Record<string, unknown>
+      const metaRarity = String(meta.Raridade ?? meta.raridade ?? meta.rarity ?? 'comum')
+      const metaMagicType = String(entry.magicType ?? meta.magicType ?? meta['Tipo de Magia'] ?? '')
+      const metaCooldown = String(meta.cooldownText ?? meta.cooldown ?? '')
       const check = isGrimoireEntryAllowedForCharacter(
         {
           name: entry.name,
-          groupName: entry.magicType || entry.classification,
-          category: entry.classification,
-          kind: entry.classification,
+          groupName: entry.groupName || metaMagicType || entry.kind,
+          category: entry.kind,
+          kind: entry.kind,
           description: entry.description,
-          metadata: {
-            Classe: entry.suggestedClass ?? '',
-            'Tipo de Magia': entry.magicType ?? '',
-            Restrição: entry.restrictionText ?? '',
-            Função: entry.roleText ?? '',
-            Raridade: entry.rarity ?? '',
-          },
+          suggestedClass: entry.suggestedClass,
+          className: entry.className,
+          magicType: entry.magicType,
+          restrictionText: entry.restrictionText,
+          metadata: meta,
         },
         {
           species: character.species,
@@ -77,7 +80,7 @@ export function GrimoireRitualsPanel({
           subclass: character.subclass,
           secondarySubclass: character.secondarySubclass,
           religion: character.identity?.faith ?? null,
-          otherSpeciesType: character.identity?.otherSpeciesType ?? null,
+          otherSpeciesType: character.identity?.otherSpeciesType ?? character.identity?.lineageCondition ?? null,
           level: character.level,
         },
       )
@@ -85,25 +88,26 @@ export function GrimoireRitualsPanel({
       out.push({
         ritual: analyzeSpellRitual({
           id: entry.id,
-          itemKey: entry.id,
+          itemKey: entry.itemKey || entry.id,
           name: entry.name,
           description: entry.description,
-          groupName: entry.magicType || entry.classification,
+          groupName: entry.groupName || metaMagicType || entry.kind,
           metadata: {
-            magicType: entry.magicType,
-            cooldownText: entry.cooldownText,
-            rarity: entry.rarity,
+            ...meta,
+            ...(metaMagicType ? { magicType: metaMagicType } : {}),
+            ...(metaCooldown ? { cooldownText: metaCooldown } : {}),
+            rarity: metaRarity,
           },
         }),
-        rarity: entry.rarity ?? 'comum',
-        lockedByLevel: check.lockedByLevel,
-        requiredLevel: check.requiredLevel,
-        lockReason: check.reason,
+        rarity: metaRarity || 'comum',
+        lockedByLevel: entry.lockedByLevel ?? check.lockedByLevel,
+        requiredLevel: entry.requiredLevel ?? check.requiredLevel,
+        lockReason: entry.lockReason ?? check.reason,
       })
     }
     return out
   }, [
-    grimoireData?.items,
+    grimoireData,
     character.species,
     character.clan,
     character.level,
@@ -111,6 +115,7 @@ export function GrimoireRitualsPanel({
     character.secondarySubclass,
     character.identity?.faith,
     character.identity?.otherSpeciesType,
+    character.identity?.lineageCondition,
     resolvedClass,
   ])
 

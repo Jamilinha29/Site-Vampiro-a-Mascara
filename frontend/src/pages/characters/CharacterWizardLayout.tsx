@@ -19,6 +19,7 @@ import {
   computeMaxMana,
   dieSidesFromNotation,
   getOfficialClassProfile,
+  isCaitiffLineageCondition,
 } from '../../lib/valdombraRules'
 import { useCharacterWizardStore, wizardHasFaith, type WizardStepId } from '../../stores/characterWizardStore'
 
@@ -75,10 +76,15 @@ const steps: {
 
 export function CharacterWizardLayout({ children }: { title?: string; children: ReactNode }) {
   const location = useLocation()
+  const querySuffix = location.search || ''
   const idx = Math.max(
     0,
     steps.findIndex((s) => location.pathname.startsWith(s.path)),
   )
+  const searchParams = new URLSearchParams(location.search)
+  const replaceSessionId = searchParams.get('replaceSessionId')
+  const replaceCharacterId = searchParams.get('replaceCharacterId')
+  const isPostDeathReplacement = Boolean(replaceSessionId && replaceCharacterId)
 
   return (
     <div className="min-w-0 space-y-5">
@@ -104,6 +110,17 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
         </div>
       </header>
 
+      {isPostDeathReplacement ? (
+        <div
+          className="rounded-lg border border-secondary/45 bg-secondary/10 px-4 py-2.5 text-xs text-on-surface"
+          role="status"
+        >
+          <strong className="text-secondary">Substituição pós-morte vinculada à sessão ativa:</strong> este novo
+          personagem não receberá os 40 de Bronze iniciais, pois herdará integralmente o inventário e o saldo de moedas do
+          personagem caído ao retornar à mesa.
+        </div>
+      ) : null}
+
       <ol className="grid auto-rows-fr gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {steps.map((step, i) => {
           const active = i === idx
@@ -111,7 +128,7 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
           return (
             <li key={step.path} className="h-full">
               <Link
-                to={step.path}
+                to={`${step.path}${querySuffix}`}
                 aria-current={active ? 'step' : undefined}
                 className={`flex h-full flex-col justify-between rounded-lg border px-3 py-2.5 transition ${
                   active
@@ -147,19 +164,33 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
       </ol>
 
       <div className="card-surface p-4 md:p-6">{children}</div>
-      <WizardNav stepIndex={idx} />
+      <WizardNav
+        stepIndex={idx}
+        querySuffix={querySuffix}
+        replaceSessionId={replaceSessionId}
+        replaceCharacterId={replaceCharacterId}
+      />
     </div>
   )
 }
 
-function WizardNav({ stepIndex }: { stepIndex: number }) {
+function WizardNav({
+  stepIndex,
+  querySuffix,
+  replaceSessionId,
+  replaceCharacterId,
+}: {
+  stepIndex: number
+  querySuffix: string
+  replaceSessionId: string | null
+  replaceCharacterId: string | null
+}) {
   const prev = steps[stepIndex - 1]
   const next = steps[stepIndex + 1]
   const current = steps[stepIndex]
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { push } = useToast()
-  const oathAccepted = useCharacterWizardStore((s) => s.oathAccepted)
   const species = useCharacterWizardStore((s) => s.species)
   const name = useCharacterWizardStore((s) => s.name)
   const reset = useCharacterWizardStore((s) => s.reset)
@@ -213,10 +244,9 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
   else if (
     species === 'vampiro' &&
     !clanName?.trim() &&
-    lineageCondition !== 'Caitiff ou Sem Clã' &&
-    lineageCondition !== 'Caitiff / Sem Clã'
+    !isCaitiffLineageCondition(lineageCondition)
   ) {
-    missing.push('escolha o clã ou marque Caitiff ou Sem Clã na etapa 01')
+    missing.push('escolha o clã ou marque Caitiff na etapa 01')
   } else if (species === 'mortal' && !clanName?.trim()) {
     missing.push('escolha a ordem mortal na etapa 01')
   } else if (species === 'outros' && !otherSpeciesKind) {
@@ -243,7 +273,6 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
   else if (!draftRollToken || !caRolledLocked || caValue == null || caValue < 1) {
     missing.push('execute a rolagem de CA Base na etapa 04')
   }
-  if (!oathAccepted) missing.push('aceite as Seis Tradições')
 
   const displayedError = missing.length === 0 ? null : error
 
@@ -346,6 +375,8 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
         sireRelation: state.sireRelation.trim().slice(0, 240) || null,
         craftKey: state.craftKey ? state.craftKey.slice(0, 120) : null,
         craftName: state.craftName ? state.craftName.slice(0, 160) : null,
+        hunterOrderKey: species === 'mortal' ? (state.hunterOrderKey?.slice(0, 120) || null) : null,
+        hunterOrderName: species === 'mortal' ? (state.hunterOrderName?.slice(0, 160) || state.clanName?.slice(0, 160) || null) : null,
         craftFamilies: state.craftFamilies.length > 0 ? state.craftFamilies : undefined,
         craftSpecializations:
           state.craftSpecializations.length > 0 ? state.craftSpecializations : undefined,
@@ -371,9 +402,8 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
             species: speciesFinal,
             clan:
               state.clanName ??
-              (species === 'vampiro' &&
-              (state.lineageCondition === 'Caitiff ou Sem Clã' || state.lineageCondition === 'Caitiff / Sem Clã')
-                ? 'Caitiff ou Sem Clã'
+              (species === 'vampiro' && isCaitiffLineageCondition(state.lineageCondition)
+                ? 'Caitiff'
                 : undefined),
             faith,
             level: startLevel,
@@ -402,6 +432,9 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
             balanceStats: sanitizedBalanceStats,
             identityPatch,
             createdSkills: sanitizedSkills,
+            ...(replaceSessionId && replaceCharacterId
+              ? { replacingSessionId: replaceSessionId, replacingCharacterId: replaceCharacterId }
+              : {}),
           })
         ).id
 
@@ -409,8 +442,13 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
       reset()
       void queryClient.invalidateQueries({ queryKey: ['me-profile'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
-      push('Personagem forjado com sucesso.', 'success')
-      navigate(`/user/characters/${createdId}`)
+      if (replaceSessionId && replaceCharacterId) {
+        push('Personagem substituto criado. Retornando à mesa para concluir a herança.', 'success')
+        navigate(`/user/sessions/${encodeURIComponent(replaceSessionId)}/table`)
+      } else {
+        push('Personagem forjado com sucesso.', 'success')
+        navigate(`/user/characters/${createdId}`)
+      }
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Não foi possível criar o personagem.'
       setError(message)
@@ -424,25 +462,25 @@ function WizardNav({ stepIndex }: { stepIndex: number }) {
     <div className="space-y-2 rounded-lg border border-border-subtle bg-surface px-4 py-3.5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {prev ? (
-          <Link to={prev.path} className="btn-secondary text-xs">
+          <Link to={`${prev.path}${querySuffix}`} className="btn-secondary text-xs">
             <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
             Voltar para {prev.title}
           </Link>
         ) : (
-          <Link to="/user/characters" className="btn-secondary text-xs">
+          <Link to={replaceSessionId ? `/user/sessions/${encodeURIComponent(replaceSessionId)}/table` : '/user/characters'} className="btn-secondary text-xs">
             <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
-            Voltar ao Painel
+            {replaceSessionId ? 'Voltar à mesa' : 'Voltar ao Painel'}
           </Link>
         )}
 
         {next ? (
-          <Link to={next.path} className="btn-primary text-xs">
+          <Link to={`${next.path}${querySuffix}`} className="btn-primary text-xs">
             Avançar para {next.title}
             <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span>
           </Link>
         ) : (
           <button type="button" className="btn-primary text-xs" disabled={pending} onClick={() => void onFinish()}>
-            {pending ? 'Criando…' : 'Concluir Personagem'}
+            {pending ? 'Criando…' : 'Confirmar ficha'}
             <span className="material-symbols-outlined text-base" aria-hidden="true">check</span>
           </button>
         )}

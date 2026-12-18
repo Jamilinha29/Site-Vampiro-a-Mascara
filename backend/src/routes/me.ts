@@ -27,11 +27,13 @@ import {
   replaceSessionCharacter,
   requireSeatedOpenSessionForAction,
   resolveCatalogScopeForViewer,
+  respondNpcMission,
+  rollPlayerCombatInitiative,
   sessionLiveAccess,
   syncSessionsIfStale,
   toParticipantSessionDTO,
 } from '../services/chronicleStore.js'
-import { exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
+import { creditCoins, exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
 import {
   performSingleCreationRoll,
   speciesClassUsesMana,
@@ -46,10 +48,13 @@ import {
   validateClassVitalRolls,
   validateCraftSpecializations,
   validateInitialAttributes,
+  validatePlayableOtherSpecies,
 } from '../services/characterCreationRules.js'
 import {
+  HUNTER_STUDY_SOURCE_TYPES,
   CURRENT_CHARACTER_SCHEMA_VERSION,
   OFFICIAL_ATTRIBUTE_KEYS,
+  STARTING_CHARACTER_BRONZE,
   canAccessGrimoireTab,
   computeArmorClassFromState,
   computeCaBaseFromRoll,
@@ -61,14 +66,25 @@ import {
   getMaxPlayerSkills,
   getOfficialClassProfile,
   initialToolForCraft,
+  isCaitiffLineageCondition,
   isConditionHidden,
   isGrimoireEntryAllowedForCharacter,
+  isHunterOrderCompatibleWithMortalCreation,
   isVampireSpecies,
   resolvePrimaryCraftFamily,
   resolveSpeciesTraitRaceKey,
+  type HunterStudySourceType,
   type OfficialAttributeKey,
 } from '../services/valdombraRules.js'
+import {
+  getCharacterStudiesWorkspace,
+  normalizeHunterOrderKey,
+  recordHunterStudyEvidence,
+  submitHunterStudyToNarrator,
+  syncHunterStudiesIfStale,
+} from '../services/hunterStudies.js'
 import { listEffectiveReference } from '../services/referenceCatalog.js'
+import { referenceVisibleToPlayer } from '../services/playerCatalogAccess.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { purgeUserNotificationReads } from '../services/notificationStore.js'
@@ -82,9 +98,11 @@ import {
   ensureProfile,
   ensureProfileCharactersMigrated,
   executeCharacterCraft,
+  executeSessionVitalOrSkillAction,
   getCharacter,
   getCharacterBalanceStats,
   getProfile,
+  grantClanWeaponToCharacter,
   isProfileMediaReferencedByOthers,
   linkPublishedArchiveItemToCharacter,
   patchCharacter,
@@ -123,7 +141,10 @@ meRouter.use((req, _res, next) => {
     req.path.includes('/species-action') ||
     req.path.includes('/cast-ritual') ||
     req.path.includes('/skill-charges') ||
-    req.path.includes('/remove-condition')
+    req.path.includes('/session-action') ||
+    req.path.includes('/craft') ||
+    req.path.includes('/remove-condition') ||
+    (req.path === '/characters' && req.method === 'POST')
   const tasks: Promise<unknown>[] = [syncProfilesIfStale({ fresh: isWrite })]
   if (needsSessions) tasks.push(syncSessionsIfStale({ fresh: isWrite }))
   void Promise.all(tasks)
@@ -297,6 +318,8 @@ const identityPatchSchema = z.object({
   craftName: z.string().max(160).nullable().optional(),
   craftFamilies: z.array(z.string().trim().min(1).max(120)).max(10).optional(),
   craftSpecializations: z.array(craftSpecializationSchema).max(10).optional(),
+  hunterOrderKey: z.string().max(120).nullable().optional(),
+  hunterOrderName: z.string().max(160).nullable().optional(),
   socialRank: z.string().max(120).nullable().optional(),
   vampireStage: z.string().max(80).nullable().optional(),
   lineageCondition: z.string().max(120).nullable().optional(),
@@ -373,6 +396,8 @@ const createCharacterSchema = z.object({
   characterClass: optionalNonEmptyString(80),
   identityPatch: identityPatchSchema.optional(),
   createdSkills: z.array(createdSkillSchema).max(20).optional(),
+  replacingSessionId: z.string().trim().min(1).max(160).optional(),
+  replacingCharacterId: z.string().trim().min(1).max(160).optional(),
 })
 
 /** Etapa 2: Sorteio único e travado no servidor para HP, Mana ou CA Base durante a criação. */
@@ -431,6 +456,7 @@ meRouter.post('/characters', async (req, res, next) => {
     await syncRulesIfStale().catch(() => undefined)
     const rules = readRules()
     const body = createCharacterSchema.parse(req.body)
+    validatePlayableOtherSpecies(body.species)
 
     const classProfile = getOfficialClassProfile(body.characterClass)
     validateClassVitalRolls({
@@ -536,6 +562,31 @@ meRouter.post('/characters', async (req, res, next) => {
         }
       : undefined
 
+    // Fase 4 (7.1): validar e normalizar ordem de caçador sem alterar clã vampírico
+    if (!isVampireSpecies(body.species) && (normalizedIdentityPatch?.hunterOrderKey || normalizedIdentityPatch?.hunterOrderName)) {
+      const orders = listEffectiveReference('mortal_order', { includeProposed: false })
+      const reqKey = normalizeHunterOrderKey(
+        normalizedIdentityPatch.hunterOrderKey || normalizedIdentityPatch.hunterOrderName,
+      )
+      const matched = orders.find(
+        (o) =>
+          normalizeHunterOrderKey(o.itemKey) === reqKey ||
+          normalizeHunterOrderKey(o.name) === reqKey,
+      )
+      if (matched) {
+        const orderRace = typeof matched.metadata?.race === 'string' ? matched.metadata.race : ''
+        const isMortalChar = foldLookup(body.species).includes('mortal') || foldLookup(body.species).includes('cacador') || foldLookup(body.species).includes('humano')
+        if (isMortalChar && orderRace && !isHunterOrderCompatibleWithMortalCreation(orderRace)) {
+          throw new ValidationError(`A ordem "${matched.name}" pertence à raça ${orderRace} e não está habilitada para criação mortal.`)
+        }
+        normalizedIdentityPatch.hunterOrderKey = normalizeHunterOrderKey(matched.itemKey || matched.name)
+        normalizedIdentityPatch.hunterOrderName = matched.name
+      } else if (reqKey) {
+        normalizedIdentityPatch.hunterOrderKey = reqKey
+        normalizedIdentityPatch.hunterOrderName = normalizedIdentityPatch.hunterOrderName || reqKey
+      }
+    }
+
     const startLevel = body.level === 0 ? 0 : 1
     const startingXp = rules.startingXp ?? STARTING_CHARACTER_XP
     const resolvedCaBaseRoll = verifiedRolls.caBaseRoll ?? null
@@ -591,7 +642,7 @@ meRouter.post('/characters', async (req, res, next) => {
         ]
       : []
 
-    const readyCatalog = listEffectiveReference('ready_skill', { includeProposed: true })
+    const readyCatalog = listEffectiveReference('ready_skill', { includeProposed: false })
     const normalizedCreatedSkills = (body.createdSkills ?? []).map((sk) => {
       if (sk.readySkillKey) {
         const matchedReady = readyCatalog.find(
@@ -634,6 +685,39 @@ meRouter.post('/characters', async (req, res, next) => {
       )
     }
 
+    // Seção 15: validar vínculo de substituição pós-morte antes de criar (substituto não recebe 40 Bronze)
+    let isValidatedPostDeathReplacement = false
+    if (body.replacingSessionId || body.replacingCharacterId) {
+      if (!body.replacingSessionId || !body.replacingCharacterId) {
+        throw new ValidationError('Informe sessão e personagem falecido para criar substituto pós-morte.')
+      }
+      const targetSession = getScheduledSession(body.replacingSessionId)
+      const prevChar = getCharacter(req.user!.email, body.replacingCharacterId)
+      const seatedOnDead = targetSession?.seats?.some(
+        (s) =>
+          !s.leftAt &&
+          s.email.toLowerCase() === req.user!.email.toLowerCase() &&
+          s.characterId === body.replacingCharacterId,
+      )
+      if (
+        !targetSession ||
+        targetSession.status !== 'open' ||
+        !seatedOnDead ||
+        !prevChar ||
+        (prevChar.hp.current > 0 && !prevChar.deceased)
+      ) {
+        throw new ValidationError(
+          'Vínculo de substituição pós-morte inválido: exige mesa aberta com seu personagem caído em 0 HP.',
+        )
+      }
+      isValidatedPostDeathReplacement = true
+    }
+
+    // Seção 14: inicializar Força de Vontade conforme a Coragem para mortais/humanos e demais fichas sem valor prévio
+    const coragemBase = Math.max(1, Math.min(10, Math.floor(Number(enforcedBalanceStats?.coragem ?? 1) || 1)))
+    const resolvedWillPool =
+      body.will && body.will.max > 0 ? body.will : { current: coragemBase, max: coragemBase }
+
     const created = await upsertCharacter(req.user!.email, {
       name: body.name,
       species: body.species,
@@ -648,9 +732,9 @@ meRouter.post('/characters', async (req, res, next) => {
       hp: resolvedHpPool,
       blood: isVampireSpecies(body.species) ? body.blood : undefined,
       mana: resolvedManaPool,
-      will: body.will,
+      will: resolvedWillPool,
       dreamEssence: resolveSpeciesTraitRaceKey(body.species) === 'feerico' ? body.dreamEssence : undefined,
-      xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel) },
+      xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel), total: startingXp },
       subclass: null,
       secondarySubclass: null,
       characterClass: body.characterClass ?? null,
@@ -684,11 +768,64 @@ meRouter.post('/characters', async (req, res, next) => {
       wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 },
       walletLedger: [],
       initialToolGranted: starterInventory.length > 0,
+      startingBronzeGranted: !isValidatedPostDeathReplacement,
+      predecessorCharacterId: isValidatedPostDeathReplacement ? body.replacingCharacterId : undefined,
       turnEconomy: { action: false, reaction: false, movement: false },
       discoveredCodexIds: [],
       pendingMigrationChoices: {},
     })
-    res.status(201).json(created)
+
+    // Seção 15: toda nova ficha comum recebe 40 moedas de Bronze registradas no extrato (exceto substituto pós-morte)
+    if (!isValidatedPostDeathReplacement) {
+      await creditCoins(
+        req.user!.email,
+        'copper',
+        STARTING_CHARACTER_BRONZE,
+        'Moedas iniciais da criação do personagem',
+        { characterId: created.id },
+      )
+    }
+
+    // Seção 13.8: entregar 1 cópia automática da arma representativa do clã quando vínculo ativo estiver configurado
+    if (
+      isVampireSpecies(body.species) &&
+      body.clan?.trim() &&
+      foldLookup(body.clan) !== 'caitiff' &&
+      !isCaitiffLineageCondition(normalizedIdentityPatch?.lineageCondition)
+    ) {
+      const targetClanFold = foldLookup(body.clan)
+      const activeClanLink = (rules.clanWeaponLinks ?? []).find(
+        (link) =>
+          link.active &&
+          (foldLookup(link.clanKey) === targetClanFold || foldLookup(link.clanName) === targetClanFold),
+      )
+      if (activeClanLink) {
+        await refreshEntitiesFromDatabase().catch(() => undefined)
+        const weaponEntity = getEntity(activeClanLink.weaponEntityId)
+        if (weaponEntity && weaponEntity.kind === 'equipment') {
+          await grantClanWeaponToCharacter({
+            email: req.user!.email,
+            characterId: created.id,
+            clanKey: activeClanLink.clanKey,
+            actorEmail: req.user!.email,
+            weaponItem: {
+              name: weaponEntity.name,
+              description: weaponEntity.description,
+              category: 'weapon',
+              rarity: weaponEntity.rarity ?? 'comum',
+              weightKg: weaponEntity.weightKg ?? 1.5,
+              status: 'ok',
+              statsLabel: weaponEntity.statsText || weaponEntity.handsText || undefined,
+              durability: { current: 10, max: 10 },
+              sourceEntityId: weaponEntity.id,
+            },
+          })
+        }
+      }
+    }
+
+    const finalChar = getCharacter(req.user!.email, created.id) ?? created
+    res.status(201).json(finalChar)
   } catch (e) {
     next(e)
   }
@@ -854,6 +991,16 @@ meRouter.patch('/characters/:characterId', async (req, res, next) => {
         )
         return
       }
+      if (current.subclass && foldLookup(current.subclass) !== foldLookup(body.subclass)) {
+        res.status(409).json(
+          errorPayload(
+            'CONFLICT',
+            'A primeira subclasse já foi escolhida e não pode ser trocada por esta ação.',
+            { requestId: req.requestId },
+          ),
+        )
+        return
+      }
     }
 
     if (body.secondarySubclass) {
@@ -952,7 +1099,7 @@ meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, 
   try {
     const body = z
       .object({
-        action: z.enum(['equip', 'unequip', 'use', 'consume', 'discard']),
+        action: z.enum(['equip', 'unequip', 'use', 'consume', 'discard', 'dismantle']),
         slot: z.enum(['head', 'torso', 'hands', 'feet', 'rings', 'accessory']).nullable().optional(),
         sessionId: z.string().max(80).optional(),
         operationId: z.string().min(4).max(120).optional(),
@@ -964,7 +1111,7 @@ meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, 
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
       return
     }
-    if (body.action === 'consume' || body.action === 'use') {
+    if (body.action === 'consume' || body.action === 'use' || body.action === 'dismantle') {
       requireSeatedOpenSessionForAction({
         email: req.user!.email,
         role: req.user!.role,
@@ -1201,13 +1348,15 @@ meRouter.get('/characters/:characterId/grimoire', async (req, res, next) => {
     const archiveGrimoire = listEntities({ kind: 'archive' }).filter(
       (e) =>
         e.visibility === 'published' &&
+        e.classification !== 'relic' &&
+        e.classification !== 'amulet' &&
         (e.classification === 'grimoire' || e.archiveCategory === 'rituals') &&
         (req.user!.role === 'admin' || entityMatchesCatalogScope(e, contexts)),
     )
     const spellsRef = [
-      ...listEffectiveReference('magic', { includeProposed: true }),
-      ...listEffectiveReference('grimoire', { includeProposed: true }),
-    ]
+      ...listEffectiveReference('magic', { includeProposed: false }),
+      ...listEffectiveReference('grimoire', { includeProposed: false }),
+    ].filter((row) => referenceVisibleToPlayer(row))
     const seenNames = new Set<string>()
     const combined = [
       ...archiveGrimoire.map((e) => ({
@@ -1217,7 +1366,19 @@ meRouter.get('/characters/:characterId/grimoire', async (req, res, next) => {
         description: e.description ?? '',
         groupName: e.statsText || 'Grimório',
         kind: e.classification || 'grimoire',
-        metadata: { Classe: e.clan ?? '', Raridade: e.rarity ?? 'comum' } as Record<string, unknown>,
+        visibility: e.visibility,
+        suggestedClass: e.suggestedClass ?? e.clan ?? undefined,
+        magicType: e.magicType ?? undefined,
+        restrictionText: e.restrictionText ?? undefined,
+        metadata: {
+          ...(e.extraMetadata ?? {}),
+          Classe: e.suggestedClass ?? e.clan ?? '',
+          suggestedClass: e.suggestedClass ?? e.clan ?? '',
+          Raridade: e.rarity ?? 'comum',
+          ...(e.magicType ? { magicType: e.magicType } : {}),
+          ...(e.restrictionText ? { restriction: e.restrictionText } : {}),
+          ...(e.roleText ? { role: e.roleText } : {}),
+        } as Record<string, unknown>,
       })),
       ...spellsRef.map((r) => ({
         id: r.id,
@@ -1226,6 +1387,7 @@ meRouter.get('/characters/:characterId/grimoire', async (req, res, next) => {
         description: r.description ?? '',
         groupName: r.groupName ?? 'Magia',
         kind: r.kind,
+        className: r.className,
         metadata: r.metadata ?? {},
       })),
     ].filter((row) => {
@@ -1263,6 +1425,95 @@ meRouter.get('/characters/:characterId/grimoire', async (req, res, next) => {
   }
 })
 
+/** Fase 4 (7.3): Caderno de Estudos dos Caçadores (leitura na ficha; interativo na mesa aberta). */
+meRouter.get('/characters/:characterId/studies', async (req, res, next) => {
+  try {
+    await Promise.all([refreshEntitiesFromDatabase(), syncHunterStudiesIfStale().catch(() => undefined)])
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined
+    let liveSessionId: string | undefined
+    if (sessionId) {
+      const sess = getScheduledSession(sessionId)
+      const access = sessionLiveAccess(sessionId, req.user!)
+      if (sess && sess.status === 'open' && access.ok) {
+        liveSessionId = sess.id
+      }
+    }
+    res.json(
+      getCharacterStudiesWorkspace({
+        email: req.user!.email,
+        characterId: req.params.characterId,
+        sessionId: liveSessionId,
+      }),
+    )
+  } catch (e) {
+    next(e)
+  }
+})
+
+meRouter.post('/sessions/:sessionId/studies/evidence', async (req, res, next) => {
+  try {
+    await refreshEntitiesFromDatabase()
+    const body = z
+      .object({
+        characterId: z.string().min(1).max(160),
+        studyId: z.string().min(1).max(160),
+        milestoneId: z.string().min(1).max(120),
+        sourceType: z.enum([...HUNTER_STUDY_SOURCE_TYPES] as [HunterStudySourceType, ...HunterStudySourceType[]]),
+        note: z.string().trim().min(3).max(2000),
+        submitToNarrator: z.boolean().optional(),
+      })
+      .parse(req.body ?? {})
+
+    const ch = getCharacter(req.user!.email, body.characterId)
+    const seated = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: body.characterId,
+      sessionId: req.params.sessionId,
+      requireAlive: true,
+      characterHpCurrent: ch?.hp.current,
+    })
+
+    const entry = await recordHunterStudyEvidence({
+      email: req.user!.email,
+      characterId: body.characterId,
+      sessionId: seated.id,
+      studyId: body.studyId,
+      milestoneId: body.milestoneId,
+      sourceType: body.sourceType,
+      note: body.note,
+      submitToNarrator: body.submitToNarrator,
+    })
+    res.status(201).json({ entry })
+  } catch (e) {
+    next(e)
+  }
+})
+
+meRouter.post('/sessions/:sessionId/studies/:entryId/submit', async (req, res, next) => {
+  try {
+    const body = z.object({ characterId: z.string().min(1).max(160) }).parse(req.body ?? {})
+    const ch = getCharacter(req.user!.email, body.characterId)
+    const seated = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: body.characterId,
+      sessionId: req.params.sessionId,
+      requireAlive: true,
+      characterHpCurrent: ch?.hp.current,
+    })
+    const entry = await submitHunterStudyToNarrator({
+      email: req.user!.email,
+      characterId: body.characterId,
+      sessionId: seated.id,
+      entryId: req.params.entryId,
+    })
+    res.json({ entry })
+  } catch (e) {
+    next(e)
+  }
+})
+
 /** Etapa 2.4 & 2.5: Bancada de Crafting e Alquimia de Campo com trava rígida por nível de especialidade — 0 a 5. */
 meRouter.post('/characters/:characterId/craft', async (req, res, next) => {
   try {
@@ -1277,10 +1528,20 @@ meRouter.post('/characters/:characterId/craft', async (req, res, next) => {
       })
       .parse(req.body)
 
+    const seated = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: true,
+      characterHpCurrent: getCharacter(req.user!.email, req.params.characterId)?.hp.current,
+    })
+
     const result = await executeCharacterCraft({
       email: req.user!.email,
       characterId: req.params.characterId,
       ...body,
+      sessionId: seated.id,
     })
 
     if (body.sessionId) {
@@ -1351,7 +1612,18 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
             description: entity.description,
             groupName: entity.archiveCategory,
             kind: entity.classification,
-            metadata: { Classe: entity.clan ?? '', Raridade: entity.rarity ?? 'comum' },
+            visibility: entity.visibility,
+            suggestedClass: entity.suggestedClass ?? entity.clan,
+            magicType: entity.magicType,
+            restrictionText: entity.restrictionText,
+            metadata: {
+              ...(entity.extraMetadata ?? {}),
+              Classe: entity.suggestedClass ?? entity.clan ?? '',
+              suggestedClass: entity.suggestedClass ?? entity.clan ?? '',
+              Raridade: entity.rarity ?? 'comum',
+              ...(entity.magicType ? { magicType: entity.magicType } : {}),
+              ...(entity.restrictionText ? { restriction: entity.restrictionText } : {}),
+            },
           },
           {
             species: ch.species,
@@ -1658,17 +1930,18 @@ meRouter.get('/dashboard', async (req, res, next) => {
       scheduled.filter((s) => s.status !== 'closed').sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))[0] ??
       null
     const activeChronicle = nextSession?.chronicleName ?? nextSession?.title ?? null
+    const activeChars = profile.characters.filter((c) => !c.deceased)
     const homeCharacters =
-      profile.characters.length > 10
-        ? profile.characters.filter((c) => c.showOnHome).slice(0, 3)
-        : profile.characters
-    const displayChars = homeCharacters.length > 0 ? homeCharacters : profile.characters.slice(0, 3)
+      activeChars.length > 10
+        ? activeChars.filter((c) => c.showOnHome).slice(0, 3)
+        : activeChars
+    const displayChars = homeCharacters.length > 0 ? homeCharacters : activeChars.slice(0, 3)
     res.json({
       activeChronicle: activeChronicle
         ? {
           name: activeChronicle,
           act: nextSession
-            ? `Próximo encontro · ${formatDateBR(nextSession.scheduledAt, requestTimeZone(req))}`
+            ? `Próximo encontro · ${formatDateBR(nextSession.scheduledAt, nextSession.timeZone || requestTimeZone(req))}`
             : '',
         }
         : null,
@@ -1677,12 +1950,14 @@ meRouter.get('/dashboard', async (req, res, next) => {
           id: nextSession.id,
           title: nextSession.chronicleName ?? nextSession.title,
           scheduledAt: nextSession.scheduledAt,
+          timeZone: nextSession.timeZone,
           status: nextSession.status,
           hasConfirmedPresence: nextSession.hasConfirmedPresence,
           scheduledTimeReached: nextSession.scheduledTimeReached,
           canEnterLive: nextSession.canEnterLive,
         }
         : null,
+      deceasedCount: profile.characters.filter((c) => c.deceased).length,
       characters: displayChars.map((c) => {
         const activeTable = findActiveTableForCharacter(req.user!.email, c.id)
         return {
@@ -1792,6 +2067,14 @@ meRouter.post('/sessions/:sessionId/join', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
       return
     }
+    if (character.deceased) {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Personagens falecidos permanecem em modo de leitura e não podem entrar na mesa.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const result = await joinSessionWithCode(
       req.params.sessionId,
       body.accessCode,
@@ -1862,6 +2145,14 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
       return
     }
+    if (character.deceased) {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Personagens falecidos permanecem em modo de leitura e não podem entrar na mesa.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const session = getScheduledSession(req.params.sessionId)
     if (!session) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Sessão não encontrada', { requestId: req.requestId }))
@@ -1894,15 +2185,136 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
   }
 })
 
+/** Seções 13 & 14: Ação validada no servidor para dano de HP ou ativação de habilidade na mesa aberta. */
+meRouter.post('/characters/:characterId/session-action', async (req, res, next) => {
+  try {
+    const body = z
+      .discriminatedUnion('kind', [
+        z.object({
+          kind: z.literal('damage'),
+          sessionId: z.string().trim().min(1).max(160),
+          amount: z.number().int().min(1).max(500),
+          reason: z.string().trim().max(240).optional(),
+        }),
+        z.object({
+          kind: z.literal('skill'),
+          sessionId: z.string().trim().min(1).max(160),
+          skillId: z.string().trim().min(1).max(160),
+          note: z.string().trim().max(240).optional(),
+        }),
+      ])
+      .parse(req.body ?? {})
+
+    const ch = getCharacter(req.user!.email, req.params.characterId)
+    if (!ch) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    const openSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: body.kind === 'skill',
+      characterHpCurrent: ch.hp.current,
+    })
+
+    const result = await executeSessionVitalOrSkillAction({
+      email: req.user!.email,
+      characterId: req.params.characterId,
+      sessionId: openSession.id,
+      ...(body.kind === 'damage'
+        ? { action: 'damage' as const, damageAmount: body.amount }
+        : { action: 'activate_skill' as const, skillId: body.skillId }),
+    })
+
+    const detail =
+      body.kind === 'damage'
+        ? (body.reason?.trim() || '')
+        : (body.note?.trim() || '')
+
+    await recordSessionAction({
+      sessionId: openSession.id,
+      actorEmail: req.user!.email,
+      characterId: result.character.id,
+      characterName: result.character.name,
+      kind: body.kind === 'damage' ? 'damage' : 'skill',
+      summary: result.summary,
+      detail,
+    }).catch(() => undefined)
+
+    res.json({
+      character: redactCharacterForPlayer(result.character, req.user!.email),
+      summary: result.summary,
+      detail,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Seção 13.3: Rolagem de iniciativa do próprio personagem pelo jogador durante o combate na mesa aberta. */
+meRouter.post('/sessions/:sessionId/combat-initiative', async (req, res, next) => {
+  try {
+    await syncRulesIfStale().catch(() => undefined)
+    const body = z
+      .object({
+        characterId: z.string().trim().min(1).max(160),
+        fixedRoll: z.number().int().min(1).max(20).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await rollPlayerCombatInitiative(req.params.sessionId, req.user!, body.characterId, {
+      fixedRoll: body.fixedRoll,
+    })
+    res.json({
+      entry: result.entry,
+      display: result.display,
+      initiativeRound: result.initiativeRound,
+      initiativeOrder: result.initiativeOrder,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Seção 13.1: Aceitar ou recusar missão oferecida por NPC em cena. */
+meRouter.post('/sessions/:sessionId/npc-missions/:missionId/respond', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        decision: z.enum(['accept', 'decline']),
+        characterId: z.string().trim().min(1).max(160).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await respondNpcMission(req.params.sessionId, req.user!, req.params.missionId, body)
+    res.json({ mission: result.mission })
+  } catch (e) {
+    next(e)
+  }
+})
+
 /** Pós-morte na sessão aberta: substitui por outro personagem transferindo inventário e moedas ou entra como Espectador. */
 meRouter.post('/sessions/:sessionId/death-choice', async (req, res, next) => {
   try {
+    const rawBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>
+    const normalizedInput =
+      rawBody.mode === 'replace'
+        ? {
+            mode: 'replace' as const,
+            nextCharacterId:
+              typeof rawBody.nextCharacterId === 'string' && rawBody.nextCharacterId.trim()
+                ? rawBody.nextCharacterId
+                : typeof rawBody.replacementCharacterId === 'string'
+                  ? rawBody.replacementCharacterId
+                  : '',
+          }
+        : rawBody
     const body = z
       .discriminatedUnion('mode', [
         z.object({ mode: z.literal('spectator') }),
         z.object({ mode: z.literal('replace'), nextCharacterId: z.string().trim().min(1).max(160) }),
       ])
-      .parse(req.body ?? {})
+      .parse(normalizedInput)
 
     const result = await handleSessionDeathChoice(req.params.sessionId, req.user!, body)
     res.json({

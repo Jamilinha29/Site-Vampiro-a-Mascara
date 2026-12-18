@@ -69,8 +69,9 @@ describe('ficha impressa em branco', () => {
     expect(screen.getByText(/Igreja/)).toBeTruthy()
     expect(container.querySelectorAll('.g-dot.on').length).toBeGreaterThan(0)
     expect(screen.getByText('CA')).toBeTruthy()
-    expect(screen.getByText('XP')).toBeTruthy()
-    expect(screen.getByText('12 de 20')).toBeTruthy()
+    expect(screen.getByText('XP total')).toBeTruthy()
+    expect(screen.getByText('Próximo nível')).toBeTruthy()
+    expect(screen.getByText(/12 de 20/)).toBeTruthy()
   })
 
   it('oculta Sangue e Mana em ficha Mortal não mágica e mostra Mana em classe mágica', () => {
@@ -96,7 +97,7 @@ describe('ficha impressa em branco', () => {
     expect(screen.getByText('Mana')).toBeTruthy()
   })
 
-  it('CharacterPrintDialog exibe ação principal Baixar Ficha A4 e opção secundária Salvar em PDF', () => {
+  it('CharacterPrintDialog exibe ação principal Baixar PDF e fecha por Escape', () => {
     const onDownload = vi.fn()
     const onPrint = vi.fn()
     const onClose = vi.fn()
@@ -115,11 +116,11 @@ describe('ficha impressa em branco', () => {
     )
 
     expect(screen.getByRole('heading', { name: 'Baixar Ficha A4' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Baixar Ficha A4/i }))
-    expect(onDownload).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByRole('button', { name: /Salvar em PDF/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Baixar PDF/i }))
     expect(onPrint).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('downloadCharacterSheetFile gera arquivo HTML autônomo com as duas folhas A4 góticas', async () => {

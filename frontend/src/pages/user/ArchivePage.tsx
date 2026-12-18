@@ -6,6 +6,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import { ATTR_KEYS } from '../../lib/glossaryCatalog'
+import { foldLookup } from '../../lib/valdombraRules'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { ApiError, api } from '../../services/api'
 import type { ChronicleEntity } from '../../types/chronicle'
@@ -80,7 +81,10 @@ export default function ArchivePage() {
  const [sort, setSort] = useState<'recent' | 'name' | 'rarity'>('recent')
  const [selectedId, setSelectedId] = useState<string | null>(null)
  const [page, setPage] = useState(1)
- const [compendiumKind, setCompendiumKind] = useState<'attributes' | 'abilities' | 'crafts' | 'resources' | 'conditions'>('abilities')
+ const [compendiumKind, setCompendiumKind] = useState<
+   'attributes' | 'aptitudes' | 'abilities' | 'readySkills' | 'crafts' | 'resources' | 'conditions'
+ >('abilities')
+ const [compendiumVisible, setCompendiumVisible] = useState(60)
  const [targetCharId, setTargetCharId] = useState('')
  const { compendium } = useCompendium()
  const [savedGrimoireIds, setSavedGrimoireIds] = useState<string[]>([])
@@ -398,7 +402,9 @@ export default function ArchivePage() {
  {(
  [
  { id: 'attributes', label: `Atributos (${compendium.attributes.length})` },
- { id: 'abilities', label: `Habilidades (${compendium.abilities.length})` },
+ { id: 'aptitudes', label: `Aptidões (${compendium.aptitudes?.length ?? 0})` },
+ { id: 'abilities', label: `Habilidades (${compendium.abilities.filter((row) => !row.parentKey).length})` },
+ { id: 'readySkills', label: `Habilidades prontas (${compendium.readySkills?.length ?? 0})` },
  { id: 'crafts', label: `Ofícios (${compendium.crafts.length})` },
  { id: 'resources', label: `Recursos (${compendium.resources.length})` },
  { id: 'conditions', label: `Condições (${compendium.conditions.length})` },
@@ -407,7 +413,10 @@ export default function ArchivePage() {
  <button
  key={cat.id}
  type="button"
- onClick={() => setCompendiumKind(cat.id)}
+ onClick={() => {
+ setCompendiumKind(cat.id)
+ setCompendiumVisible(60)
+ }}
  className={`tab-feudal tracking-wider uppercase ${
  compendiumKind === cat.id ? 'tab-feudal--active' : ''
  }`}
@@ -417,19 +426,39 @@ export default function ArchivePage() {
  ))}
  </div>
  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
- {compendium[compendiumKind]
- .filter((entry) => {
- const q = query.trim().toLowerCase()
+ {(() => {
+ const source =
+ compendiumKind === 'abilities'
+ ? compendium.abilities.filter((row) => !row.parentKey)
+ : compendiumKind === 'readySkills'
+ ? (compendium.readySkills ?? [])
+ : (compendium[compendiumKind] ?? [])
+ const q = foldLookup(query.trim())
+ const matched = source.filter((entry) => {
  if (!q) return true
- return (
- entry.name.toLowerCase().includes(q) ||
- entry.description.toLowerCase().includes(q) ||
- (entry.groupName ?? '').toLowerCase().includes(q)
+ const parentName =
+ (compendium.aptitudes ?? []).find((aptitude) => foldLookup(aptitude.itemKey) === foldLookup(entry.parentKey) || foldLookup(aptitude.name) === foldLookup(entry.parentKey))
+ ?.name ?? ''
+ return [entry.name, entry.description, entry.groupName ?? '', parentName, entry.parentKey ?? ''].some((part) =>
+ foldLookup(part).includes(q),
  )
  })
- .slice(0, 60)
- .map((entry) => (
- <article key={entry.id} className="mesa-panel space-y-1.5 p-4">
+ const shown = matched.slice(0, compendiumVisible)
+ return (
+ <>
+ <p className="sm:col-span-2 lg:col-span-3 text-xs text-on-surface-variant">
+ {shown.length} de {matched.length} no filtro atual
+ </p>
+ {shown.map((entry) => {
+ const parentFold = foldLookup(entry.parentKey)
+ const parentLabel =
+ parentFold === 'livre' || parentFold === 'pessoa_livre'
+ ? 'Pessoa livre'
+ : (compendium.aptitudes ?? []).find(
+ (aptitude) => foldLookup(aptitude.itemKey) === parentFold || foldLookup(aptitude.name) === parentFold,
+ )?.name
+ return (
+ <article key={entry.id || `${entry.kind ?? compendiumKind}:${entry.itemKey ?? entry.name}`} className="mesa-panel space-y-1.5 p-4">
  <div className="flex items-start justify-between gap-2">
  <h3 className="font-serif text-base text-on-surface">{entry.name}</h3>
  <span className="rounded border border-secondary/35 bg-secondary/10 px-2 py-0.5 text-[10px] uppercase text-secondary">
@@ -437,11 +466,22 @@ export default function ArchivePage() {
  </span>
  </div>
  <p className="text-xs leading-relaxed text-on-surface-variant">{entry.description}</p>
- {entry.parentKey ? (
- <p className="text-[11px] text-outline">Base: {entry.parentKey}</p>
- ) : null}
+ {parentLabel ? <p className="text-[11px] text-outline">Base: {parentLabel}</p> : null}
  </article>
- ))}
+ )
+ })}
+ {matched.length > shown.length ? (
+ <button
+ type="button"
+ className="btn-secondary sm:col-span-2 lg:col-span-3 text-xs"
+ onClick={() => setCompendiumVisible((count) => count + 60)}
+ >
+ Carregar mais
+ </button>
+ ) : null}
+ </>
+ )
+ })()}
  </div>
  </section>
  ) : (

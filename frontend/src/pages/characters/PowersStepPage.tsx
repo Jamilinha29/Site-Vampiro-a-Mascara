@@ -4,23 +4,21 @@ import { DotRating } from '../../components/domain/DotRating'
 import { useToast } from '../../components/ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import {
-  abilityBandAllotment,
   abilitySlotLimits,
   canRaiseAbility,
-  countActiveAbilities,
   countTotalAbilityPoints,
   INITIAL_APTITUDE_POINTS,
 } from '../../lib/characterAbilityRules'
 import { OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
 import { normalizeKeySlug } from '../../lib/spreadsheetImport'
 import {
+  canonicalizeAptitudeKey,
   evaluatePlayerSkillLimit,
   getCraftCompetenceBonuses,
   isSpecialtyCompatibleWithCharacter,
   normalizeCraftCompetenceKey,
 } from '../../lib/valdombraRules'
 import {
-  ABILITY_GROUPS,
   MAX_CREATION_SPECIALTIES,
   MAX_SPECIALTIES_PER_ORIGIN,
   useCharacterWizardStore,
@@ -41,7 +39,7 @@ function normalizeAbilityCategory(raw: string | null | undefined): AbilityCatego
 }
 
 export default function PowersStepPage() {
-  const { compendium } = useCompendium()
+  const { compendium, catalogState } = useCompendium()
   const { push } = useToast()
   const creationLevel = useCharacterWizardStore((s) => s.startLevel)
   const species = useCharacterWizardStore((s) => s.species)
@@ -75,9 +73,9 @@ export default function PowersStepPage() {
           : 'Outras espécies'
 
   const limits = abilitySlotLimits(creationLevel)
-  const band = abilityBandAllotment(creationLevel)
 
   const resolvedGroups = useMemo(() => {
+    if (catalogState !== 'ready') return []
     const aptitudeRows = compendium.aptitudes ?? []
     if (aptitudeRows.length > 0) {
       const buckets: Record<AbilityCategory, Array<{ key: string; label: string }>> = {
@@ -89,7 +87,7 @@ export default function PowersStepPage() {
         if (row.status && row.status !== 'approved' && row.status !== 'partial') continue
         const cat = normalizeAbilityCategory(row.groupName) ?? 'Perícias'
         buckets[cat].push({
-          key: row.itemKey || normalizeKeySlug(row.name) || row.name,
+          key: canonicalizeAptitudeKey(row.itemKey || row.name) ?? (row.itemKey || normalizeKeySlug(row.name) || row.name),
           label: row.name,
         })
       }
@@ -120,14 +118,8 @@ export default function PowersStepPage() {
       if (groups.some((g) => g.items.length > 0)) return groups
     }
 
-    return ABILITY_GROUPS.map((g) => ({
-      category: g.category,
-      items: g.items.map((item) => ({
-        key: item.key,
-        label: item.label,
-      })),
-    }))
-  }, [compendium.aptitudes, compendium.abilities])
+    return []
+  }, [catalogState, compendium.aptitudes, compendium.abilities])
 
   const allAbilityKeys = useMemo(
     () => resolvedGroups.flatMap((g) => g.items),
@@ -266,30 +258,19 @@ export default function PowersStepPage() {
       <Section
         number="01"
         title="Aptidões"
-        hint={`Distribua até ${INITIAL_APTITUDE_POINTS} pontos totais — limites de slots por grupo: ${band.Talentos} talentos, ${band.Perícias} perícias e ${band.Conhecimentos} conhecimentos. Especialidades — até ${MAX_CREATION_SPECIALTIES}, sendo ${MAX_SPECIALTIES_PER_ORIGIN} por aptidão.`}
+        hint={`Distribua livremente até ${INITIAL_APTITUDE_POINTS} pontos totais entre qualquer aptidão — máximo individual de ${limits.maxDotsAtPick} pontos por aptidão. Especialidades — até ${MAX_CREATION_SPECIALTIES}, sendo ${MAX_SPECIALTIES_PER_ORIGIN} por aptidão.`}
         tracker={`Pontos restantes: ${remainingAptitudePoints} de ${INITIAL_APTITUDE_POINTS}`}
       >
         <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
           {resolvedGroups.map((group) => {
-            const cap = limits[group.category]
-            const used = countActiveAbilities(abilities, group.items)
-            const remaining = Math.max(0, cap - used)
+            const groupPoints = group.items.reduce((sum, item) => sum + Math.max(0, abilities[item.key] ?? 0), 0)
             return (
               <span
                 key={group.category}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold ${
-                  remaining === 0
-                    ? 'border-success/40 bg-success/12 text-success'
-                    : 'border-accent-primary/40 bg-accent-primary/12 text-text-primary'
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-accent-primary/40 bg-accent-primary/12 px-3 py-1 font-semibold text-text-primary"
               >
                 <span>{group.category}:</span>
-                <span>
-                  {used} de {cap}
-                </span>
-                <span className="text-[10px] font-normal opacity-85">
-                  · {remaining === 0 ? 'completo' : `${remaining} rest.`}
-                </span>
+                <span>{groupPoints} pts</span>
               </span>
             )
           })}
@@ -323,8 +304,7 @@ export default function PowersStepPage() {
         <div className="grid gap-4 lg:grid-cols-3 lg:items-stretch">
           {resolvedGroups.map((group) => {
             const category = group.category as AbilityCategory
-            const used = countActiveAbilities(abilities, group.items)
-            const cap = limits[category]
+            const groupPoints = group.items.reduce((sum, item) => sum + Math.max(0, abilities[item.key] ?? 0), 0)
             return (
               <div key={group.category} className="flex h-full min-w-0 flex-col rounded-lg border border-border-subtle bg-bg-inset/50 p-4">
                 <div className="mb-3 flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
@@ -332,7 +312,7 @@ export default function PowersStepPage() {
                     {group.category}
                   </h3>
                   <span className="badge-neutral">
-                    {used} de {cap} · até {limits.maxDotsAtPick} pt
+                    {groupPoints} pts · até {limits.maxDotsAtPick} por aptidão
                   </span>
                 </div>
                 <ul className="space-y-2">

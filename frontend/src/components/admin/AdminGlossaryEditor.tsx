@@ -7,6 +7,8 @@ import {
   MAGIC_TYPES,
   MAX_ATTRIBUTE_MODS,
   MONSTER_TYPES,
+  EQUIPMENT_TYPES,
+  CONSUMABLE_KINDS,
   RELIC_AMULET_TYPES,
   THREAT_LEVELS,
   defaultCreatureStats,
@@ -16,7 +18,7 @@ import {
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import type { AttributeMod, ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
 import { api } from '../../services/api'
-import { useReferenceNames } from '../../hooks/useReferenceNames'
+import { useReferenceGroups, useReferenceNames } from '../../hooks/useReferenceNames'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
 import { FileDropzone } from '../ui/FileDropzone'
@@ -31,6 +33,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
   const [editingId, setEditingId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
   const [classification, setClassification] = useState<GlossaryClassId>('grimoire')
+  const [pricedKind, setPricedKind] = useState<'' | 'equipment' | 'consumable' | 'material'>('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [imageUrl, setImageUrl] = useState<string | undefined>()
@@ -39,8 +42,9 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
   const [threatLevel, setThreatLevel] = useState<ThreatLevelId>('comum')
   const [hpMax, setHpMax] = useState(40)
   const [manaMax, setManaMax] = useState(20)
-  const monsterNames = useReferenceNames('monster_type', MONSTER_TYPES)
+  const monsterNames = useReferenceGroups('monster_type', MONSTER_TYPES)
   const magicNames = useReferenceNames('magic', MAGIC_TYPES)
+  const equipmentNames = useReferenceGroups('equipment_type', EQUIPMENT_TYPES)
   const relicNames = useReferenceNames('relic', RELIC_AMULET_TYPES)
   const [relicAmuletType, setRelicAmuletType] = useState<string>(RELIC_AMULET_TYPES[0])
   const [magicType, setMagicType] = useState<string>(MAGIC_TYPES[0])
@@ -173,7 +177,10 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
   }
 
   function loadItem(item: ChronicleEntity) {
-    const cls = (item.classification ?? (item.kind === 'monster' ? 'monster' : 'grimoire')) as GlossaryClassId
+    const storedClass = String(item.classification ?? '')
+    const cls = (
+      storedClass === 'magic' ? 'grimoire' : storedClass || (item.kind === 'monster' ? 'monster' : 'grimoire')
+    ) as GlossaryClassId
     setEditingId(item.id)
     setClassification(cls)
     setName(item.name)
@@ -247,6 +254,9 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
             ? 'relics'
             : 'chronicles',
       bestiaryTier: isMonster ? bestiaryTier : undefined,
+      ...(pricedKind
+        ? { extraMetadata: { pricedItemKind: pricedKind, pricedItemType: creatureType } }
+        : {}),
     }
 
     if (isMonster) {
@@ -440,6 +450,32 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
           />
         </label>
       </div>
+
+      {classification !== 'monster' ? (
+        <label className="block text-xs uppercase text-on-surface-variant">
+          Tipo de item com preço
+          <select
+            className="input-feudal mt-1 normal-case"
+            value={pricedKind}
+            onChange={(e) => setPricedKind(e.target.value as '' | 'equipment' | 'consumable' | 'material')}
+          >
+            <option value="">Sem preço de vitrine</option>
+            <option value="equipment">Equipamento</option>
+            <option value="consumable">Consumível</option>
+            <option value="material">Material</option>
+          </select>
+          {pricedKind === 'equipment' ? (
+            <span className="mt-1 block text-[11px] normal-case text-on-surface-variant">
+              Categorias de equipamento: {equipmentNames.slice(0, 8).join(', ')}
+            </span>
+          ) : null}
+          {pricedKind === 'consumable' ? (
+            <span className="mt-1 block text-[11px] normal-case text-on-surface-variant">
+              {CONSUMABLE_KINDS.map((item) => item.label).join(' · ')}
+            </span>
+          ) : null}
+        </label>
+      ) : null}
 
       {classification !== 'monster' && shopCatalog.length > 0 ? (
         <label className="block text-xs uppercase text-on-surface-variant">
@@ -836,7 +872,7 @@ export function AdminGlossaryEditor({ importSlot }: { importSlot?: ReactNode } =
               className={`tab-feudal uppercase tracking-wider ${editorMode === 'import' ? 'tab-feudal--active' : ''}`}
               onClick={() => setEditorMode('import')}
             >
-              Importar planilha
+              Importar rascunhos
             </button>
           </div>
           {editorMode === 'manual' ? formPanel : importSlot}

@@ -879,17 +879,36 @@ describe('Funcionalidades 2 — Progressão 0–20, Limite de Habilidades, Traç
     expect(afterItem.effects?.some((e) => e.id === condVeneno.effect.id)).toBe(false)
     expect(afterItem.inventory?.find((i) => i.id === 'antidote-1')?.quantity).toBe(1)
 
-    // Caminho 3 — Atendimento / Purificação por NPC Especialista (Irmã Beatrix + 10 prata) remove Amaldiçoado
+    // Caminho 3 — Atendimento por NPC habilitado (tarifa configurada de 10 prata) remove Amaldiçoado
+    const carer = await createEntity({
+      kind: 'npc',
+      name: 'Irmã Beatrix',
+      description: 'Curadora habilitada na prova.',
+      visibility: 'draft',
+      ownerEmail: gmEmail,
+      extraMetadata: {
+        careEnabled: 'sim',
+        careSpecialty: 'Purificação e exorcismo',
+        careConditions: 'amaldicoado',
+        careTariffCompletaAmount: '10',
+        careTariffCompletaCoin: 'silver',
+      },
+    })
+    const quote = await request(app)
+      .get(`/api/v1/admin/chronicle/sessions/${session.id}/npc-care/options`)
+      .query({ characterId: patient.id, npcId: carer.id, careType: 'completa', conditionIds: condMaldicao.effect.id })
+      .set('Authorization', `Bearer ${gmToken}`)
+    expect(quote.status).toBe(200)
     const npcCure = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/npc-care`)
       .set('Authorization', `Bearer ${gmToken}`)
       .send({
         characterId: patient.id,
+        npcId: carer.id,
+        careType: 'completa',
         conditionIds: [condMaldicao.effect.id],
-        npcName: 'Irmã Beatrix',
-        npcSpecialty: 'Purificação e exorcismo',
-        costCoin: 'silver',
-        costAmount: 10,
+        quoteVersion: quote.body.quote.quoteVersion,
+        operationId: 'npc-care-beatrix-maldicao',
       })
     expect(npcCure.status).toBe(200)
     expect(npcCure.body.removed).toHaveLength(1)

@@ -10,7 +10,7 @@ import type { ProfileCharacterSummary } from '../../types/profile'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 
-type FilterId = 'all' | 'vampire' | 'mortal' | 'other'
+type FilterId = 'all' | 'vampire' | 'mortal' | 'other' | 'dead'
 
 function CharacterCard({
   item,
@@ -46,7 +46,7 @@ function CharacterCard({
       <div className="flex gap-3">
         <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg-inset">
           {item.portraitUrl ? (
-            <img src={item.portraitUrl} alt="" className="h-full w-full object-cover" />
+            <img src={item.portraitUrl} alt="" className={`h-full w-full object-cover ${item.deceased ? 'grayscale' : ''}`} />
           ) : (
             <span className="material-symbols-outlined text-2xl text-outline" aria-hidden="true">
               face
@@ -64,7 +64,9 @@ function CharacterCard({
           {blurb ? <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">{blurb}</p> : null}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Nv {item.level}</span>
-            {liveTable ? (
+            {item.deceased ? (
+              <span className="badge-crimson">Morto · Somente leitura</span>
+            ) : liveTable ? (
               <span className="badge-crimson" title={item.activeTable?.title || undefined}>
                 Ativo na mesa{item.activeTable?.title ? ` — ${item.activeTable.title}` : ''}
               </span>
@@ -73,8 +75,19 @@ function CharacterCard({
                 Inscrito na mesa{item.activeTable?.title ? ` — ${item.activeTable.title}` : ''}
               </span>
             ) : null}
-            {item.isPrimary ? <span className="badge-gold">Principal</span> : null}
+            {!item.deceased && item.isPrimary ? <span className="badge-gold">Principal</span> : null}
           </div>
+          {item.deceased ? (
+            <div className="mt-1.5 space-y-0.5 text-[11px] text-on-surface-variant">
+              {item.deathDate ? (
+                <p>Falecimento: {new Date(item.deathDate).toLocaleDateString('pt-BR')}</p>
+              ) : null}
+              {item.successorCharacterName ? (
+                <p>Sucessor: <span className="text-secondary">{item.successorCharacterName}</span></p>
+              ) : null}
+              {item.inheritanceSummary ? <p className="line-clamp-2">{item.inheritanceSummary}</p> : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -83,12 +96,12 @@ function CharacterCard({
       </div>
 
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
-        {!item.isPrimary ? (
+        {!item.deceased && !item.isPrimary ? (
           <button type="button" className="btn-secondary text-xs" disabled={busy} onClick={onSetPrimary}>
             Definir como principal
           </button>
         ) : null}
-        {needPickHome ? (
+        {!item.deceased && needPickHome ? (
           <button
             type="button"
             className={`text-xs ${item.showOnHome ? 'btn-primary' : 'btn-secondary'}`}
@@ -99,7 +112,7 @@ function CharacterCard({
           </button>
         ) : null}
         <Link to={`/user/characters/${item.id}?view=ficha`} className="btn-primary ml-auto">
-          Ficha
+          {item.deceased ? 'Consultar memorial' : 'Ficha'}
         </Link>
       </div>
     </article>
@@ -127,26 +140,32 @@ export default function PlayerCharactersPage() {
   })
 
   const characters = useMemo(() => profile?.characters ?? [], [profile?.characters])
-  const needPickHome = characters.length > 10
-  const homeCount = characters.filter((c) => c.showOnHome).length
+  const activeCharacters = useMemo(() => characters.filter((c) => !c.deceased), [characters])
+  const deadCharacters = useMemo(() => characters.filter((c) => Boolean(c.deceased)), [characters])
+  const needPickHome = activeCharacters.length > 10
+  const homeCount = activeCharacters.filter((c) => c.showOnHome).length
 
   const counts = useMemo(() => {
-    const vampire = characters.filter((c) => resolveSheetKind(c.species) === 'vampire').length
-    const mortal = characters.filter((c) => resolveSheetKind(c.species) === 'mortal').length
-    const other = characters.filter((c) => resolveSheetKind(c.species) === 'other').length
-    return { all: characters.length, vampire, mortal, other }
-  }, [characters])
+    const vampire = activeCharacters.filter((c) => resolveSheetKind(c.species) === 'vampire').length
+    const mortal = activeCharacters.filter((c) => resolveSheetKind(c.species) === 'mortal').length
+    const other = activeCharacters.filter((c) => resolveSheetKind(c.species) === 'other').length
+    return { all: activeCharacters.length, vampire, mortal, other, dead: deadCharacters.length }
+  }, [activeCharacters, deadCharacters.length])
 
-  const filtered = characters.filter((c) => {
-    if (filter === 'all') return true
-    return resolveSheetKind(c.species) === filter
-  })
+  const filtered =
+    filter === 'dead'
+      ? deadCharacters
+      : activeCharacters.filter((c) => {
+          if (filter === 'all') return true
+          return resolveSheetKind(c.species) === filter
+        })
 
   const filters: { id: FilterId; label: string; count: number }[] = [
     { id: 'all', label: 'Todos', count: counts.all },
     { id: 'vampire', label: 'Vampiros', count: counts.vampire },
     { id: 'mortal', label: 'Caçadores', count: counts.mortal },
     { id: 'other', label: 'Outras espécies', count: counts.other },
+    { id: 'dead', label: 'Mortos', count: counts.dead },
   ]
 
   return (

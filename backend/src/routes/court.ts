@@ -17,6 +17,7 @@ import {
   refreshEntitiesFromDatabase,
   requireSessionManager,
   requireSessionParticipant,
+  requireSeatedOpenSessionForAction,
   resolveCatalogScopeForViewer,
   sharesAnyManagedSession,
   syncSessionsIfStale,
@@ -67,8 +68,25 @@ import {
 } from '../services/profileStore.js'
 import {
   applyCraftDiscountToPriceParts,
+  findExactCraftSpecialization,
+  hasExactBlacksmithCraft,
   matchCharacterCraftForShopItem,
+  normalizeCraftExactKey,
+  resolveCharacterWorkshopShortcuts,
 } from '../services/valdombraRules.js'
+import {
+  getWorkshopConfig,
+  listEnabledWorkshopNpcs,
+  listWorkshopRecipesForPlayer,
+  syncWorkshopRecipesIfStale,
+} from '../services/workshopRecipes.js'
+import {
+  cancelWorkshopOrder,
+  createWorkshopOrder,
+  evaluateRecipeAvailabilityForCharacter,
+  listWorkshopOrdersForCharacter,
+  withdrawWorkshopOrder,
+} from '../services/workshopOrders.js'
 
 export const courtRouter = Router()
 courtRouter.use(requireUser)
@@ -298,7 +316,7 @@ courtRouter.get('/session-board', async (req, res, next) => {
 
 courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
   try {
-    await refreshEntitiesFromDatabase()
+    await Promise.all([refreshEntitiesFromDatabase(), syncWorkshopRecipesIfStale().catch(() => undefined)])
     const session = requireSessionParticipant(req.params.sessionId, req.user!)
     const characterId = typeof req.query.characterId === 'string' ? req.query.characterId : undefined
     const seat = (session.seats ?? []).find(
@@ -324,8 +342,36 @@ courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
           e.shopCategory === 'services') &&
         entityMatchesCatalogScope(e, contexts),
     )
+    const blacksmithSpec = findExactCraftSpecialization(activeChar?.identity, 'ferreiro')
+    const blacksmithRecipes = listWorkshopRecipesForPlayer({
+      email: req.user!.email,
+      sessionId: req.params.sessionId,
+      craftKey: 'ferreiro',
+      includePendingReview: true,
+    }).map((recipe) => ({
+      ...recipe,
+      availability: evaluateRecipeAvailabilityForCharacter({
+        recipe,
+        inventory: activeChar?.inventory ?? [],
+      }),
+    }))
+    const orders = activeChar
+      ? await listWorkshopOrdersForCharacter({
+          email: req.user!.email,
+          characterId: activeChar.id,
+          sessionId: req.params.sessionId,
+        })
+      : []
+
     res.json({
       level,
+      canAccessOwnForge: hasExactBlacksmithCraft(activeChar?.identity),
+      blacksmithSpec,
+      workshopShortcuts: resolveCharacterWorkshopShortcuts(activeChar?.identity),
+      blacksmithNpcs: listEnabledWorkshopNpcs({ craftKey: 'ferreiro' }),
+      workshopConfig: getWorkshopConfig(),
+      recipes: blacksmithRecipes,
+      orders,
       commerce: goods.map((item) => {
         const discountMatch = matchCharacterCraftForShopItem(activeChar, item)
         const rawParts = entityPriceParts(item)
@@ -338,6 +384,7 @@ courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
           description: item.description,
           shopCategory: item.shopCategory,
           rarity: item.rarity ?? 'comum',
+          originalRarityLabel: item.extraMetadata?.originalRarity ?? null,
           priceGold: item.priceGold ?? 0,
           priceSilver: item.priceSilver ?? 0,
           priceCopper: item.priceCopper ?? 0,
@@ -351,6 +398,158 @@ courtRouter.get('/sessions/:sessionId/ferreiro', async (req, res, next) => {
       }),
       auctions: await listAuctions(req.params.sessionId),
     })
+  } catch (e) {
+    next(e)
+  }
+})
+
+courtRouter.get('/sessions/:sessionId/workshops', async (req, res, next) => {
+  try {
+    await Promise.all([refreshEntitiesFromDatabase(), syncWorkshopRecipesIfStale().catch(() => undefined)])
+    const session = requireSessionParticipant(req.params.sessionId, req.user!)
+    const craftKeyRaw = typeof req.query.craftKey === 'string' ? req.query.craftKey : ''
+    const craftKey = normalizeCraftExactKey(craftKeyRaw)
+    const characterId = typeof req.query.characterId === 'string' ? req.query.characterId : undefined
+    const seat = (session.seats ?? []).find(
+      (s) => !s.leftAt && s.email.toLowerCase() === req.user!.email.toLowerCase(),
+    )
+    const effectiveCharId = seat?.characterId ?? characterId
+    const chars = listCharacters(req.user!.email)
+    const activeChar =
+      (effectiveCharId ? chars.find((c) => c.id === effectiveCharId) : null) ??
+      chars.find((c) => c.isPrimary) ??
+      chars[0] ??
+      null
+    const shortcuts = resolveCharacterWorkshopShortcuts(activeChar?.identity)
+    const activeSpec = craftKey ? findExactCraftSpecialization(activeChar?.identity, craftKey) : null
+    const recipes = listWorkshopRecipesForPlayer({
+      email: req.user!.email,
+      sessionId: req.params.sessionId,
+      craftKey: craftKey || undefined,
+      includePendingReview: true,
+    }).map((recipe) => ({
+      ...recipe,
+      availability: evaluateRecipeAvailabilityForCharacter({
+        recipe,
+        inventory: activeChar?.inventory ?? [],
+      }),
+    }))
+    const orders = activeChar
+      ? await listWorkshopOrdersForCharacter({
+          email: req.user!.email,
+          characterId: activeChar.id,
+          sessionId: req.params.sessionId,
+        })
+      : []
+
+    res.json({
+      craftKey: craftKey || null,
+      hasOwnWorkshopAccess: Boolean(activeSpec),
+      activeSpec,
+      shortcuts,
+      npcs: listEnabledWorkshopNpcs({ craftKey: craftKey || undefined }),
+      workshopConfig: getWorkshopConfig(),
+      recipes,
+      orders,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+courtRouter.post('/sessions/:sessionId/workshop-orders', async (req, res, next) => {
+  try {
+    await refreshEntitiesFromDatabase()
+    const body = z
+      .object({
+        characterId: z.string().min(1).max(160),
+        recipeId: z.string().min(1).max(160),
+        artisanType: z.enum(['npc', 'self']),
+        artisanNpcId: z.string().min(1).max(160).optional(),
+        craftKey: z.string().max(120).optional(),
+        selectedAlternatives: z.record(z.string(), z.string()).optional(),
+        operationId: z.string().trim().min(4).max(160).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const chars = listCharacters(req.user!.email)
+    const activeChar = chars.find((c) => c.id === body.characterId)
+    const seated = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: body.characterId,
+      sessionId: req.params.sessionId,
+      requireAlive: true,
+      characterHpCurrent: activeChar?.hp.current,
+    })
+
+    const result = await createWorkshopOrder({
+      email: req.user!.email,
+      characterId: body.characterId,
+      sessionId: seated.id,
+      recipeId: body.recipeId,
+      artisanType: body.artisanType,
+      artisanNpcId: body.artisanNpcId,
+      craftKey: body.craftKey,
+      selectedAlternatives: body.selectedAlternatives,
+      operationId: body.operationId,
+    })
+    res.status(result.replayed ? 200 : 201).json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+courtRouter.post('/sessions/:sessionId/workshop-orders/:orderId/cancel', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        characterId: z.string().min(1).max(160),
+        reason: z.string().max(240).optional(),
+      })
+      .parse(req.body ?? {})
+    requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: body.characterId,
+      sessionId: req.params.sessionId,
+    })
+    const result = await cancelWorkshopOrder({
+      orderId: req.params.orderId,
+      email: req.user!.email,
+      characterId: body.characterId,
+      reason: body.reason,
+    })
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+courtRouter.post('/sessions/:sessionId/workshop-orders/:orderId/withdraw', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        characterId: z.string().min(1).max(160),
+      })
+      .parse(req.body ?? {})
+    const chars = listCharacters(req.user!.email)
+    const activeChar = chars.find((c) => c.id === body.characterId)
+    const seated = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: body.characterId,
+      sessionId: req.params.sessionId,
+      requireAlive: true,
+      characterHpCurrent: activeChar?.hp.current,
+    })
+    const result = await withdrawWorkshopOrder({
+      orderId: req.params.orderId,
+      email: req.user!.email,
+      characterId: body.characterId,
+      sessionId: seated.id,
+    })
+    res.json(result)
   } catch (e) {
     next(e)
   }

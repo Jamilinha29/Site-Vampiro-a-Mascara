@@ -96,7 +96,7 @@ export default function SessionsPage() {
  enabled: boardSearch.trim().length > 0,
  })
 
- const characters = profile?.characters ?? []
+ const characters = (profile?.characters ?? []).filter((c) => !c.deceased)
 
  const confirm = useMutation({
  mutationFn: ({ sessionId, code }: { sessionId: string; code?: string }) =>

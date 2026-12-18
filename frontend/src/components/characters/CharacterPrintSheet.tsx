@@ -1,22 +1,26 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import type { ChronicleEntity } from '../../types/chronicle'
-import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
+import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import { ABILITY_GROUPS, ATTRIBUTE_GROUPS } from '../../stores/characterWizardStore'
 import { readSheetStat, SHEET_VIRTUES } from '../../lib/characterSheetStats'
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import { computeArmorClass, sumEquippedBonuses } from '../../lib/equipmentMods'
 import {
+  OFFICIAL_APTITUDE_LABELS,
   canAccessGrimoireTab,
+  canonicalizeAptitudeKey,
   getSpeciesTraitsForCharacter,
   getSpecialtyMasteryTier,
   isConditionHidden,
   isVampireSpecies,
   normalizeCoinsFromTotalBronze,
   totalBronzeFromCoins,
+  virtueLabelsForClass,
 } from '../../lib/valdombraRules'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import './characterPrint.css'
-import type { SheetPrintTheme } from './downloadCharacterSheet'
+import { resolvePrintSpeciesBanner, type SheetPrintTheme } from './downloadCharacterSheet'
 
 export type { SheetPrintTheme }
 
@@ -38,10 +42,47 @@ const ANTECEDENTS = [
   { key: 'criados', label: 'Séquito' },
 ] as const
 
-const BANNER: Record<SheetKind, string> = {
-  vampire: 'VAMPÍRICO',
-  mortal: 'MORTAL',
-  other: 'OUTRAS RAÇAS',
+const PAGE2_MAX_SKILLS = 5
+const CONTINUATION_SKILLS_PER_PAGE = 9
+const PAGE2_MAX_INVENTORY = 8
+const CONTINUATION_INVENTORY_PER_PAGE = 22
+const CONTINUATION_GRIMOIRE_PER_PAGE = 20
+
+const INVENTORY_WRITE_ROWS = 6
+const SKILLS_WRITE_LINES = 4
+const PATRIMONY_WRITE_LINES = 5
+const LORE_WRITE_LINES = 5
+
+function sheetAsset(name: 'star' | 'divider' | 'crest', theme: SheetPrintTheme): string {
+  return theme === 'dark' ? `/Impressão_A4/${name}-light.png` : `/Impressão_A4/${name}.png`
+}
+
+function formatReadableAptitudeLabel(rawKey: string): string {
+  const canonical = canonicalizeAptitudeKey(rawKey)
+  if (canonical) return OFFICIAL_APTITUDE_LABELS[canonical]
+  return rawKey
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  if (items.length === 0) return []
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size))
+  }
+  return chunks
+}
+
+export type PrintableGrimoireEntry = {
+  id: string
+  name: string
+  description?: string
+  magicType?: string
+  rarity?: string
+  cooldownText?: string
+  metadata?: Record<string, unknown>
 }
 
 type SheetProps = {
@@ -49,31 +90,86 @@ type SheetProps = {
   playerName?: string
   theme: SheetPrintTheme
   stamp?: string | null
-  grimoireItems?: ChronicleEntity[]
+  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  children,
+  theme,
+  pageNumber,
+  totalPages,
+  stamp,
+}: {
+  children: ReactNode
+  theme: SheetPrintTheme
+  pageNumber: number
+  totalPages: number
+  stamp?: string | null
+}) {
   return (
-    <section className="gothic-page">
-      <div className="g-frame">{children}</div>
+    <section className="gothic-page" data-page={pageNumber}>
+      <div className="g-frame">
+        {children}
+        <footer className="g-crest-footer">
+          {stamp ? <span className="g-page-stamp">Emitida em {stamp}</span> : null}
+          <img className="g-orn g-crest-img" src={sheetAsset('crest', theme)} alt="" />
+          <span className="g-page-meta">
+            Folha {pageNumber} de {totalPages}
+          </span>
+        </footer>
+      </div>
     </section>
   )
 }
 
-function SheetHeader({ kind }: { kind: SheetKind }) {
+function SheetHeader({ banner, theme }: { banner: string; theme: SheetPrintTheme }) {
   return (
     <header className="g-head">
       <h1 className="g-title">
-        <img className="g-orn g-star" src="/Impressão_A4/star.png" alt="" />
+        <img className="g-orn g-star" src={sheetAsset('star', theme)} alt="" />
         VALDOMBRA
-        <img className="g-orn g-star" src="/Impressão_A4/star.png" alt="" />
+        <img className="g-orn g-star" src={sheetAsset('star', theme)} alt="" />
       </h1>
       <p className="g-sub">AS CRÔNICAS DE BELADONA — 1242</p>
-      <img className="g-orn g-divider" src="/Impressão_A4/divider.png" alt="" />
+      <img className="g-orn g-divider" src={sheetAsset('divider', theme)} alt="" />
       <div className="g-banner-wrap">
-        <p className="g-banner">{BANNER[kind]}</p>
+        <p className="g-banner">{banner}</p>
       </div>
     </header>
+  )
+}
+
+function CompactContinuationHeader({
+  characterName,
+  banner,
+  sectionTitle,
+  theme,
+}: {
+  characterName: string
+  banner: string
+  sectionTitle: string
+  theme: SheetPrintTheme
+}) {
+  return (
+    <header className="g-compact-head">
+      <span className="g-compact-brand">
+        <img className="g-orn g-compact-star" src={sheetAsset('star', theme)} alt="" />
+        VALDOMBRA · {characterName}
+      </span>
+      <span className="g-compact-meta">
+        {banner} · {sectionTitle}
+      </span>
+    </header>
+  )
+}
+
+function RuledWriteLines({ count }: { count: number }) {
+  return (
+    <div className="g-write-lines" aria-hidden="true">
+      {Array.from({ length: count }, (_, idx) => (
+        <div key={idx} className="g-write-line" />
+      ))}
+    </div>
   )
 }
 
@@ -152,8 +248,20 @@ function AbilityColumn({
   )
 }
 
-function PageOne({ character, playerName }: { character: ProfileCharacterSummary; playerName?: string }) {
-  const kind = resolveSheetKind(character.species)
+function PageOne({
+  character,
+  playerName,
+  theme,
+  totalPages,
+  stamp,
+}: {
+  character: ProfileCharacterSummary
+  playerName?: string
+  theme: SheetPrintTheme
+  totalPages: number
+  stamp?: string | null
+}) {
+  const banner = resolvePrintSpeciesBanner(character)
   const resolvedClass = resolveCharacterClass(character)
   const resources = resolveResourceProfile(
     character.species,
@@ -165,15 +273,32 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
   const idn = character.identity
   const bonuses = sumEquippedBonuses(character.inventory)
   const ca = computeArmorClass(character, bonuses)
+  const caDisplay = ca.total !== ca.base ? `${ca.total} (base ${ca.base})` : `${ca.total}`
+  const xpCurrent = Math.max(0, Math.floor(character.xp?.current ?? 0))
+  const xpTotal = Math.max(xpCurrent, Math.floor(character.xp?.total ?? xpCurrent))
+  const xpToNext = Math.floor(character.xp?.toNext ?? 100)
+  const nextLevelDisplay =
+    xpToNext <= 0
+      ? 'Nível máximo'
+      : `${xpCurrent} de ${xpToNext} (faltam ${Math.max(0, xpToNext - xpCurrent)})`
   const isVampire = isVampireSpecies(character.species)
   const humanity = readSheetStat(stats, 'humanidade', isVampire ? 0 : 10)
+  const classVirtueLabels = virtueLabelsForClass(resolvedClass)
   const virtues = resources.showDreamEssence
     ? [
         { key: 'nobreza', label: 'Nobreza' },
         { key: 'coragem', label: 'Coragem' },
         { key: 'esperteza', label: 'Esperteza' },
       ]
-    : SHEET_VIRTUES
+    : SHEET_VIRTUES.map((v) => ({
+        key: v.key,
+        label:
+          v.key === 'consciencia'
+            ? classVirtueLabels.consciencia
+            : v.key === 'autocontrole'
+              ? classVirtueLabels.autocontrole
+              : classVirtueLabels.coragem,
+      }))
   const talentos = ABILITY_GROUPS.find((group) => group.category === 'Talentos')
   const pericias = ABILITY_GROUPS.find((group) => group.category === 'Perícias')
   const conhecimentos = ABILITY_GROUPS.find((group) => group.category === 'Conhecimentos')
@@ -181,11 +306,11 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
   const specialtiesMap = idn?.specialties ?? {}
   const specialtyLines = Object.entries(specialtiesMap)
     .filter(([, list]) => list.length > 0)
-    .map(([k, list]) => `${k}: ${list.join(' · ')}`)
+    .map(([k, list]) => `${formatReadableAptitudeLabel(k)}: ${list.join(' · ')}`)
 
   return (
-    <Frame>
-      <SheetHeader kind={kind} />
+    <Frame theme={theme} pageNumber={1} totalPages={totalPages} stamp={stamp}>
+      <SheetHeader banner={banner} theme={theme} />
       <div className="g-body">
         <div className="g-top">
           <div className="g-portrait">
@@ -200,18 +325,16 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
               <IdLine label="Comportamento" value={idn?.demeanor} />
               <IdLine label="Conceito" value={idn?.concept} />
               <IdLine label="Condição social" value={idn?.socialRank} />
+              <IdLine label="Nível" value={character.level} />
             </div>
             <div>
               <IdLine label="Espécie" value={character.species} />
               <IdLine label="Linhagem" value={character.clan} />
-              <IdLine label="Nível" value={character.level} />
               <IdLine label="Classe" value={resolvedClass} />
-              <IdLine label="CA" value={`${ca.total} — base ${ca.base}`} />
+              <IdLine label="CA" value={caDisplay} />
               <IdLine label="HP" value={`${Math.floor(character.hp.current)} de ${Math.floor(character.hp.max)}`} />
-              <IdLine
-                label="XP"
-                value={`${Math.floor(character.xp?.current ?? 0)} de ${Math.floor(character.xp?.toNext ?? 100)}`}
-              />
+              <IdLine label="XP total" value={xpTotal} />
+              <IdLine label="Próximo nível" value={nextLevelDisplay} />
             </div>
           </div>
         </div>
@@ -222,12 +345,15 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
             {ATTRIBUTE_GROUPS.map((group) => (
               <div key={group.category} className="g-attr-col">
                 <h3>{group.category}</h3>
-                {group.items.map((item) => (
-                  <div key={item.key} className="g-ab">
-                    <span className="g-ab-name">{item.label}</span>
-                    <FilledDots value={readSheetStat(stats, item.key, 0)} />
-                  </div>
-                ))}
+                {group.items.map((item) => {
+                  const val = readSheetStat(stats, item.key, 0)
+                  return (
+                    <div key={item.key} className="g-ab">
+                      <span className="g-ab-name">{item.label}</span>
+                      <FilledDots value={val} max={Math.max(5, val)} />
+                    </div>
+                  )
+                })}
               </div>
             ))}
           </div>
@@ -275,12 +401,13 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
           <div className="g-box">
             <h3>Identidade Complementar</h3>
             <IdLine label="Religião" value={idn?.faith} />
+            {idn?.hunterOrderName ? <IdLine label="Ordem de Caça" value={idn.hunterOrderName} /> : null}
             <IdLine label="Residência" value={idn?.residence} />
             <IdLine label="Facção" value={idn?.house} />
             <IdLine label="Senhor" value={idn?.sire} />
             <IdLine label="Idioma adicional" value={idn?.extraLanguage} />
             <IdLine label="Subclasse I" value={character.subclass} />
-            <IdLine label="Subclasse II" value={character.secondarySubclass} />
+            {character.secondarySubclass ? <IdLine label="Subclasse II" value={character.secondarySubclass} /> : null}
           </div>
           <div className="g-box">
             <h3>Ofícios e Especialidades</h3>
@@ -336,16 +463,91 @@ function PageOne({ character, playerName }: { character: ProfileCharacterSummary
   )
 }
 
-function PageTwo({
+function renderSkillRows(
+  skills: NonNullable<ProfileCharacterSummary['createdSkills']>,
+  resources: ReturnType<typeof resolveResourceProfile>,
+) {
+  return (
+    <div className="g-stack">
+      {skills.map((sk) => {
+        const mod = sk.attributeMod >= 0 ? `+${sk.attributeMod}` : `${sk.attributeMod}`
+        const costs = [
+          resources.showMana && (sk.manaCost ?? 0) > 0 ? `${resources.manaLabel} ${sk.manaCost}` : null,
+          resources.showBlood && (sk.bloodCost ?? 0) > 0 ? `Sangue ${sk.bloodCost}` : null,
+          (sk.maxCharges ?? 0) > 0
+            ? `${sk.resourceName || 'Cargas'} ${sk.currentCharges ?? 0} de ${sk.maxCharges}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return (
+          <div key={sk.id} className="g-rule-line">
+            <p>
+              <strong>{sk.name}</strong> · {sk.die} + {sk.attribute} {mod}
+              {costs ? ` · ${costs}` : ''}
+            </p>
+            {sk.description ? <p className="g-cell-copy">Descrição: {sk.description}</p> : null}
+            {sk.howItWorks ? <p className="g-cell-copy">Efeito: {sk.howItWorks}</p> : null}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function renderInventoryTable(
+  items: NonNullable<ProfileCharacterSummary['inventory']>,
+  includeBlankRows: boolean,
+) {
+  return (
+    <table className="g-table">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>Qtd.</th>
+          <th>Detalhes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it) => (
+          <tr key={it.id}>
+            <td>
+              {it.name}
+              {it.equipped ? ' · Equipado' : ''}
+            </td>
+            <td>{it.quantity ?? 1}</td>
+            <td>
+              {[
+                it.rarity,
+                it.durability ? `Durab. ${it.durability.current} de ${it.durability.max}` : null,
+                it.statsLabel || null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </td>
+          </tr>
+        ))}
+        {includeBlankRows
+          ? Array.from({ length: INVENTORY_WRITE_ROWS }, (_, idx) => (
+              <tr key={`blank-inv-${idx}`} className="g-table-blank" aria-hidden="true">
+                <td />
+                <td />
+                <td />
+              </tr>
+            ))
+          : null}
+      </tbody>
+    </table>
+  )
+}
+
+function buildPrintPages({
   character,
   grimoireItems = [],
-  stamp,
 }: {
   character: ProfileCharacterSummary
-  grimoireItems?: ChronicleEntity[]
-  stamp?: string | null
+  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
 }) {
-  const kind = resolveSheetKind(character.species)
   const resolvedClass = resolveCharacterClass(character)
   const resources = resolveResourceProfile(
     character.species,
@@ -371,180 +573,303 @@ function PageTwo({
   })
   const skills = character.createdSkills ?? []
   const inventory = character.inventory ?? []
+  const studies = character.studyGrants ?? []
   const publicEffects = (character.effects ?? []).filter((e) => !isConditionHidden(e.visibility))
   const walletCoins = character.wallet
     ? normalizeCoinsFromTotalBronze(totalBronzeFromCoins(character.wallet))
     : { gold: 0, silver: 0, bronze: 0 }
+  const loreText = character.identity?.lore?.trim() || ''
 
-  return (
-    <Frame>
-      <SheetHeader kind={kind} />
-      <div className="g-body g-sheet-2">
-        <div className="g-box">
-          <h3>Traços de Espécie e Classe — {character.species}{resolvedClass ? ` · ${resolvedClass}` : ''}</h3>
-          <div className="g-grid-2">
-            {speciesTraits.map((trait) => {
-              const unlocked = character.level >= trait.unlockLevel
-              return (
-                <div key={trait.tier} className="g-card-cell">
-                  <p className="g-rule-line">
-                    <strong>
-                      Grau {trait.tier} — {trait.name}
-                    </strong>{' '}
-                    · {unlocked ? 'Desbloqueado' : `Nível ${trait.unlockLevel}`}
-                  </p>
-                  <p className="g-cell-copy">{trait.baseEffect}</p>
-                  {trait.classSynergyTitle && trait.classSynergyEffect ? (
-                    <p className="g-cell-copy">
-                      <strong>{trait.classSynergyTitle}:</strong> {trait.classSynergyEffect}
-                    </p>
-                  ) : null}
-                </div>
-              )
-            })}
-          </div>
-        </div>
+  const skillsHeading =
+    skills.length === 1 ? 'Habilidades — 1 registrada' : `Habilidades — ${skills.length} registradas`
+  const inventoryHeading =
+    inventory.length === 1 ? 'Inventário — 1 item' : `Inventário — ${inventory.length} itens`
+  const grimoireHeading =
+    grimoireItems.length === 1 ? 'Grimório — 1 registro' : `Grimório — ${grimoireItems.length} registros`
 
-        <div className="g-pair">
-          <div className="g-box">
-            <h3>Antecedentes</h3>
-            {ANTECEDENTS.map((item) => (
-              <div key={item.key} className="g-ab">
-                <span className="g-ab-name">{item.label}</span>
-                <FilledDots value={readSheetStat(stats, item.key, 0)} />
-              </div>
-            ))}
-          </div>
-          <div className="g-box">
-            <h3>Patrimônio e Moedas</h3>
-            <p className="g-rule-line">
-              <strong>Ouro:</strong> {walletCoins.gold} · <strong>Prata:</strong> {walletCoins.silver} ·{' '}
-              <strong>Bronze:</strong> {walletCoins.bronze}
-            </p>
-            <p className="g-cell-copy">
-              {character.identity?.backgroundsNote?.trim() || 'Nenhuma posse ou vínculo detalhado.'}
-            </p>
-            {publicEffects.length > 0 ? (
-              <div className="g-subblock">
-                <p className="g-lab g-lab-block">Condições Ativas</p>
-                {publicEffects.map((ef) => (
-                  <p key={ef.id} className="g-rule-line">
-                    <strong>{ef.name}</strong>
-                    {ef.remainingTurns != null ? ` · ${ef.remainingTurns} turnos` : ''}
-                    {ef.effectText ? ` — ${ef.effectText}` : ''}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
+  const fitsCompactTwoPages =
+    skills.length <= 3 &&
+    inventory.length <= 6 &&
+    (!canAccessGrimoire || grimoireItems.length <= 6) &&
+    studies.length <= 2 &&
+    loreText.length <= 260
 
-        <div className="g-box">
-          <h3>Habilidades — {skills.length} registradas</h3>
-          {skills.length === 0 ? (
-            <p className="g-cell-copy">Nenhuma habilidade registrada na ficha.</p>
-          ) : (
-            <div className="g-stack">
-              {skills.map((sk) => {
-                const mod = sk.attributeMod >= 0 ? `+${sk.attributeMod}` : `${sk.attributeMod}`
-                const costs = [
-                  resources.showMana && (sk.manaCost ?? 0) > 0 ? `${resources.manaLabel} ${sk.manaCost}` : null,
-                  resources.showBlood && (sk.bloodCost ?? 0) > 0 ? `Sangue ${sk.bloodCost}` : null,
-                  (sk.maxCharges ?? 0) > 0
-                    ? `${sk.resourceName || 'Cargas'} ${sk.currentCharges ?? 0} de ${sk.maxCharges}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-                return (
-                  <div key={sk.id} className="g-rule-line">
-                    <p>
-                      <strong>{sk.name}</strong> · {sk.die} + {sk.attribute} {mod}
-                      {costs ? ` · ${costs}` : ''}
-                    </p>
-                    {sk.description ? <p className="g-cell-copy">Descrição: {sk.description}</p> : null}
-                    {sk.howItWorks ? <p className="g-cell-copy">Efeito: {sk.howItWorks}</p> : null}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
+  const page2Skills = fitsCompactTwoPages ? skills : skills.slice(0, PAGE2_MAX_SKILLS)
+  const remainingSkills = fitsCompactTwoPages ? [] : skills.slice(PAGE2_MAX_SKILLS)
+  const page2Inventory = fitsCompactTwoPages ? inventory : inventory.slice(0, PAGE2_MAX_INVENTORY)
+  const remainingInventory = fitsCompactTwoPages ? [] : inventory.slice(PAGE2_MAX_INVENTORY)
 
-        <div className="g-box">
-          <h3>Inventário — {inventory.length} itens</h3>
-          {inventory.length === 0 ? (
-            <p className="g-cell-copy">Inventário vazio.</p>
-          ) : (
-            <table className="g-table">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th>Qtd.</th>
-                  <th>Detalhes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {inventory.map((it) => (
-                  <tr key={it.id}>
-                    <td>
-                      {it.name}
-                      {it.equipped ? ' · Equipado' : ''}
-                    </td>
-                    <td>{it.quantity ?? 1}</td>
-                    <td>
-                      {[
-                        it.rarity,
-                        it.durability ? `Durab. ${it.durability.current} de ${it.durability.max}` : null,
-                        it.statsLabel || null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        <div className="g-box">
-          <h3>Lore e História</h3>
-          <p className="g-cell-copy whitespace-pre-line">
-            {character.identity?.lore?.trim() || 'Nenhuma história pessoal registrada na ficha.'}
-          </p>
-        </div>
-
-        {canAccessGrimoire ? (
-          <div className="g-box">
-            <h3>Grimório</h3>
-            {grimoireItems.length === 0 ? (
-              <p className="g-cell-copy">Nenhuma magia ou ritual compatível catalogado.</p>
-            ) : (
-              <div className="g-grid-2">
-                {grimoireItems.slice(0, 12).map((g) => (
-                  <p key={g.id} className="g-rule-line">
-                    <strong>{g.name}</strong>
-                    {g.magicType ? ` · ${g.magicType}` : ''}
-                    {g.rarity ? ` · ${g.rarity}` : ''}
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        {stamp ? <p className="g-stamp">Emitida em {stamp}</p> : null}
-      </div>
-    </Frame>
+  const renderLoreBox = () => (
+    <div className="g-box">
+      <h3>Lore e História</h3>
+      <p className="g-cell-copy whitespace-pre-line">
+        {loreText || 'Nenhuma história pessoal registrada na ficha.'}
+      </p>
+      <RuledWriteLines count={LORE_WRITE_LINES} />
+    </div>
   )
+
+  const renderStudiesBox = () =>
+    studies.length > 0 ? (
+      <div className="g-box">
+        <h3>Estudos de Caçador</h3>
+        <div className="g-stack">
+          {studies.map((grant) => (
+            <p key={grant.grantKey} className="g-rule-line">
+              <strong>{grant.targetLabel}</strong> —{' '}
+              {grant.status === 'applied' && grant.targetKey
+                ? `+${grant.delta} em ${formatReadableAptitudeLabel(grant.targetKey)}`
+                : grant.reason || 'Revisão pendente'}
+            </p>
+          ))}
+        </div>
+      </div>
+    ) : null
+
+  const renderGrimoireBox = (
+    items: Array<ChronicleEntity | PrintableGrimoireEntry>,
+    title: string,
+  ) => (
+    <div className="g-box">
+      <h3>{title}</h3>
+      {items.length === 0 ? (
+        <p className="g-cell-copy">Nenhuma magia ou ritual compatível catalogado.</p>
+      ) : (
+        <div className="g-grid-2">
+          {items.map((g) => (
+            <p key={g.id} className="g-rule-line">
+              <strong>{g.name}</strong>
+              {g.magicType ? ` · ${g.magicType}` : ''}
+              {g.rarity ? ` · ${g.rarity}` : ''}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
+  const pageTwoContent = (
+    <div className="g-body g-sheet-2">
+      <div className="g-box">
+        <h3>
+          Traços de Espécie e Classe — {character.species}
+          {resolvedClass ? ` · ${resolvedClass}` : ''}
+        </h3>
+        <div className="g-grid-2">
+          {speciesTraits.map((trait) => {
+            const unlocked = character.level >= trait.unlockLevel
+            return (
+              <div key={trait.tier} className="g-card-cell">
+                <p className="g-rule-line">
+                  <strong>
+                    Grau {trait.tier} — {trait.name}
+                  </strong>{' '}
+                  · {unlocked ? 'Desbloqueado' : `Nível ${trait.unlockLevel}`}
+                </p>
+                <p className="g-cell-copy">{trait.baseEffect}</p>
+                {trait.classSynergyTitle && trait.classSynergyEffect ? (
+                  <p className="g-cell-copy">
+                    <strong>{trait.classSynergyTitle}:</strong> {trait.classSynergyEffect}
+                  </p>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="g-pair">
+        <div className="g-box">
+          <h3>Antecedentes</h3>
+          {ANTECEDENTS.map((item) => (
+            <div key={item.key} className="g-ab">
+              <span className="g-ab-name">{item.label}</span>
+              <FilledDots value={readSheetStat(stats, item.key, 0)} />
+            </div>
+          ))}
+        </div>
+        <div className="g-box">
+          <h3>Patrimônio e Moedas</h3>
+          <p className="g-rule-line">
+            <strong>Ouro:</strong> {walletCoins.gold} · <strong>Prata:</strong> {walletCoins.silver} ·{' '}
+            <strong>Bronze:</strong> {walletCoins.bronze}
+          </p>
+          <p className="g-cell-copy">
+            {character.identity?.backgroundsNote?.trim() || 'Nenhuma posse ou vínculo detalhado.'}
+          </p>
+          {publicEffects.length > 0 ? (
+            <div className="g-subblock">
+              <p className="g-lab g-lab-block">Condições Ativas</p>
+              {publicEffects.map((ef) => (
+                <p key={ef.id} className="g-rule-line">
+                  <strong>{ef.name}</strong>
+                  {ef.remainingTurns != null ? ` · ${ef.remainingTurns} turnos` : ''}
+                  {ef.effectText ? ` — ${ef.effectText}` : ''}
+                </p>
+              ))}
+            </div>
+          ) : null}
+          <RuledWriteLines count={PATRIMONY_WRITE_LINES} />
+        </div>
+      </div>
+
+      <div className="g-box">
+        <h3>
+          {skillsHeading}
+          {remainingSkills.length > 0 ? ' (continua)' : ''}
+        </h3>
+        {page2Skills.length === 0 ? (
+          <p className="g-cell-copy">Nenhuma habilidade registrada na ficha.</p>
+        ) : (
+          renderSkillRows(page2Skills, resources)
+        )}
+        {remainingSkills.length === 0 ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
+      </div>
+
+      <div className="g-box">
+        <h3>
+          {inventoryHeading}
+          {remainingInventory.length > 0 ? ' (continua)' : ''}
+        </h3>
+        {inventory.length === 0 ? (
+          <>
+            <p className="g-cell-copy">Inventário vazio.</p>
+            {renderInventoryTable([], true)}
+          </>
+        ) : (
+          renderInventoryTable(page2Inventory, remainingInventory.length === 0)
+        )}
+      </div>
+
+      {fitsCompactTwoPages ? (
+        <>
+          {renderLoreBox()}
+          {canAccessGrimoire ? renderGrimoireBox(grimoireItems, grimoireHeading) : null}
+          {renderStudiesBox()}
+        </>
+      ) : null}
+    </div>
+  )
+
+  const continuationPages: Array<{ title: string; content: ReactNode }> = []
+
+  if (!fitsCompactTwoPages) {
+    const skillChunks = chunkArray(remainingSkills, CONTINUATION_SKILLS_PER_PAGE)
+    skillChunks.forEach((chunk, index) => {
+      const isLast = index === skillChunks.length - 1
+      continuationPages.push({
+        title: `Habilidades (continuação ${index + 1})`,
+        content: (
+          <div className="g-body g-sheet-2">
+            <div className="g-box">
+              <h3>{skillsHeading} — Continuação</h3>
+              {renderSkillRows(chunk, resources)}
+              {isLast ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
+            </div>
+          </div>
+        ),
+      })
+    })
+
+    const inventoryChunks = chunkArray(remainingInventory, CONTINUATION_INVENTORY_PER_PAGE)
+    inventoryChunks.forEach((chunk, index) => {
+      const isLast = index === inventoryChunks.length - 1
+      continuationPages.push({
+        title: `Inventário (continuação ${index + 1})`,
+        content: (
+          <div className="g-body g-sheet-2">
+            <div className="g-box">
+              <h3>
+                {inventoryHeading} — Continuação
+                {!isLast ? ' (segue)' : ''}
+              </h3>
+              {renderInventoryTable(chunk, isLast)}
+            </div>
+          </div>
+        ),
+      })
+    })
+
+    if (canAccessGrimoire && grimoireItems.length > 8) {
+      continuationPages.push({
+        title: 'História e Registros',
+        content: (
+          <div className="g-body g-sheet-2">
+            {renderLoreBox()}
+            {renderStudiesBox()}
+          </div>
+        ),
+      })
+      const grimoireChunks = chunkArray(grimoireItems, CONTINUATION_GRIMOIRE_PER_PAGE)
+      grimoireChunks.forEach((chunk, index) => {
+        continuationPages.push({
+          title: grimoireChunks.length > 1 ? `Grimório (${index + 1}/${grimoireChunks.length})` : 'Grimório',
+          content: (
+            <div className="g-body g-sheet-2">
+              {renderGrimoireBox(
+                chunk,
+                grimoireChunks.length > 1
+                  ? `${grimoireHeading} — Parte ${index + 1} de ${grimoireChunks.length}`
+                  : grimoireHeading,
+              )}
+            </div>
+          ),
+        })
+      })
+    } else {
+      continuationPages.push({
+        title: canAccessGrimoire ? 'História e Grimório' : 'História e Registros',
+        content: (
+          <div className="g-body g-sheet-2">
+            {renderLoreBox()}
+            {canAccessGrimoire ? renderGrimoireBox(grimoireItems, grimoireHeading) : null}
+            {renderStudiesBox()}
+          </div>
+        ),
+      })
+    }
+  }
+
+  return { pageTwoContent, continuationPages, totalPages: 2 + continuationPages.length }
 }
 
 export function CharacterPrintSheet({ character, playerName, theme, stamp, grimoireItems }: SheetProps) {
+  const banner = resolvePrintSpeciesBanner(character)
+  const { pageTwoContent, continuationPages, totalPages } = buildPrintPages({
+    character,
+    grimoireItems,
+  })
+
   return (
-    <div className="gothic-sheet" data-theme={theme}>
-      <PageOne character={character} playerName={playerName} />
-      <PageTwo character={character} grimoireItems={grimoireItems} stamp={stamp} />
+    <div className="gothic-sheet" data-theme={theme} data-pages={totalPages}>
+      <PageOne
+        character={character}
+        playerName={playerName}
+        theme={theme}
+        totalPages={totalPages}
+        stamp={stamp}
+      />
+      <Frame theme={theme} pageNumber={2} totalPages={totalPages} stamp={stamp}>
+        <SheetHeader banner={banner} theme={theme} />
+        {pageTwoContent}
+      </Frame>
+      {continuationPages.map((page, index) => (
+        <Frame
+          key={`${page.title}-${index}`}
+          theme={theme}
+          pageNumber={3 + index}
+          totalPages={totalPages}
+          stamp={stamp}
+        >
+          <CompactContinuationHeader
+            characterName={character.name}
+            banner={banner}
+            sectionTitle={page.title}
+            theme={theme}
+          />
+          {page.content}
+        </Frame>
+      ))}
     </div>
   )
 }
@@ -565,25 +890,30 @@ export function CharacterPrintDialog({
   theme: SheetPrintTheme
   character: ProfileCharacterSummary
   playerName?: string
-  grimoireItems?: ChronicleEntity[]
+  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
   onTheme: (theme: SheetPrintTheme) => void
   onClose: () => void
   onDownload?: () => void
   onPrint?: () => void
   downloading?: boolean
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(open, onClose, dialogRef)
+
   if (!open) return null
-  const kind = resolveSheetKind(character.species)
-  const handlePrimaryDownload = onDownload ?? onPrint
+  const banner = resolvePrintSpeciesBanner(character)
+  const { totalPages } = buildPrintPages({ character, grimoireItems })
+  const handlePdfExport = onPrint ?? onDownload
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="download-sheet-title"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="card-surface flex max-h-[92vh] w-full max-w-3xl flex-col gap-4 overflow-hidden p-5"
         onClick={(event) => event.stopPropagation()}
       >
@@ -592,8 +922,9 @@ export function CharacterPrintDialog({
             Baixar Ficha A4
           </h2>
           <p className="mt-1 text-sm text-on-surface-variant">
-            Escolha a cor do papel para baixar ou salvar em PDF a ficha completa em formato A4 no modelo{' '}
-            {BANNER[kind].toLowerCase()}, com todos os dados, atributos, ofícios, habilidades, inventário e história preenchidos.
+            Escolha a cor do papel para gerar o PDF A4 ({totalPages} folhas) no modelo{' '}
+            {banner.toLocaleLowerCase('pt-BR')}, com todos os atributos, ofícios, habilidades, inventário, grimório e
+            linhas pautadas prontos para abrir sem internet ou imprimir.
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cor da ficha">
@@ -623,7 +954,7 @@ export function CharacterPrintDialog({
           })}
         </div>
         <div className="min-h-0 flex-1 overflow-auto rounded border border-outline-variant/40 bg-black/40 p-3">
-          <div style={{ height: 'calc(594mm * 0.38)', width: 'calc(210mm * 0.38)' }} className="mx-auto">
+          <div style={{ height: `calc(${totalPages * 297}mm * 0.38)`, width: 'calc(210mm * 0.38)' }} className="mx-auto">
             <div style={{ transform: 'scale(0.38)', transformOrigin: 'top left', width: '210mm' }}>
               <CharacterPrintSheet
                 character={character}
@@ -638,20 +969,14 @@ export function CharacterPrintDialog({
           <button type="button" className="btn-secondary text-xs" onClick={onClose}>
             Cancelar
           </button>
-          {onPrint && onDownload ? (
-            <button type="button" className="btn-secondary text-xs" disabled={downloading} onClick={onPrint}>
-              <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">picture_as_pdf</span>
-              Salvar em PDF
-            </button>
-          ) : null}
           <button
             type="button"
             className="btn-primary text-xs"
             disabled={downloading}
-            onClick={handlePrimaryDownload}
+            onClick={handlePdfExport}
           >
-            <span className="material-symbols-outlined text-sm" aria-hidden="true">download</span>
-            {downloading ? 'Gerando ficha…' : 'Baixar Ficha A4'}
+            <span className="material-symbols-outlined text-sm" aria-hidden="true">picture_as_pdf</span>
+            {downloading ? 'Preparando PDF…' : 'Baixar PDF'}
           </button>
         </div>
       </div>

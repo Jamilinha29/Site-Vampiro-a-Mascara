@@ -6,6 +6,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { useToast } from '../../components/ui/useToast'
+import { COMBAT_TURN_ORDER_MODES, type CombatTurnOrderMode } from '../../lib/valdombraRules'
 
 const kinds = [
  { id: 'mystery', label: 'Mistério' },
@@ -72,6 +73,12 @@ function CampaignRulesCard({
  const [initiativeRule, setInitiativeRule] = useState<'uniform' | 'by_class'>(
  rules?.initiativeRule === 'uniform' ? 'uniform' : 'by_class',
  )
+ const [combatTurnOrderMode, setCombatTurnOrderMode] = useState<CombatTurnOrderMode>(
+ rules?.combatTurnOrderMode ?? 'alternate_1_1',
+ )
+ const [defaultTimeZone, setDefaultTimeZone] = useState<string>(
+ rules?.defaultTimeZone || 'America/Sao_Paulo',
+ )
  const [enabledGroups, setEnabledGroups] = useState<string[]>(
  rules?.enabledOptionalGroups ?? ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
  )
@@ -95,6 +102,9 @@ function CampaignRulesCard({
  allowEpochDependent: legacyAllowEpochDependent,
  allowLevelZero,
  initiativeRule,
+ combatTurnOrderMode,
+ defaultTimeZone: defaultTimeZone.trim() || 'America/Sao_Paulo',
+ clanWeaponLinks: rules?.clanWeaponLinks,
  enabledOptionalGroups: enabledGroups,
  decision,
  })
@@ -210,6 +220,38 @@ function CampaignRulesCard({
  >
  <option value="by_class">Por Classe · fórmula de cada classe ou 1d20 + Raciocínio</option>
  <option value="uniform">Regra Única · 1d20 + Raciocínio para todos</option>
+ </select>
+ </label>
+ <label className="text-xs text-on-surface-variant">
+ Ordem de turnos em combate
+ <select
+ className="input-feudal mt-1 w-full"
+ aria-label="Ordem de turnos em combate"
+ disabled={!canEdit}
+ value={combatTurnOrderMode}
+ onChange={(event) => setCombatTurnOrderMode(event.target.value as CombatTurnOrderMode)}
+ >
+ {COMBAT_TURN_ORDER_MODES.map((m) => (
+ <option key={m.key} value={m.key}>
+ {m.label}
+ </option>
+ ))}
+ </select>
+ </label>
+ <label className="text-xs text-on-surface-variant">
+ Fuso horário padrão da campanha
+ <select
+ className="input-feudal mt-1 w-full"
+ aria-label="Fuso horário padrão da campanha"
+ disabled={!canEdit}
+ value={defaultTimeZone}
+ onChange={(event) => setDefaultTimeZone(event.target.value)}
+ >
+ <option value="America/Sao_Paulo">Brasília (America/Sao_Paulo)</option>
+ <option value="America/Manaus">Manaus (America/Manaus)</option>
+ <option value="America/Rio_Branco">Acre (America/Rio_Branco)</option>
+ <option value="Europe/Lisbon">Lisboa (Europe/Lisbon)</option>
+ <option value="UTC">UTC</option>
  </select>
  </label>
  </div>

@@ -10,6 +10,8 @@ import {
 import { recordOperationStrict } from './operationLog.js'
 import { computeCharacterBalanceFromSheet } from './characterBalance.js'
 import { listEffectiveReference, listReference } from './referenceCatalog.js'
+import { referenceVisibleToPlayer } from './playerCatalogAccess.js'
+import { evaluateSubclassesForCharacter } from './subclassCatalog.js'
 import { readRules } from './rulesState.js'
 import { deleteCharacterFromSql, deleteProfileFromSql, mirrorProfileToSql } from './profileSqlMirror.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
@@ -18,6 +20,7 @@ import {
   CURRENT_CHARACTER_SCHEMA_VERSION,
   COIN_CONVERSION,
   FIELD_CRAFT_RECIPES,
+  HUNTER_FALLBACK_ATTRIBUTE_KEYS,
   INITIAL_APTITUDE_POINTS,
   LEVEL_PROGRESSION_TABLE,
   MAX_APTITUDE_DOTS,
@@ -54,6 +57,7 @@ import {
   normalizeConditionVisibility,
   normalizeCoinsFromTotalBronze,
   normalizeCraftCompetenceKey,
+  normalizeCraftExactKey,
   resolveEffectiveClassProfile,
   resolvePrimaryCraftFamily,
   resolveSpeciesTraitRaceKey,
@@ -126,7 +130,11 @@ export type CharacterInventoryItem = {
   bonusValue?: number
   charges?: number
   quantity?: number
+  reservedQuantity?: number
+  missionProtected?: boolean
   sourceEntityId?: string
+  recipeVersion?: number
+  salvageReturns?: Array<{ name: string; quantity: number; sourceEntityId?: string }>
 }
 
 export type CraftSpecializationSelection = {
@@ -158,6 +166,8 @@ export type CharacterIdentity = {
   craftName?: string | null
   craftFamilies?: string[]
   craftSpecializations?: CraftSpecializationSelection[]
+  hunterOrderKey?: string | null
+  hunterOrderName?: string | null
   socialRank?: string | null
   vampireStage?: string | null
   lineageCondition?: string | null
@@ -230,6 +240,7 @@ export type CharacterWallet = {
   bloodCoins: number
   sealedContracts: number
   faeFavors: number
+  lastConversionNotice?: string
 }
 
 export type CharacterWalletLedgerEntry = {
@@ -289,7 +300,7 @@ export type ProfileCharacter = {
   mana?: { current: number; max: number }
   will?: { current: number; max: number }
   dreamEssence?: { current: number; max: number }
-  xp: { current: number; toNext: number }
+  xp: { current: number; toNext: number; total?: number }
   /** Subclasse I (desbloqueada no nível 5). */
   subclass?: string | null
   /** Subclasse adicional (desbloqueada no nível 10). */
@@ -317,13 +328,60 @@ export type ProfileCharacter = {
   history?: CharacterHistoryEvent[]
   schemaVersion?: number
   statsAuditVersion?: number
+  statsAuditRev?: number
   levelUpHistory?: CharacterLevelUpEntry[]
   lastRolledLevel?: number
   wallet?: CharacterWallet
   walletLedger?: CharacterWalletLedgerEntry[]
   initialToolGranted?: boolean
   pendingMigrationChoices?: PendingMigrationChoices
+  churchFavors?: ChurchFavor[]
+  studyGrants?: CharacterStudyGrant[]
+  /** Seção 15: estado definitivo de morte e vínculo de sucessão/herança (somente leitura na aba Mortos). */
+  deceased?: boolean
+  deathSessionId?: string | null
+  deathDate?: string | null
+  successorCharacterId?: string | null
+  successorCharacterName?: string | null
+  predecessorCharacterId?: string | null
+  inheritanceSummary?: string | null
+  /** Seção 13.8: chave única da arma representativa do clã já concedida (idempotente). */
+  clanWeaponGrantedKey?: string | null
+  /** Seção 15: crédito único de 40 Bronze na criação comum (falso em substituição pós-morte). */
+  startingBronzeGranted?: boolean
   sheetRevision?: number
+}
+
+export type CharacterStudyGrant = {
+  id: string
+  grantKey: string
+  studyId: string
+  milestoneId: string
+  orderKey: string
+  targetLabel: string
+  targetKind: 'aptitude' | 'attribute'
+  targetKey: string
+  beforeValue: number
+  delta: number
+  afterValue: number
+  status: 'applied' | 'pending_review'
+  reason?: string
+  sessionId?: string
+  approvedBy: string
+  approvedAt: string
+}
+
+export type ChurchFavor = {
+  id: string
+  sessionId: string
+  npcId: string
+  churchName: string
+  levelBand: string
+  difficulty: string
+  objective: string
+  status: 'open' | 'settled'
+  createdAt: string
+  operationId?: string
 }
 
 export type ActiveEffect = {
@@ -805,7 +863,10 @@ function syncDerivedMetrics(profile: UserProfile) {
   const count = profile.characters.length
   profile.accountMetrics.characters = count > 0 ? count : null
   profile.lineageStats.charactersCreated = count > 0 ? count : null
-  const totalXp = profile.characters.reduce((sum, ch) => sum + (ch.xp?.current ?? 0), 0)
+  const totalXp = profile.characters.reduce(
+    (sum, ch) => sum + (ch.xp?.total ?? ch.xp?.current ?? 0),
+    0,
+  )
   profile.accountMetrics.totalXp = count > 0 ? totalXp : null
   profile.lineageStats.xpAccumulated = count > 0 ? totalXp : null
   if (count === 0) {
@@ -1033,6 +1094,8 @@ export async function patchCharacter(
         | 'sireRelation'
         | 'craftKey'
         | 'craftName'
+        | 'hunterOrderKey'
+        | 'hunterOrderName'
         | 'craftFamilies'
         | 'craftSpecializations'
         | 'socialRank'
@@ -1123,6 +1186,10 @@ export async function patchCharacter(
           (ip.lineageCondition ?? null) !== (current.identity?.lineageCondition ?? null)) ||
         (ip.bloodline !== undefined &&
           (ip.bloodline ?? null) !== (current.identity?.bloodline ?? null)) ||
+        (ip.hunterOrderKey !== undefined &&
+          (ip.hunterOrderKey ?? null) !== (current.identity?.hunterOrderKey ?? null)) ||
+        (ip.hunterOrderName !== undefined &&
+          (ip.hunterOrderName ?? null) !== (current.identity?.hunterOrderName ?? null)) ||
         (ip.sire !== undefined && (ip.sire ?? null) !== (current.identity?.sire ?? null)) ||
         (ip.craftKey !== undefined &&
           (ip.craftKey ?? null) !== (current.identity?.craftKey ?? null)) ||
@@ -1322,6 +1389,8 @@ export async function applyCharacterXp(
     const rules = readRules()
     const levelCap = Math.min(MAX_CHARACTER_LEVEL, rules.maxLevel)
 
+    const previousTotalXp = Math.max(0, Math.floor(ch.xp?.total ?? ch.xp?.current ?? 0))
+    const nextTotalXp = Math.max(0, previousTotalXp + Math.floor(amount))
     let current = Math.max(0, (ch.xp?.current ?? 0) + Math.floor(amount))
     let toNext = ch.xp?.toNext ?? xpRequiredToAdvance(level)
 
@@ -1401,7 +1470,7 @@ export async function applyCharacterXp(
     const baseUpdatedChar: ProfileCharacter = {
       ...ch,
       level,
-      xp: { current, toNext },
+      xp: { current, toNext, total: nextTotalXp },
       hp,
       mana,
       levelUpHistory: nextLevelUpHistory,
@@ -1640,6 +1709,8 @@ export async function upsertCharacter(
         | 'sireRelation'
         | 'craftKey'
         | 'craftName'
+        | 'hunterOrderKey'
+        | 'hunterOrderName'
         | 'craftFamilies'
         | 'craftSpecializations'
         | 'socialRank'
@@ -1697,6 +1768,8 @@ export async function upsertCharacter(
         'sireRelation',
         'craftKey',
         'craftName',
+        'hunterOrderKey',
+        'hunterOrderName',
         'socialRank',
         'vampireStage',
         'lineageCondition',
@@ -2475,15 +2548,12 @@ export async function performSpeciesAction(params: {
       if (resolveSpeciesTraitRaceKey(character.species) !== 'feerico') {
         throw new ForbiddenError('Apenas personagens Feéricos utilizam Glamour.')
       }
-      const cur = character.dreamEssence ?? character.mana ?? { current: 0, max: 10 }
+      // Seção 14: Glamour utiliza a reserva principal de magia (mana), nunca drena Essência dos Sonhos (dreamEssence).
+      const cur = character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
         throw new ValidationError(`Glamour insuficiente — ${cur.current} de ${cost} para ativar ${powerName}.`)
       }
-      if (character.dreamEssence) {
-        character.dreamEssence = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
-      } else {
-        character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
-      }
+      character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else if (resource === 'mana') {
       const cur = character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
@@ -2567,9 +2637,9 @@ export async function castCharacterRitual(params: {
     }
 
     const catalogMagic = [
-      ...listEffectiveReference('magic', { includeProposed: true }),
-      ...listEffectiveReference('grimoire', { includeProposed: true }),
-    ]
+      ...listEffectiveReference('magic', { includeProposed: false }),
+      ...listEffectiveReference('grimoire', { includeProposed: false }),
+    ].filter((row) => referenceVisibleToPlayer(row))
     const entry = catalogMagic.find(
       (m) =>
         (params.spellId && (m.itemKey === params.spellId || m.id === params.spellId)) ||
@@ -2585,6 +2655,7 @@ export async function castCharacterRitual(params: {
         description: entry.description,
         groupName: entry.groupName,
         kind: entry.kind,
+        className: entry.className,
         metadata: entry.metadata,
       },
       {
@@ -2650,15 +2721,12 @@ export async function castCharacterRitual(params: {
       }
       character.blood = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else if (analyzed.resourceType === 'glamour') {
-      const cur = character.dreamEssence ?? character.mana ?? { current: 0, max: 10 }
+      // Seção 14: Glamour utiliza character.mana (nunca dreamEssence).
+      const cur = character.mana ?? { current: 0, max: 10 }
       if (Math.floor(cur.current) < cost) {
         throw new ValidationError(`Glamour insuficiente — ${cur.current} de ${cost} para ${analyzed.name}.`)
       }
-      if (character.dreamEssence) {
-        character.dreamEssence = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
-      } else {
-        character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
-      }
+      character.mana = { current: Math.floor(cur.current) - cost, max: Math.floor(cur.max) }
     } else if (analyzed.resourceType === 'will') {
       const cur = character.will ?? { current: 0, max: 5 }
       if (Math.floor(cur.current) < cost) {
@@ -2843,6 +2911,19 @@ export async function executeCharacterCraft(params: {
     }
 
     let consumedMaterialName: string | null = null
+    if (
+      (recipe.actionKind === 'repair_minor' || recipe.actionKind === 'repair_full') &&
+      targetItem
+    ) {
+      const dur = targetItem.durability
+      if (!dur || !Number.isInteger(dur.max) || dur.max <= 0) {
+        throw new ValidationError('Esta peça não tem máximo de durabilidade para reparo.')
+      }
+      if (dur.current >= dur.max) {
+        throw new ValidationError('A peça já está íntegra. Nenhum material, moeda ou teste é consumido.')
+      }
+    }
+
     if (recipe.materialKeywords.length > 0) {
       let mat: CharacterInventoryItem | null = null
       if (params.materialItemId) {
@@ -2852,6 +2933,13 @@ export async function executeCharacterCraft(params: {
         }
         if (targetItem && candidate.id === targetItem.id) {
           throw new ValidationError('O equipamento alvo não pode ser usado como material consumível.')
+        }
+        if (candidate.missionProtected) {
+          throw new ValidationError(`O item "${candidate.name}" é protegido por missão e não pode ser consumido.`)
+        }
+        const availQty = Math.max(0, Math.floor(candidate.quantity ?? 1) - Math.floor(candidate.reservedQuantity ?? 0))
+        if (availQty < 1) {
+          throw new ValidationError(`Todas as unidades de "${candidate.name}" já estão reservadas em pedidos ativos.`)
         }
         if (!isItemCompatibleMaterialForRecipe(candidate, recipe)) {
           throw new ValidationError(
@@ -2863,6 +2951,9 @@ export async function executeCharacterCraft(params: {
         mat =
           inventory.find((i) => {
             if (targetItem && i.id === targetItem.id) return false
+            if (i.missionProtected) return false
+            const availQty = Math.max(0, Math.floor(i.quantity ?? 1) - Math.floor(i.reservedQuantity ?? 0))
+            if (availQty < 1) return false
             return isItemCompatibleMaterialForRecipe(i, recipe)
           }) ?? null
       }
@@ -2888,7 +2979,8 @@ export async function executeCharacterCraft(params: {
       if ((recipe.actionKind === 'repair_minor' || recipe.actionKind === 'repair_full') && targetItem) {
         const idx = inventory.findIndex((i) => i.id === targetItem!.id)
         if (idx >= 0) {
-          const curDur = inventory[idx]!.durability ?? { current: 1, max: 3 }
+          const curDur = inventory[idx]!.durability
+          if (!curDur) throw new ValidationError('Esta peça não tem durabilidade para reparo.')
           const gain =
             recipe.actionKind === 'repair_minor'
               ? 1
@@ -2922,7 +3014,7 @@ export async function executeCharacterCraft(params: {
           rarity: recipe.rarity,
           weightKg: recipe.outputCategory === 'weapon' ? 1 : 0.2,
           quantity: 1,
-          ...(recipe.outputCategory === 'weapon' ? { durability: { current: 4, max: 4 }, status: 'ok' as const } : {}),
+          status: 'ok' as const,
         }
         inventory.unshift(created)
         outcomeItem = created
@@ -3317,7 +3409,7 @@ export async function performInventoryItemAction(params: {
   email: string
   characterId: string
   itemId: string
-  action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard'
+  action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard' | 'dismantle'
   slot?: CharacterInventoryItem['slot']
   sessionId?: string
   operationId?: string
@@ -3348,7 +3440,59 @@ export async function performInventoryItemAction(params: {
     } else if (params.action === 'unequip') {
       item.equipped = false
     } else if (params.action === 'discard') {
+      if (item.missionProtected) {
+        throw new ValidationError('Item protegido pela narrativa só pode ser removido com autorização do narrador.')
+      }
+      if (Math.floor(item.reservedQuantity ?? 0) > 0) {
+        throw new ValidationError('Este item possui unidades reservadas em pedido de oficina ativo.')
+      }
+      const broken = item.status === 'broken' || (item.durability != null && item.durability.current <= 0 && item.durability.max > 0)
+      if (broken) {
+        throw new ValidationError(
+          item.salvageReturns?.length
+            ? 'Peça quebrada não se descarta. Use Quebrar e recuperar materiais.'
+            : 'Peça quebrada sem retorno aprovado permanece na bolsa até haver reparo ou desmontagem configurada.',
+        )
+      }
       character.inventory.splice(itemIdx, 1)
+    } else if (params.action === 'dismantle') {
+      const broken = item.status === 'broken' || (item.durability != null && item.durability.current <= 0 && item.durability.max > 0)
+      if (!broken) throw new ValidationError('Só uma peça quebrada pode ser desmontada.')
+      const returns = item.salvageReturns ?? []
+      if (returns.length === 0 || returns.some((row) => !row.name.trim() || !Number.isInteger(row.quantity) || row.quantity <= 0)) {
+        throw new ValidationError('O retorno desta peça não está configurado. Ela permanece na bolsa.')
+      }
+      character.inventory.splice(itemIdx, 1)
+      for (const row of returns) {
+        const existing = character.inventory.find(
+          (inv) => inv.category === 'material' && foldLookup(inv.name) === foldLookup(row.name),
+        )
+        if (existing) {
+          existing.quantity = Math.floor(existing.quantity ?? 1) + row.quantity
+        } else {
+          character.inventory.unshift({
+            id: randomUUID(),
+            name: row.name.trim(),
+            category: 'material',
+            rarity: 'comum',
+            weightKg: 0.2,
+            quantity: row.quantity,
+            sourceEntityId: row.sourceEntityId,
+            description: `Recuperado da desmontagem de ${item.name}.`,
+          })
+        }
+      }
+      character.history = [
+        {
+          id: randomUUID(),
+          at: nowIso,
+          kind: 'session' as const,
+          title: `Desmontou ${item.name}`,
+          detail: returns.map((row) => `${row.quantity} ${row.name}`).join(', '),
+          sessionId: params.sessionId,
+        },
+        ...(character.history ?? []),
+      ].slice(0, 100)
     } else if (params.action === 'use' || params.action === 'consume') {
       if (item.status === 'broken') {
         throw new ValidationError('Item quebrado não pode ser ativado.')
@@ -3366,6 +3510,13 @@ export async function performInventoryItemAction(params: {
         )
 
       if (params.action === 'consume') {
+        if (item.missionProtected) {
+          throw new ValidationError('Item protegido pela narrativa não pode ser consumido livremente.')
+        }
+        const availQty = Math.max(0, Math.floor(item.quantity ?? 1) - Math.floor(item.reservedQuantity ?? 0))
+        if (availQty < 1) {
+          throw new ValidationError('Todas as unidades deste item estão reservadas em pedidos de oficina ativos.')
+        }
         if (isBloodItem && !isVampire) {
           throw new ForbiddenError('Apenas Vampiros podem consumir reservas ou bolsas de Sangue.')
         }
@@ -3505,6 +3656,93 @@ export async function performInventoryItemAction(params: {
       operationId: params.operationId,
     })
     return character
+  })
+}
+
+export async function wearCharacterWeapon(email: string, characterId: string, weaponId: string) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(email)
+    const character = profile?.characters.find((c) => c.id === characterId)
+    if (!profile || !character) return null
+    const item = character.inventory.find((row) => row.id === weaponId)
+    if (!item?.durability || item.durability.max <= 0) return character
+    if (item.status === 'broken' || item.durability.current <= 0) {
+      item.status = 'broken'
+      item.equipped = false
+      item.durability = { current: 0, max: item.durability.max }
+    } else {
+      const next = Math.max(0, Math.floor(item.durability.current) - 1)
+      item.durability = { current: next, max: Math.floor(item.durability.max) }
+      item.durabilityCurrent = next
+      item.durabilityMax = item.durability.max
+      if (next <= 0) {
+        item.status = 'broken'
+        item.equipped = false
+      }
+    }
+    if (character.vitals && typeof character.vitals.caBaseRoll === 'number') {
+      const ac = computeArmorClassFromState({
+        caBaseRoll: character.vitals.caBaseRoll,
+        caBaseBonus: character.vitals.caBaseBonus,
+        caValue: character.vitals.caValue,
+        level: character.level,
+        inventory: character.inventory,
+      })
+      character.vitals = { ...character.vitals, caValue: ac.total }
+    }
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return character
+  })
+}
+
+export async function creditCharacterPurse(
+  email: string,
+  characterId: string,
+  coin: 'gold' | 'silver' | 'copper',
+  amount: number,
+  label: string,
+) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(email)
+    if (!profile?.characters.some((c) => c.id === characterId)) {
+      throw new NotFoundError('Personagem não encontrado.')
+    }
+    const res = adjustCharacterWalletCoinInMemory(email, characterId, coin, amount, label)
+    if (!res.ok) throw new ValidationError(res.error)
+    await commitProfiles([profile])
+    return res.wallet
+  })
+}
+
+export async function debitCharacterTrackedBalance(
+  email: string,
+  characterId: string,
+  key: 'bloodCoins' | 'sealedContracts',
+  amount: number,
+) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(email)
+    const character = profile?.characters.find((c) => c.id === characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const qty = Math.floor(amount)
+    if (qty <= 0) throw new ValidationError('Informe uma quantidade inteira positiva.')
+    const wallet = character.wallet ?? {
+      gold: 0,
+      silver: 0,
+      bronze: 0,
+      bloodCoins: 0,
+      sealedContracts: 0,
+      faeFavors: 0,
+    }
+    const available = Math.floor(wallet[key] ?? 0)
+    if (available < qty) {
+      throw new ValidationError('Saldo insuficiente para esta transferência.')
+    }
+    character.wallet = { ...wallet, [key]: available - qty }
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return character.wallet
   })
 }
 
@@ -3868,6 +4106,7 @@ function loadMigrationCatalog() {
     equipment: listEffectiveReference('equipment_type', { includeProposed: true }),
     subclasses: listEffectiveReference('subclass', { includeProposed: true }),
     crafts: listEffectiveReference('craft', { includeProposed: true }),
+    mortalOrders: listEffectiveReference('mortal_order', { includeProposed: true }),
   }
 }
 
@@ -3890,7 +4129,7 @@ export async function ensureProfileCharactersMigrated(email: string): Promise<Us
   const existing = getProfile(email)
   if (!existing) return null
   const needsMigration = existing.characters.some(
-    (ch) => (ch.schemaVersion ?? 0) < CURRENT_CHARACTER_SCHEMA_VERSION,
+    (ch) => (ch.schemaVersion ?? 0) < CURRENT_CHARACTER_SCHEMA_VERSION || (ch.statsAuditRev ?? 0) < 2,
   )
   if (!needsMigration) return existing
 
@@ -3900,7 +4139,7 @@ export async function ensureProfileCharactersMigrated(email: string): Promise<Us
     const catalog = loadMigrationCatalog()
     let changed = false
     p.characters = p.characters.map((ch) => {
-      if ((ch.schemaVersion ?? 0) >= CURRENT_CHARACTER_SCHEMA_VERSION) return ch
+      if ((ch.schemaVersion ?? 0) >= CURRENT_CHARACTER_SCHEMA_VERSION && (ch.statsAuditRev ?? 0) >= 2) return ch
       changed = true
       return migrateCharacterSheet(ch, catalog)
     })
@@ -3940,7 +4179,7 @@ export async function migrateAllLegacyCharacters(actorEmail?: string): Promise<B
       const nextChars: ProfileCharacter[] = []
       for (const ch of profile.characters) {
         totalScanned += 1
-        if ((ch.schemaVersion ?? 0) >= CURRENT_CHARACTER_SCHEMA_VERSION) {
+        if ((ch.schemaVersion ?? 0) >= CURRENT_CHARACTER_SCHEMA_VERSION && (ch.statsAuditRev ?? 0) >= 2) {
           alreadyUpToDate += 1
           nextChars.push(ch)
           continue
@@ -4374,7 +4613,33 @@ export async function spendCharacterPendingReward(
       }
       const chosen = input.subclass.trim()
       if (!chosen) throw new ValidationError('Escolha uma subclasse válida.')
-      ch.subclass = chosen
+      if (ch.subclass) {
+        if (foldLookup(ch.subclass) === foldLookup(chosen)) return ch
+        throw new ConflictError('A primeira subclasse já foi escolhida. Outra opção não a substitui.')
+      }
+      if (!pending.pendingPrimarySubclass) {
+        throw new ValidationError('Não há pendência aberta para a primeira subclasse.')
+      }
+      if (!ch.characterClass) throw new ValidationError('A ficha não tem classe para escolher subclasse.')
+      const options = await evaluateSubclassesForCharacter({
+        className: ch.characterClass,
+        attributes: ch.balanceStats,
+        faith: ch.identity?.faith,
+        level: ch.level,
+      })
+      if (options.length === 0) {
+        throw new ValidationError('Esta classe não tem subclasses configuradas.')
+      }
+      const match = options.find((item) => foldLookup(item.name) === foldLookup(chosen))
+      if (!match) {
+        throw new ValidationError('Essa opção não existe na lista da classe. O direito não foi consumido.')
+      }
+      if (!match.eligible) {
+        throw new ValidationError(
+          `Subclasse inelegível: ${match.missingRequirements.join('; ') || 'requisito pendente'}.`,
+        )
+      }
+      ch.subclass = match.name
       pending.pendingPrimarySubclass = false
       nextHistory.unshift({
         id: randomUUID(),
@@ -4383,23 +4648,53 @@ export async function spendCharacterPendingReward(
         title: `1ª Subclasse escolhida: ${chosen}`,
       })
     } else if (input.kind === 'secondary_subclass') {
-      if (ch.level < SECOND_SUBCLASS_CHOICE_LEVEL || !pending.pendingSecondarySubclass) {
+      if (ch.level < SECOND_SUBCLASS_CHOICE_LEVEL) {
         throw new ValidationError(
-          `A 2ª Subclasse só é desbloqueada no nível ${SECOND_SUBCLASS_CHOICE_LEVEL} com pendência ativa.`,
+          `A 2ª Subclasse só é desbloqueada no nível ${SECOND_SUBCLASS_CHOICE_LEVEL}.`,
         )
       }
       const chosen = input.subclass.trim()
       if (!chosen) throw new ValidationError('Escolha uma 2ª subclasse válida.')
+      if (ch.secondarySubclass) {
+        if (foldLookup(ch.secondarySubclass) === foldLookup(chosen)) return ch
+        throw new ConflictError('A 2ª subclasse já foi escolhida. Outra opção não a substitui.')
+      }
+      if (!pending.pendingSecondarySubclass) {
+        throw new ValidationError('Não há pendência aberta para a 2ª subclasse.')
+      }
       if (ch.subclass && foldLookup(ch.subclass) === foldLookup(chosen)) {
         throw new ValidationError('A 2ª Subclasse deve ser estritamente diferente da 1ª Subclasse.')
       }
-      ch.secondarySubclass = chosen
+      if (ch.characterClass) {
+        const options = await evaluateSubclassesForCharacter({
+          className: ch.characterClass,
+          attributes: ch.balanceStats,
+          faith: ch.identity?.faith,
+          level: ch.level,
+        })
+        if (options.length > 0) {
+          const match = options.find((item) => foldLookup(item.name) === foldLookup(chosen))
+          if (!match) {
+            throw new ValidationError('Essa opção não existe na lista da classe. O direito não foi consumido.')
+          }
+          if (!match.eligible) {
+            throw new ValidationError(
+              `Subclasse inelegível: ${match.missingRequirements.join('; ') || 'requisito pendente'}.`,
+            )
+          }
+          ch.secondarySubclass = match.name
+        } else {
+          ch.secondarySubclass = chosen
+        }
+      } else {
+        ch.secondarySubclass = chosen
+      }
       pending.pendingSecondarySubclass = false
       nextHistory.unshift({
         id: randomUUID(),
         at: new Date().toISOString(),
         kind: 'reward',
-        title: `2ª Subclasse escolhida — Nível 10+: ${chosen}`,
+        title: `2ª Subclasse escolhida — Nível 10+: ${ch.secondarySubclass}`,
       })
     }
 
@@ -4590,6 +4885,111 @@ export async function removePersistentConditionValidated(params: {
   })
 }
 
+export async function applyNpcCareOnCharacter(params: {
+  email: string
+  characterId: string
+  healBy: number
+  removeEffectIds: string[]
+  favor?: ChurchFavor | null
+  historyDetail: string
+  sessionId?: string
+}): Promise<{ hpCurrent: number; hpMax: number; removed: ActiveEffect[]; favor: ChurchFavor | null }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem alvo não encontrado.')
+    if (Math.trunc(character.hp.current) <= 0) {
+      throw new ValidationError('O atendimento comum não restaura um personagem morto.')
+    }
+    const max = Math.max(1, Math.trunc(character.hp.max))
+    const current = Math.max(0, Math.trunc(character.hp.current))
+    const missing = Math.max(0, max - current)
+    const healBy = Math.max(0, Math.trunc(params.healBy))
+    const nextHp = Math.min(max, current + Math.min(missing, healBy))
+    const effects = [...(character.effects ?? [])]
+    const removeIds = new Set(params.removeEffectIds)
+    const removed = effects.filter((effect) => removeIds.has(effect.id))
+    if (removed.length !== removeIds.size) {
+      throw new ValidationError('Uma condição selecionada não está mais na ficha.')
+    }
+    if (nextHp === current && removed.length === 0 && !params.favor) {
+      throw new ValidationError('Não há HP nem condição tratável neste atendimento.')
+    }
+    character.hp = { current: nextHp, max }
+    if (removed.length) {
+      const gone = new Set(removed.map((effect) => effect.id))
+      character.effects = effects.filter((effect) => !gone.has(effect.id))
+      character.activeConditions = [...character.effects]
+    }
+    let storedFavor: ChurchFavor | null = null
+    if (params.favor) {
+      const favors = [...(character.churchFavors ?? [])]
+      const same = favors.find((favor) => favor.operationId && favor.operationId === params.favor?.operationId)
+      if (same) storedFavor = same
+      else {
+        favors.unshift(params.favor)
+        character.churchFavors = favors.slice(0, 40)
+        storedFavor = params.favor
+      }
+    }
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'condition' as const,
+        title: 'Atendimento por NPC',
+        detail: params.historyDetail,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { hpCurrent: nextHp, hpMax: max, removed, favor: storedFavor }
+  })
+}
+
+export async function restoreNpcCareSnapshot(params: {
+  email: string
+  characterId: string
+  hp: { current: number; max: number }
+  effects: ActiveEffect[] | undefined
+  churchFavors: ChurchFavor[] | undefined
+  history: ProfileCharacter['history']
+  sheetRevision: number | undefined
+}): Promise<void> {
+  await runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) return
+    character.hp = { ...params.hp }
+    character.effects = params.effects ? params.effects.map((effect) => ({ ...effect })) : undefined
+    character.activeConditions = character.effects ? [...character.effects] : undefined
+    character.churchFavors = params.churchFavors ? params.churchFavors.map((favor) => ({ ...favor })) : undefined
+    character.history = params.history
+    character.sheetRevision = params.sheetRevision
+    await commitProfiles([profile])
+  })
+}
+
+export async function settleChurchFavor(params: {
+  email: string
+  characterId: string
+  favorId: string
+}): Promise<ChurchFavor> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const favor = (character.churchFavors ?? []).find((row) => row.id === params.favorId)
+    if (!favor) throw new NotFoundError('Favor não encontrado.')
+    favor.status = 'settled'
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { ...favor }
+  })
+}
+
 export async function adjustCharacterHp(params: {
   email: string
   characterId: string
@@ -4683,6 +5083,26 @@ export function seedCharacterWalletIfUninitializedInMemory(
   }
 }
 
+export function foldCharacterCoins(w: { gold: number; silver: number; bronze: number }): string | null {
+  const notes: string[] = []
+  const bronzeGroups = Math.floor(w.bronze / 100)
+  if (bronzeGroups > 0) {
+    const bronzeSpent = bronzeGroups * 100
+    w.bronze -= bronzeSpent
+    w.silver += bronzeGroups
+    notes.push(`${bronzeSpent} Bronze convertidos em ${bronzeGroups} Prata`)
+  }
+  const silverGroups = Math.floor(w.silver / 500)
+  if (silverGroups > 0) {
+    const silverSpent = silverGroups * 500
+    w.silver -= silverSpent
+    w.gold += silverGroups
+    notes.push(`${silverSpent} Prata convertidos em ${silverGroups} Ouro`)
+  }
+  if (!notes.length) return null
+  return `${notes.join('. ')}. Saldo atual de ${w.gold} Ouro, ${w.silver} Prata e ${w.bronze} Bronze.`
+}
+
 export function adjustCharacterWalletCoinInMemory(
   email: string,
   characterId: string | null | undefined,
@@ -4700,10 +5120,25 @@ export function adjustCharacterWalletCoinInMemory(
   if (intDelta === 0) return { ok: true, wallet: { ...w } }
   if (intDelta > 0) {
     w[walletCoin] += intDelta
+    const notice = foldCharacterCoins(w)
+    if (notice) w.lastConversionNotice = notice
+    const at = new Date().toISOString()
     ch.walletLedger = [
+      ...(notice
+        ? [
+            {
+              id: randomUUID(),
+              at,
+              kind: 'credit' as const,
+              coin: walletCoin,
+              amount: 0,
+              label: notice,
+            },
+          ]
+        : []),
       {
         id: randomUUID(),
-        at: new Date().toISOString(),
+        at,
         kind: 'credit' as const,
         coin: walletCoin,
         amount: intDelta,
@@ -4819,10 +5254,22 @@ export async function transferCharacterInheritance(params: {
     }
     const deadChar = p.characters[deadIdx]!
     const nextChar = p.characters[nextIdx]!
+    // Idempotência (Seção 15): repetir confirmação de sucessão devolve o resultado sem duplicar moedas ou itens.
+    if (deadChar.deceased && deadChar.successorCharacterId === nextChar.id) {
+      return {
+        deadCharacter: deadChar,
+        replacementCharacter: nextChar,
+        transferredItemsCount: 0,
+        transferredWallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 },
+      }
+    }
+    if (deadChar.deceased) {
+      throw new ConflictError('Este personagem já foi encerrado e teve seu espólio transferido.')
+    }
     if (deadChar.hp.current > 0) {
       throw new ConflictError('A transferência automática por morte só ocorre quando o personagem atual está com 0 de HP.')
     }
-    if (nextChar.hp.current <= 0) {
+    if (nextChar.deceased || nextChar.hp.current <= 0) {
       throw new ValidationError('Escolha um personagem substituto vivo — HP acima de 0.')
     }
 
@@ -4855,6 +5302,19 @@ export async function transferCharacterInheritance(params: {
     deadWallet.sealedContracts = 0
     deadWallet.faeFavors = 0
 
+    // Transferir favores abertos à igreja (pendências narrativas)
+    const openFavors = (deadChar.churchFavors ?? []).filter((f) => f.status === 'open')
+    if (openFavors.length > 0) {
+      const existingIds = new Set((nextChar.churchFavors ?? []).map((f) => f.id))
+      nextChar.churchFavors = [
+        ...openFavors.filter((f) => !existingIds.has(f.id)),
+        ...(nextChar.churchFavors ?? []),
+      ]
+      deadChar.churchFavors = (deadChar.churchFavors ?? []).map((f) =>
+        f.status === 'open' ? { ...f, status: 'settled' as const } : f,
+      )
+    }
+
     const totalTransferredBronze = totalBronzeFromCoins(transferredWallet)
     const nowIso = new Date().toISOString()
     if (totalTransferredBronze > 0) {
@@ -4883,6 +5343,18 @@ export async function transferCharacterInheritance(params: {
     }
 
     const summary = `${nextChar.name} assumiu o lugar de ${deadChar.name}, herdando ${transferredItems.length} itens e todo o espólio de moedas.`
+    deadChar.deceased = true
+    deadChar.deathSessionId = params.sessionId
+    deadChar.deathDate = nowIso
+    deadChar.successorCharacterId = nextChar.id
+    deadChar.successorCharacterName = nextChar.name
+    deadChar.inheritanceSummary = summary
+    deadChar.isPrimary = false
+    nextChar.predecessorCharacterId = deadChar.id
+    nextChar.inheritanceSummary = summary
+    if (!p.characters.some((c) => !c.deceased && c.isPrimary)) {
+      nextChar.isPrimary = true
+    }
     deadChar.history = [
       {
         id: randomUUID(),
@@ -4913,6 +5385,588 @@ export async function transferCharacterInheritance(params: {
       transferredItemsCount: transferredItems.length,
       transferredWallet,
     }
+  })
+}
+
+export type MaterialReservationRequest = {
+  inventoryItemId: string
+  quantity: number
+}
+
+export type ReservedMaterialSnapshot = {
+  inventoryItemId: string
+  sourceEntityId?: string
+  name: string
+  quantity: number
+}
+
+export async function reserveCharacterMaterialsForOrder(params: {
+  email: string
+  characterId: string
+  items: MaterialReservationRequest[]
+}): Promise<{ character: ProfileCharacter; reserved: ReservedMaterialSnapshot[] }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+
+    const merged = new Map<string, number>()
+    for (const req of params.items) {
+      const qty = Math.floor(req.quantity)
+      if (!req.inventoryItemId || !Number.isInteger(qty) || qty <= 0) {
+        throw new ValidationError('Quantidade inválida de insumo para reserva.')
+      }
+      merged.set(req.inventoryItemId, (merged.get(req.inventoryItemId) ?? 0) + qty)
+    }
+
+    const snapshots: ReservedMaterialSnapshot[] = []
+    for (const [itemId, needQty] of merged.entries()) {
+      const invItem = (character.inventory ?? []).find((i) => i.id === itemId)
+      if (!invItem) throw new ValidationError('Insumo selecionado não está mais na bolsa.')
+      if (invItem.missionProtected) {
+        throw new ValidationError(`"${invItem.name}" é um item de missão protegido e não pode ser usado em fabricação.`)
+      }
+      const totalQty = Math.max(0, Math.floor(invItem.quantity ?? 1))
+      const alreadyReserved = Math.max(0, Math.floor(invItem.reservedQuantity ?? 0))
+      const available = totalQty - alreadyReserved
+      if (available < needQty) {
+        throw new ValidationError(
+          `Quantidade disponível insuficiente de "${invItem.name}" (${available} livre, precisa de ${needQty}).`,
+        )
+      }
+      snapshots.push({
+        inventoryItemId: invItem.id,
+        sourceEntityId: invItem.sourceEntityId,
+        name: invItem.name,
+        quantity: needQty,
+      })
+    }
+
+    for (const snap of snapshots) {
+      const invItem = character.inventory.find((i) => i.id === snap.inventoryItemId)!
+      invItem.reservedQuantity = Math.max(0, Math.floor(invItem.reservedQuantity ?? 0)) + snap.quantity
+    }
+
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, reserved: snapshots }
+  })
+}
+
+export async function releaseCharacterMaterialsForOrder(params: {
+  email: string
+  characterId: string
+  reserved: ReservedMaterialSnapshot[]
+}): Promise<ProfileCharacter | null> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) return null
+    for (const snap of params.reserved) {
+      const invItem = (character.inventory ?? []).find((i) => i.id === snap.inventoryItemId)
+      if (!invItem) continue
+      const nextReserved = Math.max(0, Math.floor(invItem.reservedQuantity ?? 0) - Math.floor(snap.quantity))
+      if (nextReserved > 0) invItem.reservedQuantity = nextReserved
+      else delete invItem.reservedQuantity
+    }
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return character
+  })
+}
+
+export async function consumeCharacterReservedMaterials(params: {
+  email: string
+  characterId: string
+  reserved: ReservedMaterialSnapshot[]
+}): Promise<ProfileCharacter | null> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) return null
+    const nextInv = [...(character.inventory ?? [])]
+    for (const snap of params.reserved) {
+      const idx = nextInv.findIndex((i) => i.id === snap.inventoryItemId)
+      if (idx < 0) continue
+      const item = { ...nextInv[idx]! }
+      const total = Math.max(0, Math.floor(item.quantity ?? 1))
+      const res = Math.max(0, Math.floor(item.reservedQuantity ?? 0))
+      const qtyToConsume = Math.max(0, Math.floor(snap.quantity))
+      const nextTotal = Math.max(0, total - qtyToConsume)
+      const nextRes = Math.max(0, Math.min(nextTotal, res - qtyToConsume))
+      if (nextTotal <= 0) {
+        nextInv.splice(idx, 1)
+      } else {
+        item.quantity = nextTotal
+        if (nextRes > 0) item.reservedQuantity = nextRes
+        else delete item.reservedQuantity
+        nextInv[idx] = item
+      }
+    }
+    character.inventory = nextInv
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return character
+  })
+}
+
+export async function deliverCraftedItemToCharacter(params: {
+  email: string
+  characterId: string
+  item: Omit<CharacterInventoryItem, 'id'>
+  grantKnowledgeCraftKey?: string | null
+  historyTitle: string
+  historyDetail?: string
+  sessionId?: string
+}): Promise<{ character: ProfileCharacter; item: CharacterInventoryItem }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+
+    const capacity = Math.max(1, Number(character.carryCapacityKg ?? 28))
+    const currentWeight = (character.inventory ?? []).reduce(
+      (sum, row) => sum + Number(row.weightKg ?? 0) * Math.max(1, Math.floor(row.quantity ?? 1)),
+      0,
+    )
+    const incomingWeight = Number(params.item.weightKg ?? 0) * Math.max(1, Math.floor(params.item.quantity ?? 1))
+    if (currentWeight + incomingWeight > capacity + 0.001) {
+      throw new ConflictError(
+        `Capacidade da bolsa insuficiente (${currentWeight.toFixed(1)} de ${capacity.toFixed(1)} kg; item pesa ${incomingWeight.toFixed(1)} kg). O pedido permanece Pronto para retirada.`,
+      )
+    }
+
+    const created: CharacterInventoryItem = {
+      ...params.item,
+      id: randomUUID(),
+      equipped: false,
+      status: params.item.status ?? 'ok',
+    }
+    character.inventory = [created, ...(character.inventory ?? [])]
+
+    if (params.grantKnowledgeCraftKey) {
+      const targetKey = normalizeCraftExactKey(params.grantKnowledgeCraftKey)
+      const specs = [...(character.identity?.craftSpecializations ?? [])]
+      const idx = specs.findIndex(
+        (s) =>
+          normalizeCraftExactKey(s.craftKey) === targetKey ||
+          normalizeCraftExactKey(s.craftName) === targetKey,
+      )
+      if (idx >= 0) {
+        const cur = specs[idx]!
+        specs[idx] = {
+          ...cur,
+          knowledgePoints: Math.floor(cur.knowledgePoints ?? 0) + 1,
+        }
+        character.identity = { ...character.identity, craftSpecializations: specs }
+      }
+    }
+
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'session' as const,
+        title: params.historyTitle,
+        detail: params.historyDetail,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, item: created }
+  })
+}
+
+/**
+ * Concede recompensa de marco de Estudo dos Caçadores de forma atômica e 100% idempotente.
+ * - Usa `grantKey` único por campanha + personagem + estudo + marco (inclusive em novas sessões).
+ * - Se o personagem possui a aptidão relacionada (> 0 e < 5), aplica nela.
+ * - Se não possui a aptidão relacionada (0), aplica no atributo fallback (`raciocinio` padrão, ou `percepcao`/`inteligencia`).
+ * - Chave desconhecida ou teto atingido fica em `pending_review` sem gerar ponto extra nem recompensa genérica.
+ */
+export async function applyHunterStudyRewardToCharacter(params: {
+  email: string
+  characterId: string
+  grantKey: string
+  studyId: string
+  milestoneId: string
+  orderKey: string
+  targetLabel: string
+  pointsAmount: number
+  relatedAptitudeKey?: string | null
+  fallbackAttributeKey?: string | null
+  sessionId?: string
+  approvedBy: string
+}): Promise<{ character: ProfileCharacter; grant: CharacterStudyGrant; replayed: boolean }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+
+    const existingGrants = character.studyGrants ?? []
+    const already = existingGrants.find((g) => g.grantKey === params.grantKey)
+    if (already) {
+      return { character, grant: already, replayed: true }
+    }
+
+    const deltaRequested = Math.max(1, Math.min(5, Math.floor(params.pointsAmount || 1)))
+    const stats: Record<string, number> = { ...(character.balanceStats ?? {}) }
+    const nowIso = new Date().toISOString()
+
+    const allowedAptitudes = new Set<string>(OFFICIAL_APTITUDE_KEYS as readonly string[])
+    for (const ref of listEffectiveReference('aptitude', { includeProposed: true })) {
+      if (ref.itemKey) allowedAptitudes.add(ref.itemKey)
+    }
+    const allowedFallbacks = new Set<string>(HUNTER_FALLBACK_ATTRIBUTE_KEYS as readonly string[])
+    const fallbackKey = params.fallbackAttributeKey?.trim() || 'raciocinio'
+
+    const rawAptKey = params.relatedAptitudeKey?.trim() || null
+    let targetKind: 'aptitude' | 'attribute' = 'attribute'
+    let targetKey = fallbackKey
+    let status: 'applied' | 'pending_review' = 'applied'
+    let reason: string | undefined
+    let beforeValue = 0
+    let deltaApplied = 0
+    let afterValue = 0
+
+    if (rawAptKey) {
+      const normalizedApt = normalizeCraftCompetenceKey(rawAptKey)
+      const resolvedAptKey = allowedAptitudes.has(rawAptKey)
+        ? rawAptKey
+        : allowedAptitudes.has(normalizedApt)
+          ? normalizedApt
+          : null
+
+      if (!resolvedAptKey) {
+        targetKind = 'aptitude'
+        targetKey = rawAptKey
+        status = 'pending_review'
+        reason = `Identificador de aptidão desconhecido: "${rawAptKey}". Revisão do narrador necessária.`
+      } else {
+        const curApt = Math.max(0, Math.floor(Number(stats[resolvedAptKey] ?? 0)))
+        if (curApt > 0) {
+          targetKind = 'aptitude'
+          targetKey = resolvedAptKey
+          beforeValue = curApt
+          if (curApt + deltaRequested > MAX_APTITUDE_DOTS) {
+            status = 'pending_review'
+            afterValue = curApt
+            reason = `Aptidão "${resolvedAptKey}" já atingiu ou ultrapassaria o teto (${curApt}/${MAX_APTITUDE_DOTS}). Mantida para revisão.`
+          } else {
+            deltaApplied = deltaRequested
+            afterValue = curApt + deltaApplied
+            stats[resolvedAptKey] = afterValue
+          }
+        } else {
+          // Aptidão ausente na ficha -> aplica no atributo configurado (raciocinio por padrão)
+          targetKind = 'attribute'
+          targetKey = fallbackKey
+          if (!allowedFallbacks.has(fallbackKey)) {
+            status = 'pending_review'
+            reason = `Atributo alternativo inválido: "${fallbackKey}". Use raciocinio, percepcao ou inteligencia.`
+          } else {
+            const curAttr = Math.max(0, Math.floor(Number(stats[fallbackKey] ?? 0)))
+            beforeValue = curAttr
+            const attrCap = 10
+            if (curAttr + deltaRequested > attrCap) {
+              status = 'pending_review'
+              afterValue = curAttr
+              reason = `Atributo "${fallbackKey}" atingiu o teto (${curAttr}/${attrCap}). Mantido para revisão.`
+            } else {
+              deltaApplied = deltaRequested
+              afterValue = curAttr + deltaApplied
+              stats[fallbackKey] = afterValue
+            }
+          }
+        }
+      }
+    } else {
+      targetKind = 'attribute'
+      targetKey = fallbackKey
+      if (!allowedFallbacks.has(fallbackKey)) {
+        status = 'pending_review'
+        reason = `Atributo alternativo inválido: "${fallbackKey}". Use raciocinio, percepcao ou inteligencia.`
+      } else {
+        const curAttr = Math.max(0, Math.floor(Number(stats[fallbackKey] ?? 0)))
+        beforeValue = curAttr
+        const attrCap = 10
+        if (curAttr + deltaRequested > attrCap) {
+          status = 'pending_review'
+          afterValue = curAttr
+          reason = `Atributo "${fallbackKey}" atingiu o teto (${curAttr}/${attrCap}). Mantido para revisão.`
+        } else {
+          deltaApplied = deltaRequested
+          afterValue = curAttr + deltaApplied
+          stats[fallbackKey] = afterValue
+        }
+      }
+    }
+
+    const grant: CharacterStudyGrant = {
+      id: randomUUID(),
+      grantKey: params.grantKey,
+      studyId: params.studyId,
+      milestoneId: params.milestoneId,
+      orderKey: params.orderKey,
+      targetLabel: params.targetLabel,
+      targetKind,
+      targetKey,
+      beforeValue,
+      delta: deltaApplied,
+      afterValue,
+      status,
+      ...(reason ? { reason } : {}),
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      approvedBy: params.approvedBy,
+      approvedAt: nowIso,
+    }
+
+    if (status === 'applied') {
+      character.balanceStats = stats
+    }
+    character.studyGrants = [grant, ...existingGrants].slice(0, 200)
+    character.history = [
+      {
+        id: randomUUID(),
+        at: nowIso,
+        kind: 'reward' as const,
+        title:
+          status === 'applied'
+            ? `Estudo de Caçador · ${params.targetLabel}: +${deltaApplied} em ${targetKey}`
+            : `Estudo de Caçador pendente de revisão · ${params.targetLabel}`,
+        detail:
+          status === 'applied'
+            ? `Marco ${params.milestoneId} validado por ${params.approvedBy} (${beforeValue} → ${afterValue}).`
+            : reason,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, grant, replayed: false }
+  })
+}
+
+const NARRATOR_ADJUSTABLE_STAT_KEYS: Record<string, { label: string; min: number; max: number }> = {
+  humanidade: { label: 'Humanidade', min: 0, max: 10 },
+  consciencia: { label: 'Consciência / Convicção', min: 0, max: 5 },
+  autocontrole: { label: 'Autocontrole / Instinto', min: 0, max: 5 },
+  coragem: { label: 'Coragem', min: 0, max: 5 },
+  nobreza: { label: 'Nobreza', min: 0, max: 5 },
+  esperteza: { label: 'Esperteza', min: 0, max: 5 },
+  recursos: { label: 'Recursos', min: 0, max: 5 },
+  refugio: { label: 'Refúgio', min: 0, max: 5 },
+  dominio: { label: 'Domínio', min: 0, max: 5 },
+  aliados: { label: 'Aliados', min: 0, max: 5 },
+  contatos: { label: 'Contatos', min: 0, max: 5 },
+  influencia: { label: 'Influência', min: 0, max: 5 },
+  reputacao: { label: 'Reputação', min: 0, max: 5 },
+  mentor: { label: 'Mentor', min: 0, max: 5 },
+  criados: { label: 'Séquito', min: 0, max: 5 },
+}
+
+/**
+ * Seção 13: permite ao narrador ajustar Virtudes, Humanidade e Antecedentes do personagem sentado,
+ * com motivo obrigatório, log antes/depois e sem abrir edição ao jogador.
+ */
+export async function adjustCharacterNarratorStats(params: {
+  email: string
+  characterId: string
+  updates: Record<string, number>
+  reason: string
+  actorEmail: string
+  sessionId?: string
+}): Promise<{ character: ProfileCharacter; summary: string; changes: Array<{ key: string; label: string; before: number; after: number }> }> {
+  const cleanReason = params.reason.trim()
+  if (!cleanReason) {
+    throw new ValidationError('Informe o motivo do ajuste de Virtudes, Humanidade ou Antecedentes.')
+  }
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    if (character.deceased) {
+      throw new ConflictError('Personagem morto está em modo de leitura e não pode ser alterado.')
+    }
+
+    const stats: Record<string, number> = { ...(character.balanceStats ?? {}) }
+    const changes: Array<{ key: string; label: string; before: number; after: number }> = []
+    for (const [key, rawVal] of Object.entries(params.updates)) {
+      const rule = NARRATOR_ADJUSTABLE_STAT_KEYS[key]
+      if (!rule) {
+        throw new ValidationError(`Campo não permitido neste ajuste: ${key}.`)
+      }
+      const nextVal = Math.max(rule.min, Math.min(rule.max, Math.trunc(Number(rawVal))))
+      const prevVal = Math.max(rule.min, Math.min(rule.max, Math.trunc(Number(stats[key] ?? 0))))
+      if (nextVal !== prevVal) {
+        stats[key] = nextVal
+        changes.push({ key, label: rule.label, before: prevVal, after: nextVal })
+      }
+    }
+    if (changes.length === 0) {
+      return { character, summary: 'Nenhuma alteração aplicada.', changes: [] }
+    }
+
+    character.balanceStats = stats
+    const changesText = changes.map((c) => `${c.label}: ${c.before} → ${c.after}`).join(' · ')
+    const summary = `Ajuste do narrador em ${character.name} (${changesText}) — Motivo: ${cleanReason}`
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: changes.some((c) => c.key === 'humanidade') ? ('humanity' as const) : ('session' as const),
+        title: `Ajuste do narrador · ${changesText}`,
+        detail: `Motivo: ${cleanReason}`,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, summary, changes }
+  })
+}
+
+/**
+ * Seções 13 & 14: executa dano de HP ou ativação de habilidade na mesa ativa sob validação do servidor.
+ * Impede conversão de Mana em Sangue e cobrança de Glamour na Essência dos Sonhos.
+ */
+export async function executeSessionVitalOrSkillAction(params: {
+  email: string
+  characterId: string
+  sessionId: string
+  action: 'damage' | 'activate_skill'
+  damageAmount?: number
+  skillId?: string
+}): Promise<{ character: ProfileCharacter; summary: string; detail?: string }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    if (character.deceased || character.hp.current <= 0) {
+      throw new ConflictError('Personagem incapacitado ou morto não pode executar ações na mesa.')
+    }
+
+    if (params.action === 'damage') {
+      const dmg = Math.max(0, Math.floor(params.damageAmount ?? 0))
+      if (dmg <= 0) throw new ValidationError('Informe uma quantidade positiva de dano.')
+      const prevHp = Math.floor(character.hp.current)
+      const nextHp = Math.max(0, prevHp - dmg)
+      character.hp = { current: nextHp, max: Math.floor(character.hp.max) }
+      const summary = `${character.name} sofreu ${dmg} de dano — HP ${nextHp} de ${character.hp.max}`
+      character.history = [
+        {
+          id: randomUUID(),
+          at: new Date().toISOString(),
+          kind: 'session' as const,
+          title: summary,
+          sessionId: params.sessionId,
+        },
+        ...(character.history ?? []),
+      ].slice(0, 100)
+      character.sheetRevision = (character.sheetRevision ?? 0) + 1
+      await commitProfiles([profile])
+      return { character, summary }
+    }
+
+    const skill = (character.createdSkills ?? []).find((s) => s.id === params.skillId)
+    if (!skill) throw new NotFoundError('Habilidade não encontrada na ficha.')
+    const isVamp = isVampireSpecies(character.species)
+    const isFae = resolveSpeciesTraitRaceKey(character.species) === 'feerico'
+    const usesMana = !isVamp && (isFae || isMagicClassProfile(character.characterClass, character.subclass, character.secondarySubclass))
+    const manaCost = usesMana ? Math.max(0, Math.floor(skill.manaCost ?? 0)) : 0
+    // Seção 14: nunca converter manaCost em bloodCost; sangue só é cobrado se skill.bloodCost > 0 em vampiros.
+    const bloodCost = isVamp ? Math.max(0, Math.floor(skill.bloodCost ?? 0)) : 0
+
+    if (manaCost > 0) {
+      if (!character.mana || Math.floor(character.mana.current) < manaCost) {
+        const label = isFae ? 'Glamour' : 'Mana'
+        throw new ValidationError(
+          `${label} insuficiente — ${character.mana?.current ?? 0} de ${character.mana?.max ?? 0} (precisa de ${manaCost}).`,
+        )
+      }
+      character.mana = {
+        current: Math.floor(character.mana.current) - manaCost,
+        max: Math.floor(character.mana.max),
+      }
+    }
+    if (bloodCost > 0) {
+      if (!character.blood || Math.floor(character.blood.current) < bloodCost) {
+        throw new ValidationError(
+          `Sangue insuficiente — ${character.blood?.current ?? 0} de ${character.blood?.max ?? 0} (precisa de ${bloodCost}).`,
+        )
+      }
+      character.blood = {
+        current: Math.floor(character.blood.current) - bloodCost,
+        max: Math.floor(character.blood.max),
+      }
+    }
+
+    const mod = skill.attributeMod >= 0 ? `+${skill.attributeMod}` : `${skill.attributeMod}`
+    const manaLabel = isFae ? 'glamour' : 'mana'
+    const manaBit = manaCost > 0 ? ` · −${manaCost} ${manaLabel}` : ''
+    const bloodBit = bloodCost > 0 ? ` · −${bloodCost} sangue` : ''
+    const summary = `${character.name} usou ${skill.name} · ${skill.die} · ${skill.attribute} ${mod}${manaBit}${bloodBit}`
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'session' as const,
+        title: summary,
+        sessionId: params.sessionId,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, summary }
+  })
+}
+
+/**
+ * Seção 13.8: concede a arma representativa configurada do clã uma única vez (idempotente),
+ * sem equipar automaticamente, sem cobrar moedas e sem remover ferramenta de ofício.
+ */
+export async function grantClanWeaponToCharacter(params: {
+  email: string
+  characterId: string
+  clanKey: string
+  weaponItem: Omit<CharacterInventoryItem, 'id' | 'equipped'>
+  actorEmail?: string
+}): Promise<{ character: ProfileCharacter; granted: boolean; reason?: string }> {
+  return runProfileMutation(async () => {
+    const profile = getProfile(params.email)
+    const character = profile?.characters.find((c) => c.id === params.characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const grantKey = `clan-weapon:${foldLookup(params.clanKey)}`
+    if (character.clanWeaponGrantedKey) {
+      return { character, granted: false, reason: 'Concessão de arma de clã já registrada nesta ficha.' }
+    }
+    const copy: CharacterInventoryItem = {
+      ...params.weaponItem,
+      id: randomUUID(),
+      equipped: false,
+      slot: null,
+      status: params.weaponItem.status ?? 'ok',
+    }
+    character.inventory = [...(character.inventory ?? []), copy]
+    character.clanWeaponGrantedKey = grantKey
+    character.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'creation' as const,
+        title: `Arma representativa do clã recebida: ${copy.name}`,
+        detail: `Entregue ao inventário sem equipar automaticamente (${params.clanKey}).`,
+      },
+      ...(character.history ?? []),
+    ].slice(0, 100)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return { character, granted: true }
   })
 }
 

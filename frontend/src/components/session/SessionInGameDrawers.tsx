@@ -2,9 +2,10 @@ import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
+import { foldLookup } from '../../lib/valdombraRules'
 import {
-  applyCraftDiscountToPriceParts,
   canAffordCoinPrice,
+  computeQuotedTotalPriceParts,
   matchCharacterCraftForShopItem,
   normalizeCoinsFromTotalBronze,
   subtractCoinsWithChange,
@@ -14,12 +15,16 @@ import {
 import type { ChronicleEntity } from '../../types/chronicle'
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../ui/useToast'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { CharacterInventoryPanel } from '../characters/CharacterInventoryPanel'
 import { CraftWorkbenchPanel } from '../characters/CraftWorkbenchPanel'
 import { CharacterSheetPanel } from '../characters/CharacterSheetPanel'
 import { SpeciesTraitsPanel } from '../characters/SpeciesTraitsPanel'
+import { FerreiroPanel, type FerreiroTab } from './FerreiroPanel'
+import { WorkshopShortcutPanel } from './WorkshopProductionPanel'
+import { HunterStudiesPanel } from './HunterStudiesPanel'
 
-export type SessionDrawerTab = 'shop' | 'inventory' | 'sheet' | 'glossary'
+export type SessionDrawerTab = 'shop' | 'ferreiro' | 'workshop' | 'inventory' | 'sheet' | 'glossary'
 
 type Props = {
   openTab: SessionDrawerTab | null
@@ -27,6 +32,10 @@ type Props = {
   character: ProfileCharacterSummary | undefined
   playerName?: string
   restMode?: boolean
+  isLive?: boolean
+  ferreiroInitialTab?: FerreiroTab
+  activeWorkshopCraftKey?: string | null
+  initialGlossaryPanel?: 'glossary' | 'studies' | 'compendium'
   onSelectTab: (tab: SessionDrawerTab) => void
   onClose: () => void
   onCharacterUpdated: (updated: ProfileCharacterSummary) => void
@@ -46,17 +55,28 @@ export function SessionInGameDrawers({
   character,
   playerName,
   restMode,
+  isLive = true,
+  ferreiroInitialTab = 'comercio',
+  activeWorkshopCraftKey = null,
+  initialGlossaryPanel = 'glossary',
   onSelectTab,
   onClose,
   onCharacterUpdated,
 }: Props) {
+  const drawerRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(Boolean(openTab), onClose, drawerRef)
+
   if (!openTab) return null
 
   const tabs: Array<{ id: SessionDrawerTab; label: string; icon: string }> = [
     { id: 'shop', label: 'Mercado', icon: 'storefront' },
+    { id: 'ferreiro', label: 'Ferreiro e Leilão', icon: 'hardware' },
+    ...(activeWorkshopCraftKey
+      ? [{ id: 'workshop' as const, label: 'Oficina', icon: 'handyman' }]
+      : []),
     { id: 'inventory', label: 'Inventário e Bancada', icon: 'backpack' },
     { id: 'sheet', label: 'Ficha e Traços', icon: 'assignment' },
-    { id: 'glossary', label: 'Glossário', icon: 'menu_book' },
+    { id: 'glossary', label: 'Bestiário e Estudos', icon: 'menu_book' },
   ]
 
   return (
@@ -68,7 +88,8 @@ export function SessionInGameDrawers({
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-5xl flex-col border-l border-outline-variant/50 bg-surface shadow-2xl"
+        ref={drawerRef}
+        className="flex h-[100dvh] w-full max-w-full flex-col border-l border-outline-variant/50 bg-surface shadow-2xl sm:max-w-5xl"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/40 bg-surface-container-low px-4 py-3 sm:px-5">
@@ -105,6 +126,31 @@ export function SessionInGameDrawers({
             />
           ) : null}
 
+          {openTab === 'ferreiro' ? (
+            <FerreiroPanel
+              key={ferreiroInitialTab}
+              sessionId={sessionId}
+              characterId={character?.id}
+              character={character}
+              characterLevel={character?.level ?? 0}
+              isLive={isLive}
+              restMode={restMode}
+              initialTab={ferreiroInitialTab}
+              onCharacterUpdated={onCharacterUpdated}
+            />
+          ) : null}
+
+          {openTab === 'workshop' && activeWorkshopCraftKey ? (
+            <WorkshopShortcutPanel
+              sessionId={sessionId}
+              craftKey={activeWorkshopCraftKey}
+              character={character}
+              isLive={isLive}
+              restMode={restMode}
+              onCharacterUpdated={onCharacterUpdated}
+            />
+          ) : null}
+
           {openTab === 'inventory' && character ? (
             <EmbeddedInventoryAndWorkbench
               sessionId={sessionId}
@@ -119,6 +165,7 @@ export function SessionInGameDrawers({
               <CharacterSheetPanel
                 character={character}
                 playerName={playerName}
+                allowLiveRolls={isLive}
                 onPatchIdentity={async (identityPatch) => {
                   const updated = await api.patchMeCharacter(character.id, {
                     identityPatch,
@@ -132,7 +179,12 @@ export function SessionInGameDrawers({
           ) : null}
 
           {openTab === 'glossary' ? (
-            <EmbeddedSessionGlossary sessionId={sessionId} />
+            <EmbeddedSessionGlossary
+              sessionId={sessionId}
+              character={character}
+              initialPanel={initialGlossaryPanel}
+              onCharacterUpdated={onCharacterUpdated}
+            />
           ) : null}
         </div>
       </div>
@@ -161,8 +213,8 @@ function EmbeddedSessionShop({
     queryFn: () => api.getShopContent(category, sessionId),
   })
   const { data: wallet } = useQuery({
-    queryKey: ['wallet', 'active'],
-    queryFn: () => api.getActiveWallet(),
+    queryKey: ['wallet', 'active', character?.id ?? null],
+    queryFn: () => api.getActiveWallet(character?.id),
   })
 
   const buy = useMutation({
@@ -263,37 +315,36 @@ function EmbeddedSessionShop({
       ) : (
         <ul className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((item) => {
-            const qty = Math.max(1, Math.min(item.stockTotal ?? 99, qtyByItem[item.id] ?? 1))
+            const maxItemQty = Math.max(1, Math.min(20, item.stockTotal ?? 20))
+            const qty = Math.max(1, Math.min(maxItemQty, qtyByItem[item.id] ?? 1))
             const discount = character ? matchCharacterCraftForShopItem(character, item) : null
             const rawParts: CoinPricePart[] = []
             if ((item.priceGold ?? 0) > 0) rawParts.push({ coin: 'gold', amount: item.priceGold ?? 0 })
             if ((item.priceSilver ?? 0) > 0) rawParts.push({ coin: 'silver', amount: item.priceSilver ?? 0 })
             if ((item.priceCopper ?? 0) > 0) rawParts.push({ coin: 'copper', amount: item.priceCopper ?? 0 })
-            const discounted =
-              discount && discount.discountPercent > 0
-                ? applyCraftDiscountToPriceParts(rawParts, discount.discountPercent)
-                : rawParts
-            const unitGold = discounted.find((p) => p.coin === 'gold')?.amount ?? 0
-            const unitSilver = discounted.find((p) => p.coin === 'silver')?.amount ?? 0
-            const unitBronze = discounted.find((p) => p.coin === 'copper')?.amount ?? 0
+            const consultationOnly = Boolean(item.consultationOnly || (rawParts.length === 0 && item.priceText?.trim()))
+            const quote = computeQuotedTotalPriceParts(rawParts, qty, discount?.discountPercent ?? 0)
             const totalNeed = normalizeCoinsFromTotalBronze(
               totalBronzeFromCoins({
-                gold: unitGold * qty,
-                silver: unitSilver * qty,
-                bronze: unitBronze * qty,
+                gold: quote.finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+                silver: quote.finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+                bronze: quote.finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
               }),
             )
-            const afford = canAffordCoinPrice(walletCoins, totalNeed)
+            const afford = !consultationOnly && canAffordCoinPrice(walletCoins, totalNeed)
             const change = subtractCoinsWithChange(walletCoins, totalNeed)
             const outOfStock = item.stockTotal != null && (item.stockTotal <= 0 || qty > item.stockTotal)
-            const priceLabel =
-              [
-                totalNeed.gold > 0 ? `${totalNeed.gold} ouro` : null,
-                totalNeed.silver > 0 ? `${totalNeed.silver} prata` : null,
-                totalNeed.bronze > 0 ? `${totalNeed.bronze} bronze` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'Sem custo'
+            const priceLabel = consultationOnly
+              ? item.priceText
+                ? `Sob consulta · ${item.priceText}`
+                : 'Sob consulta'
+              : [
+                  totalNeed.gold > 0 ? `${totalNeed.gold} ouro` : null,
+                  totalNeed.silver > 0 ? `${totalNeed.silver} prata` : null,
+                  totalNeed.bronze > 0 ? `${totalNeed.bronze} bronze` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Sem custo'
 
             return (
               <li
@@ -326,24 +377,33 @@ function EmbeddedSessionShop({
                   <input
                     type="number"
                     min={1}
-                    max={item.stockTotal ?? 99}
+                    max={maxItemQty}
+                    disabled={consultationOnly}
                     aria-label={`Quantidade de ${item.name}`}
                     className="input-feudal min-h-[2.2rem] w-16 py-1 text-center text-xs"
                     value={qty}
                     onChange={(e) =>
                       setQtyByItem((prev) => ({
                         ...prev,
-                        [item.id]: Math.max(1, Math.min(item.stockTotal ?? 99, Math.floor(Number(e.target.value) || 1))),
+                        [item.id]: Math.max(1, Math.min(maxItemQty, Math.floor(Number(e.target.value) || 1))),
                       }))
                     }
                   />
                   <button
                     type="button"
                     className="btn-primary flex-1 text-xs"
-                    disabled={!character || restMode || outOfStock || !afford || buy.isPending}
+                    disabled={!character || restMode || consultationOnly || outOfStock || !afford || buy.isPending}
                     onClick={() => buy.mutate({ entityId: item.id, quantity: qty })}
                   >
-                    {outOfStock ? 'Esgotado' : !afford ? 'Saldo insuficiente' : buy.isPending ? 'Comprando…' : 'Comprar'}
+                    {consultationOnly
+                      ? 'Sob consulta'
+                      : outOfStock
+                        ? 'Esgotado'
+                        : !afford
+                          ? 'Saldo insuficiente'
+                          : buy.isPending
+                            ? 'Comprando…'
+                            : 'Comprar'}
                   </button>
                 </div>
               </li>
@@ -366,12 +426,13 @@ function EmbeddedInventoryAndWorkbench({
   onOpenShop: () => void
   onCharacterUpdated: (updated: ProfileCharacterSummary) => void
 }) {
+  const qc = useQueryClient()
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
 
   async function handleAction(
     item: CharacterInventoryItem,
-    action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard',
+    action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard' | 'dismantle',
   ) {
     if (busy) return false
     setBusy(true)
@@ -381,6 +442,7 @@ function EmbeddedInventoryAndWorkbench({
         sessionId,
       })
       onCharacterUpdated(updated)
+      void qc.invalidateQueries({ queryKey: ['shop-stock'] })
       return true
     } catch (err) {
       push(err instanceof Error ? err.message : 'Não foi possível executar ação no item.', 'error')
@@ -408,23 +470,43 @@ function EmbeddedInventoryAndWorkbench({
   )
 }
 
-function EmbeddedSessionGlossary({ sessionId }: { sessionId: string }) {
+function EmbeddedSessionGlossary({
+  sessionId,
+  character,
+  initialPanel = 'glossary',
+  onCharacterUpdated,
+}: {
+  sessionId: string
+  character?: ProfileCharacterSummary
+  initialPanel?: 'glossary' | 'studies' | 'compendium'
+  onCharacterUpdated: (updated: ProfileCharacterSummary) => void
+}) {
   const [query, setQuery] = useState('')
+  const [panel, setPanel] = useState<'glossary' | 'studies' | 'compendium'>(initialPanel)
   const { data: chronicles = [] } = useQuery({
-    queryKey: ['content-archive', 'chronicles'],
-    queryFn: () => api.getArchiveContent('chronicles'),
+    queryKey: ['content-archive', 'chronicles', sessionId],
+    queryFn: () => api.getArchiveContent('chronicles', sessionId),
+    enabled: panel === 'glossary',
   })
   const { data: relics = [] } = useQuery({
-    queryKey: ['content-archive', 'relics'],
-    queryFn: () => api.getArchiveContent('relics'),
+    queryKey: ['content-archive', 'relics', sessionId],
+    queryFn: () => api.getArchiveContent('relics', sessionId),
+    enabled: panel === 'glossary',
   })
   const { data: rituals = [] } = useQuery({
-    queryKey: ['content-archive', 'rituals'],
-    queryFn: () => api.getArchiveContent('rituals'),
+    queryKey: ['content-archive', 'rituals', sessionId],
+    queryFn: () => api.getArchiveContent('rituals', sessionId),
+    enabled: panel === 'glossary',
   })
   const { data: bestiaryKnown = [] } = useQuery({
     queryKey: ['content-bestiary', 'known', sessionId],
     queryFn: () => api.getBestiaryContent('known', sessionId),
+    enabled: panel === 'glossary',
+  })
+  const compendiumQuery = useQuery({
+    queryKey: ['compendium', false, sessionId],
+    queryFn: () => api.getCompendium(),
+    enabled: panel === 'compendium',
   })
 
   const entries = useMemo(() => {
@@ -432,21 +514,28 @@ function EmbeddedSessionGlossary({ sessionId }: { sessionId: string }) {
     for (const row of [...chronicles, ...relics, ...rituals, ...bestiaryKnown]) {
       map.set(row.id, row)
     }
-    const q = query.trim().toLowerCase()
+    const q = foldLookup(query.trim())
     const all = [...map.values()]
     if (!q) return all
-    return all.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        (item.description ?? '').toLowerCase().includes(q) ||
-        (item.creatureType ?? '').toLowerCase().includes(q),
+    return all.filter((item) =>
+      [item.name, item.description ?? '', item.creatureType ?? ''].some((part) => foldLookup(part).includes(q)),
     )
   }, [chronicles, relics, rituals, bestiaryKnown, query])
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-serif text-base text-on-surface">Glossário e Bestiário</h3>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`tab-feudal text-xs uppercase ${panel === 'glossary' ? 'tab-feudal--active' : ''}`} onClick={() => setPanel('glossary')}>
+            Glossário e Bestiário
+          </button>
+          <button type="button" className={`tab-feudal text-xs uppercase ${panel === 'studies' ? 'tab-feudal--active' : ''}`} onClick={() => setPanel('studies')}>
+            Estudos
+          </button>
+          <button type="button" className={`tab-feudal text-xs uppercase ${panel === 'compendium' ? 'tab-feudal--active' : ''}`} onClick={() => setPanel('compendium')}>
+            Compêndio
+          </button>
+        </div>
         <input
           aria-label="Buscar no glossário da sessão"
           className="input-feudal w-full sm:w-72"
@@ -456,7 +545,36 @@ function EmbeddedSessionGlossary({ sessionId }: { sessionId: string }) {
         />
       </div>
 
-      {entries.length === 0 ? (
+      {panel === 'studies' ? (
+        character ? (
+          <HunterStudiesPanel
+            character={character}
+            sessionId={sessionId}
+            onCharacterUpdated={onCharacterUpdated}
+          />
+        ) : (
+          <p className="text-xs text-on-surface-variant">Selecione um personagem para acessar o caderno de estudos.</p>
+        )
+      ) : panel === 'compendium' ? (
+        compendiumQuery.isError ? (
+          <p className="text-xs text-on-surface-variant">Compêndio indisponível. O combate da mesa permanece aberto.</p>
+        ) : compendiumQuery.isPending ? (
+          <p className="text-xs text-on-surface-variant">Carregando compêndio…</p>
+        ) : (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {(compendiumQuery.data?.aptitudes ?? []).concat(compendiumQuery.data?.readySkills ?? []).length === 0 ? (
+              <li className="text-xs text-on-surface-variant">Catálogo sem aptidões ou habilidades prontas publicadas.</li>
+            ) : (
+              (compendiumQuery.data?.aptitudes ?? []).concat(compendiumQuery.data?.readySkills ?? []).slice(0, 40).map((entry) => (
+                <li key={entry.id} className="rounded-lg border border-outline-variant/40 p-3">
+                  <p className="font-serif text-sm text-on-surface">{entry.name}</p>
+                  <p className="text-[11px] text-on-surface-variant">{entry.groupName || entry.kind}</p>
+                </li>
+              ))
+            )}
+          </ul>
+        )
+      ) : entries.length === 0 ? (
         <p className="text-xs text-on-surface-variant">Nenhum registro público encontrado.</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

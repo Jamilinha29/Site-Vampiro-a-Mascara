@@ -289,6 +289,14 @@ export function listReference(kind?: ReferenceKind) {
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'))
 }
 
+export function referenceCatalogStamp(): string {
+  let max = ''
+  for (const row of entries.values()) {
+    if ((row.updatedAt ?? '') > max) max = row.updatedAt
+  }
+  return `${entries.size}:${max}`
+}
+
 /**
  * Retorna os itens salvos e, para as 5 abas do Compêndio (attribute, ability, craft, resource, condition),
  * mescla com o seed oficial dos 411 registros caso ainda não tenham sido persistidos no banco/memória,
@@ -472,6 +480,16 @@ function sameText(left: string, right: string) {
   return left.trim().toLowerCase() === right.trim().toLowerCase()
 }
 
+function conditionKeysMatch(kind: string, stored: string, incoming: string) {
+  const fold = (value: string) => value.trim().toLowerCase().replace(/\s+/g, '_')
+  const left = fold(stored)
+  const right = fold(incoming)
+  if (left === right) return true
+  if (kind !== 'condition') return false
+  const aliases = new Set(['livre', 'pessoa_livre'])
+  return aliases.has(left) && aliases.has(right)
+}
+
 function findSameEntry(
   pool: Iterable<ReferenceEntry>,
   kind: ReferenceKind,
@@ -482,7 +500,7 @@ function findSameEntry(
   const cleanKey = (itemKey ?? '').trim().toLowerCase()
   for (const row of pool) {
     if (row.kind !== kind) continue
-    if (cleanKey && row.itemKey && row.itemKey.trim().toLowerCase() === cleanKey) {
+    if (cleanKey && row.itemKey && conditionKeysMatch(kind, row.itemKey, cleanKey)) {
       return row
     }
     if (sameText(row.name, name) && sameText(row.className, className)) {

@@ -125,6 +125,10 @@ export const useAuthStore = create<AuthState>()(
       updateSession: (patch) => {
         const cur = get().session
         if (!cur) return
+        const roleChanged = patch.role !== undefined && patch.role !== cur.role
+        const emailChanged =
+          patch.email !== undefined && patch.email.trim().toLowerCase() !== cur.email.trim().toLowerCase()
+        if (roleChanged || emailChanged) queryClient.clear()
         set({ session: { ...cur, ...patch } })
       },
       clearSession: () => {

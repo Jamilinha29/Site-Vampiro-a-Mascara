@@ -1,5 +1,11 @@
 import type { ReferenceEntry } from '../services/api'
-import { normalizeCraftCompetenceKey, normalizeDieNotation } from './valdombraRules'
+import {
+  normalizeCraftCompetenceKey,
+  normalizeDieNotation,
+  normalizeRarityWithOriginal,
+  normalizeThreatLevelWithLabel,
+  parseOfferPriceText,
+} from './valdombraRules'
 
 export type CompendiumKindId = 'attribute' | 'ability' | 'craft' | 'resource' | 'condition'
 
@@ -459,8 +465,30 @@ const HEADER_SIGNATURES: Record<ReferenceKindId, { primary: string[]; support: s
     support: ['categoria', 'tipo', 'regiao', 'origem', 'verdade', 'gancho', 'descricao', 'resumo', 'narrativa', 'texto'],
   },
   xp_rule: {
-    primary: ['regra', 'nivel', 'faixa', 'acao', 'titulo', 'nome', 'categoria', 'name'],
-    support: ['xp', 'xp base', 'xp necessario', 'xp total', 'recompensa', 'limite', 'condicao', 'formula', 'descricao', 'detalhe', 'etapa'],
+    primary: ['regra', 'tipo', 'patamar', 'nivel', 'faixa', 'acao', 'titulo', 'nome', 'categoria', 'name'],
+    support: [
+      'aplicacao',
+      'bonus',
+      'observacao',
+      'fases',
+      'perigo',
+      'faixa xp',
+      'uso',
+      'classes',
+      'habilidades',
+      'armas',
+      'xp',
+      'xp base',
+      'xp necessario',
+      'xp total',
+      'recompensa',
+      'limite',
+      'condicao',
+      'formula',
+      'descricao',
+      'detalhe',
+      'etapa',
+    ],
   },
   magic: {
     primary: ['magia', 'tipo', 'nome', 'name'],
@@ -543,9 +571,34 @@ function detectHeaderKindFromRow(row: string[]): ReferenceKindId | null {
   }
   if (norm.includes('npc') || norm.includes('arquetipo')) return 'npc'
   if (norm.includes('conto') || norm.includes('mito')) return 'myth'
-  if (norm.includes('xp') || norm.includes('xp necessario') || norm.includes('regras de xp')) return 'xp_rule'
+  if (xpSectionOf(row)) return 'xp_rule'
 
   return null
+}
+
+/** A aba Descrição é índice. Não vira catálogo. */
+export function isCatalogIndexSheet(sheetName: string): boolean {
+  const cleaned = normalizeHeader(sheetName)
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .trim()
+  return cleaned === 'descricao' || cleaned.startsWith('descricao geral')
+}
+
+export function xpSectionOf(row: string[]): 'regra' | 'tipo' | 'patamar' | null {
+  const norm = row.map(normalizeHeader)
+  if (norm.includes('regra') && norm.includes('aplicacao') && (norm.includes('bonus') || norm.includes('observacao'))) {
+    return 'regra'
+  }
+  if (norm.includes('tipo') && norm.includes('fases') && norm.includes('perigo')) return 'tipo'
+  if (norm.includes('patamar') && norm.includes('classes') && norm.includes('habilidades')) return 'patamar'
+  return null
+}
+
+function isIndexIdentityRow(row: string[]): boolean {
+  const first = normalizeHeader(row.find((cell) => cell.trim()) ?? '')
+  if (!first) return false
+  if (first === 'total de registros' || first === 'aba do catalogo' || first.startsWith('descricao geral')) return true
+  return Boolean(SHEET_NAME_TO_KIND[first])
 }
 
 function setIf(obj: Record<string, unknown>, key: string, value: string | undefined) {
@@ -571,7 +624,7 @@ function mapRowForKind(
   kind: ReferenceKindId,
   headers: string[],
   cells: string[],
-  context?: { npcSection?: 'campanha' | 'arquetipo' },
+  context?: { npcSection?: 'campanha' | 'arquetipo'; xpSection?: 'regra' | 'tipo' | 'patamar' },
 ): ParsedReferenceDraft | null {
   const { col, extraColumns } = makeColReader(headers, cells)
   const metadata: Record<string, unknown> = {}
@@ -784,6 +837,8 @@ function mapRowForKind(
       const cooldown = col('tempo de recarga', 'recarga')
       const relicAmuletType = col('tipo de reliquia', 'tipo de amuleto')
       const stock = col('estoque', 'quantidade')
+      const durability = col('durabilidade')
+      const classification = col('classificacao')
       const publishToPlayers = col('publicar para jogadores', 'publicar')
       const fallbackName = name || type
       if (!fallbackName) return null
@@ -810,6 +865,8 @@ function mapRowForKind(
       setIf(metadata, 'cooldown', cooldown)
       setIf(metadata, 'relicAmuletType', relicAmuletType)
       setIf(metadata, 'stock', stock)
+      setIf(metadata, 'durability', durability)
+      setIf(metadata, 'classification', classification)
       setIf(metadata, 'publishToPlayers', publishToPlayers)
       mergeExtras()
       const description = cleanImportText(
@@ -1099,6 +1156,7 @@ function mapRowForKind(
       const stock = col('estoque', 'quantidade')
       const properties = col('propriedades', 'efeito', 'uso')
       const rawDesc = col('descricao', 'description')
+      const publishToPlayers = col('publicar para jogadores', 'publicar')
       if (!name) return null
       setIf(metadata, 'category', cleanImportText(category))
       setIf(metadata, 'rarity', cleanImportText(rarity))
@@ -1114,6 +1172,7 @@ function mapRowForKind(
       setIf(metadata, 'stock', stock)
       setIf(metadata, 'properties', cleanImportText(properties))
       setIf(metadata, 'rawDescription', cleanImportText(rawDesc))
+      setIf(metadata, 'publishToPlayers', cleanImportText(publishToPlayers))
       mergeExtras()
       const description = cleanImportText(
         rawDesc || properties || application || joinParts([['Origem', origin || acquisition], ['Aplicação', application || craft]]),
@@ -1325,36 +1384,62 @@ function mapRowForKind(
     }
 
     case 'xp_rule': {
-      const name = col('regra', 'nivel', 'faixa', 'acao', 'evento', 'titulo', 'nome', 'name')
-      const category = col('categoria', 'tipo', 'etapa', 'fase')
-      const xp = col('xp', 'xp base', 'xp necessario', 'xp ganho', 'valor', 'pontos')
-      const totalXp = col('xp total', 'xp acumulado')
-      const reward = col('recompensa', 'desbloqueio', 'beneficio')
-      const limit = col('limite', 'teto', 'frequencia')
-      const formula = col('formula', 'calculo')
-      const rawDesc = col('descricao', 'detalhe', 'condicao', 'observacao', 'regra', 'description')
-      if (!name) return null
-      setIf(metadata, 'category', category)
-      setIf(metadata, 'xp', xp)
-      setIf(metadata, 'totalXp', totalXp)
-      setIf(metadata, 'reward', reward)
-      setIf(metadata, 'limit', limit)
-      setIf(metadata, 'formula', formula)
+      const section = context?.xpSection ?? 'regra'
+      const name =
+        section === 'tipo'
+          ? col('tipo', 'nome', 'name')
+          : section === 'patamar'
+            ? col('patamar', 'nome', 'name')
+            : col('regra', 'nivel', 'acao', 'evento', 'titulo', 'nome', 'name')
+      const application = col('aplicacao')
+      const bonusText = section === 'regra' ? col('bonus') : ''
+      const note = col('observacao', 'uso')
+      const phases = col('fases')
+      const danger = col('perigo')
+      const xpRange = col('faixa xp')
+      const classes = col('classes')
+      const skills = col('habilidades')
+      const weapons = col('armas')
+      if (!name || normalizeHeader(name) === 'total de registros') return null
+      if (name.trim().startsWith('=')) return null
+      setIf(metadata, 'xpSection', section)
+      setIf(metadata, 'unit', section === 'regra' ? 'modificador' : section === 'tipo' ? 'faixa' : 'patamar')
+      setIf(metadata, 'application', application)
+      if (bonusText && !bonusText.startsWith('=') && bonusText !== '—') setIf(metadata, 'bonusText', bonusText)
+      setIf(metadata, 'note', note)
+      setIf(metadata, 'phases', phases)
+      setIf(metadata, 'danger', danger)
+      if (xpRange && !xpRange.startsWith('=')) setIf(metadata, 'xpRange', xpRange)
+      setIf(metadata, 'classes', classes)
+      setIf(metadata, 'skills', skills)
+      setIf(metadata, 'weapons', weapons)
       mergeExtras()
       const description =
-        (rawDesc && rawDesc !== name ? rawDesc : '') ||
-        joinParts([
-          ['XP', xp],
-          ['XP Total', totalXp],
-          ['Recompensa', reward],
-          ['Limite', limit],
-        ])
+        section === 'tipo'
+          ? joinParts([
+              ['Fases', phases],
+              ['Perigo', danger],
+              ['Faixa', xpRange],
+              ['Uso', note],
+            ])
+          : section === 'patamar'
+            ? joinParts([
+                ['Classes', classes],
+                ['Habilidades', skills],
+                ['Armas', weapons],
+                ['Aplicação', application],
+              ])
+            : joinParts([
+                ['Aplicação', application],
+                ['Bônus', bonusText],
+                ['Observação', note],
+              ])
       return {
         name,
         description,
         className: '',
         faithPath: '',
-        groupName: category || undefined,
+        groupName: section,
         metadata: Object.keys(metadata).length ? metadata : undefined,
       }
     }
@@ -1396,10 +1481,24 @@ export function extractSheetRows(
   let activeHeaders: string[] = []
   let npcSection: 'campanha' | 'arquetipo' = 'campanha'
   let awaitingSecondNpcHeader = false
+  let xpSection: 'regra' | 'tipo' | 'patamar' = 'regra'
+
+  if (sheetLabel && isCatalogIndexSheet(sheetLabel)) {
+    return { sheets, rejections }
+  }
 
   for (let i = 0; i < grid.length; i += 1) {
     const row = grid[i]
     if (!row || nonEmptyCellCount(row) === 0) continue
+    const nextXpSection = xpSectionOf(row)
+    if (nextXpSection && (hintKind === 'xp_rule' || hintKind == null || activeKind === 'xp_rule')) {
+      activeKind = 'xp_rule'
+      activeHeaders = row
+      xpSection = nextXpSection
+      if (!sheets.xp_rule) sheets.xp_rule = []
+      continue
+    }
+    if (isIndexIdentityRow(row) && !(hintKind && matchesHeaderForKind(hintKind, row))) continue
 
     // Verifica banner de seção interna em NPCs ("CLASSIFICAÇÃO E ARQUÉTIPOS DE NPCS")
     const joinedNorm = normalizeHeader(row.filter(Boolean).join(' '))
@@ -1472,7 +1571,7 @@ export function extractSheetRows(
       continue
     }
 
-    const mapped = mapRowForKind(activeKind, activeHeaders, row, { npcSection })
+    const mapped = mapRowForKind(activeKind, activeHeaders, row, { npcSection, xpSection })
     if (!mapped) continue
     if (!mapped.name) {
       rejections.push({
@@ -1489,6 +1588,9 @@ export function extractSheetRows(
         message: `Subclasse "${mapped.name}" sem classe vinculada.`,
       })
       continue
+    }
+    if (sheetLabel) {
+      mapped.metadata = { ...(mapped.metadata ?? {}), originSheet: sheetLabel }
     }
     sheets[activeKind].push(mapped)
   }
@@ -1876,6 +1978,7 @@ export async function parseXlsxWorkbook(buffer: ArrayBuffer): Promise<ParsedWork
     const node = sheetNodes[i]
     const sheetName = node.getAttribute('name') ?? `sheet${i + 1}`
     detectedSheetNames.push(sheetName)
+    if (isCatalogIndexSheet(sheetName) || sheetName.startsWith('_xlnm')) continue
     const rId =
       node.getAttribute('r:id') ??
       node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ??
@@ -1948,24 +2051,20 @@ function parseWeightKgSafe(raw: unknown): number | undefined {
   return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(2)) : undefined
 }
 
-function parseCoinsSafe(raw: unknown): { priceGold?: number; priceSilver?: number; priceCopper?: number } {
-  if (typeof raw !== 'string') return {}
-  const txt = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  if (!txt || txt.includes('inestimavel') || txt.includes('nao vendavel')) return {}
-  const goldM = /(\d+)\s*(?:ouro|moedas? de ouro)/i.exec(txt)
-  const silverM = /(\d+)\s*(?:prata|moedas? de prata)/i.exec(txt)
-  const copperM = /(\d+)\s*(?:bronze|cobre|moedas? de (?:bronze|cobre))/i.exec(txt)
-  const gold = goldM ? Math.floor(Number(goldM[1])) : 0
-  const silver = silverM ? Math.floor(Number(silverM[1])) : 0
-  let copper = copperM ? Math.floor(Number(copperM[1])) : 0
-  if (!goldM && !silverM && !copperM) {
-    const bare = parseIntFloorSafe(raw)
-    if (bare !== undefined && bare > 0) copper = bare
-  }
+function parseCoinsSafe(raw: unknown): {
+  priceGold?: number
+  priceSilver?: number
+  priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
+} {
+  const parsed = parseOfferPriceText(typeof raw === 'string' || typeof raw === 'number' ? raw : null)
   return {
-    ...(gold > 0 ? { priceGold: gold } : {}),
-    ...(silver > 0 ? { priceSilver: silver } : {}),
-    ...(copper > 0 ? { priceCopper: copper } : {}),
+    ...(parsed.priceGold ? { priceGold: parsed.priceGold } : {}),
+    ...(parsed.priceSilver ? { priceSilver: parsed.priceSilver } : {}),
+    ...(parsed.priceCopper ? { priceCopper: parsed.priceCopper } : {}),
+    ...(parsed.priceText ? { priceText: parsed.priceText } : {}),
+    ...(parsed.consultationOnly ? { consultationOnly: true } : {}),
   }
 }
 
@@ -1986,14 +2085,8 @@ function parseAttributeModsSafe(raw: string): Array<{ attr: string; value: numbe
   return out.length ? out : undefined
 }
 
-function normalizeRaritySafe(raw: string): 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido' {
-  const f = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  if (!f || f.includes('comum')) return 'comum'
-  if (f.includes('incomum')) return 'incomum'
-  if (f.includes('raro') || f.includes('ritualist')) return 'raro'
-  if (f.includes('ancestr') || f.includes('lendari')) return 'ancestral'
-  if (f.includes('proib') || f.includes('epic') || f.includes('unico')) return 'proibido'
-  return 'comum'
+export function normalizeRaritySafe(raw: string): 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido' {
+  return normalizeRarityWithOriginal(raw).internal
 }
 
 export function workbookToEntityCandidates(
@@ -2031,27 +2124,36 @@ export function workbookToEntityCandidates(
         const manaMax = parseIntFloorSafe(metaStr(m, 'mana')) ?? 0
         const baseXp = parseIntFloorSafe(metaStr(m, 'baseXp'))
         const phase2Posture = cleanImportText(metaStr(m, 'phase2Posture'))
+        const phase2TriggerText = cleanImportText(metaStr(m, 'phase2TriggerText') || metaStr(m, 'gatilho_fase_2'))
+        const phase2Abilities = splitList(metaStr(m, 'phase2Abilities') || metaStr(m, 'habilidades_fase_2'), 12)
+        const phase2Resistances = cleanImportText(metaStr(m, 'phase2Resistances') || metaStr(m, 'resistencias_fase_2'))
+        const phase2HpBonus = parseIntFloorSafe(metaStr(m, 'phase2HpBonus') || metaStr(m, 'hp_fase_2'))
         const phasesRaw = metaStr(m, 'phases')
         const phasesCount = phasesRaw.includes('2') || (phase2Posture && phase2Posture !== '—') ? 2 : 1
-        const danger = metaStr(m, 'danger').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        const threatLevel = danger.includes('cataclis') || danger.includes('boss') || danger.includes('chefe')
-          ? 'cataclismico'
-          : danger.includes('alto') || danger.includes('letal') || danger.includes('elite')
-            ? 'letal'
-            : danger.includes('medio') || danger.includes('perig')
-              ? 'perigoso'
-              : 'comum'
+        const threatNorm = normalizeThreatLevelWithLabel(metaStr(m, 'danger') || metaStr(m, 'type') || row.groupName || '')
+        const threatLevel = threatNorm.internal
+        const threatLevelLabel = threatNorm.originalLabel
         const creatureType = cleanImportText(metaStr(m, 'category') || row.groupName || 'Monstro')
-        const pub = metaStr(m, 'publishToPlayers').toLowerCase()
+        const explicitTier = metaStr(m, 'bestiaryTier').toLowerCase()
+        const bestiaryTier =
+          explicitTier === 'known' || explicitTier === 'conhecido'
+            ? 'known'
+            : explicitTier === 'rumors' || explicitTier === 'rumores'
+              ? 'rumors'
+              : 'classified'
+        const monsterExtra = {
+          ...(extraMeta(m) ?? {}),
+          ...(threatLevelLabel ? { threatLevelLabel } : {}),
+        }
         out.push({
           kind: 'monster',
           name,
-          description: cleanImportText(row.description) || `${creatureType} de ameaça ${threatLevel}`,
-          archiveCategory: 'relics',
+          description: cleanImportText(row.description) || `${creatureType} de ameaça ${threatLevelLabel}`,
           classification: 'monster',
-          bestiaryTier: pub === 'sim' ? 'known' : 'classified',
+          bestiaryTier,
           creatureType,
           threatLevel,
+          threatLevelLabel,
           hpMax,
           manaMax,
           statsText: `HP ${hpMax} · Mana ${manaMax} · Tipo ${creatureType}`,
@@ -2082,22 +2184,30 @@ export function workbookToEntityCandidates(
           resistances: cleanImportText(metaStr(m, 'resistances')) || undefined,
           phasesCount,
           phase2Name: phase2Posture || undefined,
+          ...(phase2TriggerText ? { phase2TriggerText } : {}),
+          ...(phase2Abilities ? { phase2Abilities } : {}),
+          ...(phase2Resistances ? { phase2Resistances } : {}),
+          ...(phase2HpBonus !== undefined && phase2HpBonus > 0 ? { phase2HpBonus } : {}),
           regionText: cleanImportText(metaStr(m, 'region')) || undefined,
           habitatText: cleanImportText(metaStr(m, 'habitat')) || undefined,
           originText: cleanImportText(metaStr(m, 'origin')) || undefined,
           suggestedClass: cleanImportText(metaStr(m, 'suggestedClass')) || undefined,
-          extraMetadata: extraMeta(m),
+          extraMetadata: Object.keys(monsterExtra).length ? monsterExtra : undefined,
         })
       } else if (kindKey === 'material') {
         const coins = parseCoinsSafe(metaStr(m, 'price'))
         const category = cleanImportText(metaStr(m, 'category') || row.groupName || 'Material')
+        const rawRarity = metaStr(m, 'rarity')
+        const rarityMeta = normalizeRarityWithOriginal(rawRarity)
+        const baseExtra = extraMeta(m) ?? {}
+        if (rawRarity) baseExtra.originalRarity = rarityMeta.originalLabel
         out.push({
           kind: 'equipment',
           name,
           description: cleanImportText(metaStr(m, 'rawDescription') || row.description || 'Material de ofício'),
           shopCategory: 'materials',
           equipmentType: category || 'Material',
-          rarity: normalizeRaritySafe(metaStr(m, 'rarity')),
+          rarity: rarityMeta.internal,
           weightKg: parseWeightKgSafe(metaStr(m, 'weight')) ?? 0.5,
           craftName: cleanImportText(metaStr(m, 'craft') || metaStr(m, 'application')) || undefined,
           originText: cleanImportText(metaStr(m, 'origin') || metaStr(m, 'acquisition')) || undefined,
@@ -2105,39 +2215,92 @@ export function workbookToEntityCandidates(
           habitatText: cleanImportText(metaStr(m, 'location')) || undefined,
           stockTotal: parseIntFloorSafe(metaStr(m, 'stock')) ?? 10,
           ...coins,
-          extraMetadata: extraMeta(m),
+          extraMetadata: Object.keys(baseExtra).length ? baseExtra : undefined,
         })
       } else if (kindKey === 'equipment_type' || kindKey === 'grimoire' || kindKey === 'magic' || kindKey === 'relic') {
-        const cat = cleanImportText(metaStr(m, 'category') || row.groupName || '').toLowerCase()
-        const typeStr = cleanImportText(metaStr(m, 'type')).toLowerCase()
+        const cat = cleanImportText(metaStr(m, 'category') || row.groupName || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+        const typeStr = cleanImportText(metaStr(m, 'type'))
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+        const classifStr = cleanImportText(metaStr(m, 'classification') || metaStr(m, 'classificacao'))
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
         const coins = parseCoinsSafe(metaStr(m, 'price'))
         const hasPrice = Boolean(coins.priceGold || coins.priceSilver || coins.priceCopper)
         const healHp = parseIntFloorSafe(metaStr(m, 'healHp'))
         const healMana = parseIntFloorSafe(metaStr(m, 'healMana'))
         const healBlood = parseIntFloorSafe(metaStr(m, 'healBlood'))
         const mods = parseAttributeModsSafe(metaStr(m, 'attribute'))
-        const isFood = cat.includes('aliment') || typeStr.includes('aliment')
-        const isCons =
-          isFood ||
-          cat.includes('poç') ||
-          cat.includes('poc') ||
-          cat.includes('venen') ||
-          cat.includes('anti') ||
-          cat.includes('consum') ||
-          (healHp ?? 0) > 0 ||
-          (healMana ?? 0) > 0 ||
-          (healBlood ?? 0) > 0
-        const isRelic = kindKey === 'relic' || cat.includes('rel')
-        const isAmulet = cat.includes('amul') || typeStr.includes('amul')
+        const rawRarity = metaStr(m, 'rarity')
+        const rarityMeta = normalizeRarityWithOriginal(rawRarity)
+        const baseExtra = extraMeta(m) ?? {}
+        if (rawRarity) baseExtra.originalRarity = rarityMeta.originalLabel
+
+        const explicitGrim =
+          classifStr.includes('grimorio') || classifStr.includes('grimoire') || classifStr.includes('ritual') || classifStr === 'magia'
+        const explicitRelic = classifStr.includes('reliquia') || classifStr.includes('relic')
+        const explicitAmulet = classifStr.includes('amuleto') || classifStr.includes('amulet')
+
+        const isRelic = explicitRelic || (!explicitGrim && !explicitAmulet && (kindKey === 'relic' || cat.includes('reliquia')))
+        const isAmulet = explicitAmulet || (!explicitGrim && !explicitRelic && (cat.includes('amuleto') || typeStr.includes('amuleto')))
         const isGrim =
-          kindKey === 'grimoire' ||
-          kindKey === 'magic' ||
-          cat === 'magia' ||
-          cat.includes('grim') ||
-          typeStr.includes('runa')
+          explicitGrim ||
+          (!explicitRelic &&
+            !explicitAmulet &&
+            (kindKey === 'grimoire' ||
+              kindKey === 'magic' ||
+              cat === 'magia' ||
+              cat.includes('grimorio') ||
+              typeStr.includes('runa') ||
+              typeStr.includes('grimorio')))
+        const isFood =
+          cat.includes('aliment') ||
+          cat.includes('provis') ||
+          cat.includes('racao') ||
+          cat.includes('comida') ||
+          cat.includes('sustento') ||
+          typeStr.includes('aliment') ||
+          typeStr.includes('provis')
+        const isExplicitEquip =
+          cat.includes('arma') ||
+          cat.includes('armadura') ||
+          cat.includes('escudo') ||
+          cat.includes('elmo') ||
+          cat.includes('bota') ||
+          cat.includes('greva') ||
+          cat.includes('manopla') ||
+          cat.includes('manto') ||
+          cat.includes('capa') ||
+          cat.includes('veste') ||
+          cat.includes('equipamento') ||
+          typeStr.includes('arma') ||
+          typeStr.includes('armadura') ||
+          typeStr.includes('escudo')
+        const isCons =
+          !isGrim &&
+          !isRelic &&
+          !isAmulet &&
+          !isExplicitEquip &&
+          (isFood ||
+            cat.includes('pocao') ||
+            cat.includes('veneno') ||
+            cat.includes('elixir') ||
+            cat.includes('unguento') ||
+            cat.includes('antidoto') ||
+            cat.includes('consumiv') ||
+            typeStr.includes('pocao') ||
+            typeStr.includes('consumiv') ||
+            (healHp ?? 0) > 0 ||
+            (healMana ?? 0) > 0 ||
+            (healBlood ?? 0) > 0)
         const isMaterial = cat === 'material' || cat === 'materiais'
 
-        const kind = isFood || isCons ? 'consumable' : !hasPrice && (isRelic || isAmulet || isGrim) ? 'archive' : 'equipment'
+        const kind = isGrim || isRelic || isAmulet ? 'archive' : isFood || isCons ? 'consumable' : 'equipment'
         const shopCategory =
           kind === 'archive' ? undefined : isFood ? 'food' : isCons ? 'consumables' : isMaterial ? 'materials' : 'gear'
         const archiveCategory = isRelic ? 'relics' : isAmulet ? 'chronicles' : isGrim ? 'rituals' : undefined
@@ -2155,7 +2318,7 @@ export function workbookToEntityCandidates(
           ...(isGrim ? { magicType: cleanImportText(metaStr(m, 'magicType') || metaStr(m, 'type')) || undefined } : {}),
           ...(isGrim ? { cooldownText: cleanImportText(metaStr(m, 'cooldown')) || undefined } : {}),
           ...(isRelic || isAmulet ? { relicAmuletType: cleanImportText(metaStr(m, 'relicAmuletType') || metaStr(m, 'type')) || undefined } : {}),
-          rarity: normalizeRaritySafe(metaStr(m, 'rarity')),
+          rarity: rarityMeta.internal,
           weightKg: parseWeightKgSafe(metaStr(m, 'weight')) ?? 0.5,
           ...(mods ? { attributeMods: mods } : {}),
           ...(mods && isFood ? { bonusAttribute: mods[0]!.attr, bonusValue: mods[0]!.value } : {}),
@@ -2173,7 +2336,7 @@ export function workbookToEntityCandidates(
           roleText: cleanImportText(metaStr(m, 'role')) || undefined,
           stockTotal: kind === 'archive' ? undefined : (parseIntFloorSafe(metaStr(m, 'stock')) ?? (hasPrice ? 10 : 0)),
           ...coins,
-          extraMetadata: extraMeta(m),
+          extraMetadata: Object.keys(baseExtra).length ? baseExtra : undefined,
         })
       } else if (kindKey === 'npc' && metaStr(m, 'npcSection') !== 'arquetipo') {
         out.push({

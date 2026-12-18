@@ -44,6 +44,8 @@ type WizardState = {
   species: string | null
   clanId: string | null
   clanName: string | null
+  hunterOrderKey: string | null
+  hunterOrderName: string | null
   vampireStage: string | null
   lineageCondition: string
   bloodlineId: string | null
@@ -96,6 +98,7 @@ type WizardState = {
   setSelectedBlock: (block: SelectedWizardBlock | null) => void
   setSpecies: (species: string) => void
   setClan: (clanId: string | null, clanName: string | null) => void
+  setHunterOrder: (orderKey: string | null, orderName: string | null) => void
   setVampireStage: (stage: string | null) => void
   setLineageCondition: (condition: string) => void
   setBloodline: (id: string | null, name: string | null) => void
@@ -277,6 +280,8 @@ const initial = {
   species: null as string | null,
   clanId: null as string | null,
   clanName: null as string | null,
+  hunterOrderKey: null as string | null,
+  hunterOrderName: null as string | null,
   vampireStage: 'Estabelecido' as string | null,
   lineageCondition: 'Nenhuma',
   bloodlineId: null as string | null,
@@ -338,6 +343,8 @@ export const useCharacterWizardStore = create<WizardState>()(
           species,
           clanId: null,
           clanName: null,
+          hunterOrderKey: null,
+          hunterOrderName: null,
           vampireStage: species === 'vampiro' ? 'Estabelecido' : null,
           lineageCondition: 'Nenhuma',
           bloodlineId: null,
@@ -347,6 +354,7 @@ export const useCharacterWizardStore = create<WizardState>()(
           socialRank: defaultSocialRank(species),
         }),
       setClan: (clanId, clanName) => set({ clanId, clanName }),
+      setHunterOrder: (hunterOrderKey, hunterOrderName) => set({ hunterOrderKey, hunterOrderName }),
       setVampireStage: (vampireStage) => set({ vampireStage }),
       setLineageCondition: (lineageCondition) => set({ lineageCondition: lineageCondition || 'Nenhuma' }),
       setBloodline: (bloodlineId, bloodlineName) => set({ bloodlineId, bloodlineName }),
@@ -719,6 +727,7 @@ export const ABILITY_GROUPS = [
       { key: 'lideranca', label: 'Liderança' },
       { key: 'manha', label: 'Manha' },
       { key: 'labia', label: 'Lábia' },
+      { key: 'improviso', label: 'Improviso' },
     ],
   },
   {
@@ -728,7 +737,10 @@ export const ABILITY_GROUPS = [
       { key: 'oficios', label: 'Ofícios' },
       { key: 'etiqueta', label: 'Etiqueta' },
       { key: 'armasBrancas', label: 'Armas Brancas' },
+      { key: 'arqueiria', label: 'Arqueiria' },
+      { key: 'arremesso', label: 'Arremesso' },
       { key: 'performance', label: 'Performance' },
+      { key: 'prestidigitacao', label: 'Prestidigitação' },
       { key: 'seguranca', label: 'Segurança' },
       { key: 'furtividade', label: 'Furtividade' },
       { key: 'sobrevivencia', label: 'Sobrevivência' },
@@ -746,6 +758,7 @@ export const ABILITY_GROUPS = [
       { key: 'ocultismo', label: 'Ocultismo' },
       { key: 'politica', label: 'Política' },
       { key: 'ciencia', label: 'Ciência' },
+      { key: 'estrategia', label: 'Estratégia' },
     ],
   },
 ] as const

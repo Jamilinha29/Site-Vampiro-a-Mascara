@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ScheduledSession } from '../../types/chronicle'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { NAMED_CRAFT_MENTORS, isMentorNpcEntity } from '../../lib/valdombraRules'
 import { useToast } from '../ui/useToast'
 
@@ -21,6 +22,8 @@ export function MentorTrainingModal(props: Props) {
 function MentorTrainingModalBody({ session, onClose, onTrained }: Props) {
   const qc = useQueryClient()
   const { push } = useToast()
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(true, onClose, dialogRef)
   const seats = useMemo(() => (session.seats ?? []).filter((s) => !s.leftAt), [session.seats])
 
   const { data: npcs = [] } = useQuery({
@@ -118,8 +121,15 @@ function MentorTrainingModalBody({ session, onClose, onTrained }: Props) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="mentor-train-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
     >
-      <div className="mesa-panel max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto p-5">
+      <div
+        ref={dialogRef}
+        className="mesa-panel max-h-[90dvh] w-full max-w-xl space-y-4 overflow-y-auto p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-secondary">Maestria de Ofício · Nível 0 a 5</p>
@@ -225,30 +235,35 @@ function MentorTrainingModalBody({ session, onClose, onTrained }: Props) {
           </label>
         ) : null}
 
-        <div className="grid gap-3 rounded border border-outline-variant/35 bg-surface-container-low/40 p-3 sm:grid-cols-2">
-          <label className="block text-[11px] uppercase text-on-surface-variant">
-            Custo opcional de instrução (0 = gratuito)
-            <input
-              type="number"
-              min={0}
-              max={10000}
-              className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
-              value={costAmount}
-              onChange={(e) => setCostAmount(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
-            />
-          </label>
-          <label className="block text-[11px] uppercase text-on-surface-variant">
-            Moeda do custo
-            <select
-              className="input-feudal mt-1 w-full text-xs normal-case"
-              value={costCoin}
-              onChange={(e) => setCostCoin(e.target.value as 'gold' | 'silver' | 'copper')}
-            >
-              <option value="copper">Bronze</option>
-              <option value="silver">Prata</option>
-              <option value="gold">Ouro</option>
-            </select>
-          </label>
+        <div className="space-y-1.5 rounded border border-outline-variant/35 bg-surface-container-low/40 p-3">
+          <div className="grid grid-cols-2 items-end gap-3">
+            <label className="block min-w-0 text-[11px] uppercase text-on-surface-variant">
+              Valor
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                className="input-feudal mt-1 w-full pl-2 text-xs normal-case"
+                value={costAmount}
+                onChange={(e) => setCostAmount(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+              />
+            </label>
+            <label className="block min-w-0 text-[11px] uppercase text-on-surface-variant">
+              Moeda
+              <select
+                className="input-feudal mt-1 w-full text-xs normal-case"
+                value={costCoin}
+                onChange={(e) => setCostCoin(e.target.value as 'gold' | 'silver' | 'copper')}
+              >
+                <option value="copper">Bronze</option>
+                <option value="silver">Prata</option>
+                <option value="gold">Ouro</option>
+              </select>
+            </label>
+          </div>
+          <p className="text-[11px] text-on-surface-variant">
+            Custo opcional de instrução. Informe 0 para treino gratuito.
+          </p>
         </div>
 
         <div className="flex justify-end gap-2 border-t border-outline-variant/30 pt-3">

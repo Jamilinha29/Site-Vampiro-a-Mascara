@@ -66,7 +66,7 @@ function CharacterCard({
 
  return (
  <article
- className={`mesa-panel flex h-full flex-col p-4 transition ${
+ className={`mesa-panel flex h-full min-w-0 flex-col p-4 transition ${
  isDead ? 'border-primary/40 opacity-85' : inActiveSession ? 'border-secondary/55 ring-1 ring-secondary/20' : ''
  }`}
  >
@@ -161,6 +161,14 @@ export default function AdminCharactersPage() {
  queryKey: ['admin-handouts'],
  queryFn: () => api.adminListHandouts(),
  })
+ const { data: playerReviews = [] } = useQuery({
+ queryKey: ['admin-character-reviews'],
+ queryFn: () => api.adminListCharacterReviews(),
+ })
+ const deceasedPlayerCharacters = useMemo(
+ () => playerReviews.filter((r) => Boolean(r.deceased)),
+ [playerReviews],
+ )
 
  const activeSessionEntityIds = useMemo(() => {
  const ids = new Set<string>()
@@ -241,7 +249,7 @@ export default function AdminCharactersPage() {
  const pageItems = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
  return (
- <div className="space-y-4">
+ <div className="min-w-0 space-y-4">
  <header className="flex flex-wrap items-start justify-between gap-3">
  <div>
  <h1 className="font-headline-lg text-2xl tracking-wide text-on-surface uppercase">
@@ -293,7 +301,51 @@ export default function AdminCharactersPage() {
  </div>
 
  {loading ? <p className="text-sm text-on-surface-variant">Carregando…</p> : null}
- <div className="grid auto-rows-fr gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+ {filter === 'dead' && deceasedPlayerCharacters.length > 0 ? (
+ <section className="mesa-panel space-y-3 border-primary/40 p-4">
+ <div>
+ <h2 className="font-label-sm text-xs tracking-wider text-primary uppercase">
+ Personagens de jogadores · Mortos ({deceasedPlayerCharacters.length})
+ </h2>
+ <p className="mt-0.5 text-xs text-on-surface-variant">
+ Memorial em modo de leitura preservando ficha, sessão, sucessor e histórico do espólio.
+ </p>
+ </div>
+ <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+ {deceasedPlayerCharacters.map((pc) => (
+ <li key={pc.characterId} className="rounded border border-outline-variant/40 bg-surface-container-lowest/40 p-3 text-xs">
+ <div className="flex gap-2.5">
+ <div className="flex h-14 w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg-inset">
+ {pc.portraitUrl ? (
+ <img src={pc.portraitUrl} alt={pc.name} className="h-full w-full object-cover grayscale" />
+ ) : (
+ <span className="material-symbols-outlined text-xl text-outline" aria-hidden="true">person_off</span>
+ )}
+ </div>
+ <div className="min-w-0 flex-1">
+ <p className="truncate font-serif text-sm font-semibold text-on-surface">{pc.name}</p>
+ <p className="text-[11px] text-on-surface-variant">
+ {pc.displayName} · {pc.species || 'Personagem'}{pc.clan ? ` · ${pc.clan}` : ''} · Nv {pc.level}
+ </p>
+ {pc.deathDate ? (
+ <p className="mt-0.5 text-[11px] text-primary">
+ Falecimento: {new Date(pc.deathDate).toLocaleDateString('pt-BR')}
+ </p>
+ ) : null}
+ {pc.successorCharacterName ? (
+ <p className="text-[11px] text-secondary">Sucessor: {pc.successorCharacterName}</p>
+ ) : null}
+ {pc.inheritanceSummary ? (
+ <p className="mt-0.5 line-clamp-2 text-[11px] text-on-surface-variant">{pc.inheritanceSummary}</p>
+ ) : null}
+ </div>
+ </div>
+ </li>
+ ))}
+ </ul>
+ </section>
+ ) : null}
+ <div className="grid auto-rows-fr grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
  {pageItems.map((item) => (
  <CharacterCard
  key={item.id}

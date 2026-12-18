@@ -15,10 +15,14 @@ import {
   type ReferenceRemovedItem,
   type ReferenceSyncMode,
 } from '../../services/api'
+import { destinationState, expectedDestinations, type DestinationRow } from '../../lib/referenceDestinations'
+import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { FileDropzone } from '../../components/ui/FileDropzone'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
+import { AdminWorkshopRecipesPanel } from '../../components/admin/AdminWorkshopRecipesPanel'
+import { AdminClanWeaponsPanel } from '../../components/admin/AdminClanWeaponsPanel'
 
 type KindDef = {
   id: string
@@ -33,6 +37,7 @@ const KINDS: readonly KindDef[] = [
   { id: 'mortal_order', label: 'Caçadores', icon: 'shield', extra: 'rich', groupLabel: 'Classe sugerida' },
   { id: 'monster_type', label: 'Monstros', icon: 'pets', extra: 'rich', groupLabel: 'Categoria' },
   { id: 'equipment_type', label: 'Equipamentos', icon: 'swords', extra: 'rich', groupLabel: 'Categoria' },
+  { id: 'grimoire', label: 'Grimório', icon: 'menu_book', extra: 'rich', groupLabel: 'Classificação' },
   { id: 'subclass', label: 'Subclasses', icon: 'account_tree', extra: 'class', groupLabel: 'Tipo' },
   { id: 'attribute', label: 'Atributos', icon: 'vital_signs', extra: 'compendium', groupLabel: 'Grupo' },
   { id: 'aptitude', label: 'Aptidões', icon: 'category', extra: 'compendium', groupLabel: 'Categoria' },
@@ -196,6 +201,7 @@ function summarizeRowMetadata(kind: string, row: ReferenceEntry): string[] {
 
 export default function AdminReferencePage() {
   const qc = useQueryClient()
+  const [viewMode, setViewMode] = useState<'catalog' | 'recipes' | 'clan_weapons'>('catalog')
   const [kind, setKind] = useState<string>(KINDS[0].id)
   const [draft, setDraft] = useState<Draft>(emptyDraft())
   const [preview, setPreview] = useState<Draft[] | null>(null)
@@ -218,6 +224,8 @@ export default function AdminReferencePage() {
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<ReferenceEntry | null>(null)
   const [savedDraft, setSavedDraft] = useState<Draft>(emptyDraft())
   const [message, setMessage] = useState<string | null>(null)
+  const [destinationAudit, setDestinationAudit] = useState<DestinationRow[] | null>(null)
+  const [auditingDestinations, setAuditingDestinations] = useState(false)
   const meta = KIND_BY_ID.get(kind) ?? KINDS[0]
 
   const list = useQuery({
@@ -234,9 +242,12 @@ export default function AdminReferencePage() {
       await qc.invalidateQueries({ queryKey: ['reference-catalog', kind] })
     }
     await qc.invalidateQueries({ queryKey: ['compendium'] })
-    if (kind === 'faith' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-cathedrals'] })
-    if (kind === 'subclass' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-subclasses'] })
-    if (kind === 'vampire_clan' || allKinds) await qc.invalidateQueries({ queryKey: ['catalog-clans'] })
+    await qc.invalidateQueries({ queryKey: ['admin-entities'] })
+    await qc.invalidateQueries({ queryKey: ['character-grimoire'] })
+    await qc.invalidateQueries({ queryKey: ['catalog-cathedrals'] })
+    await qc.invalidateQueries({ queryKey: ['catalog-clans'] })
+    await qc.invalidateQueries({ queryKey: ['catalog-subclasses'] })
+    invalidatePlayerPublishedContent(qc)
   }
 
   function startEditRow(row: ReferenceEntry) {
@@ -590,9 +601,52 @@ export default function AdminReferencePage() {
           </div>
           <h1 className="mt-1 font-headline-lg text-2xl text-text-primary">Catálogos</h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Gerencie as 18 tabelas oficiais da crônica ou sincronize planilhas Excel e CSV com prévia antes de gravar.
+            {KINDS.length} catálogos. A aba da planilha é a origem; o tipo alimenta a tela; a entidade da campanha guarda publicação, estoque e a cena. Sincronize com prévia antes de gravar.
           </p>
         </div>
+        <button
+          type="button"
+          className={viewMode === 'recipes' ? 'btn-primary shrink-0 text-xs' : 'btn-secondary shrink-0 text-xs'}
+          onClick={() => setViewMode((m) => (m === 'recipes' ? 'catalog' : 'recipes'))}
+        >
+          <span className="material-symbols-outlined text-sm" aria-hidden="true">handyman</span>
+          {viewMode === 'recipes' ? 'Voltar aos Catálogos' : 'Receitas de Ofícios'}
+        </button>
+        <button
+          type="button"
+          className={`shrink-0 text-xs ${viewMode === 'clan_weapons' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setViewMode((cur) => (cur === 'clan_weapons' ? 'catalog' : 'clan_weapons'))}
+        >
+          <span className="material-symbols-outlined text-sm" aria-hidden="true">swords</span>
+          {viewMode === 'clan_weapons' ? 'Voltar aos Catálogos' : 'Armas de Clã'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary shrink-0 text-xs"
+          disabled={auditingDestinations}
+          onClick={() => {
+            setAuditingDestinations(true)
+            void Promise.all(
+              KINDS.map(async (item) => {
+                const rows = await api.adminListReference(item.id)
+                return rows.map((row) => ({
+                  id: row.id,
+                  kind: item.id,
+                  name: row.name,
+                  itemKey: row.itemKey,
+                  status: row.status,
+                  updatedAt: row.updatedAt,
+                  metadata: row.metadata,
+                }))
+              }),
+            )
+              .then((groups) => setDestinationAudit(groups.flat()))
+              .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Falha ao conferir destinos.'))
+              .finally(() => setAuditingDestinations(false))
+          }}
+        >
+          {auditingDestinations ? 'Conferindo…' : 'Conferir destinos'}
+        </button>
         <button
           type="button"
           className="btn-secondary shrink-0 text-xs"
@@ -604,6 +658,69 @@ export default function AdminReferencePage() {
         </button>
       </header>
 
+      {destinationAudit ? (
+        <section className="mesa-panel space-y-3 p-4" aria-label="Conferir destinos">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-serif text-lg text-text-primary">Destinos dos registros já importados</h2>
+            <button type="button" className="btn-secondary text-xs" onClick={() => setDestinationAudit(null)}>
+              Fechar
+            </button>
+          </div>
+          <p className="text-xs text-text-secondary">
+            A contagem restrita fica neste painel. Abrir o cadastro não publica nem duplica o registro.
+            {` Restritos: ${destinationAudit.filter((row) => destinationState(row).state === 'Restrito').length}.`}
+          </p>
+          <div className="max-h-80 overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="text-text-muted">
+                  <th className="py-1 pr-2">Origem</th>
+                  <th className="py-1 pr-2">Chave</th>
+                  <th className="py-1 pr-2">Situação</th>
+                  <th className="py-1 pr-2">Destinos</th>
+                  <th className="py-1">Cadastro</th>
+                </tr>
+              </thead>
+              <tbody>
+                {destinationAudit.slice(0, 80).map((row) => {
+                  const verdict = destinationState(row)
+                  return (
+                    <tr key={`${row.kind}:${row.id ?? row.name}`} className="border-t border-border-subtle">
+                      <td className="py-1 pr-2">{String(row.metadata?.originSheet ?? row.kind)}</td>
+                      <td className="py-1 pr-2">{row.itemKey || row.name}</td>
+                      <td className="py-1 pr-2" title={verdict.reason}>
+                        {verdict.state}
+                      </td>
+                      <td className="py-1 pr-2">{expectedDestinations(row.kind, row.metadata).join(' · ')}</td>
+                      <td className="py-1">
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={() => {
+                            setKind(row.kind)
+                            setDestinationAudit(null)
+                          }}
+                        >
+                          Abrir
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          {destinationAudit.length > 80 ? (
+            <p className="text-xs text-text-muted">Mostrando 80 de {destinationAudit.length}. A busca do catálogo aberto percorre o restante.</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {viewMode === 'clan_weapons' ? (
+        <AdminClanWeaponsPanel />
+      ) : viewMode === 'recipes' ? (
+        <AdminWorkshopRecipesPanel />
+      ) : (
       <div className="grid gap-5 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start">
         <aside className="mesa-panel p-2 lg:sticky lg:top-16" aria-label="Categorias do compêndio">
           <p className="px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
@@ -824,7 +941,7 @@ export default function AdminReferencePage() {
             </section>
 
             <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
-              <h2 className="font-serif text-lg text-on-surface">Importar planilha</h2>
+              <h2 className="font-serif text-lg text-on-surface">Importar catálogo</h2>
               <FileDropzone
                 icon="table_view"
                 label={
@@ -1377,6 +1494,7 @@ export default function AdminReferencePage() {
           </section>
         </div>
       </div>
+      )}
       <ConfirmDialog
         open={Boolean(confirmDeleteRow)}
         title="Excluir item do catálogo?"

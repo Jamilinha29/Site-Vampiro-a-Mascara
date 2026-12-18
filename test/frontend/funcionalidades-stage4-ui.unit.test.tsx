@@ -224,7 +224,8 @@ describe('Funcionalidades Avançadas — Etapa 4 UI: Zero JSON, Pontos de Restau
 
     expect(await screen.findByRole('button', { name: /Baixar Ficha A4/i })).toBeInTheDocument()
     expect(screen.getByText(/Fome Vampírica e Compulsão/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Consumir Reserva de Sangue/i })).toBeInTheDocument()
+    // Seção 13: gatilhos de combate/espécie ficam exclusivamente na mesa ao vivo, não na ficha comum
+    expect(screen.queryByRole('button', { name: /Consumir Reserva de Sangue/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Grimório' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Bancada de Ofício' })).toBeInTheDocument()
     const mobileNav = screen.getByRole('navigation', { name: /Navegação rápida mobile da ficha/i })

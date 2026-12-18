@@ -30,19 +30,29 @@ export default function AdminDashboardPage() {
  })
 
  const todayMesa = findTodayMesaSession(scheduled)
+ const upcomingScheduled = [...scheduled]
+ .filter((s) => s.status !== 'closed')
+ .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+ const nextAgendaMesa = todayMesa ?? upcomingScheduled[0] ?? null
  const openMesas = handouts.filter((h) => h.status === 'pending_close')
 
  return (
- <div className="space-y-4">
- <header>
+ <div className="min-w-0 space-y-4">
+ <header className="flex flex-wrap items-end justify-between gap-3">
+ <div className="min-w-0">
  <h1 className="font-headline-lg text-2xl text-on-surface">Início</h1>
  <p className="mt-1 max-w-3xl text-sm text-on-surface-variant">
- Mesa do narrador: mesas abertas, agenda e estatísticas. Crie novas mesas em Sessões.
+ Mesa do narrador: mesas abertas, próxima agenda, resumos de atos e estatísticas.
  </p>
+ </div>
+ <Link to="/admin/sessions?action=new" className="btn-primary inline-flex text-xs">
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">add_circle</span>
+ Agendar mesa
+ </Link>
  </header>
 
  {activity ? (
- <section className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-4">
+ <section className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
  <StatCard label="Mesas abertas agora" value={String(activity.openMesas)} hint="Não encerradas" />
  <StatCard
  label="Horas ativas · hoje"
@@ -62,76 +72,46 @@ export default function AdminDashboardPage() {
  </section>
  ) : null}
 
- <div className="grid auto-rows-fr gap-3 md:grid-cols-2">
- {todayMesa ? (
+ <div className="grid auto-rows-fr grid-cols-1 gap-3 md:grid-cols-2">
  <section className="card-surface flex h-full flex-col justify-between border-secondary/35 p-4">
+ {nextAgendaMesa ? (
+ <>
  <div>
- <p className="font-label-sm text-xs text-secondary uppercase">Mesa de hoje</p>
- <p className="mt-1 font-serif text-lg text-on-surface">{mesaDisplayName(todayMesa)}</p>
+ <p className="font-label-sm text-xs text-secondary uppercase">
+ {todayMesa ? 'Mesa de hoje' : 'Próxima sessão agendada'}
+ </p>
+ <p className="mt-1 font-serif text-lg text-on-surface">{mesaDisplayName(nextAgendaMesa)}</p>
  <p className="mt-0.5 text-xs text-on-surface-variant">
- {formatScheduledDateTime(todayMesa.scheduledAt)}
+ {formatScheduledDateTime(nextAgendaMesa.scheduledAt)}
  </p>
  </div>
- <div className="mt-3">
- <Link to={`/admin/mesa/${todayMesa.id}`} className="btn-primary inline-flex text-xs">
- Abrir mesa
+ <div className="mt-3 flex flex-wrap gap-2">
+ <Link to={`/admin/mesa/${nextAgendaMesa.id}`} className="btn-primary inline-flex text-xs">
+ {nextAgendaMesa.status === 'open' ? 'Abrir mesa' : 'Ver agendamento'}
  </Link>
  </div>
- </section>
+ </>
  ) : (
- <section className="card-surface flex h-full flex-col justify-between p-4">
  <div>
- <p className="font-label-sm text-xs text-secondary uppercase">Nenhuma mesa hoje</p>
+ <p className="font-label-sm text-xs text-secondary uppercase">Agenda da campanha</p>
  <p className="mt-1 text-sm text-on-surface-variant">
- Crie uma mesa em <Link to="/admin/sessions" className="text-secondary underline">Sessões</Link>.
+ Nenhuma sessão futura ou aberta encontrada. Use <strong className="text-on-surface">Agendar mesa</strong> acima para marcar a próxima data.
  </p>
  </div>
- <div className="mt-3">
- <Link to="/admin/sessions" className="btn-primary inline-flex text-xs">
- Agendar mesa
- </Link>
- </div>
- </section>
  )}
+ </section>
 
  <section className="card-surface flex h-full flex-col justify-between p-4">
- <div>
- <p className="font-label-sm text-xs text-secondary uppercase">Nova mesa</p>
- <p className="mt-1 text-sm text-on-surface-variant">
- O formulário <strong className="text-on-surface">Criar outra mesa</strong> agora fica em Sessões.
- </p>
- </div>
- <div className="mt-3">
- <Link to="/admin/sessions" className="btn-secondary inline-flex text-xs">
- Ir para sessões
- </Link>
- </div>
- </section>
- </div>
-
- <section className="card-surface p-4">
- <h2 className="font-headline-sm text-base sm:text-lg">Próximas sessões marcadas</h2>
- <p className="mt-1 text-xs text-on-surface-variant sm:text-sm">
- Calendário da agenda, atividade recente e personagens criados pelos jogadores.
- </p>
- <div className="mt-3 grid auto-rows-fr gap-3 lg:grid-cols-3">
- <AdminSessionCalendar sessions={scheduled} />
- <AdminLineChart series={lineSeries} />
- <AdminCharacterPieChart series={playerCharacterSeries} />
- </div>
- </section>
-
- <section className="card-surface p-3.5 sm:p-4">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-headline-sm text-base sm:text-lg">Mesas não encerradas</h2>
- <Link to="/admin/sessions" className="btn-secondary text-xs">
- Ver todos os resumos
+ <Link to="/admin/sessions?tab=history" className="btn-secondary text-xs">
+ Resumos
  </Link>
  </div>
  {openMesas.length === 0 ? (
  <p className="mt-2.5 text-sm text-on-surface-variant">Nenhuma mesa em andamento.</p>
  ) : (
- <ul className="mt-2.5 grid gap-2 md:grid-cols-2">
+ <ul className="mt-2.5 space-y-2">
  {openMesas.map((h) => (
  <li
  key={h.id}
@@ -147,6 +127,19 @@ export default function AdminDashboardPage() {
  ))}
  </ul>
  )}
+ </section>
+ </div>
+
+ <section className="card-surface p-4">
+ <h2 className="font-headline-sm text-base sm:text-lg">Calendário e indicadores</h2>
+ <p className="mt-1 text-xs text-on-surface-variant sm:text-sm">
+ Mesma fonte de agenda para calendário e lista, atividade recente e distribuição de personagens.
+ </p>
+ <div className="mt-3 grid auto-rows-fr grid-cols-1 gap-3 lg:grid-cols-3">
+ <AdminSessionCalendar sessions={scheduled} />
+ <AdminLineChart series={lineSeries} />
+ <AdminCharacterPieChart series={playerCharacterSeries} />
+ </div>
  </section>
 
  </div>

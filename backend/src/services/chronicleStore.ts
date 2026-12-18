@@ -22,6 +22,8 @@ import {
   advanceTurnEffects,
   appendCharacterHistoryEvent,
   applyCharacterXp,
+  creditCharacterPurse,
+  wearCharacterWeapon,
   applyConditionToCharacter,
   getProfile,
   pauseEffectsForSeats,
@@ -32,21 +34,27 @@ import {
   type ActiveEffect,
   type ConditionTickEvent,
 } from './profileStore.js'
-import { listEffectiveReference } from './referenceCatalog.js'
+import { listEffectiveReference, listReference } from './referenceCatalog.js'
+import { readRules } from './rulesState.js'
 import { publishSessionEvent } from './sessionRealtime.js'
 import { readJsonFile, writeJsonFile } from './localJson.js'
+import { parseLootGrants, resolveD5Prize, type LootGrant } from './d5Loot.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 import {
   DEFAULT_TURN_ECONOMY,
   FOG_OF_WAR_MONSTER_FIELDS,
   FOG_OF_WAR_NPC_FIELDS,
+  buildCombatTurnOrder,
   computeArmorClassFromState,
   computeDefendedDamage,
   computeEncounterXp,
+  computeInitiativeSpec,
   computeMaxEnemyReactions,
   defaultBaseXpForThreatLevel,
+  evaluateConditionDomainForTarget,
   foldLookup,
+  formatInitiativeDisplay,
   inferConditionMechanics,
   inferEnemyReactionTier,
   isConditionHidden,
@@ -57,12 +65,19 @@ import {
   parseMonsterLootList,
   shouldAlertPhase2,
   sumConditionRollModifiers,
+  type CombatInitiativeParticipant,
+  type CombatTurnOrderMode,
   type ConditionTickTrigger,
   type ConditionVisibility,
   type EncounterMultiplierKey,
   type EnemyReactionTier,
   type FogOfWarFieldKey,
+  type InitiativeRuleMode,
+  type NpcAttitude,
+  type NpcCombatAlignment,
+  type NpcNarrativeRole,
   type ReactionDecisionKind,
+  type SubclassDiceOverride,
   type TurnEconomyState,
 } from './valdombraRules.js'
 
@@ -93,6 +108,7 @@ export type ChronicleEntity = {
   classification?: 'grimoire' | 'amulet' | 'relic' | 'monster'
   creatureType?: string
   threatLevel?: 'inofensivo' | 'comum' | 'perigoso' | 'letal' | 'cataclismico'
+  threatLevelLabel?: string
   rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   weightKg?: number
   imageUrl?: string
@@ -132,6 +148,8 @@ export type ChronicleEntity = {
   priceGold?: number
   priceSilver?: number
   priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
   fileName?: string
   fileUrl?: string
   creatureSize?: string
@@ -213,6 +231,7 @@ export type GroupJournalEntry = {
   title: string
   fieldKey?: string
   fieldLabel?: string
+  detailId?: string
   content: string
   revealedAt: string
   revealedBy: string
@@ -236,6 +255,7 @@ export type PendingAttackReaction = {
   targetThreatId: string
   targetThreatName: string
   weaponName: string
+  weaponId?: string | null
   weaponType?: string | null
   hitRoll: number
   hitAttribute: string
@@ -320,6 +340,12 @@ export type SessionHandout = {
     rewards: HandoutReward[]
   }>
   missions: Array<{ title: string; priority: MissionPriority }>
+  npcMissions?: NpcMissionOffer[]
+  theaterDraftText?: string
+  theaterPrivateNotes?: string
+  theaterPublishedText?: string
+  theaterPublishedAt?: string
+  initiativeRound?: CombatInitiativeRound | null
   sceneThreats: SceneThreat[]
   sceneNpcs: SceneNpc[]
   chronicleAmbience: ChronicleAmbience
@@ -331,12 +357,29 @@ export type SessionHandout = {
   partyTreasury?: PartyTreasuryState
   allowPlayerTreasuryTransfer?: boolean
   revealedFields?: Record<string, string[]>
+  revealedExcerpts?: Record<string, Array<{ fieldKey: string; detailId: string; content: string }>>
+  narratorRevealLog?: GroupJournalEntry[]
+  settledThreatIds?: string[]
+  d5Rights?: D5Right[]
   groupJournal?: GroupJournalEntry[]
   undoStack?: SessionUndoEntry[]
   phasedCombat?: PhasedCombatState | null
   publishedToPlayers: boolean
   createdAt: string
   closedAt?: string
+}
+
+export type D5Right = {
+  id: string
+  threatId: string
+  threatName: string
+  characterId: string
+  email: string
+  twoPhases: boolean
+  lootGrants: LootGrant[]
+  face?: number
+  status: 'open' | 'pending_config' | 'pending_delivery' | 'delivered'
+  resultLabel?: string
 }
 
 export type SceneCondition = {
@@ -366,7 +409,9 @@ export type SceneThreat = {
   threatLevel?: ChronicleEntity['threatLevel']
   baseXp?: number
   lootItems?: string[]
+  lootGrants?: LootGrant[]
   hasPhase2?: boolean
+  phase2BonusApplied?: boolean
   activePhase?: 1 | 2
   phase2Name?: string
   phase2TriggerText?: string
@@ -376,11 +421,50 @@ export type SceneThreat = {
   conditions?: SceneCondition[]
 }
 
+export type NpcMissionOffer = {
+  id: string
+  npcId?: string
+  npcName: string
+  title: string
+  objective?: string
+  description: string
+  difficulty?: string
+  deadlineText?: string
+  rewardSummary?: string
+  rewardXp?: number
+  rewardBronze?: number
+  rewardSilver?: number
+  rewardGold?: number
+  targetCharacterIds?: string[]
+  status: 'offered' | 'accepted' | 'declined' | 'completed'
+  offeredAt: string
+  respondedAt?: string
+  respondedBy?: string
+  acceptedByCharacterIds?: string[]
+  declinedByCharacterIds?: string[]
+  completedAt?: string
+  settledCharacterIds?: string[]
+}
+
+export type CombatInitiativeRound = {
+  roundId: string
+  ruleMode: InitiativeRuleMode
+  turnOrderMode: CombatTurnOrderMode
+  entries: CombatInitiativeParticipant[]
+  orderedIds: string[]
+  updatedAt: string
+}
+
 export type SceneNpc = {
   id: string
   entityId: string
   name: string
   description: string
+  narrativeRole?: NpcNarrativeRole
+  attitude?: NpcAttitude
+  combatAlignment?: NpcCombatAlignment
+  services?: string[]
+  privateNotes?: string
   conditions?: SceneCondition[]
 }
 
@@ -430,6 +514,7 @@ export type ScheduledSession = {
   id: string
   title: string
   scheduledAt: string
+  timeZone?: string
   chronicleName?: string
   narratorEmail?: string
   allowCoNarrator?: boolean
@@ -466,6 +551,7 @@ export type PublicSessionDTO = {
   id: string
   title: string
   scheduledAt: string
+  timeZone?: string
   chronicleName?: string
   tableMeta?: SessionTableMeta
   listing: 'public' | 'private'
@@ -567,6 +653,7 @@ export function toPublicSessionDTO(row: ScheduledSession): PublicSessionDTO {
     id: s.id,
     title: s.title,
     scheduledAt: s.scheduledAt,
+    timeZone: s.timeZone || DEFAULT_TIME_ZONE,
     chronicleName: s.chronicleName,
     tableMeta: s.tableMeta,
     listing: s.listing ?? 'private',
@@ -881,7 +968,7 @@ export async function updateEntity(id: string, patch: Partial<Omit<ChronicleEnti
   if (!row) return null
   const next = { ...row, ...patch, updatedAt: now() }
   await commitEntity(next)
-  if ((next.kind === 'npc' || next.kind === 'monster') && next.visibility === 'published') {
+  if (next.kind === 'npc' && next.visibility === 'published') {
     await glossaryMirrorForNpcOrMonster(next)
   }
   return next
@@ -913,6 +1000,12 @@ function filterPlayerExtraMetadata(
     publishToPlayers: null,
     secret: 'secretNote',
     secretNote: 'secretNote',
+    notas_secretas_do_narrador: null,
+    notasSecretas: null,
+    notasSecretasDoNarrador: null,
+    publishDecision: null,
+    lootGrants: null,
+    publishRevoked: null,
     organization: 'hiddenAffiliation',
     hiddenAffiliation: 'hiddenAffiliation',
     narratorNotes: 'narratorNotes',
@@ -935,9 +1028,31 @@ function filterPlayerExtraMetadata(
   return Object.keys(filtered).length ? filtered : undefined
 }
 
+function applyRevealedExcerpts<T extends { weaknesses?: string; resistances?: string; signs?: string }>(
+  safe: T,
+  excerpts: Array<{ fieldKey: string; content: string }> | undefined,
+): T {
+  if (!excerpts?.length) return safe
+  const join = (fieldKey: string) =>
+    excerpts
+      .filter((row) => row.fieldKey === fieldKey && row.content.trim())
+      .map((row) => row.content.trim())
+      .join('\n')
+  const weaknesses = join('weaknesses')
+  const resistances = join('resistances')
+  const signs = join('signs')
+  return {
+    ...safe,
+    ...(weaknesses ? { weaknesses } : {}),
+    ...(resistances ? { resistances } : {}),
+    ...(signs ? { signs } : {}),
+  }
+}
+
 function sanitizeEntityForPlayer(
   entity: ChronicleEntity,
   extraUnlocked?: Iterable<string>,
+  excerpts?: Array<{ fieldKey: string; content: string }>,
 ): Omit<ChronicleEntity, 'ownerEmail' | 'sceneTrigger'> & { unlockedFields: string[] } {
   const unlocked = new Set<string>(entity.revealedFields ?? [])
   if (extraUnlocked) {
@@ -977,13 +1092,21 @@ function sanitizeEntityForPlayer(
     if (phase2Resistances) safe.phase2Resistances = phase2Resistances
     if (phase2TriggerText) safe.phase2TriggerText = phase2TriggerText
   }
-  return safe
+  return applyRevealedExcerpts(safe, excerpts)
 }
 
-function forPlayers(rows: ChronicleEntity[], sessionRevealed?: Record<string, string[]>) {
+function forPlayers(
+  rows: ChronicleEntity[],
+  sessionRevealed?: Record<string, string[]>,
+  excerptsByEntity?: Record<string, Array<{ fieldKey: string; content: string }>>,
+) {
   return rows
     .filter((e) => e.visibility === 'published')
-    .map((entity) => sanitizeEntityForPlayer(entity, sessionRevealed?.[entity.id]))
+    .filter((e) => {
+      const decision = e.extraMetadata?.publishDecision
+      return !decision || decision === 'sim'
+    })
+    .map((entity) => sanitizeEntityForPlayer(entity, sessionRevealed?.[entity.id], excerptsByEntity?.[entity.id]))
 }
 
 export function entityMatchesCatalogScope(entity: ChronicleEntity, contexts: CatalogScopeContext[]) {
@@ -1037,10 +1160,12 @@ function scopedPublished(
   rows: ChronicleEntity[],
   contexts: CatalogScopeContext[],
   sessionRevealed?: Record<string, string[]>,
+  excerptsByEntity?: Record<string, Array<{ fieldKey: string; content: string }>>,
 ) {
   return forPlayers(
     rows.filter((entity) => entityMatchesCatalogScope(entity, contexts)),
     sessionRevealed,
+    excerptsByEntity,
   )
 }
 
@@ -1051,6 +1176,7 @@ export function listPublishedForNpcs(email?: string, sessionId?: string, role?: 
     listEntities().filter((e) => e.kind === 'npc'),
     contexts,
     handout?.revealedFields,
+    handout?.revealedExcerpts,
   )
 }
 
@@ -1060,12 +1186,14 @@ export function listPublishedForArchive(category: ArchiveCategory, email?: strin
     listEntities()
       .filter(
         (e) =>
-          e.kind === 'archive' ||
-          e.kind === 'equipment' ||
-          e.kind === 'consumable' ||
-          e.kind === 'monster',
+          (e.kind === 'archive' || e.kind === 'equipment' || e.kind === 'consumable') &&
+          e.classification !== 'monster',
       )
       .filter((e) => {
+        if (category === 'relics') {
+          if (e.kind !== 'archive' && e.classification !== 'relic' && e.classification !== 'amulet') return false
+          return e.archiveCategory === 'relics' || e.classification === 'relic'
+        }
         if (e.kind === 'archive') return e.archiveCategory === category
         if (e.archiveCategory === category) return true
         return false
@@ -1075,16 +1203,21 @@ export function listPublishedForArchive(category: ArchiveCategory, email?: strin
 }
 
 export function listPublishedForShop(category: ShopCategory, email?: string, sessionId?: string, role?: string) {
+  const isFoodEntity = (entity: ChronicleEntity) =>
+    entity.shopCategory === 'food' ||
+    entity.consumableKind === 'food' ||
+    /aliment|racao|comida|sustento|provisao/i.test(`${entity.equipmentType ?? ''} ${entity.name}`)
+
   const matchesShopCategory = (entity: ChronicleEntity) => {
     if (entity.kind !== 'equipment' && entity.kind !== 'consumable') return false
-    if (entity.shopCategory === category) return true
-    if (category === 'food') {
-      return (
-        entity.shopCategory === 'consumables' &&
-        (entity.consumableKind === 'food' ||
-          /aliment|racao|comida|sustento|provisao/i.test(`${entity.equipmentType ?? ''} ${entity.name}`))
-      )
+    if (category === 'consumables') {
+      if (isFoodEntity(entity)) return false
+      return entity.shopCategory === 'consumables'
     }
+    if (category === 'food') {
+      return isFoodEntity(entity) && (entity.shopCategory === 'food' || entity.shopCategory === 'consumables' || entity.kind === 'consumable')
+    }
+    if (entity.shopCategory === category) return true
     if (category === 'materials') {
       return (
         entity.shopCategory !== 'services' &&
@@ -1106,12 +1239,15 @@ export function listPublishedForShop(category: ShopCategory, email?: string, ses
 }
 
 export function listPublishedForBestiary(tier: BestiaryTier, email?: string, sessionId?: string, role?: string) {
+  const staff = role === 'admin' || role === 'narrator'
+  if (!staff && tier !== 'known') return []
   const contexts = resolveCatalogScopeForViewer(email, sessionId, role)
   const handout = sessionId ? findHandoutByScheduledSession(sessionId) : undefined
   return scopedPublished(
-    listEntities().filter((e) => e.kind === 'monster' && (e.bestiaryTier ?? 'known') === tier),
+    listEntities().filter((e) => e.kind === 'monster' && (e.bestiaryTier ?? 'classified') === tier),
     contexts,
     handout?.revealedFields,
+    handout?.revealedExcerpts,
   )
 }
 
@@ -1289,10 +1425,9 @@ function canEditCatalogEntity(entity: ChronicleEntity, user: { email: string; ro
 }
 
 async function glossaryMirrorForNpcOrMonster(row: ChronicleEntity) {
-  if (row.kind !== 'npc' && row.kind !== 'monster') return
-  const archiveCategory: ArchiveCategory =
-    row.archiveCategory ?? (row.kind === 'monster' ? 'relics' : 'chronicles')
-  const classification = row.kind === 'monster' ? ('monster' as const) : undefined
+  if (row.kind !== 'npc') return
+  const archiveCategory: ArchiveCategory = row.archiveCategory ?? 'chronicles'
+  const classification = undefined
   const rowScope = normalizeOptEmail(row.narratorScope)
   const rowOwner = normalizeOptEmail(row.ownerEmail)
   const twin = [...entities.values()].find(
@@ -1572,12 +1707,38 @@ function normalizeTableMeta(
 export async function createScheduledSession(input: {
   title: string
   scheduledAt: string
+  timeZone?: string
   chronicleName?: string
   narratorEmail?: string
   tableMeta?: SessionTableMeta
   listing?: 'public' | 'private'
   allowCoNarrator?: boolean
+  validateFutureAndConflict?: boolean
 }) {
+  const scheduledMs = Date.parse(input.scheduledAt)
+  if (!Number.isFinite(scheduledMs)) {
+    throw new ValidationError('Data e hora da sessão inválidas.')
+  }
+  if (input.validateFutureAndConflict) {
+    if (scheduledMs < Date.now() - 60_000) {
+      throw new ValidationError('Escolha uma data e hora futuras para agendar a próxima sessão.')
+    }
+    const targetChronicle = foldLookup(input.chronicleName || input.tableMeta?.campaignName || '')
+    const conflict = [...scheduledSessions.values()].find((existing) => {
+      if (existing.status === 'closed') return false
+      const existingMs = Date.parse(existing.scheduledAt)
+      if (!Number.isFinite(existingMs)) return false
+      if (Math.abs(existingMs - scheduledMs) > 15 * 60_000) return false
+      if (!targetChronicle) return sameEmail(existing.narratorEmail, input.narratorEmail)
+      return foldLookup(existing.chronicleName || existing.tableMeta?.campaignName || '') === targetChronicle
+    })
+    if (conflict) {
+      throw new ConflictError(
+        `Já existe uma sessão marcada neste horário para a campanha (${conflict.title}). Ajuste a data ou hora.`,
+      )
+    }
+  }
+  const resolvedTimeZone = input.timeZone?.trim() || readRules().defaultTimeZone || DEFAULT_TIME_ZONE
   const created = await runSessionMutation(async () => {
     const id = randomUUID()
     const chronicleName = input.chronicleName?.trim()
@@ -1587,6 +1748,7 @@ export async function createScheduledSession(input: {
       id,
       title: displayTitle,
       scheduledAt: input.scheduledAt,
+      timeZone: resolvedTimeZone,
       chronicleName: chronicleName || tableMeta?.campaignName,
       narratorEmail: input.narratorEmail,
       allowCoNarrator: Boolean(input.allowCoNarrator),
@@ -1654,6 +1816,28 @@ export async function deleteScheduledSession(sessionId: string, user: { email: s
   })
 }
 
+type SessionClockListener = (sessionId: string, event: 'open' | 'close' | 'rest_on' | 'rest_off') => Promise<void> | void
+const sessionClockListeners: SessionClockListener[] = []
+
+export function registerSessionClockListener(listener: SessionClockListener) {
+  if (!sessionClockListeners.includes(listener)) {
+    sessionClockListeners.push(listener)
+  }
+}
+
+async function notifySessionClockListeners(
+  sessionId: string,
+  event: 'open' | 'close' | 'rest_on' | 'rest_off',
+) {
+  for (const listener of sessionClockListeners) {
+    try {
+      await listener(sessionId, event)
+    } catch {
+      // keep session transition resilient
+    }
+  }
+}
+
 export async function openScheduledSession(sessionId: string, user: { email: string; role: string }) {
   const access = canManageMesa(sessionId, user)
   if (!access.ok) return access
@@ -1669,6 +1853,7 @@ export async function openScheduledSession(sessionId: string, user: { email: str
     endedAt: undefined,
   })
   await resumeEffectsForSeats((row.seats ?? []).filter((seat) => !seat.leftAt))
+  await notifySessionClockListeners(sessionId, 'open')
   return { ok: true as const, session: next! }
 }
 
@@ -1749,6 +1934,7 @@ export async function closeScheduledSession(sessionId: string, user: { email: st
   }
   const activeSeats = (row.seats ?? []).filter((seat) => !seat.leftAt)
   await pauseEffectsForSeats(activeSeats, { expireTurnBased: true })
+  await notifySessionClockListeners(sessionId, 'close')
   const actTitle = handout?.title || row.title
   const actDetail = handout?.narrativeSummary?.trim()
     ? handout.narrativeSummary.trim().slice(0, 240)
@@ -1932,10 +2118,36 @@ export async function handleSessionDeathChoice(
     throw new ForbiddenError('Você não ocupa um assento ativo nesta mesa.')
   }
   const profile = getProfile(user.email)
-  const deadChar = profile?.characters.find((c) => c.id === activeSeat.characterId)
-  if (!deadChar) throw new NotFoundError('Personagem sentado não encontrado.')
+  const seatedChar = profile?.characters.find((c) => c.id === activeSeat.characterId)
+  if (!seatedChar) throw new NotFoundError('Personagem sentado não encontrado.')
+
+  // Idempotência (Seção 15): repetir a mesma substituição já concluída nesta sessão devolve o resultado sem duplicar
+  if (input.mode === 'replace' && activeSeat.characterId === input.nextCharacterId) {
+    const predecessor = seatedChar.predecessorCharacterId
+      ? profile?.characters.find((c) => c.id === seatedChar.predecessorCharacterId)
+      : null
+    if (predecessor && predecessor.deathSessionId === sessionId) {
+      return {
+        session,
+        mode: 'replace',
+        summary:
+          predecessor.inheritanceSummary ||
+          `${predecessor.name} tombou em combate; ${seatedChar.name} já assumiu o assento e recebeu a herança.`,
+        transferredItemsCount: 0,
+        replacementCharacter: seatedChar,
+      }
+    }
+  }
+
+  const deadChar = seatedChar
   if (deadChar.hp.current > 0) {
     throw new ConflictError('A escolha de pós-morte só é liberada quando o personagem atinge 0 de HP.')
+  }
+  if (input.mode === 'replace') {
+    const candidate = profile?.characters.find((c) => c.id === input.nextCharacterId)
+    if (candidate?.deceased) {
+      throw new ValidationError('Não é possível escolher um personagem já falecido como substituto.')
+    }
   }
 
   if (input.mode === 'spectator') {
@@ -2338,6 +2550,7 @@ export async function addSceneThreat(
       threatLevel: entity.threatLevel,
       baseXp,
       lootItems,
+      lootGrants: parseLootGrants(entity.extraMetadata?.lootGrants),
       hasPhase2,
       activePhase: 1,
       phase2Name: entity.phase2Name ?? (hasPhase2 ? `${entity.name} (Fase 2)` : undefined),
@@ -2429,6 +2642,7 @@ export async function activateSceneThreatPhase2(
     phase2Name?: string
     phase2Abilities?: string[]
     phase2Resistances?: string
+    manualReason?: string
   },
 ) {
   const access = canManageMesa(sessionId, user)
@@ -2441,6 +2655,12 @@ export async function activateSceneThreatPhase2(
     const idx = threats.findIndex((t) => t.id === threatId)
     if (idx < 0) return null
     const current = threats[idx]!
+    if ((current.activePhase ?? 1) >= 2 || current.phase2BonusApplied) {
+      throw new ConflictError('Esta instância já está na segunda fase. O bônus não é aplicado de novo.')
+    }
+    if (!current.hasPhase2 && !options?.manualReason?.trim()) {
+      throw new ConflictError('Esta ameaça não tem segunda fase. A intervenção manual exige um motivo.')
+    }
     const hpBonus =
       typeof options?.restoreHp === 'number' && Number.isFinite(options.restoreHp) && options.restoreHp > 0
         ? Math.floor(options.restoreHp)
@@ -2461,19 +2681,14 @@ export async function activateSceneThreatPhase2(
       ...current,
       hasPhase2: true,
       activePhase: 2,
+      phase2BonusApplied: true,
       hpCurrent: nextHpCurrent,
       hpMax: nextHpMax,
       phase2Name: options?.phase2Name?.trim() || current.phase2Name || `${current.name} (Fase 2)`,
-      phase2Abilities:
-        options?.phase2Abilities?.length
-          ? options.phase2Abilities
-          : current.phase2Abilities?.length
-            ? current.phase2Abilities
-            : ['Postura Desperta · Ações intensificadas na Fase 2'],
-      phase2Resistances:
-        options?.phase2Resistances?.trim() ||
-        current.phase2Resistances ||
-        'Resistência elevada na Fase 2',
+      phase2Abilities: options?.phase2Abilities?.length
+        ? options.phase2Abilities
+        : current.phase2Abilities,
+      phase2Resistances: options?.phase2Resistances?.trim() || current.phase2Resistances,
     }
     activatedThreat = nextThreat
     const sceneThreats = [...threats]
@@ -2582,6 +2797,7 @@ export async function closeMesaEncounter(
     playerCharacterIds?: string[]
     lootAssignments?: Array<{ label: string; target: 'party_treasury' | string }>
     clearDefeatedThreats?: boolean
+    closeWithoutXp?: boolean
   },
 ) {
   requireSessionManager(sessionId, user)
@@ -2589,18 +2805,39 @@ export async function closeMesaEncounter(
   if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
 
   const allThreats = ensured.sceneThreats ?? []
-  const selectedIds = new Set(input.threatIds ?? [])
-  const defeated =
-    selectedIds.size > 0
-      ? allThreats.filter((t) => selectedIds.has(t.id))
-      : allThreats.filter((t) => t.hpCurrent <= 0)
+  const threatIdsProvided = Array.isArray(input.threatIds)
+  const isFinalDefeat = (t: SceneThreat) => t.hpCurrent <= 0 && !(t.hasPhase2 && (t.activePhase ?? 1) < 2)
+  const selected = threatIdsProvided
+    ? allThreats.filter((t) => input.threatIds!.includes(t.id))
+    : allThreats.filter(isFinalDefeat)
+  const living = selected.filter((t) => t.hpCurrent > 0)
+  if (living.length > 0) {
+    throw new ValidationError(
+      `Estas ameaças ainda estão vivas e não entram no abate: ${living.map((t) => t.name).join(', ')}.`,
+    )
+  }
+  const awaitingPhase2 = selected.filter((t) => t.hasPhase2 && (t.activePhase ?? 1) < 2)
+  if (awaitingPhase2.length > 0) {
+    throw new ValidationError(
+      `Ameaças de duas fases aguardando transição para a Fase 2 não podem ser liquidadas na Fase 1: ${awaitingPhase2.map((t) => t.name).join(', ')}.`,
+    )
+  }
+  const alreadySettled = new Set(ensured.settledThreatIds ?? [])
+  const defeated = selected.filter((t) => !alreadySettled.has(t.id))
 
-  const seats = openSeats(sessionId)
-  const chosenCharIds = new Set(input.playerCharacterIds ?? [])
-  const targetSeats =
-    chosenCharIds.size > 0
-      ? seats.filter((s) => chosenCharIds.has(s.characterId))
+  const seats = openSeats(sessionId).filter((s) => s.mode !== 'spectator')
+  const playersProvided = Array.isArray(input.playerCharacterIds)
+  if (playersProvided && input.playerCharacterIds!.length === 0 && !input.closeWithoutXp) {
+    throw new ValidationError('Sem beneficiários de XP. Confirme o encerramento sem experiência.')
+  }
+  const targetSeats = input.closeWithoutXp
+    ? []
+    : playersProvided
+      ? seats.filter((s) => input.playerCharacterIds!.includes(s.characterId))
       : seats
+  if (playersProvided && !input.closeWithoutXp && input.playerCharacterIds!.length > 0 && targetSeats.length === 0) {
+    throw new ValidationError('Nenhum beneficiário informado está sentado como jogador.')
+  }
 
   const xpSummary = computeEncounterXp({
     threats: defeated.map((t) => ({ baseXp: t.baseXp, threatLevel: t.threatLevel })),
@@ -2638,11 +2875,7 @@ export async function closeMesaEncounter(
     })
   }
 
-  const defaultLoot = defeated.flatMap((t) => t.lootItems ?? [])
-  const assignments =
-    input.lootAssignments && input.lootAssignments.length > 0
-      ? input.lootAssignments
-      : defaultLoot.map((label) => ({ label, target: 'party_treasury' as const }))
+  const assignments = defeated.length > 0 ? (input.lootAssignments ?? []) : []
 
   const treasuryAdded: PartyTreasuryItem[] = []
   const deliveredLoot: Array<{ label: string; destination: string }> = []
@@ -2720,14 +2953,30 @@ export async function closeMesaEncounter(
         ],
       }
     })
+    const openedRights: D5Right[] = defeated.flatMap((threat) =>
+      seats.map((seat) => ({
+        id: randomUUID(),
+        threatId: threat.id,
+        threatName: threat.name,
+        characterId: seat.characterId,
+        email: seat.email,
+        twoPhases: Boolean(threat.hasPhase2),
+        lootGrants: threat.lootGrants ?? [],
+        status: 'open' as const,
+      })),
+    )
     const nextHandout: SessionHandout = {
       ...row,
       monstersSlain: nextSlain,
       participants: nextParticipants,
       partyTreasury: nextTreasury,
+      settledThreatIds: [...new Set([...(row.settledThreatIds ?? []), ...defeated.map((d) => d.id)])],
+      d5Rights: [...openedRights, ...(row.d5Rights ?? [])],
       sceneThreats: clearDefeated
         ? (row.sceneThreats ?? []).filter((t) => !defeatedIdSet.has(t.id))
-        : row.sceneThreats,
+        : (row.sceneThreats ?? []).map((t) =>
+            defeatedIdSet.has(t.id) ? { ...t, name: `${t.name} · abate já contabilizado` } : t,
+          ),
     }
     handouts.set(row.id, nextHandout)
     await commitSessions()
@@ -2757,6 +3006,65 @@ export async function closeMesaEncounter(
   }
 }
 
+export async function claimD5Right(
+  sessionId: string,
+  user: { email: string; role: string },
+  rightId: string,
+  face: number,
+) {
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Mesa não encontrada.')
+  const right = (ensured.d5Rights ?? []).find((row) => row.id === rightId)
+  if (!right) throw new NotFoundError('Pendência de espólio não encontrada.')
+  const manager = canManageMesa(sessionId, user).ok
+  if (!manager && right.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+    throw new ForbiddenError('Este espólio pertence a outro personagem.')
+  }
+  if (right.face != null) {
+    return { right, replayed: true }
+  }
+  const prize = resolveD5Prize(face, right.lootGrants, right.twoPhases)
+  let status: D5Right['status'] = prize.kind === 'pending' ? 'pending_config' : 'delivered'
+  if (prize.kind === 'coins') {
+    await creditCharacterPurse(right.email, right.characterId, prize.coin, prize.amount, `D5 ${right.threatName}: ${prize.label}`)
+  } else if (prize.kind === 'item') {
+    try {
+      await addItemToCharacterInventory({
+        email: right.email,
+        characterId: right.characterId,
+        item: {
+          id: `d5-${right.id}`,
+          name: prize.item.name,
+          category: 'material',
+          rarity: prize.item.rarity === 'raro' || prize.item.rarity === 'ancestral' || prize.item.rarity === 'proibido' ? prize.item.rarity : 'comum',
+          weightKg: 0.2,
+          quantity: prize.item.quantity,
+          sourceEntityId: prize.item.itemId,
+          description: `Espólio de ${right.threatName}.`,
+        },
+        actorEmail: user.email,
+        reason: `D5 ${right.threatName}: ${prize.label}`,
+        sessionId,
+      })
+    } catch {
+      status = 'pending_delivery'
+    }
+  }
+  const updated = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const nextRights = (row.d5Rights ?? []).map((entry) =>
+      entry.id === right.id
+        ? { ...entry, face, status, resultLabel: prize.label }
+        : entry,
+    )
+    const next = { ...row, d5Rights: nextRights }
+    handouts.set(row.id, next)
+    await commitSessions()
+    return next
+  })
+  return { right: updated.d5Rights?.find((entry) => entry.id === right.id) ?? right, replayed: false, prize }
+}
+
 export async function removeSceneThreat(
   sessionId: string,
   threatId: string,
@@ -2777,10 +3085,24 @@ export async function removeSceneThreat(
   })
 }
 
+function inferInitialNpcNarrativeRole(entity: Pick<ChronicleEntity, 'roleText' | 'description'>): NpcNarrativeRole {
+  const folded = foldLookup(entity.roleText || '')
+  if (folded.includes('missao') || folded.includes('doador') || folded.includes('contratante')) {
+    return 'quest_giver'
+  }
+  return 'social'
+}
+
 export async function addSceneNpc(
   sessionId: string,
   entityId: string,
   user: { email: string; role: string },
+  options?: {
+    narrativeRole?: NpcNarrativeRole
+    attitude?: NpcAttitude
+    combatAlignment?: NpcCombatAlignment
+    services?: string[]
+  },
 ) {
   return runSessionMutation(async () => {
     const access = canManageMesa(sessionId, user)
@@ -2796,12 +3118,708 @@ export async function addSceneNpc(
       entityId,
       name: entity.name,
       description: entity.description,
+      narrativeRole: options?.narrativeRole ?? inferInitialNpcNarrativeRole(entity),
+      attitude: options?.attitude ?? 'indiferente',
+      combatAlignment: options?.combatAlignment,
+      services: options?.services ?? [],
     }
     const updated: SessionHandout = { ...handout, sceneNpcs: [...(handout.sceneNpcs ?? []), npc] }
     handouts.set(handout.id, updated)
     await commitSessions()
-    return { ok: true as const, handout: updated }
+    return { ok: true as const, handout: updated, npc }
   })
+}
+
+export async function updateSceneNpcRole(
+  sessionId: string,
+  npcId: string,
+  user: { email: string; role: string },
+  patch: {
+    narrativeRole?: NpcNarrativeRole
+    attitude?: NpcAttitude
+    combatAlignment?: NpcCombatAlignment | null
+    services?: string[]
+    privateNotes?: string
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  let updatedNpc: SceneNpc | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const npcs = row.sceneNpcs ?? []
+    const idx = npcs.findIndex((n) => n.id === npcId)
+    if (idx < 0) throw new NotFoundError('NPC não encontrado em cena.')
+    const prev = npcs[idx]!
+    const nextRole: NpcNarrativeRole = patch.narrativeRole ?? prev.narrativeRole ?? 'social'
+    const nextNpc: SceneNpc = {
+      ...prev,
+      narrativeRole: nextRole,
+      attitude: patch.attitude ?? prev.attitude ?? 'indiferente',
+      combatAlignment:
+        nextRole === 'combatant'
+          ? (patch.combatAlignment ?? prev.combatAlignment ?? 'enemy')
+          : patch.combatAlignment === null
+            ? undefined
+            : prev.combatAlignment,
+      services: patch.services !== undefined ? patch.services : prev.services,
+      privateNotes: patch.privateNotes !== undefined ? patch.privateNotes : prev.privateNotes,
+    }
+    updatedNpc = nextNpc
+    const nextNpcs = [...npcs]
+    nextNpcs[idx] = nextNpc
+    const nextRow: SessionHandout = { ...row, sceneNpcs: nextNpcs }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+  publishSessionEvent(sessionId, 'action_update', { kind: 'scene_npc_role', npcId })
+  return { npc: updatedNpc!, handout: updatedHandout }
+}
+
+export async function offerNpcMission(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: {
+    npcId?: string
+    npcName?: string
+    title: string
+    objective?: string
+    description: string
+    difficulty?: string
+    deadlineText?: string
+    rewardSummary?: string
+    rewardXp?: number
+    rewardBronze?: number
+    rewardSilver?: number
+    rewardGold?: number
+    targetCharacterIds?: string[]
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const title = input.title.trim()
+  if (!title) throw new ValidationError('Informe um título para a missão do NPC.')
+  const sceneNpc = input.npcId ? (ensured.sceneNpcs ?? []).find((n) => n.id === input.npcId) : null
+  const npcName = sceneNpc?.name || input.npcName?.trim() || 'Solicitante em cena'
+
+  const mission: NpcMissionOffer = {
+    id: randomUUID(),
+    npcId: sceneNpc?.id ?? input.npcId,
+    npcName,
+    title,
+    objective: input.objective?.trim() || undefined,
+    description: input.description.trim(),
+    difficulty: input.difficulty?.trim() || undefined,
+    deadlineText: input.deadlineText?.trim() || undefined,
+    rewardSummary: input.rewardSummary?.trim() || undefined,
+    rewardXp: typeof input.rewardXp === 'number' && input.rewardXp > 0 ? Math.floor(input.rewardXp) : undefined,
+    rewardBronze:
+      typeof input.rewardBronze === 'number' && input.rewardBronze > 0 ? Math.floor(input.rewardBronze) : undefined,
+    rewardSilver:
+      typeof input.rewardSilver === 'number' && input.rewardSilver > 0 ? Math.floor(input.rewardSilver) : undefined,
+    rewardGold:
+      typeof input.rewardGold === 'number' && input.rewardGold > 0 ? Math.floor(input.rewardGold) : undefined,
+    targetCharacterIds:
+      Array.isArray(input.targetCharacterIds) && input.targetCharacterIds.length > 0
+        ? [...new Set(input.targetCharacterIds)]
+        : undefined,
+    status: 'offered',
+    offeredAt: now(),
+    acceptedByCharacterIds: [],
+    declinedByCharacterIds: [],
+    settledCharacterIds: [],
+  }
+
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const nextRow: SessionHandout = {
+      ...row,
+      npcMissions: [mission, ...(row.npcMissions ?? [])].slice(0, 80),
+    }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterName: npcName,
+    kind: 'system',
+    summary: `Missão oferecida por ${npcName}: ${mission.title}`,
+    detail: mission.rewardSummary || mission.objective || '',
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'journal_update', { kind: 'npc_mission_offered', missionId: mission.id })
+  return { mission, handout: updatedHandout }
+}
+
+export async function respondNpcMission(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  missionId: string,
+  input: { decision: 'accept' | 'decline'; characterId?: string },
+) {
+  const session = getScheduledSession(sessionId)
+  if (!session) throw new NotFoundError('Sessão não encontrada.')
+  if (session.status !== 'open') {
+    throw new ConflictError('As missões de NPC só podem ser respondidas com a mesa aberta.')
+  }
+  const seat = (session.seats ?? []).find(
+    (s) =>
+      !s.leftAt &&
+      sameEmail(s.email, user.email) &&
+      s.mode !== 'spectator' &&
+      (!input.characterId || s.characterId === input.characterId),
+  )
+  if (!seat) {
+    throw new ForbiddenError('Sente-se como jogador na mesa aberta para responder à missão.')
+  }
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  let updatedMission: NpcMissionOffer | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const list = row.npcMissions ?? []
+    const idx = list.findIndex((m) => m.id === missionId)
+    if (idx < 0) throw new NotFoundError('Missão não encontrada nesta mesa.')
+    const current = list[idx]!
+    if (current.status === 'completed') {
+      throw new ConflictError('Esta missão já foi concluída pelo narrador.')
+    }
+    if (
+      current.targetCharacterIds &&
+      current.targetCharacterIds.length > 0 &&
+      !current.targetCharacterIds.includes(seat.characterId)
+    ) {
+      throw new ForbiddenError('Esta missão foi oferecida a outros personagens da mesa.')
+    }
+    const accepted = new Set(current.acceptedByCharacterIds ?? [])
+    const declined = new Set(current.declinedByCharacterIds ?? [])
+    if (input.decision === 'accept') {
+      accepted.add(seat.characterId)
+      declined.delete(seat.characterId)
+    } else {
+      declined.add(seat.characterId)
+      accepted.delete(seat.characterId)
+    }
+    const nextStatus: NpcMissionOffer['status'] = accepted.size > 0 ? 'accepted' : 'declined'
+    const nextMission: NpcMissionOffer = {
+      ...current,
+      status: nextStatus,
+      acceptedByCharacterIds: [...accepted],
+      declinedByCharacterIds: [...declined],
+      respondedAt: now(),
+      respondedBy: seat.characterName,
+    }
+    updatedMission = nextMission
+    const nextList = [...list]
+    nextList[idx] = nextMission
+    const nextRow: SessionHandout = { ...row, npcMissions: nextList }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterId: seat.characterId,
+    characterName: seat.characterName,
+    kind: 'declaration',
+    summary:
+      input.decision === 'accept'
+        ? `${seat.characterName} aceitou a missão "${updatedMission!.title}" (${updatedMission!.npcName})`
+        : `${seat.characterName} recusou a missão "${updatedMission!.title}" (${updatedMission!.npcName})`,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'journal_update', { kind: 'npc_mission_response', missionId })
+  return { mission: updatedMission!, handout: updatedHandout }
+}
+
+export async function completeNpcMission(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  missionId: string,
+  input?: { characterIds?: string[] },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const current = (ensured.npcMissions ?? []).find((m) => m.id === missionId)
+  if (!current) throw new NotFoundError('Missão não encontrada nesta mesa.')
+
+  const alreadySettled = new Set(current.settledCharacterIds ?? [])
+  const activeSeats = openSeats(sessionId).filter((s) => s.mode !== 'spectator')
+  const acceptedIds = current.acceptedByCharacterIds ?? []
+  const targetSeats =
+    input?.characterIds && input.characterIds.length > 0
+      ? activeSeats.filter((s) => input.characterIds!.includes(s.characterId))
+      : acceptedIds.length > 0
+        ? activeSeats.filter((s) => acceptedIds.includes(s.characterId))
+        : []
+
+  const newlySettled: string[] = []
+  for (const seat of targetSeats) {
+    if (alreadySettled.has(seat.characterId)) continue
+    if (current.rewardXp && current.rewardXp > 0) {
+      await applyCharacterXp(seat.email, seat.characterId, current.rewardXp, {
+        actorEmail: user.email,
+        sessionId,
+      })
+    }
+    if (current.rewardBronze && current.rewardBronze > 0) {
+      await creditCharacterPurse(
+        seat.email,
+        seat.characterId,
+        'copper',
+        current.rewardBronze,
+        `Recompensa da missão: ${current.title}`,
+      )
+    }
+    if (current.rewardSilver && current.rewardSilver > 0) {
+      await creditCharacterPurse(
+        seat.email,
+        seat.characterId,
+        'silver',
+        current.rewardSilver,
+        `Recompensa da missão: ${current.title}`,
+      )
+    }
+    if (current.rewardGold && current.rewardGold > 0) {
+      await creditCharacterPurse(
+        seat.email,
+        seat.characterId,
+        'gold',
+        current.rewardGold,
+        `Recompensa da missão: ${current.title}`,
+      )
+    }
+    newlySettled.push(seat.characterId)
+  }
+
+  let completedMission: NpcMissionOffer | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const list = row.npcMissions ?? []
+    const idx = list.findIndex((m) => m.id === missionId)
+    if (idx < 0) throw new NotFoundError('Missão não encontrada nesta mesa.')
+    const item = list[idx]!
+    const nextItem: NpcMissionOffer = {
+      ...item,
+      status: 'completed',
+      completedAt: item.completedAt ?? now(),
+      settledCharacterIds: [...new Set([...(item.settledCharacterIds ?? []), ...newlySettled])],
+    }
+    completedMission = nextItem
+    const nextList = [...list]
+    nextList[idx] = nextItem
+    const nextRow: SessionHandout = { ...row, npcMissions: nextList }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  if (newlySettled.length > 0 || current.status !== 'completed') {
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Narrador',
+      kind: 'system',
+      summary: `Missão concluída: ${completedMission!.title} (${completedMission!.npcName})`,
+      detail: newlySettled.length > 0 ? `Recompensa entregue a ${newlySettled.length} participante(s).` : '',
+    }).catch(() => undefined)
+  }
+  publishSessionEvent(sessionId, 'journal_update', { kind: 'npc_mission_completed', missionId })
+  return {
+    mission: completedMission!,
+    awardedCharacterIds: newlySettled,
+    replayed: current.status === 'completed' && newlySettled.length === 0,
+    handout: updatedHandout,
+  }
+}
+
+export async function publishTheaterScene(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  input: { draftText?: string; privateNotes?: string; publish?: boolean },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const nextDraft = input.draftText !== undefined ? input.draftText : (row.theaterDraftText ?? '')
+    const nextPrivate =
+      input.privateNotes !== undefined ? input.privateNotes : (row.theaterPrivateNotes ?? '')
+    const shouldPublish = Boolean(input.publish)
+    const nextRow: SessionHandout = {
+      ...row,
+      theaterDraftText: nextDraft,
+      theaterPrivateNotes: nextPrivate,
+      ...(shouldPublish
+        ? {
+            theaterPublishedText: nextDraft.trim(),
+            theaterPublishedAt: now(),
+          }
+        : {}),
+    }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  if (input.publish) {
+    publishSessionEvent(sessionId, 'action_update', { kind: 'theater_published' })
+  }
+  return {
+    handout: updatedHandout,
+    published: Boolean(input.publish),
+  }
+}
+
+function resolveSubclassOverrideForInit(className?: string | null, subclassName?: string | null): SubclassDiceOverride | null {
+  if (!subclassName?.trim()) return null
+  const subclasses = listReference('subclass')
+  const subFold = foldLookup(subclassName)
+  const clsFold = foldLookup(className)
+  const entry = subclasses.find((row) => {
+    if (foldLookup(row.name) !== subFold) return false
+    if (!clsFold) return true
+    const parent = foldLookup(row.className || row.parentKey)
+    return !parent || parent === clsFold
+  })
+  if (!entry?.metadata) return null
+  return {
+    hpDie: typeof entry.metadata.hpDie === 'string' ? entry.metadata.hpDie : null,
+    manaDie: typeof entry.metadata.manaDie === 'string' ? entry.metadata.manaDie : null,
+    caDie: typeof entry.metadata.caDie === 'string' ? entry.metadata.caDie : null,
+    initiativeBase: typeof entry.metadata.initiativeBase === 'string' ? entry.metadata.initiativeBase : null,
+    initiativeClass: typeof entry.metadata.initiativeClass === 'string' ? entry.metadata.initiativeClass : null,
+  }
+}
+
+function extractInitiativeAttributeMeta(formula: string, attributes?: Record<string, number> | null) {
+  const folded = foldLookup(formula)
+  if (folded.includes('destreza')) {
+    return { key: 'destreza' as const, label: 'Destreza', value: Math.max(0, Math.floor(Number(attributes?.destreza ?? 0) || 0)) }
+  }
+  if (folded.includes('percepcao')) {
+    return { key: 'percepcao' as const, label: 'Percepção', value: Math.max(0, Math.floor(Number(attributes?.percepcao ?? 0) || 0)) }
+  }
+  return { key: 'raciocinio' as const, label: 'Raciocínio', value: Math.max(0, Math.floor(Number(attributes?.raciocinio ?? 0) || 0)) }
+}
+
+export async function rollPlayerCombatInitiative(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  characterId: string,
+  options?: { fixedRoll?: number; ruleMode?: InitiativeRuleMode },
+) {
+  const session = getScheduledSession(sessionId)
+  if (!session) throw new NotFoundError('Sessão não encontrada.')
+  if (session.status !== 'open') {
+    throw new ConflictError('A iniciativa de combate só pode ser rolada com a mesa aberta.')
+  }
+  const seat = (session.seats ?? []).find(
+    (s) =>
+      !s.leftAt &&
+      sameEmail(s.email, user.email) &&
+      s.characterId === characterId &&
+      s.mode !== 'spectator',
+  )
+  if (!seat) {
+    throw new ForbiddenError('Você só pode rolar iniciativa para seu próprio personagem sentado como jogador.')
+  }
+  const profile = getProfile(user.email)
+  const character = profile?.characters.find((c) => c.id === characterId)
+  if (!character) throw new NotFoundError('Personagem não encontrado.')
+  if (character.deceased || character.hp.current <= 0) {
+    throw new ConflictError('Personagens caídos ou falecidos não podem rolar iniciativa.')
+  }
+
+  const rules = readRules()
+  const ruleMode: InitiativeRuleMode = options?.ruleMode ?? rules.initiativeRule ?? 'by_class'
+  const subOverride = resolveSubclassOverrideForInit(character.characterClass, character.subclass)
+  const spec = computeInitiativeSpec({
+    mode: ruleMode,
+    characterClass: character.characterClass ?? null,
+    subclassOverride: subOverride,
+    attributes: character.balanceStats ?? null,
+  })
+  const attrMeta = extractInitiativeAttributeMeta(spec.formula, character.balanceStats ?? null)
+  const classBonus = spec.modifier - attrMeta.value
+  const condMod = sumConditionRollModifiers(character.effects ?? [])
+  const naturalRoll =
+    typeof options?.fixedRoll === 'number' && Number.isFinite(options.fixedRoll)
+      ? Math.max(1, Math.min(20, Math.floor(options.fixedRoll)))
+      : randomInt(1, 21)
+  const total = naturalRoll + attrMeta.value + classBonus + condMod
+
+  const entry: CombatInitiativeParticipant = {
+    id: character.id,
+    side: 'player',
+    kind: 'pc',
+    label: character.name,
+    subtitle: seat.displayName,
+    roll: naturalRoll,
+    attributeKey: attrMeta.key,
+    attributeLabel: attrMeta.label,
+    attributeValue: attrMeta.value,
+    classBonus,
+    conditionMod: condMod,
+    modifier: spec.modifier + condMod,
+    total,
+    formula: spec.formula,
+    raciocinio: spec.raciocinio,
+    destreza: spec.destreza,
+  }
+
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  let roundOut: CombatInitiativeRound | null = null
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const prevRound = row.initiativeRound
+    const turnOrderMode: CombatTurnOrderMode =
+      prevRound?.turnOrderMode ?? rules.combatTurnOrderMode ?? 'alternate_1_1'
+    const kept = (prevRound?.entries ?? []).filter((e) => e.id !== entry.id)
+    const nextEntries = [...kept, entry]
+    const ordered = buildCombatTurnOrder({ mode: turnOrderMode, participants: nextEntries })
+    const nextRound: CombatInitiativeRound = {
+      roundId: prevRound?.roundId ?? randomUUID(),
+      ruleMode,
+      turnOrderMode,
+      entries: ordered,
+      orderedIds: ordered.map((e) => e.id),
+      updatedAt: now(),
+    }
+    roundOut = nextRound
+    const nextRow: SessionHandout = {
+      ...row,
+      initiativeRound: nextRound,
+      initiativeOrder: ordered.map((e) => e.label),
+      activeTurnIndex: 0,
+    }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  const formatted = formatInitiativeDisplay(entry)
+  await recordSessionAction({
+    sessionId,
+    actorEmail: user.email,
+    characterId: character.id,
+    characterName: character.name,
+    kind: 'declaration',
+    summary: formatted.breakdown ? `${formatted.badge} (${formatted.breakdown})` : formatted.badge,
+    detail: formatted.preview,
+  }).catch(() => undefined)
+  publishSessionEvent(sessionId, 'turn_update', { kind: 'player_initiative', characterId: character.id })
+  return {
+    entry,
+    display: formatted,
+    initiativeRound: roundOut!,
+    initiativeOrder: updatedHandout.initiativeOrder ?? [],
+    handout: updatedHandout,
+  }
+}
+
+export async function rollEnemyCombatInitiative(
+  sessionId: string,
+  user: { email: string; role: string; displayName?: string },
+  options?: {
+    ruleMode?: InitiativeRuleMode
+    turnOrderMode?: CombatTurnOrderMode
+    resetRound?: boolean
+    fixedRolls?: Record<string, number>
+  },
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+
+  const rules = readRules()
+  const ruleMode: InitiativeRuleMode = options?.ruleMode ?? rules.initiativeRule ?? 'by_class'
+  const livingThreats = (ensured.sceneThreats ?? []).filter(
+    (t) => t.hpCurrent > 0 || Boolean(t.hasPhase2 && (t.activePhase ?? 1) < 2),
+  )
+  const combatantNpcs = (ensured.sceneNpcs ?? []).filter((n) => n.narrativeRole === 'combatant')
+
+  const existingPlayerEntries = options?.resetRound
+    ? []
+    : (ensured.initiativeRound?.entries ?? []).filter((e) => e.side === 'player')
+
+  if (livingThreats.length === 0 && combatantNpcs.length === 0 && existingPlayerEntries.length === 0) {
+    throw new ValidationError(
+      'Não há ameaças vivas nem NPCs combatentes na cena para iniciar a fila de combate.',
+    )
+  }
+
+  const enemyEntries: CombatInitiativeParticipant[] = []
+  for (const threat of livingThreats) {
+    const entity = getEntity(threat.entityId)
+    const rac = Math.max(0, Math.floor(entity?.creatureStats?.sab ?? 0))
+    const des = Math.max(0, Math.floor(entity?.creatureStats?.des ?? 0))
+    const spec = computeInitiativeSpec({
+      mode: ruleMode,
+      characterClass: null,
+      attributes: { raciocinio: rac, destreza: des },
+    })
+    const condMod = sumConditionRollModifiers(threat.conditions ?? [])
+    const fixed = options?.fixedRolls?.[threat.id]
+    const roll =
+      typeof fixed === 'number' && Number.isFinite(fixed)
+        ? Math.max(1, Math.min(20, Math.floor(fixed)))
+        : randomInt(1, 21)
+    enemyEntries.push({
+      id: threat.id,
+      side: 'enemy',
+      kind: 'threat',
+      label: threat.name,
+      subtitle: 'Monstro',
+      roll,
+      attributeKey: 'raciocinio',
+      attributeLabel: 'Raciocínio',
+      attributeValue: rac,
+      classBonus: 0,
+      conditionMod: condMod,
+      modifier: spec.modifier + condMod,
+      total: roll + spec.modifier + condMod,
+      formula: spec.formula,
+      raciocinio: spec.raciocinio,
+      destreza: spec.destreza,
+    })
+  }
+
+  for (const npc of combatantNpcs) {
+    const entity = getEntity(npc.entityId)
+    const rac = Math.max(0, Math.floor(entity?.creatureStats?.sab ?? 0))
+    const des = Math.max(0, Math.floor(entity?.creatureStats?.des ?? 0))
+    const spec = computeInitiativeSpec({
+      mode: ruleMode,
+      characterClass: null,
+      attributes: { raciocinio: rac, destreza: des },
+    })
+    const condMod = sumConditionRollModifiers(npc.conditions ?? [])
+    const fixed = options?.fixedRolls?.[npc.id]
+    const roll =
+      typeof fixed === 'number' && Number.isFinite(fixed)
+        ? Math.max(1, Math.min(20, Math.floor(fixed)))
+        : randomInt(1, 21)
+    const side: CombatInitiativeParticipant['side'] = npc.combatAlignment === 'ally' ? 'player' : 'enemy'
+    enemyEntries.push({
+      id: npc.id,
+      side,
+      kind: 'npc',
+      label: npc.name,
+      subtitle: npc.combatAlignment === 'ally' ? 'Aliado' : 'NPC Combatente',
+      roll,
+      attributeKey: 'raciocinio',
+      attributeLabel: 'Raciocínio',
+      attributeValue: rac,
+      classBonus: 0,
+      conditionMod: condMod,
+      modifier: spec.modifier + condMod,
+      total: roll + spec.modifier + condMod,
+      formula: spec.formula,
+      raciocinio: spec.raciocinio,
+      destreza: spec.destreza,
+    })
+  }
+
+  const turnOrderMode: CombatTurnOrderMode =
+    options?.turnOrderMode ?? ensured.initiativeRound?.turnOrderMode ?? rules.combatTurnOrderMode ?? 'alternate_1_1'
+  // Preserva TODAS as rolagens já feitas pelos jogadores sem sobrescrevê-las
+  const combined = [...existingPlayerEntries, ...enemyEntries]
+  const ordered = buildCombatTurnOrder({ mode: turnOrderMode, participants: combined })
+
+  const nextRound: CombatInitiativeRound = {
+    roundId: options?.resetRound ? randomUUID() : (ensured.initiativeRound?.roundId ?? randomUUID()),
+    ruleMode,
+    turnOrderMode,
+    entries: ordered,
+    orderedIds: ordered.map((e) => e.id),
+    updatedAt: now(),
+  }
+
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const nextRow: SessionHandout = {
+      ...row,
+      initiativeRound: nextRound,
+      initiativeOrder: ordered.map((e) => e.label),
+      activeTurnIndex: 0,
+    }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+
+  if (enemyEntries.length > 0) {
+    const summaryLine = ordered.map((e, idx) => `${idx + 1}º ${e.label} (Iniciativa ${e.total})`).join(' · ')
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Narrador',
+      kind: 'system',
+      summary: `Adversários rolaram iniciativa (${turnOrderMode}): ${summaryLine}`,
+    }).catch(() => undefined)
+  }
+  publishSessionEvent(sessionId, 'turn_update', { kind: 'enemy_initiative', turnOrderMode })
+  return {
+    mode: ruleMode,
+    turnOrderMode,
+    entries: ordered,
+    initiativeRound: nextRound,
+    initiativeOrder: ordered.map((e) => e.label),
+    handout: updatedHandout,
+  }
+}
+
+export async function setCombatTurnOrderMode(
+  sessionId: string,
+  user: { email: string; role: string },
+  mode: CombatTurnOrderMode,
+) {
+  requireSessionManager(sessionId, user)
+  const ensured = await ensureHandoutForScheduledSession(sessionId)
+  if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const rules = readRules()
+
+  const updatedHandout = await runSessionMutation(async () => {
+    const row = handouts.get(ensured.id) ?? ensured
+    const prev = row.initiativeRound
+    const ordered = prev ? buildCombatTurnOrder({ mode, participants: prev.entries }) : []
+    const nextRound: CombatInitiativeRound = {
+      roundId: prev?.roundId ?? randomUUID(),
+      ruleMode: prev?.ruleMode ?? rules.initiativeRule ?? 'by_class',
+      turnOrderMode: mode,
+      entries: ordered,
+      orderedIds: ordered.map((e) => e.id),
+      updatedAt: now(),
+    }
+    const nextRow: SessionHandout = {
+      ...row,
+      initiativeRound: nextRound,
+      initiativeOrder: ordered.length > 0 ? ordered.map((e) => e.label) : (row.initiativeOrder ?? []),
+    }
+    handouts.set(row.id, nextRow)
+    await commitSessions()
+    return nextRow
+  })
+  publishSessionEvent(sessionId, 'turn_update', { kind: 'turn_order_mode', mode })
+  return {
+    turnOrderMode: mode,
+    initiativeRound: updatedHandout.initiativeRound!,
+    initiativeOrder: updatedHandout.initiativeOrder ?? [],
+    handout: updatedHandout,
+  }
 }
 
 export async function removeSceneNpc(
@@ -2855,6 +3873,7 @@ export async function setMesaRestMode(
     const updated: SessionHandout = { ...handout, restMode }
     handouts.set(handout.id, updated)
     await commitSessions()
+    await notifySessionClockListeners(sessionId, restMode ? 'rest_on' : 'rest_off')
     return { ok: true as const, handout: updated }
   })
 }
@@ -2911,11 +3930,19 @@ export type SessionLiveBrief = {
   activeDurationMs: number
   chronicleAmbience: ChronicleAmbience
   missions: SessionHandout['missions']
+  npcMissions: NpcMissionOffer[]
+  theaterPublishedText?: string
+  theaterPublishedAt?: string
+  initiativeRound: CombatInitiativeRound | null
   sceneNpcs: Array<{
     id: string
     entityId: string
     name: string
     description: string
+    narrativeRole: NpcNarrativeRole
+    attitude: NpcAttitude
+    combatAlignment?: NpcCombatAlignment
+    services?: string[]
     secretNote?: string
     hiddenAffiliation?: string
     narratorNotes?: string
@@ -2946,6 +3973,10 @@ export function getSessionLiveBrief(sessionId: string): SessionLiveBrief | null 
     activeDurationMs: session?.activeDurationMs ?? 0,
     chronicleAmbience: handout.chronicleAmbience ?? DEFAULT_CHRONICLE_AMBIENCE,
     missions: handout.missions ?? [],
+    npcMissions: handout.npcMissions ?? [],
+    theaterPublishedText: handout.theaterPublishedText,
+    theaterPublishedAt: handout.theaterPublishedAt,
+    initiativeRound: handout.initiativeRound ?? null,
     sceneNpcs: (handout.sceneNpcs ?? []).map((n) => {
       const entity = getEntity(n.entityId)
       const unlocked = new Set<string>([
@@ -2957,6 +3988,10 @@ export function getSessionLiveBrief(sessionId: string): SessionLiveBrief | null 
         entityId: n.entityId,
         name: n.name,
         description: n.description,
+        narrativeRole: n.narrativeRole ?? 'social',
+        attitude: n.attitude ?? 'indiferente',
+        ...(n.combatAlignment ? { combatAlignment: n.combatAlignment } : {}),
+        ...(n.services?.length ? { services: n.services } : {}),
         ...(unlocked.has('secretNote') && entity?.secretNote ? { secretNote: entity.secretNote } : {}),
         ...(unlocked.has('hiddenAffiliation') && entity?.hiddenAffiliation
           ? { hiddenAffiliation: entity.hiddenAffiliation }
@@ -2995,6 +4030,7 @@ export async function revealEntityFieldInSession(
     fieldKey: FogOfWarFieldKey
     reveal: boolean
     customContent?: string
+    detailId?: string
   },
 ) {
   requireSessionManager(sessionId, user)
@@ -3002,16 +4038,20 @@ export async function revealEntityFieldInSession(
   if (!entity) throw new NotFoundError('NPC ou Monstro não encontrado.')
   const ensured = await ensureHandoutForScheduledSession(sessionId)
   if (!ensured) throw new NotFoundError('Handout da mesa não encontrado.')
+  const excerpt = input.customContent?.trim() ?? ''
+  const partial = Boolean(excerpt)
 
-  const nextEntityFields = new Set<string>(entity.revealedFields ?? [])
-  if (input.reveal) nextEntityFields.add(input.fieldKey)
-  else nextEntityFields.delete(input.fieldKey)
-  await updateEntity(entity.id, { revealedFields: [...nextEntityFields] })
+  if (!partial) {
+    const nextEntityFields = new Set<string>(entity.revealedFields ?? [])
+    if (input.reveal) nextEntityFields.add(input.fieldKey)
+    else nextEntityFields.delete(input.fieldKey)
+    await updateEntity(entity.id, { revealedFields: [...nextEntityFields] })
+  }
 
   const allLabels = [...FOG_OF_WAR_NPC_FIELDS, ...FOG_OF_WAR_MONSTER_FIELDS]
   const fieldLabel = allLabels.find((f) => f.key === input.fieldKey)?.label ?? input.fieldKey
   const resolveFieldContent = (): string => {
-    if (input.customContent?.trim()) return input.customContent.trim()
+    if (excerpt) return excerpt
     switch (input.fieldKey) {
       case 'secretNote':
         return entity.secretNote || entity.narratorNotes || 'Segredo revelado pelo narrador.'
@@ -3025,14 +4065,17 @@ export async function revealEntityFieldInSession(
         return entity.weaknesses || 'Fraqueza identificada pelo grupo.'
       case 'resistances':
         return entity.resistances || entity.defenseNote || 'Resistências identificadas.'
-      case 'phase2':
-        return [
+      case 'phase2': {
+        const joined = [
           entity.phase2Name ? `Postura: ${entity.phase2Name}` : '',
           entity.phase2Abilities?.length ? `Habilidades: ${entity.phase2Abilities.join(', ')}` : '',
           entity.phase2Resistances ? `Resistências: ${entity.phase2Resistances}` : '',
         ]
           .filter(Boolean)
-          .join(' · ') || 'Habilidades de Fase 2 descobertas.'
+          .join(' · ')
+        if (!joined) throw new ValidationError('Não há texto neste campo para revelar.')
+        return joined
+      }
     }
   }
 
@@ -3041,14 +4084,34 @@ export async function revealEntityFieldInSession(
     const row = handouts.get(ensured.id) ?? ensured
     const prevRevealed = { ...(row.revealedFields ?? {}) }
     const set = new Set<string>(prevRevealed[entity.id] ?? [])
-    if (input.reveal) set.add(input.fieldKey)
-    else set.delete(input.fieldKey)
+    if (!partial) {
+      if (input.reveal) set.add(input.fieldKey)
+      else set.delete(input.fieldKey)
+    }
     prevRevealed[entity.id] = [...set]
-
+    const detailId = input.detailId?.trim() || (partial ? randomUUID() : input.fieldKey)
+    const excerpts = { ...(row.revealedExcerpts ?? {}) }
+    const currentExcerpts = [...(excerpts[entity.id] ?? [])]
     let nextJournal = [...(row.groupJournal ?? [])]
+    let nextLog = [...(row.narratorRevealLog ?? [])]
     if (input.reveal) {
-      const category: GroupJournalEntry['category'] =
-        entity.kind === 'monster' ? 'criaturas' : 'pessoas'
+      const content = resolveFieldContent()
+      if (!content.trim() || content.endsWith('pelo narrador.') || content.endsWith('pelo grupo.') || content.endsWith('identificados.') || content.endsWith('identificadas.')) {
+        const source =
+          input.fieldKey === 'weaknesses'
+            ? entity.weaknesses
+            : input.fieldKey === 'resistances'
+              ? entity.resistances
+              : input.fieldKey === 'signs'
+                ? entity.signs
+                : content
+        if (!excerpt && !source) throw new ValidationError('Não há texto neste campo para revelar.')
+      }
+      const category: GroupJournalEntry['category'] = partial
+        ? 'pistas'
+        : entity.kind === 'monster'
+          ? 'criaturas'
+          : 'pessoas'
       const entry: GroupJournalEntry = {
         id: randomUUID(),
         category,
@@ -3056,26 +4119,39 @@ export async function revealEntityFieldInSession(
         title: `${entity.name} · ${fieldLabel}`,
         fieldKey: input.fieldKey,
         fieldLabel,
+        detailId,
         content: resolveFieldContent(),
         revealedAt: now(),
         revealedBy: user.displayName || 'Narrador',
       }
-      nextJournal = [
-        entry,
-        ...nextJournal.filter(
-          (j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey),
-        ),
-      ].slice(0, 200)
+      if (partial) {
+        excerpts[entity.id] = [
+          ...currentExcerpts.filter((row) => row.detailId !== detailId),
+          { fieldKey: input.fieldKey, detailId, content: entry.content },
+        ]
+        nextJournal = [entry, ...nextJournal.filter((j) => j.detailId !== detailId)].slice(0, 200)
+      } else {
+        nextJournal = [
+          entry,
+          ...nextJournal.filter((j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey && !j.detailId)),
+        ].slice(0, 200)
+      }
+      nextLog = [entry, ...nextLog].slice(0, 200)
       journalEntry = entry
+    } else if (partial || input.detailId) {
+      excerpts[entity.id] = currentExcerpts.filter((row) => row.detailId !== detailId)
+      const hidden = nextJournal.filter((j) => j.detailId === detailId)
+      nextLog = [...hidden, ...nextLog].slice(0, 200)
+      nextJournal = nextJournal.filter((j) => j.detailId !== detailId)
     } else {
-      nextJournal = nextJournal.filter(
-        (j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey),
-      )
+      nextJournal = nextJournal.filter((j) => !(j.entityId === entity.id && j.fieldKey === input.fieldKey))
     }
 
     const updated: SessionHandout = {
       ...row,
       revealedFields: prevRevealed,
+      revealedExcerpts: excerpts,
+      narratorRevealLog: nextLog,
       groupJournal: nextJournal,
     }
     handouts.set(row.id, updated)
@@ -3608,6 +4684,25 @@ export async function applyMesaSceneCondition(
         ? catalogEntry.metadata.removal
         : undefined)
   const visibility = normalizeConditionVisibility(input.visibility)
+  const targetSpecies =
+    input.targetType === 'character'
+      ? (() => {
+          const seat = openSeats(session.id).find(
+            (s) => s.characterId === input.targetId || `${s.email}:${s.characterId}` === input.targetId,
+          )
+          return seat ? getProfile(seat.email)?.characters.find((c) => c.id === seat.characterId)?.species : undefined
+        })()
+      : undefined
+  const domainCheck = evaluateConditionDomainForTarget({
+    targetType: input.targetType,
+    conditionKey: resolvedKey,
+    conditionName: resolvedName,
+    groupName: catalogEntry?.groupName,
+    targetSpecies,
+  })
+  if (!domainCheck.allowed) {
+    throw new ValidationError(domainCheck.reason || 'Esta condição não se aplica ao alvo selecionado.')
+  }
   const inferred = inferConditionMechanics({
     itemKey: resolvedKey,
     name: resolvedName,
@@ -3622,11 +4717,13 @@ export async function applyMesaSceneCondition(
           : null)
       : inferred.rollModifier
   const recurringDamage =
-    input.recurringDamage !== undefined
-      ? (typeof input.recurringDamage === 'number' && Number.isFinite(input.recurringDamage) && input.recurringDamage > 0
-          ? Math.floor(input.recurringDamage)
-          : null)
-      : inferred.recurringDamage
+    !domainCheck.dealsDamage && input.recurringDamage === undefined
+      ? null
+      : input.recurringDamage !== undefined
+        ? (typeof input.recurringDamage === 'number' && Number.isFinite(input.recurringDamage) && input.recurringDamage > 0
+            ? Math.floor(input.recurringDamage)
+            : null)
+        : inferred.recurringDamage
   const damageType = input.damageType ?? inferred.damageType
   const rawTurns = input.durationRounds !== undefined ? input.durationRounds : input.remainingTurns
   const normalizedTurns =
@@ -3958,7 +5055,15 @@ export function listSessionActions(sessionId: string, limit = 60) {
     .filter((row) => row.sessionId === sessionId)
     .slice(-safeLimit)
     .reverse()
-    .map(({ actorEmail: _actor, ...rest }) => rest)
+    .map(({ actorEmail: _actor, ...rest }) => {
+      const rawName = (rest.characterName || '').trim()
+      const safeName = rawName && !rawName.includes('@') ? rawName : 'Sistema'
+      return {
+        ...rest,
+        characterName: safeName,
+        actorName: safeName,
+      }
+    })
 }
 
 /** Últimas 8 semanas: sessões agendadas + handouts encerrados por semana. */
@@ -4581,6 +5686,16 @@ export async function submitPlayerAttackRoll(
     else if (reqAttr.includes('racioc')) attrKey = 'raciocinio'
     else if (reqAttr.includes('intel')) attrKey = 'inteligencia'
 
+    if (input.weaponId && attackerChar) {
+      const requested = attackerChar.inventory.find((it) => it.id === input.weaponId)
+      if (
+        !requested ||
+        requested.status === 'broken' ||
+        (requested.durability != null && requested.durability.max > 0 && requested.durability.current <= 0)
+      ) {
+        throw new ValidationError('Esta arma está quebrada e não pode ser substituída por um ataque desarmado.')
+      }
+    }
     const ownedWeapon =
       input.weaponId && attackerChar
         ? attackerChar.inventory.find((it) => it.id === input.weaponId && it.status !== 'broken')
@@ -4625,6 +5740,7 @@ export async function submitPlayerAttackRoll(
       targetThreatId: threat.id,
       targetThreatName: threat.name,
       weaponName: resolvedWeaponName,
+      weaponId: ownedWeapon?.id ?? null,
       weaponType: resolvedWeaponType,
       hitRoll,
       hitAttribute: attrKey,
@@ -4935,6 +6051,15 @@ export async function resolvePlayerDamageRoll(
     await commitSessions()
     return { phasedCombat: nextCombat, pendingAttack: resolvedAttack, finalDamage }
   })
+
+  const wornWeaponId = result.pendingAttack.weaponId
+  if (wornWeaponId && result.pendingAttack.status === 'resolved') {
+    await wearCharacterWeapon(
+      result.pendingAttack.attackerEmail,
+      result.pendingAttack.attackerCharacterId,
+      wornWeaponId,
+    ).catch(() => undefined)
+  }
 
   await recordSessionAction({
     sessionId,

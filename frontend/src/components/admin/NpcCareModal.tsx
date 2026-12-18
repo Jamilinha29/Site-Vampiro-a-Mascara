@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
-import { SPECIALIST_NPC_CARERS, isPersistentCondition } from '../../lib/valdombraRules'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import type { ActiveEffect } from '../../types/profile'
 import { useToast } from '../ui/useToast'
 
@@ -10,74 +10,135 @@ export type SeatedConditionRow = {
   characterName: string
   displayName: string
   effects: ActiveEffect[]
+  hp?: { current: number; max: number } | null
+  species?: string
 }
+
+type CareType = 'baixa' | 'media' | 'completa' | 'gratis'
+type Carer = {
+  id: string
+  name: string
+  specialty: string
+  churchName: string | null
+  tariffs: Record<'baixa' | 'media' | 'completa', { coin: 'gold' | 'silver' | 'copper'; amount: number } | null>
+}
+
+type Quote = {
+  quoteVersion: string
+  hpBefore: number
+  hpAfter: number
+  coin: 'gold' | 'silver' | 'copper' | null
+  amount: number
+  churchName: string | null
+  removed: Array<{ id: string; name: string }>
+  kept: Array<{ id: string; name: string }>
+  favorDifficulty: string | null
+  level: number
+}
+
+const CARE_LABEL: Record<CareType, string> = {
+  baixa: 'Baixa — até 2 HP',
+  media: 'Média — até 5 HP',
+  completa: 'Completa — HP que falta e condições escolhidas',
+  gratis: 'Grátis — até 2 HP e um favor à igreja',
+}
+
+const COIN_LABEL = { gold: 'Ouro', silver: 'Prata', copper: 'Bronze' }
 
 type Props = {
   open: boolean
   sessionId: string
   seatedRows: SeatedConditionRow[]
   onClose: () => void
+  onDone?: () => void
 }
 
-export function NpcCareModal({ open, sessionId, seatedRows, onClose }: Props) {
+export function NpcCareModal({ open, sessionId, seatedRows, onClose, onDone }: Props) {
   if (!open) return null
-  return <NpcCareModalBody sessionId={sessionId} seatedRows={seatedRows} onClose={onClose} />
+  return <NpcCareModalBody sessionId={sessionId} seatedRows={seatedRows} onClose={onClose} onDone={onDone} />
 }
 
-function NpcCareModalBody({
-  sessionId,
-  seatedRows,
-  onClose,
-}: Omit<Props, 'open'>) {
+function NpcCareModalBody({ sessionId, seatedRows, onClose, onDone }: Omit<Props, 'open'>) {
   const qc = useQueryClient()
   const { push } = useToast()
-  const eligibleRows = seatedRows.filter((r) => r.effects.some((e) => isPersistentCondition(e)))
-  const [characterId, setCharacterId] = useState(eligibleRows[0]?.characterId ?? seatedRows[0]?.characterId ?? '')
-  const [selectedConditionIds, setSelectedConditionIds] = useState<string[]>(() => {
-    const first = eligibleRows[0]
-    if (!first) return []
-    return first.effects.filter((e) => isPersistentCondition(e)).map((e) => e.id)
-  })
-  const [npcId, setNpcId] = useState<string>(SPECIALIST_NPC_CARERS[0].id)
-  const [costCoin, setCostCoin] = useState<'copper' | 'silver' | 'gold'>('silver')
-  const [costAmount, setCostAmount] = useState(0)
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(true, onClose, dialogRef)
+  const [characterId, setCharacterId] = useState(seatedRows[0]?.characterId ?? '')
+  const [careType, setCareType] = useState<CareType>('baixa')
+  const [npcId, setNpcId] = useState('')
+  const [carers, setCarers] = useState<Carer[]>([])
+  const [selectedConditionIds, setSelectedConditionIds] = useState<string[]>([])
+  const [quote, setQuote] = useState<Quote | null>(null)
+  const [quoteError, setQuoteError] = useState('')
   const [busy, setBusy] = useState(false)
+  const currentRow = seatedRows.find((row) => row.characterId === characterId)
+  const chosenNpc = carers.find((npc) => npc.id === npcId) ?? null
 
-  const currentRow = seatedRows.find((r) => r.characterId === characterId)
-  const persistentList = (currentRow?.effects ?? []).filter((e) => isPersistentCondition(e))
-  const chosenNpc = SPECIALIST_NPC_CARERS.find((n) => n.id === npcId) ?? SPECIALIST_NPC_CARERS[0]
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .adminNpcCareOptions(sessionId)
+      .then((res) => {
+        if (cancelled) return
+        setCarers(res.carers)
+        setNpcId((current) => current || res.carers[0]?.id || '')
+      })
+      .catch(() => {
+        if (!cancelled) setCarers([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId])
 
-  function handleSelectCharacter(nextId: string) {
-    setCharacterId(nextId)
-    const row = seatedRows.find((r) => r.characterId === nextId)
-    setSelectedConditionIds(
-      (row?.effects ?? []).filter((e) => isPersistentCondition(e)).map((e) => e.id),
-    )
-  }
+  useEffect(() => {
+    if (!characterId || !npcId) return
+    let cancelled = false
+    const conditionIds = careType === 'completa' ? selectedConditionIds : []
+    void api
+      .adminNpcCareOptions(sessionId, { characterId, npcId, careType, conditionIds })
+      .then((res) => {
+        if (cancelled) return
+        setQuote(res.quote)
+        setQuoteError(res.quote ? '' : 'Sem prévia para esta combinação.')
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setQuote(null)
+        setQuoteError(err instanceof Error ? err.message : 'Não foi possível cotar o atendimento.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId, characterId, npcId, careType, selectedConditionIds])
 
   function toggleCondition(id: string) {
-    setSelectedConditionIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    )
+    setSelectedConditionIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
   }
 
   async function handleConfirm() {
-    if (!characterId || selectedConditionIds.length === 0 || busy) return
+    if (!characterId || !npcId || !quote || busy) return
     setBusy(true)
     try {
       const res = await api.adminApplyNpcCare(sessionId, {
         characterId,
-        conditionIds: selectedConditionIds,
-        npcName: chosenNpc.name,
-        npcSpecialty: chosenNpc.specialty,
-        ...(costAmount > 0 ? { costCoin, costAmount: Math.trunc(costAmount) } : {}),
+        npcId,
+        careType,
+        conditionIds: careType === 'completa' ? selectedConditionIds : [],
+        quoteVersion: quote.quoteVersion,
+        operationId: crypto.randomUUID(),
       })
       void qc.invalidateQueries({ queryKey: ['admin-seated-conditions', sessionId] })
       void qc.invalidateQueries({ queryKey: ['admin-session-actions', sessionId] })
+      void qc.invalidateQueries({ queryKey: ['me-profile'] })
+      const removed = res.removed.map((row) => row.name).join(', ')
       push(
-        `${chosenNpc.name} removeu ${res.removed.map((r) => r.name).join(', ')}${res.feeLabel ? ` (${res.feeLabel})` : ''}.`,
+        `${chosenNpc?.name ?? 'Curador'} deixou o HP em ${res.hpCurrent}/${res.hpMax}${removed ? ` e removeu ${removed}` : ''}${
+          res.favor ? `. Favor aberto para ${res.favor.churchName}.` : ''
+        }`,
         'success',
       )
+      onDone?.()
       onClose()
     } catch (err) {
       push(err instanceof Error ? err.message : 'Falha no atendimento por NPC.', 'error')
@@ -85,6 +146,8 @@ function NpcCareModalBody({
       setBusy(false)
     }
   }
+
+  const tariff = chosenNpc?.tariffs[careType === 'gratis' ? 'baixa' : careType] ?? null
 
   return (
     <div
@@ -95,12 +158,13 @@ function NpcCareModalBody({
       onClick={onClose}
     >
       <div
-        className="card-surface w-full max-w-lg space-y-4 p-5 shadow-2xl"
+        ref={dialogRef}
+        className="card-surface max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-start justify-between gap-2 border-b border-outline-variant/40 pb-3">
           <div>
-            <p className="font-label-sm text-[10px] text-secondary uppercase">Condições Persistentes</p>
+            <p className="font-label-sm text-[10px] text-secondary uppercase">Sessão aberta</p>
             <h2 id="npc-care-title" className="font-serif text-lg text-on-surface">
               Atendimento e Purificação por NPC
             </h2>
@@ -112,52 +176,21 @@ function NpcCareModalBody({
 
         <label className="block text-xs uppercase text-on-surface-variant">
           Personagem atendido
-          <select
-            className="input-feudal mt-1 w-full normal-case"
-            value={characterId}
-            onChange={(e) => handleSelectCharacter(e.target.value)}
-          >
-            {seatedRows.map((r) => (
-              <option key={r.characterId} value={r.characterId}>
-                {r.characterName} ({r.effects.filter((e) => isPersistentCondition(e)).length} persistentes)
+          <select className="input-feudal mt-1 w-full normal-case" value={characterId} onChange={(e) => { setCharacterId(e.target.value); setSelectedConditionIds([]); setQuote(null) }}>
+            {seatedRows.map((row) => (
+              <option key={row.characterId} value={row.characterId}>
+                {row.characterName}
+                {row.hp ? ` · HP ${row.hp.current}/${row.hp.max}` : ''}
               </option>
             ))}
           </select>
         </label>
 
-        <div className="space-y-1.5">
-          <p className="text-xs uppercase text-on-surface-variant">Condições persistentes a remover</p>
-          {persistentList.length === 0 ? (
-            <p className="text-xs text-on-surface-variant">
-              Este personagem não possui condições persistentes ativas.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {persistentList.map((eff) => (
-                <label
-                  key={eff.id}
-                  className="inline-flex items-center gap-1.5 rounded border border-outline-variant/40 bg-surface-container-low/50 px-2.5 py-1 text-xs"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedConditionIds.includes(eff.id)}
-                    onChange={() => toggleCondition(eff.id)}
-                  />
-                  <span>{eff.name}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-
         <label className="block text-xs uppercase text-on-surface-variant">
-          NPC Especialista
-          <select
-            className="input-feudal mt-1 w-full normal-case"
-            value={npcId}
-            onChange={(e) => setNpcId(e.target.value)}
-          >
-            {SPECIALIST_NPC_CARERS.map((npc) => (
+          Curador habilitado
+          <select className="input-feudal mt-1 w-full normal-case" value={npcId} onChange={(e) => { setNpcId(e.target.value); setQuote(null) }}>
+            {carers.length === 0 ? <option value="">Nenhum curador habilitado nesta campanha</option> : null}
+            {carers.map((npc) => (
               <option key={npc.id} value={npc.id}>
                 {npc.name} · {npc.specialty}
               </option>
@@ -165,42 +198,75 @@ function NpcCareModalBody({
           </select>
         </label>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-xs uppercase text-on-surface-variant">
-            Oferenda / Cobrança (0 = gratuito)
-            <input
-              type="number"
-              min={0}
-              step={1}
-              className="input-feudal mt-1 w-full"
-              value={costAmount}
-              onChange={(e) => setCostAmount(Math.max(0, Math.trunc(Number(e.target.value) || 0)))}
-            />
-          </label>
-          <label className="block text-xs uppercase text-on-surface-variant">
-            Moeda
-            <select
-              className="input-feudal mt-1 w-full normal-case"
-              value={costCoin}
-              onChange={(e) => setCostCoin(e.target.value as 'copper' | 'silver' | 'gold')}
-            >
-              <option value="copper">Bronze</option>
-              <option value="silver">Prata</option>
-              <option value="gold">Ouro</option>
-            </select>
-          </label>
+        <label className="block text-xs uppercase text-on-surface-variant">
+          Tipo de cura
+          <select className="input-feudal mt-1 w-full normal-case" value={careType} onChange={(e) => { setCareType(e.target.value as CareType); setSelectedConditionIds([]); setQuote(null) }}>
+            {(Object.keys(CARE_LABEL) as CareType[]).map((key) => (
+              <option key={key} value={key}>
+                {CARE_LABEL[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {careType === 'completa' ? (
+          <div className="space-y-1.5">
+            <p className="text-xs uppercase text-on-surface-variant">Condições compatíveis — nenhuma vem marcada</p>
+            {(currentRow?.effects ?? []).length === 0 ? (
+              <p className="text-xs text-on-surface-variant">Este personagem não tem condições. A cura completa ainda recupera o HP que falta.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {(currentRow?.effects ?? []).map((effect) => (
+                  <label key={effect.id} className="inline-flex items-center gap-1.5 rounded border border-outline-variant/40 bg-surface-container-low/50 px-2.5 py-1 text-xs">
+                    <input type="checkbox" checked={selectedConditionIds.includes(effect.id)} onChange={() => toggleCondition(effect.id)} />
+                    <span>{effect.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-on-surface-variant">Esta cura mantém todas as condições.</p>
+        )}
+
+        <div className="rounded border border-outline-variant/40 p-3 text-xs text-on-surface space-y-1.5">
+          {quote ? (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-[10px] uppercase text-on-surface-variant">Valor</span>
+                  <strong className="font-numeric-stat text-sm text-on-surface">
+                    {quote.amount > 0 ? quote.amount : 'Gratuito'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[10px] uppercase text-on-surface-variant">Moeda</span>
+                  <strong className="text-sm text-secondary">
+                    {quote.amount > 0 && quote.coin ? COIN_LABEL[quote.coin] : 'Sem débito'}
+                  </strong>
+                </div>
+              </div>
+              <p className="text-on-surface-variant">
+                Recuperação prevista: <strong className="text-on-surface">HP {quote.hpBefore} para {quote.hpAfter}</strong>
+              </p>
+              {quote.removed.length ? <p>Remove: {quote.removed.map((row) => row.name).join(', ')}</p> : null}
+              {quote.kept.length ? <p>Mantém: {quote.kept.map((row) => row.name).join(', ')}</p> : null}
+              {careType === 'gratis' && quote.churchName ? (
+                <p>
+                  A igreja {quote.churchName} recebe um favor. Faixa {quote.level <= 4 ? 'iniciante' : 'avançado'}, dificuldade {quote.favorDifficulty}. O jogador acompanha em Pendências.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p>{quoteError || (tariff ? `Tarifa configurada: ${tariff.amount} ${COIN_LABEL[tariff.coin]}.` : 'Tarifa ausente bloqueia a cura paga.')}</p>
+          )}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-outline-variant/35 pt-3">
           <button type="button" className="btn-secondary text-xs" onClick={onClose}>
             Cancelar
           </button>
-          <button
-            type="button"
-            className="btn-primary text-xs"
-            disabled={busy || !characterId || selectedConditionIds.length === 0}
-            onClick={() => void handleConfirm()}
-          >
+          <button type="button" className="btn-primary text-xs" disabled={busy || !quote || !npcId} onClick={() => void handleConfirm()}>
             {busy ? 'Aplicando…' : 'Confirmar Atendimento'}
           </button>
         </div>

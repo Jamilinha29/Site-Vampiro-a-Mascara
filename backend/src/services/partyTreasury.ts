@@ -11,7 +11,7 @@ import {
 } from './chronicleStore.js'
 import { creditCoins, debitCoins, type Coin } from './courtStore.js'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js'
-import { addItemToCharacterInventory, removeItemFromCharacterInventory } from './profileStore.js'
+import { addItemToCharacterInventory, debitCharacterTrackedBalance, removeItemFromCharacterInventory } from './profileStore.js'
 import { TREASURY_CURRENCY_LABELS, type TreasuryCurrencyKey } from './valdombraRules.js'
 
 const WALLET_COINS = new Set<string>(['gold', 'silver', 'copper'])
@@ -33,6 +33,10 @@ export async function adjustPartyTreasury(
   },
 ) {
   requireSessionManager(sessionId, user)
+  const minted = Object.values(input.currencyDeltas ?? {}).some((value) => typeof value === 'number' && value > 0)
+  if (minted || input.addItem) {
+    throw new ValidationError('O Tesouro não cria saldo, pista ou espólio sem uma origem já existente.')
+  }
   const { handout, treasury } = await updateSessionPartyTreasury(sessionId, (cur) => {
     const next: PartyTreasuryState = {
       gold: Math.floor(cur.gold ?? 0),
@@ -129,9 +133,17 @@ export async function transferTreasuryOrPlayer(
     ) {
       throw new ForbiddenError('Você só pode transferir moedas ou itens do seu próprio personagem.')
     }
-    if (input.direction === 'treasury_to_player' && handout.allowPlayerTreasuryTransfer === false) {
-      throw new ForbiddenError('Apenas o narrador pode retirar recursos do Tesouro do Grupo nesta sessão.')
+    if (input.direction === 'treasury_to_player' && handout.allowPlayerTreasuryTransfer !== true) {
+      throw new ForbiddenError('A retirada do Tesouro não está liberada para jogadores nesta sessão.')
     }
+  }
+  if (
+    isManager &&
+    (input.direction === 'player_to_player' || input.direction === 'player_to_treasury') &&
+    fromSeat &&
+    fromSeat.email.trim().toLowerCase() !== user.email.trim().toLowerCase()
+  ) {
+    throw new ForbiddenError('O narrador não transfere o saldo de um jogador. O dono envia o próprio recurso.')
   }
 
   // Transferência de MOEDAS (estritamente inteiras, sem saldos negativos, conservando soma total)
@@ -179,7 +191,9 @@ export async function transferTreasuryOrPlayer(
 
     if (input.direction === 'player_to_treasury') {
       if (!fromSeat) throw new NotFoundError('Personagem de origem não encontrado na mesa.')
-      if (WALLET_COINS.has(input.coin)) {
+      if (input.coin === 'bloodCoins' || input.coin === 'sealedContracts') {
+        await debitCharacterTrackedBalance(fromSeat.email, fromSeat.characterId, input.coin, amount)
+      } else if (WALLET_COINS.has(input.coin)) {
         const coinKey = input.coin as Coin
         const debitRes = await debitCoins(
           fromSeat.email,

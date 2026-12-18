@@ -50,6 +50,7 @@ export type CharacterInventoryItem = {
   status?: 'ok' | 'broken' | 'cooldown' | 'drop'
   statsLabel?: string
   durability?: { current: number; max: number }
+  salvageReturns?: Array<{ name: string; quantity: number; sourceEntityId?: string }>
   durabilityMax?: number
   durabilityCurrent?: number
   defenseBonus?: number
@@ -69,7 +70,10 @@ export type CharacterInventoryItem = {
   bonusValue?: number
   charges?: number
   quantity?: number
+  reservedQuantity?: number
+  missionProtected?: boolean
   sourceEntityId?: string
+  recipeVersion?: number
 }
 
 /** Habilidades criadas pelo jogador (ficha + uso na sessão). */
@@ -130,6 +134,8 @@ export type CharacterIdentity = {
   craftName?: string | null
   craftFamilies?: string[]
   craftSpecializations?: CraftSpecializationSelection[]
+  hunterOrderKey?: string | null
+  hunterOrderName?: string | null
   socialRank?: string | null
   vampireStage?: string | null
   lineageCondition?: string | null
@@ -250,6 +256,38 @@ export type CharacterHistoryEvent = {
   sessionId?: string
 }
 
+export type ChurchFavor = {
+  id: string
+  sessionId: string
+  npcId: string
+  churchName: string
+  levelBand: string
+  difficulty: string
+  objective: string
+  status: 'open' | 'settled'
+  createdAt: string
+  operationId?: string
+}
+
+export type CharacterStudyGrant = {
+  id: string
+  grantKey: string
+  studyId: string
+  milestoneId: string
+  orderKey: string
+  targetLabel: string
+  targetKind: 'aptitude' | 'attribute'
+  targetKey: string
+  beforeValue: number
+  delta: number
+  afterValue: number
+  status: 'applied' | 'pending_review'
+  reason?: string
+  sessionId?: string
+  approvedBy: string
+  approvedAt: string
+}
+
 export type ProfileCharacterSummary = {
   id: string
   name: string
@@ -264,7 +302,7 @@ export type ProfileCharacterSummary = {
   mana?: { current: number; max: number }
   will?: { current: number; max: number }
   dreamEssence?: { current: number; max: number }
-  xp?: { current: number; toNext: number }
+  xp?: { current: number; toNext: number; total?: number }
   subclass?: string | null
   secondarySubclass?: string | null
   subclasses?: CharacterSubclasses
@@ -291,6 +329,8 @@ export type ProfileCharacterSummary = {
   wallet?: CharacterWallet
   walletLedger?: CharacterWalletLedgerEntry[]
   initialToolGranted?: boolean
+  churchFavors?: ChurchFavor[]
+  studyGrants?: CharacterStudyGrant[]
   pendingMigrationChoices?: PendingMigrationChoices
   activeConditions?: CharacterActiveEffect[]
   turnEconomy?: CharacterTurnEconomy
@@ -303,6 +343,15 @@ export type ProfileCharacterSummary = {
   } | null
   isActiveInTable?: boolean
   sheetRevision?: number
+  deceased?: boolean
+  deathSessionId?: string | null
+  deathDate?: string | null
+  successorCharacterId?: string | null
+  successorCharacterName?: string | null
+  predecessorCharacterId?: string | null
+  inheritanceSummary?: string | null
+  clanWeaponGrantedKey?: string | null
+  startingBronzeGranted?: boolean
 }
 
 export type BalanceStatsResponse =

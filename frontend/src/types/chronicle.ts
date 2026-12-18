@@ -23,6 +23,7 @@ export type ChronicleEntity = {
   classification?: 'grimoire' | 'amulet' | 'relic' | 'monster'
   creatureType?: string
   threatLevel?: 'inofensivo' | 'comum' | 'perigoso' | 'letal' | 'cataclismico'
+  threatLevelLabel?: string
   rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   weightKg?: number
   imageUrl?: string
@@ -62,6 +63,8 @@ export type ChronicleEntity = {
   priceGold?: number
   priceSilver?: number
   priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
   fileName?: string
   fileUrl?: string
   creatureSize?: string
@@ -244,6 +247,13 @@ export type SessionHandout = {
     }>
   }>
   missions: Array<{ title: string; priority: 'baixa' | 'media' | 'alta' }>
+  npcMissions?: NpcMissionOffer[]
+  theaterDraftText?: string
+  theaterPrivateNotes?: string
+  theaterPublishedText?: string
+  theaterPublishedAt?: string
+  initiativeRound?: CombatInitiativeRound | null
+  settledThreatIds?: string[]
   sceneThreats?: SceneThreat[]
   sceneNpcs?: SceneNpc[]
   chronicleAmbience?: ChronicleAmbience
@@ -300,6 +310,7 @@ export type SessionActionRecord = {
   id: string
   sessionId: string
   actorName: string
+  characterName?: string
   characterId?: string
   kind: 'declaration' | 'skill' | 'damage' | 'potion' | 'turn_end' | 'round_end' | 'system'
   summary: string
@@ -325,6 +336,7 @@ export type ScheduledSession = {
   id: string
   title: string
   scheduledAt: string
+  timeZone?: string
   chronicleName?: string
   narratorEmail?: string
   narratorName?: string
@@ -392,11 +404,50 @@ export type SceneThreat = {
   conditions?: SceneCondition[]
 }
 
+export type NpcMissionOffer = {
+  id: string
+  npcId?: string
+  npcName: string
+  title: string
+  objective?: string
+  description: string
+  difficulty?: string
+  deadlineText?: string
+  rewardSummary?: string
+  rewardXp?: number
+  rewardBronze?: number
+  rewardSilver?: number
+  rewardGold?: number
+  targetCharacterIds?: string[]
+  status: 'offered' | 'accepted' | 'declined' | 'completed'
+  offeredAt: string
+  respondedAt?: string
+  respondedBy?: string
+  acceptedByCharacterIds?: string[]
+  declinedByCharacterIds?: string[]
+  completedAt?: string
+  settledCharacterIds?: string[]
+}
+
+export type CombatInitiativeRound = {
+  roundId: string
+  ruleMode: 'uniform' | 'by_class'
+  turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode
+  entries: import('../lib/valdombraRules').CombatInitiativeParticipant[]
+  orderedIds: string[]
+  updatedAt: string
+}
+
 export type SceneNpc = {
   id: string
   entityId: string
   name: string
   description: string
+  narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
+  attitude?: import('../lib/valdombraRules').NpcAttitude
+  combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment
+  services?: string[]
+  privateNotes?: string
   conditions?: SceneCondition[]
 }
 
@@ -470,6 +521,8 @@ export type CreateEntityPayload = {
   priceGold?: number
   priceSilver?: number
   priceCopper?: number
+  priceText?: string
+  consultationOnly?: boolean
   fileName?: string
   fileUrl?: string
   creatureSize?: string

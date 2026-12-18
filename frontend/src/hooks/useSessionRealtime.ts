@@ -52,7 +52,21 @@ export function useSessionRealtime(sessionId: string | undefined, enabled: boole
       }
       if (eventType === 'shop_update') {
         void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
+        void qc.invalidateQueries({ queryKey: ['workshops', sessionId] })
         void qc.invalidateQueries({ queryKey: ['content-shop'] })
+      }
+      if (eventType === 'workshop_update') {
+        void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
+        void qc.invalidateQueries({ queryKey: ['workshops', sessionId] })
+        void qc.invalidateQueries({ queryKey: ['admin-workshop-orders', sessionId] })
+        void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+        void qc.invalidateQueries({ queryKey: ['wallet', 'active'] })
+        void qc.invalidateQueries({ queryKey: ['wallet', 'ledger'] })
+      }
+      if (eventType === 'study_update') {
+        void qc.invalidateQueries({ queryKey: ['character-studies'] })
+        void qc.invalidateQueries({ queryKey: ['admin-hunter-studies', sessionId] })
+        void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
       }
     }
 
@@ -86,7 +100,16 @@ export function useSessionRealtime(sessionId: string | undefined, enabled: boole
               .split('\n')
               .find((l) => l.startsWith('event:'))
             const eventType = eventLine ? eventLine.slice(6).trim() : 'message'
-            if (eventType && eventType !== 'connected' && eventType !== 'reconnect') {
+            if (eventType === 'reconnect') {
+              void qc.invalidateQueries({ queryKey: ['compendium'] })
+              void qc.invalidateQueries({ queryKey: ['reference-catalog'] })
+              void qc.invalidateQueries({ queryKey: ['content-archive'] })
+              void qc.invalidateQueries({ queryKey: ['content-bestiary'] })
+              void qc.invalidateQueries({ queryKey: ['character-grimoire'] })
+              void qc.invalidateQueries({ queryKey: ['ferreiro', sessionId] })
+              void qc.invalidateQueries({ queryKey: ['workshops', sessionId] })
+              void qc.invalidateQueries({ queryKey: ['character-studies'] })
+            } else if (eventType && eventType !== 'connected') {
               invalidateForEvent(eventType)
             }
           }

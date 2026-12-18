@@ -6,8 +6,8 @@ import { api } from '../../services/api'
 import type { ChronicleEntity } from '../../types/chronicle'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import {
-  applyCraftDiscountToPriceParts,
   canAffordCoinPrice,
+  computeQuotedTotalPriceParts,
   evaluateCraftActionPermission,
   matchCharacterCraftForShopItem,
   normalizeCoinsFromTotalBronze,
@@ -162,10 +162,6 @@ export default function ShopPage() {
     queryKey: ['content-shop', category],
     queryFn: () => api.getShopContent(category),
   })
-  const { data: wallet } = useQuery({
-    queryKey: ['wallet', 'active'],
-    queryFn: () => api.getActiveWallet(),
-  })
   const { data: profile } = useQuery({
     queryKey: playerQueryKeys.profile,
     queryFn: () => api.getMeProfile(),
@@ -176,6 +172,13 @@ export default function ShopPage() {
     profile?.characters.find((c) => c.isPrimary) ??
     profile?.characters[0] ??
     null
+
+  const activeSessionId = seatedOrPrimary?.activeTable?.sessionId ?? undefined
+
+  const { data: wallet } = useQuery({
+    queryKey: ['wallet', 'active', seatedOrPrimary?.id ?? null],
+    queryFn: () => api.getActiveWallet(seatedOrPrimary?.id),
+  })
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -191,9 +194,16 @@ export default function ShopPage() {
 
   const selected = selectedId ? (filtered.find((i) => i.id === selectedId) ?? null) : null
 
+  const safeQty = Math.max(1, Math.min(20, Math.floor(qty) || 1))
+
   const { data: stock, isLoading: stockLoading } = useQuery({
-    queryKey: ['shop-stock', selected?.id],
-    queryFn: () => api.getShopStock(selected!.id),
+    queryKey: ['shop-stock', selected?.id, seatedOrPrimary?.id ?? null, activeSessionId ?? null, safeQty],
+    queryFn: () =>
+      api.getShopStock(selected!.id, {
+        characterId: seatedOrPrimary?.id,
+        sessionId: activeSessionId,
+        quantity: safeQty,
+      }),
     enabled: !!selected,
   })
 
@@ -201,7 +211,6 @@ export default function ShopPage() {
 
   const buy = useMutation({
     mutationFn: () => {
-      const safeQty = Math.max(1, Math.floor(qty))
       if (
         !opRef.current ||
         opRef.current.entityId !== selected!.id ||
@@ -215,6 +224,8 @@ export default function ShopPage() {
       }
       return api.buyShopItem({
         entityId: selected!.id,
+        characterId: stock?.seatedCharacterId ?? seatedOrPrimary?.id,
+        sessionId: stock?.openSessionId ?? activeSessionId,
         quantity: safeQty,
         operationId: opRef.current.operationId,
       })
@@ -250,34 +261,36 @@ export default function ShopPage() {
       ? stock.discountCraftName
       : (selectedDiscountLocal?.matchedCraftName ?? null)
 
-  const effectiveSelectedPrice = useMemo(() => {
-    if (!selected) return { gold: 0, silver: 0, copper: 0 }
+  const totalPriceCoins = useMemo(() => {
+    if (!selected) return { gold: 0, silver: 0, bronze: 0 }
     if (
       stock &&
-      (stock.discountedPriceGold !== undefined ||
-        stock.discountedPriceSilver !== undefined ||
-        stock.discountedPriceCopper !== undefined)
+      stock.quotedQuantity === safeQty &&
+      (stock.quotedTotalGold !== undefined ||
+        stock.quotedTotalSilver !== undefined ||
+        stock.quotedTotalCopper !== undefined)
     ) {
-      return {
-        gold: stock.discountedPriceGold ?? 0,
-        silver: stock.discountedPriceSilver ?? 0,
-        copper: stock.discountedPriceCopper ?? 0,
-      }
+      return normalizeCoinsFromTotalBronze(
+        totalBronzeFromCoins({
+          gold: stock.quotedTotalGold ?? 0,
+          silver: stock.quotedTotalSilver ?? 0,
+          bronze: stock.quotedTotalCopper ?? 0,
+        }),
+      )
     }
     const rawParts: CoinPricePart[] = []
     if ((selected.priceGold ?? 0) > 0) rawParts.push({ coin: 'gold', amount: selected.priceGold ?? 0 })
     if ((selected.priceSilver ?? 0) > 0) rawParts.push({ coin: 'silver', amount: selected.priceSilver ?? 0 })
     if ((selected.priceCopper ?? 0) > 0) rawParts.push({ coin: 'copper', amount: selected.priceCopper ?? 0 })
-    const finalParts =
-      effectiveDiscountPercent > 0
-        ? applyCraftDiscountToPriceParts(rawParts, effectiveDiscountPercent)
-        : rawParts
-    return {
-      gold: finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
-      silver: finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
-      copper: finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
-    }
-  }, [selected, stock, effectiveDiscountPercent])
+    const quote = computeQuotedTotalPriceParts(rawParts, safeQty, effectiveDiscountPercent)
+    return normalizeCoinsFromTotalBronze(
+      totalBronzeFromCoins({
+        gold: quote.finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
+        silver: quote.finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
+        bronze: quote.finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,
+      }),
+    )
+  }, [selected, stock, safeQty, effectiveDiscountPercent])
 
   const selectedMasteryLock = useMemo(() => {
     if (!selected) return null
@@ -295,21 +308,15 @@ export default function ShopPage() {
     return perm.allowed ? null : (perm.reason ?? null)
   }, [seatedOrPrimary, selected])
 
-  const safeQty = Math.max(1, Math.floor(qty))
-  const totalPriceCoins = normalizeCoinsFromTotalBronze(
-    totalBronzeFromCoins({
-      gold: effectiveSelectedPrice.gold * safeQty,
-      silver: effectiveSelectedPrice.silver * safeQty,
-      bronze: effectiveSelectedPrice.copper * safeQty,
-    }),
-  )
+  const consultationOnly = Boolean(stock?.consultationOnly || selected?.consultationOnly)
   const walletCoins = {
     gold: wallet?.gold ?? 0,
     silver: wallet?.silver ?? 0,
     bronze: wallet?.copper ?? 0,
   }
-  const canAfford = !selected || canAffordCoinPrice(walletCoins, totalPriceCoins)
+  const canAfford = !selected || (!consultationOnly && canAffordCoinPrice(walletCoins, totalPriceCoins))
   const remainingStock = stock?.remaining ?? selected?.stockTotal ?? null
+  const maxAllowedQty = Math.max(1, Math.min(20, remainingStock != null ? remainingStock : 20))
   const soldOut =
     (remainingStock != null && remainingStock <= 0) ||
     (remainingStock != null && safeQty > remainingStock)
@@ -424,7 +431,7 @@ export default function ShopPage() {
                     : null
               }
               quantity={safeQty}
-              onChangeQuantity={(n) => setQty(Math.max(1, Math.min(remainingStock ?? 99, Math.floor(n) || 1)))}
+              onChangeQuantity={(n) => setQty(Math.max(1, Math.min(maxAllowedQty, Math.floor(n) || 1)))}
               walletGold={walletCoins.gold}
               walletSilver={walletCoins.silver}
               walletCopper={walletCoins.bronze}
@@ -444,6 +451,7 @@ export default function ShopPage() {
               pending={buy.isPending}
               canBuy={
                 !!seatedOrPrimary &&
+                !consultationOnly &&
                 !stockLoading &&
                 stock !== undefined &&
                 canAfford &&
@@ -533,7 +541,7 @@ function ShopCard({
     if ((item.priceGold ?? 0) > 0) rawParts.push({ coin: 'gold', amount: item.priceGold ?? 0 })
     if ((item.priceSilver ?? 0) > 0) rawParts.push({ coin: 'silver', amount: item.priceSilver ?? 0 })
     if ((item.priceCopper ?? 0) > 0) rawParts.push({ coin: 'copper', amount: item.priceCopper ?? 0 })
-    const next = applyCraftDiscountToPriceParts(rawParts, discountPercent)
+    const next = computeQuotedTotalPriceParts(rawParts, 1, discountPercent).finalParts
     return {
       ...item,
       priceGold: next.find((p) => p.coin === 'gold')?.amount ?? 0,
@@ -759,8 +767,9 @@ function PurchasePanel({
               <input
                 type="number"
                 min={1}
-                max={shownStock ?? 99}
+                max={Math.min(20, shownStock ?? 20)}
                 step={1}
+                disabled={Boolean(item.consultationOnly)}
                 className="input-feudal min-h-[1.9rem] w-16 py-0.5 text-center text-xs"
                 value={quantity}
                 onChange={(e) => onChangeQuantity(Number(e.target.value))}
@@ -892,19 +901,21 @@ function DetailStat({
 }
 
 function priceShort(item: ChronicleEntity) {
+  if (item.consultationOnly) return item.priceText ? `Sob consulta (${item.priceText})` : 'Sob consulta'
   const parts: string[] = []
   if ((item.priceGold ?? 0) > 0) parts.push(`${item.priceGold} ouro`)
   if ((item.priceSilver ?? 0) > 0) parts.push(`${item.priceSilver} prata`)
   if ((item.priceCopper ?? 0) > 0) parts.push(`${item.priceCopper} bronze`)
-  return parts.length ? parts.join(' · ') : 'Sem custo'
+  return parts.length ? parts.join(' · ') : item.priceText ? `Sob consulta (${item.priceText})` : 'Sem custo'
 }
 
 function priceLong(item: ChronicleEntity) {
+  if (item.consultationOnly) return item.priceText ? `Sob consulta · ${item.priceText}` : 'Sob consulta'
   const parts: string[] = []
   if ((item.priceGold ?? 0) > 0) parts.push(`${item.priceGold} ouro`)
   if ((item.priceSilver ?? 0) > 0) parts.push(`${item.priceSilver} prata`)
   if ((item.priceCopper ?? 0) > 0) parts.push(`${item.priceCopper} bronze`)
-  return parts.length ? parts.join(' · ') : 'A combinar'
+  return parts.length ? parts.join(' · ') : item.priceText ? `Sob consulta · ${item.priceText}` : 'Sob consulta'
 }
 
 function categoryLabel(cat?: string) {

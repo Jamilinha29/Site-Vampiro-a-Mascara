@@ -15,6 +15,8 @@ export type SessionRealtimeEventType =
   | 'undo_update'
   | 'rest_update'
   | 'seat_update'
+  | 'workshop_update'
+  | 'study_update'
 
 type Subscriber = {
   res: Response

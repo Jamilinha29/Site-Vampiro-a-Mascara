@@ -2,11 +2,15 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   MORTAL_CLAN_OPTIONS,
-  OTHER_SPECIES_OPTIONS,
-  VAMPIRE_LINEAGE_CONDITIONS,
+  resolvePlayableOtherRaces,
+  VAMPIRE_LINEAGE_CONDITION_DETAILS,
   VAMPIRE_STAGE_OPTIONS,
 } from '../../lib/characterOptions'
-import { api, type ReferenceEntry } from '../../services/api'
+import { api } from '../../services/api'
+import {
+  isHunterOrderCompatibleWithMortalCreation,
+  normalizeCraftExactKey,
+} from '../../lib/valdombraRules'
 import {
   useCharacterWizardStore,
   type FaithOrientation,
@@ -69,13 +73,6 @@ const CANONICAL_HIGH_CLANS = new Set([
   'ventrue',
 ])
 
-type PlayableOtherRace = {
-  id: string
-  label: string
-  types: readonly string[]
-  description?: string
-}
-
 function fold(value: string | null | undefined): string {
   return (value ?? '')
     .trim()
@@ -87,55 +84,6 @@ function fold(value: string | null | undefined): string {
 function metaString(meta: Record<string, unknown> | undefined, key: string): string {
   const val = meta?.[key]
   return typeof val === 'string' ? val.trim() : ''
-}
-
-function parseSubtypesList(raw: string): string[] {
-  return raw
-    .split(/[,;/·|]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-}
-
-function resolvePlayableOtherRaces(catalogRows: ReferenceEntry[] | undefined): PlayableOtherRace[] {
-  if (!catalogRows?.length) {
-    return OTHER_SPECIES_OPTIONS.map((o) => ({ id: o.id, label: o.label, types: o.types }))
-  }
-
-  const excludedTokens = ['humano', 'humana', 'mortal', 'cacador', 'vampiro', 'cainita', 'fantasma', 'espectro', 'monstro']
-  const parsed: PlayableOtherRace[] = []
-  const seenIds = new Set<string>()
-
-  for (const row of catalogRows) {
-    const normName = fold(row.name)
-    if (!normName) continue
-    if (excludedTokens.some((tok) => normName.includes(tok))) continue
-
-    const playableFlag = fold(metaString(row.metadata, 'playable') || row.groupName)
-    if (playableFlag && (playableFlag.startsWith('nao') || playableFlag.includes('monstro') || playableFlag === 'false')) {
-      continue
-    }
-
-    const canonical = OTHER_SPECIES_OPTIONS.find(
-      (opt) => normName.includes(opt.id) || fold(opt.label) === normName,
-    )
-    const id = canonical?.id ?? normName.replace(/[^a-z0-9]+/g, '-')
-    if (seenIds.has(id)) continue
-    seenIds.add(id)
-
-    const rawSubtypes = parseSubtypesList(metaString(row.metadata, 'subtypes'))
-    const types = rawSubtypes.length > 0 ? rawSubtypes : (canonical?.types ?? ['Tradicional', 'Errante'])
-    parsed.push({
-      id,
-      label: canonical?.label ?? row.name.trim(),
-      types,
-      description: row.description?.trim() || undefined,
-    })
-  }
-
-  if (parsed.length === 0) {
-    return OTHER_SPECIES_OPTIONS.map((o) => ({ id: o.id, label: o.label, types: o.types }))
-  }
-  return parsed
 }
 
 function classifyClanTier(clan: {
@@ -168,6 +116,7 @@ export default function LineageStepPage() {
   const faithOrientation = useCharacterWizardStore((s) => s.faithOrientation)
   const setSpecies = useCharacterWizardStore((s) => s.setSpecies)
   const setClan = useCharacterWizardStore((s) => s.setClan)
+  const setHunterOrder = useCharacterWizardStore((s) => s.setHunterOrder)
   const setVampireStage = useCharacterWizardStore((s) => s.setVampireStage)
   const setLineageCondition = useCharacterWizardStore((s) => s.setLineageCondition)
   const setBloodline = useCharacterWizardStore((s) => s.setBloodline)
@@ -295,26 +244,32 @@ export default function LineageStepPage() {
         {species === 'outros' ? (
           <div className="mt-5 space-y-4">
             <p className="text-[10px] font-bold tracking-wider text-secondary uppercase">Raças jogáveis</p>
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {playableOtherRaces.map((opt) => {
-                const selected = otherSpeciesKind === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setOtherSpecies(opt.id, null)}
-                    className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
-                      selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
-                    }`}
-                  >
-                    <span className="font-serif text-sm text-on-surface">{opt.label}</span>
-                    <span className="mt-1 block text-[11px] text-on-surface-variant">
-                      {opt.types.join(' · ')}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
+            {playableOtherRaces.length === 0 ? (
+              <p className="rounded-lg border border-outline-variant/40 bg-bg-inset/70 px-3.5 py-3 text-xs text-on-surface-variant">
+                Nenhuma outra espécie está habilitada no catálogo atual da campanha.
+              </p>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {playableOtherRaces.map((opt) => {
+                  const selected = otherSpeciesKind === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setOtherSpecies(opt.id, null)}
+                      className={`rounded-lg border px-3.5 py-2.5 text-left text-xs transition ${
+                        selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
+                      }`}
+                    >
+                      <span className="font-serif text-sm text-on-surface">{opt.label}</span>
+                      <span className="mt-1 block text-[11px] text-on-surface-variant">
+                        {opt.types.join(' · ')}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             {selectedOther ? (
               <div>
@@ -351,7 +306,7 @@ export default function LineageStepPage() {
         <Section
           number="02"
           title="Clã Vampírico na Idade das Trevas"
-          hint="Selecione o Clã — agrupado entre Alto Clã e Baixo Clã — e, de forma independente, o estágio e a condição de linhagem."
+          hint="Selecione o Clã — agrupado entre Alto Clã e Baixo Clã — e, de forma independente, o estágio e a natureza especial."
           action={
             <div className="relative w-full max-w-xs">
               <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
@@ -546,28 +501,37 @@ export default function LineageStepPage() {
 
             <div>
               <p className="mb-2 text-[10px] font-bold tracking-wider text-secondary uppercase">
-                Condição especial de linhagem
+                Natureza especial
               </p>
-              <div className="flex flex-wrap gap-2">
-                {VAMPIRE_LINEAGE_CONDITIONS.map((condition) => {
-                  const selected = (lineageCondition || 'Nenhuma') === condition
+              <div className="grid gap-2 sm:grid-cols-2">
+                {VAMPIRE_LINEAGE_CONDITION_DETAILS.map((item) => {
+                  const normalizedCurrent =
+                    lineageCondition === 'Caitiff ou Sem Clã' || lineageCondition === 'Caitiff / Sem Clã'
+                      ? 'Caitiff'
+                      : lineageCondition === 'Em Dívida de Sangue'
+                        ? 'Dívida de Sangue'
+                        : lineageCondition || 'Nenhuma'
+                  const selected = normalizedCurrent === item.label
                   return (
                     <button
-                      key={condition}
+                      key={item.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => setLineageCondition(condition)}
-                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                      onClick={() => setLineageCondition(item.label)}
+                      className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
                         selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
                       }`}
                     >
-                      {condition}
+                      <span className="block font-medium text-on-surface">{item.label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-on-surface-variant">
+                        {item.desc}
+                      </span>
                     </button>
                   )
                 })}
               </div>
               <p className="mt-2 text-[11px] text-on-surface-variant">
-                Independente do Clã escolhido — marcar uma condição especial nunca apaga sua linhagem.
+                Independente do Clã escolhido — marcar uma natureza especial nunca apaga sua linhagem; Caitiff pode jogar sem clã.
               </p>
             </div>
           </div>
@@ -575,8 +539,14 @@ export default function LineageStepPage() {
       ) : null}
 
       {species === 'mortal' ? (
-        <Section number="02" title="Ordem e Clã de Caçadores" hint="Escolha a ordem mortal que vincula o personagem.">
-          <MortalOrderPicker clanName={clanName} onPick={(name) => setClan(name, name)} />
+        <Section number="02" title="Ordem e Clã de Caçadores" hint="Escolha a ordem mortal compatível que vincula o personagem.">
+          <MortalOrderPicker
+            clanName={clanName}
+            onPick={({ key, name }) => {
+              setClan(name, name)
+              setHunterOrder(key, name)
+            }}
+          />
         </Section>
       ) : null}
 
@@ -604,26 +574,54 @@ export default function LineageStepPage() {
   )
 }
 
-function MortalOrderPicker({ clanName, onPick }: { clanName: string | null; onPick: (name: string) => void }) {
+function MortalOrderPicker({
+  clanName,
+  onPick,
+}: {
+  clanName: string | null
+  onPick: (order: { key: string; name: string }) => void
+}) {
   const orders = useQuery({
     queryKey: ['reference-catalog', 'mortal_order'],
     queryFn: () => api.listReferenceCatalog('mortal_order'),
   })
+  const filteredRows = (orders.data ?? []).filter((row) =>
+    isHunterOrderCompatibleWithMortalCreation(metaString(row.metadata, 'race')),
+  )
   const cards: Array<{
     id: string
+    key: string
     name: string
     description: string
     suggestedClass?: string
     prey?: string
-  }> = orders.data?.length
-    ? orders.data.map((row) => ({
+    race?: string
+  }> = filteredRows.length
+    ? filteredRows.map((row) => ({
         id: row.id,
+        key: row.itemKey || normalizeCraftExactKey(row.name),
         name: row.name,
         description: row.description,
         suggestedClass: metaString(row.metadata, 'suggestedClass'),
         prey: metaString(row.metadata, 'prey'),
+        race: metaString(row.metadata, 'race'),
       }))
-    : MORTAL_CLAN_OPTIONS.map((name) => ({ id: name, name, description: '' }))
+    : orders.data?.length
+      ? []
+      : MORTAL_CLAN_OPTIONS.map((name) => ({
+          id: name,
+          key: normalizeCraftExactKey(name),
+          name,
+          description: '',
+        }))
+
+  if (cards.length === 0) {
+    return (
+      <p className="rounded border border-outline-variant/40 p-3 text-xs text-on-surface-variant">
+        Nenhuma ordem compatível com criação mortal encontrada no catálogo.
+      </p>
+    )
+  }
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -633,12 +631,17 @@ function MortalOrderPicker({ clanName, onPick }: { clanName: string | null; onPi
           <button
             key={order.id}
             type="button"
-            onClick={() => onPick(order.name)}
+            onClick={() => onPick({ key: order.key, name: order.name })}
             className={`flex h-full flex-col rounded-lg border px-3.5 py-3 text-left text-xs transition ${
               selected ? WIZARD_CARD_SELECTED : WIZARD_CARD_IDLE
             }`}
           >
             <span className="font-serif text-sm text-on-surface">{order.name}</span>
+            {order.race ? (
+              <span className="mt-0.5 block text-[10px] uppercase tracking-wider text-outline">
+                Raça: {order.race}
+              </span>
+            ) : null}
             {order.suggestedClass ? (
               <span className="mt-1 block text-[11px] text-secondary">
                 Classe sugerida: <strong className="font-medium text-on-surface">{order.suggestedClass}</strong>

@@ -29,6 +29,9 @@ import { hydrateProfiles } from './services/profileStore.js'
 import { hydrateReferenceCatalog } from './services/referenceCatalog.js'
 import { hydrateRolls } from './services/sessionRolls.js'
 import { hydrateShop } from './services/shopStore.js'
+import { hydrateWorkshopRecipes } from './services/workshopRecipes.js'
+import { hydrateWorkshopOrders } from './services/workshopOrders.js'
+import { hydrateHunterStudies } from './services/hunterStudies.js'
 import {
   getSupabaseAdmin,
   isSharedDeploymentEnvironment,
@@ -146,6 +149,9 @@ const STARTUP_DOCUMENT_IDS = [
   'backup-metadata',
   'visual-restore-points',
   'reference-deleted-seeds',
+  'workshop-recipes',
+  'workshop-orders',
+  'hunter-studies',
 ] as const
 
 async function initializeBackend() {
@@ -175,6 +181,9 @@ async function initializeBackend() {
     ['operations', hydrateOperations],
     ['rolls', hydrateRolls],
     ['campaignExtras', hydrateCampaignExtras],
+    ['workshopRecipes', hydrateWorkshopRecipes],
+    ['workshopOrders', hydrateWorkshopOrders],
+    ['hunterStudies', hydrateHunterStudies],
   ]
   const results = await Promise.allSettled(hydrationTasks.map(([, task]) => task()))
   for (let i = 0; i < results.length; i++) {
@@ -211,28 +220,54 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'beladona-api' })
 })
 
+const READINESS_SCHEMA_PROBES: ReadonlyArray<{
+  group: 'storage' | 'catalog' | 'operations'
+  table: string
+  columns: string
+}> = [
+  { group: 'storage', table: 'EntidadesCronica', columns: 'id, kind, visibility, payload' },
+  { group: 'storage', table: 'DocumentosCampanha', columns: 'id, payload, revision, updated_at' },
+  { group: 'catalog', table: 'CatalogoReferencia', columns: 'id, kind, name' },
+  { group: 'operations', table: 'AuditoriaOperacoes', columns: 'id' },
+  { group: 'operations', table: 'AcoesSessao', columns: 'id' },
+  { group: 'operations', table: 'RevisoesPersonagem', columns: 'id' },
+]
+
 app.get('/ready', async (req, res) => {
   try {
     await ensureReady()
     const supabase = isSupabasePersistenceEnabled()
+    const checks: Record<'storage' | 'catalog' | 'operations', 'ok' | 'local'> = {
+      storage: supabase ? 'ok' : 'local',
+      catalog: supabase ? 'ok' : 'local',
+      operations: supabase ? 'ok' : 'local',
+    }
     if (supabase) {
       const admin = getSupabaseAdmin()
       if (!admin) throw new Error('Cliente administrativo do Supabase indisponível.')
-      const checkPromise = Promise.resolve(admin.from('EntidadesCronica').select('id').limit(1)).catch(
-        (err: unknown) => ({ error: err }),
-      )
       let timer: ReturnType<typeof setTimeout> | undefined
-      const timeoutPromise = new Promise<{ error: Error }>((_, reject) => {
+      const probeAll = Promise.all(
+        READINESS_SCHEMA_PROBES.map(async (probe) => {
+          const result = await admin.from(probe.table).select(probe.columns).limit(1)
+          return { probe, error: result.error }
+        }),
+      )
+      const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Supabase readiness timeout')), 5000)
       })
       try {
-        const { error } = (await Promise.race([checkPromise, timeoutPromise])) as { error: unknown }
-        if (error) throw error
+        const probeResults = await Promise.race([probeAll, timeoutPromise])
+        const failed = probeResults.filter((entry) => Boolean(entry.error))
+        if (failed.length > 0) {
+          throw new Error(
+            `Schema check failed for ${failed.map((f) => f.probe.group).join(', ')}`,
+          )
+        }
       } finally {
         if (timer) clearTimeout(timer)
       }
     }
-    res.json({ ok: true, supabase })
+    res.json({ ok: true, supabase, checks })
   } catch (err) {
     console.warn('[ready] verificação falhou:', err instanceof Error ? err.message : err)
     res.status(503).json({

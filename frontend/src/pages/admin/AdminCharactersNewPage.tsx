@@ -9,9 +9,9 @@ export default function AdminCharactersNewPage() {
  const editKind = params.get('kind')
  const editId = params.get('id')
  return (
- <div className="space-y-4">
+ <div className="min-w-0 space-y-4">
  <header className="flex flex-wrap items-center justify-between gap-3">
- <div>
+ <div className="min-w-0">
  <h1 className="font-headline-lg text-2xl text-on-surface">Criar monstros & NPCs</h1>
  <p className="mt-1 text-sm text-on-surface-variant">
  Cadastro do mestre — fichas de ameaça e elenco, distintas das fichas de jogador.
@@ -21,7 +21,7 @@ export default function AdminCharactersNewPage() {
  Ver lista
  </Link>
  </header>
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+ <div className="grid auto-rows-fr grid-cols-1 gap-4 *:min-w-0 lg:grid-cols-2 lg:items-stretch">
  <AdminEntityPanel
  kind="npc"
  registryVariant="npc"

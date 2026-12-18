@@ -104,7 +104,7 @@ function BestiaryCard({
  const hp = entity.hpMax ?? 0
  const pe = entity.manaMax ?? 0
  const rarity = capitalize(entity.rarity ?? 'comum')
- const size = entity.creatureSize ?? sizeLabel(entity)
+ const size = entity.creatureSize?.trim() || 'Desconhecido'
  const place = entity.location?.trim() || 'Sem local registrado'
 
  return (
@@ -142,13 +142,12 @@ function BestiaryCard({
  <div>
  <p className="tracking-wider text-white/40 uppercase">Nível de ameaça</p>
  <p className="font-serif text-base text-white">
- {threatLevel(entity, tier)}
- <span className="text-xs text-white/40">/10</span>
+ {threatDisplayLabel(entity)}
  </p>
  </div>
  <div>
  <p className="tracking-wider text-white/40 uppercase">Defesa</p>
- <p className="text-sm text-white">{entity.defenseNote?.trim() || defenseLabel(entity)}</p>
+ <p className="text-sm text-white">{defenseLabel(entity)}</p>
  </div>
  </div>
 
@@ -178,7 +177,7 @@ export function BestiaryDetail({
 }) {
  const hp = entity.hpMax ?? 0
  const pe = entity.manaMax ?? 0
- const threat = threatLevel(entity, tier)
+ const threatText = threatDisplayLabel(entity)
  const attrs = attributeGrid(entity)
  const passives = passiveTraits(entity)
  const subtitle = [
@@ -238,18 +237,18 @@ export function BestiaryDetail({
  <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-2.5">
  <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">Ameaça</p>
  <p className="mt-1 font-serif text-lg text-secondary">
- {threat}
- <span className="text-sm text-on-surface-variant">/10</span>
+ {threatText}
  </p>
  </div>
  <div className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-2.5">
  <p className="text-[10px] tracking-wider text-on-surface-variant uppercase">Defesa</p>
- <p className="mt-1 text-xs text-on-surface">{entity.defenseNote?.trim() || defenseLabel(entity)}</p>
+ <p className="mt-1 text-xs text-on-surface">{defenseLabel(entity)}</p>
  </div>
  </div>
 
  <div>
  <p className="mb-2 text-[10px] font-semibold tracking-wider text-secondary uppercase">Atributos</p>
+ {attrs.length > 0 ? (
  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
  {attrs.map((a) => (
  <div
@@ -261,19 +260,25 @@ export function BestiaryDetail({
  </div>
  ))}
  </div>
+ ) : (
+ <p className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 px-3 py-2 text-xs text-on-surface-variant">
+ Desconhecido
+ </p>
+ )}
  </div>
 
  <dl className="grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-5">
  <SheetFact label="Classificação" value={capitalize(entity.rarity ?? 'comum')} />
- <SheetFact label="Tamanho" value={entity.creatureSize ?? sizeLabel(entity)} />
- <SheetFact label="Velocidade" value={entity.creatureSpeed ?? speedLabel(entity)} />
- <SheetFact label="Peso" value={entity.weightKg != null ? `${entity.weightKg} kg` : '—'} />
- <SheetFact label="Sentidos" value={entity.creatureSenses ?? '—'} />
+ <SheetFact label="Tamanho" value={entity.creatureSize?.trim() || 'Desconhecido'} />
+ <SheetFact label="Velocidade" value={speedLabel(entity)} />
+ <SheetFact label="Peso" value={entity.weightKg != null ? `${entity.weightKg} kg` : 'Desconhecido'} />
+ <SheetFact label="Sentidos" value={entity.creatureSenses?.trim() || 'Desconhecido'} />
  </dl>
 
  <div className="grid gap-4 lg:grid-cols-2">
  <div>
  <p className="mb-2 text-[10px] font-semibold tracking-wider text-secondary uppercase">Traços passivos</p>
+ {passives.length > 0 ? (
  <ul className="space-y-1.5">
  {passives.map((p) => (
  <li
@@ -284,6 +289,11 @@ export function BestiaryDetail({
  </li>
  ))}
  </ul>
+ ) : (
+ <p className="rounded border border-outline-variant/25 bg-surface-container-lowest/30 px-2.5 py-2 text-[11px] text-on-surface-variant">
+ Desconhecido
+ </p>
+ )}
  </div>
  <div className="rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-4">
  <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-secondary uppercase">
@@ -379,44 +389,36 @@ function capitalize(s: string) {
  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function threatLevel(entity: ChronicleEntity, tier: string) {
- if (entity.threatLevel === 'cataclismico') return 10
- if (entity.threatLevel === 'letal') return 8
- if (entity.threatLevel === 'perigoso') return 6
- if (entity.threatLevel === 'comum') return 4
- if (entity.threatLevel === 'inofensivo') return 1
- if (entity.rarity === 'proibido') return 9
- if (entity.rarity === 'ancestral') return 8
- if (entity.rarity === 'raro') return 6
- if (tier === 'classified') return 5
- if (tier === 'rumors') return 4
- return 3
+function threatDisplayLabel(entity: ChronicleEntity): string {
+ const rawLabel = entity.threatLevelLabel?.trim() || entity.extraMetadata?.threatLevelLabel?.trim()
+ if (rawLabel) return rawLabel
+ if (entity.threatLevel === 'cataclismico') return 'Calamidade'
+ if (entity.threatLevel === 'letal') return 'Alto'
+ if (entity.threatLevel === 'perigoso') return 'Médio'
+ if (entity.threatLevel === 'comum') return 'Baixo'
+ if (entity.threatLevel === 'inofensivo') return 'Inofensivo'
+ return 'Desconhecido'
 }
 
 function defenseLabel(entity: ChronicleEntity) {
+ if (entity.defenseNote?.trim()) return entity.defenseNote.trim()
+ if (typeof entity.defense === 'number' && Number.isFinite(entity.defense)) {
+ return `CA ${entity.defense}`
+ }
  const def = entity.attributeMods?.find((m) => m.attr === 'defesa')
  if (def) return `${Math.abs(def.value)} pts absorção`
- const hp = entity.hpMax ?? 40
- if (hp >= 120) return '4 pts absorção rígida'
- if (hp >= 60) return '2 pts absorção'
- return '1 pt absorção leve'
-}
-
-function sizeLabel(entity: ChronicleEntity) {
- const hp = entity.hpMax ?? 40
- if (hp >= 120) return 'Enorme'
- if (hp >= 70) return 'Grande'
- return 'Médio'
+ return 'Desconhecido'
 }
 
 function speedLabel(entity: ChronicleEntity) {
+ if (entity.creatureSpeed?.trim()) return entity.creatureSpeed.trim()
  const vel = entity.attributeMods?.find((m) => m.attr === 'velocidade')
  if (vel) return `${10 + Math.abs(vel.value) * 2} m`
- return '9 m'
+ return 'Desconhecido'
 }
 
 function attributeGrid(entity: ChronicleEntity) {
- if (entity.creatureStats) {
+ if (!entity.creatureStats) return []
  return [
  { key: 'FOR', value: entity.creatureStats.for },
  { key: 'DES', value: entity.creatureStats.des },
@@ -425,41 +427,9 @@ function attributeGrid(entity: ChronicleEntity) {
  { key: 'SAB', value: entity.creatureStats.sab },
  { key: 'CAR', value: entity.creatureStats.car },
  ]
- }
- const base = [
- { key: 'FOR', from: 'forca', fallback: 3 },
- { key: 'DES', from: 'velocidade', fallback: 2 },
- { key: 'VIG', from: 'defesa', fallback: 3 },
- { key: 'INT', from: 'mana', fallback: 2 },
- { key: 'SAB', from: 'maldicao', fallback: 2 },
- { key: 'CAR', from: 'veneno', fallback: 1 },
- ]
- return base.map((b) => {
- const mod = entity.attributeMods?.find((m) => m.attr === b.from)
- const value = mod ? Math.min(5, Math.max(1, Math.abs(mod.value) + 1)) : scaleFromHp(entity.hpMax, b.fallback)
- return { key: b.key, value }
- })
-}
-
-function scaleFromHp(hpMax: number | undefined, fallback: number) {
- if (!hpMax) return fallback
- if (hpMax >= 140) return Math.min(5, fallback + 2)
- if (hpMax >= 80) return Math.min(5, fallback + 1)
- return fallback
 }
 
 function passiveTraits(entity: ChronicleEntity) {
  if (entity.passiveTraits?.length) return entity.passiveTraits.slice(0, 6)
- const list: string[] = []
- if (entity.creatureType) list.push(`Natureza: ${entity.creatureType}`)
- if (entity.rarity === 'proibido') list.push('Presença abominável')
- if (entity.rarity === 'ancestral') list.push('Resistência corrompida')
- const mods = entity.attributeMods ?? []
- for (const m of mods.slice(0, 2)) {
- list.push(`${m.value > 0 ? '+' : ''}${m.value} ${m.attr}`)
- }
- if (list.length === 0) {
- list.push('Resistência a cortes', 'Sentidos aguçados')
- }
- return list.slice(0, 4)
+ return []
 }

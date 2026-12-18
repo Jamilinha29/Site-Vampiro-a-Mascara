@@ -114,6 +114,23 @@ function AdminEntityPanelForm({
   const [isCraftMentor, setIsCraftMentor] = useState(Boolean(initialEditItem?.isCraftMentor))
   const [secretNote, setSecretNote] = useState(initialEditItem?.secretNote ?? '')
   const [hiddenAffiliation, setHiddenAffiliation] = useState(initialEditItem?.hiddenAffiliation ?? '')
+  const [npcExtra, setNpcExtra] = useState<Record<string, string>>(initialEditItem?.extraMetadata ?? {})
+  const [careEnabled, setCareEnabled] = useState(initialEditItem?.extraMetadata?.careEnabled === 'sim')
+  const [careSpecialty, setCareSpecialty] = useState(initialEditItem?.extraMetadata?.careSpecialty ?? '')
+  const [careChurch, setCareChurch] = useState(initialEditItem?.extraMetadata?.careChurch ?? '')
+  const [careConditions, setCareConditions] = useState(initialEditItem?.extraMetadata?.careConditions ?? '')
+  const [careBaixaAmount, setCareBaixaAmount] = useState(initialEditItem?.extraMetadata?.careTariffBaixaAmount ?? '')
+  const [careBaixaCoin, setCareBaixaCoin] = useState(initialEditItem?.extraMetadata?.careTariffBaixaCoin ?? 'silver')
+  const [careMediaAmount, setCareMediaAmount] = useState(initialEditItem?.extraMetadata?.careTariffMediaAmount ?? '')
+  const [careMediaCoin, setCareMediaCoin] = useState(initialEditItem?.extraMetadata?.careTariffMediaCoin ?? 'silver')
+  const [careCompletaAmount, setCareCompletaAmount] = useState(initialEditItem?.extraMetadata?.careTariffCompletaAmount ?? '')
+  const [careCompletaCoin, setCareCompletaCoin] = useState(initialEditItem?.extraMetadata?.careTariffCompletaCoin ?? 'silver')
+  const [careFavorDifficulty, setCareFavorDifficulty] = useState(initialEditItem?.extraMetadata?.careFavorDifficulty ?? '')
+  const [careFavorObjective, setCareFavorObjective] = useState(initialEditItem?.extraMetadata?.careFavorObjective ?? '')
+  const [workshopEnabled, setWorkshopEnabled] = useState(initialEditItem?.extraMetadata?.workshopEnabled === 'sim')
+  const [workshopCrafts, setWorkshopCrafts] = useState(initialEditItem?.extraMetadata?.workshopCrafts ?? '')
+  const [workshopFeeAmount, setWorkshopFeeAmount] = useState(initialEditItem?.extraMetadata?.workshopFeeAmount ?? '')
+  const [workshopFeeCoin, setWorkshopFeeCoin] = useState(initialEditItem?.extraMetadata?.workshopFeeCoin ?? 'silver')
   const [hpMax, setHpMax] = useState<number | ''>(initialEditItem?.hpMax ?? '')
   const [manaMax, setManaMax] = useState<number | ''>(initialEditItem?.manaMax ?? '')
   const [defense, setDefense] = useState<number | ''>(initialEditItem?.defense ?? '')
@@ -165,6 +182,23 @@ function AdminEntityPanelForm({
     setIsCraftMentor(Boolean(item.isCraftMentor))
     setSecretNote(item.secretNote ?? '')
     setHiddenAffiliation(item.hiddenAffiliation ?? '')
+    setNpcExtra(item.extraMetadata ?? {})
+    setCareEnabled(item.extraMetadata?.careEnabled === 'sim')
+    setCareSpecialty(item.extraMetadata?.careSpecialty ?? '')
+    setCareChurch(item.extraMetadata?.careChurch ?? '')
+    setCareConditions(item.extraMetadata?.careConditions ?? '')
+    setCareBaixaAmount(item.extraMetadata?.careTariffBaixaAmount ?? '')
+    setCareBaixaCoin(item.extraMetadata?.careTariffBaixaCoin ?? 'silver')
+    setCareMediaAmount(item.extraMetadata?.careTariffMediaAmount ?? '')
+    setCareMediaCoin(item.extraMetadata?.careTariffMediaCoin ?? 'silver')
+    setCareCompletaAmount(item.extraMetadata?.careTariffCompletaAmount ?? '')
+    setCareCompletaCoin(item.extraMetadata?.careTariffCompletaCoin ?? 'silver')
+    setCareFavorDifficulty(item.extraMetadata?.careFavorDifficulty ?? '')
+    setCareFavorObjective(item.extraMetadata?.careFavorObjective ?? '')
+    setWorkshopEnabled(item.extraMetadata?.workshopEnabled === 'sim')
+    setWorkshopCrafts(item.extraMetadata?.workshopCrafts ?? '')
+    setWorkshopFeeAmount(item.extraMetadata?.workshopFeeAmount ?? '')
+    setWorkshopFeeCoin(item.extraMetadata?.workshopFeeCoin ?? 'silver')
     setStatsText(item.statsText ?? '')
     setCreatureType(item.creatureType ?? creatureTypeOptions[0] ?? '')
     if (item.archiveCategory) setArchiveCategory(item.archiveCategory)
@@ -197,6 +231,23 @@ function AdminEntityPanelForm({
     setIsCraftMentor(false)
     setSecretNote('')
     setHiddenAffiliation('')
+    setNpcExtra({})
+    setCareEnabled(false)
+    setCareSpecialty('')
+    setCareChurch('')
+    setCareConditions('')
+    setCareBaixaAmount('')
+    setCareBaixaCoin('silver')
+    setCareMediaAmount('')
+    setCareMediaCoin('silver')
+    setCareCompletaAmount('')
+    setCareCompletaCoin('silver')
+    setCareFavorDifficulty('')
+    setCareFavorObjective('')
+    setWorkshopEnabled(false)
+    setWorkshopCrafts('')
+    setWorkshopFeeAmount('')
+    setWorkshopFeeCoin('silver')
     setStatsText('')
     setFileName('')
     setFileUrl(undefined)
@@ -341,6 +392,29 @@ function AdminEntityPanelForm({
         body.isCraftMentor = isCraftMentor
         body.secretNote = secretNote.trim() || undefined
         body.hiddenAffiliation = hiddenAffiliation.trim() || undefined
+        const tariff = (amount: string, coin: string, tier: 'Baixa' | 'Media' | 'Completa') => {
+          const trimmed = amount.trim()
+          return {
+            [`careTariff${tier}Amount`]: trimmed,
+            [`careTariff${tier}Coin`]: trimmed ? coin : '',
+          }
+        }
+        body.extraMetadata = {
+          ...npcExtra,
+          careEnabled: careEnabled ? 'sim' : 'nao',
+          careSpecialty: careSpecialty.trim(),
+          careChurch: careChurch.trim(),
+          careConditions: careConditions.trim(),
+          careFavorDifficulty: careFavorDifficulty.trim(),
+          careFavorObjective: careFavorObjective.trim(),
+          workshopEnabled: workshopEnabled ? 'sim' : 'nao',
+          workshopCrafts: workshopCrafts.trim(),
+          workshopFeeAmount: workshopFeeAmount.trim(),
+          workshopFeeCoin: workshopFeeAmount.trim() ? workshopFeeCoin : '',
+          ...tariff(careBaixaAmount, careBaixaCoin, 'Baixa'),
+          ...tariff(careMediaAmount, careMediaCoin, 'Media'),
+          ...tariff(careCompletaAmount, careCompletaCoin, 'Completa'),
+        }
       }
       const hp = hpMax === '' ? 0 : hpMax
       const mana = manaMax === '' ? 0 : manaMax
@@ -617,6 +691,7 @@ function AdminEntityPanelForm({
  </label>
  </div>
  {kind === 'npc' ? (
+ <>
  <div className="space-y-3 rounded border border-secondary/30 bg-surface-container-lowest/30 p-3">
  <p className="text-[11px] font-semibold uppercase text-secondary">
  Mentor de Ofício e Névoa de Informação — oculto dos jogadores
@@ -650,6 +725,110 @@ function AdminEntityPanelForm({
  </label>
  </div>
  </div>
+ <div className="space-y-3 rounded border border-outline-variant/40 p-3">
+ <p className="text-[11px] font-semibold uppercase text-secondary">Atendimento</p>
+ <label className="flex items-center gap-2 text-xs text-on-surface">
+ <input type="checkbox" checked={careEnabled} onChange={(e) => setCareEnabled(e.target.checked)} />
+ <span>Habilitar este NPC como curador. O título sozinho não autoriza a cura.</span>
+ </label>
+ <div className="grid gap-3 sm:grid-cols-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Especialidade
+ <input className="input-feudal mt-1 normal-case" value={careSpecialty} onChange={(e) => setCareSpecialty(e.target.value)} />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Igreja responsável
+ <input className="input-feudal mt-1 normal-case" value={careChurch} onChange={(e) => setCareChurch(e.target.value)} />
+ </label>
+ </div>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Condições que pode remover na cura completa
+ <input className="input-feudal mt-1 normal-case" value={careConditions} onChange={(e) => setCareConditions(e.target.value)} placeholder="fratura, veneno" />
+ </label>
+ <div className="grid gap-3 sm:grid-cols-3">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Tarifa baixa
+ <input className="input-feudal mt-1" inputMode="numeric" value={careBaixaAmount} onChange={(e) => setCareBaixaAmount(e.target.value.replace(/[^\d]/g, ''))} />
+ <select className="input-feudal mt-1 normal-case" value={careBaixaCoin} onChange={(e) => setCareBaixaCoin(e.target.value)}>
+ <option value="copper">Bronze</option>
+ <option value="silver">Prata</option>
+ <option value="gold">Ouro</option>
+ </select>
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Tarifa média
+ <input className="input-feudal mt-1" inputMode="numeric" value={careMediaAmount} onChange={(e) => setCareMediaAmount(e.target.value.replace(/[^\d]/g, ''))} />
+ <select className="input-feudal mt-1 normal-case" value={careMediaCoin} onChange={(e) => setCareMediaCoin(e.target.value)}>
+ <option value="copper">Bronze</option>
+ <option value="silver">Prata</option>
+ <option value="gold">Ouro</option>
+ </select>
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Tarifa completa
+ <input className="input-feudal mt-1" inputMode="numeric" value={careCompletaAmount} onChange={(e) => setCareCompletaAmount(e.target.value.replace(/[^\d]/g, ''))} />
+ <select className="input-feudal mt-1 normal-case" value={careCompletaCoin} onChange={(e) => setCareCompletaCoin(e.target.value)}>
+ <option value="copper">Bronze</option>
+ <option value="silver">Prata</option>
+ <option value="gold">Ouro</option>
+ </select>
+ </label>
+ </div>
+ <div className="grid gap-3 sm:grid-cols-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Dificuldade do favor grátis
+ <input className="input-feudal mt-1 normal-case" value={careFavorDifficulty} onChange={(e) => setCareFavorDifficulty(e.target.value)} />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Objetivo do favor
+ <input className="input-feudal mt-1 normal-case" value={careFavorObjective} onChange={(e) => setCareFavorObjective(e.target.value)} />
+ </label>
+ </div>
+ <p className="text-[11px] text-on-surface-variant">Tarifa em branco bloqueia a cura paga. Valor zero não substitui a opção Grátis.</p>
+ </div>
+ <div className="space-y-3 rounded border border-outline-variant/40 p-3">
+ <p className="text-[11px] font-semibold uppercase text-secondary">Oficina e Encomendas — Ferreiro / Artesão</p>
+ <label className="flex items-center gap-2 text-xs text-on-surface">
+ <input type="checkbox" checked={workshopEnabled} onChange={(e) => setWorkshopEnabled(e.target.checked)} />
+ <span>Habilitar este NPC para aceitar encomendas de produção na mesa</span>
+ </label>
+ <div className="grid gap-3 sm:grid-cols-2">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Ofícios atendidos (chaves separadas por vírgula)
+ <input
+ className="input-feudal mt-1 normal-case"
+ value={workshopCrafts}
+ onChange={(e) => setWorkshopCrafts(e.target.value)}
+ placeholder="Ex.: ferreiro, armeiro"
+ />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Taxa de serviço da encomenda (separada do preço pronto)
+ <div className="mt-1 flex gap-1.5">
+ <input
+ className="input-feudal w-24"
+ inputMode="numeric"
+ value={workshopFeeAmount}
+ onChange={(e) => setWorkshopFeeAmount(e.target.value.replace(/[^\d]/g, ''))}
+ placeholder="0"
+ />
+ <select
+ className="input-feudal flex-1 normal-case"
+ value={workshopFeeCoin}
+ onChange={(e) => setWorkshopFeeCoin(e.target.value)}
+ >
+ <option value="copper">Bronze</option>
+ <option value="silver">Prata</option>
+ <option value="gold">Ouro</option>
+ </select>
+ </div>
+ </label>
+ </div>
+ <p className="text-[11px] text-on-surface-variant">
+ Deixe a taxa em branco ou zero para encomenda somente com entrega de insumos.
+ </p>
+ </div>
+ </>
  ) : null}
  </div>
  ) : null}

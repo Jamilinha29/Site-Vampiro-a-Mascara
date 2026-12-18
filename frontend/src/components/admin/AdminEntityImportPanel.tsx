@@ -157,10 +157,10 @@ export function AdminEntityImportPanel() {
   return (
     <section className="admin-form-panel admin-form-panel--compact flex h-full flex-col gap-3" aria-labelledby="import-heading">
       <h2 id="import-heading" className="text-xs uppercase tracking-wide text-secondary">
-        Importar catálogo por planilha
+        Importar rascunhos
       </h2>
       <p className="text-xs text-on-surface-variant">
-        Envie a planilha mestra .xlsx, planilhas individuais de Monstros, Grimório, Equipamentos, Consumíveis e Materiais, ou CSV.
+        Esta ação só cria rascunhos da campanha. Ela não grava o catálogo de referência. Use Importar catálogo em Referências para a planilha oficial.
       </p>
 
       {!fromWorkbook ? (

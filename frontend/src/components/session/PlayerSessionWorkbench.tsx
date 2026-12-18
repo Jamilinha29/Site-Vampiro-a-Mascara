@@ -8,7 +8,7 @@ import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { useAuthStore } from '../../stores/authStore'
 import { evaluateClientLiveGate, formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
-import { FerreiroPanel } from './FerreiroPanel'
+import { type FerreiroTab } from './FerreiroPanel'
 import { SessionTableInfoPanel } from './SessionTableInfoPanel'
 import { PhasedCombatPlayerBar } from './PhasedCombatPlayerBar'
 import { GroupJournalPanel } from './GroupJournalPanel'
@@ -27,16 +27,19 @@ import {
   sumEquippedBonuses,
 } from '../../lib/equipmentMods'
 import {
+  COMBAT_TURN_ORDER_MODES,
   DEFAULT_TURN_ECONOMY,
   canAccessGrimoireTab,
   computeInitiativeSpec,
   evaluateVampireHunger,
+  formatInitiativeDisplay,
   getCraftCompetenceBonuses,
   getSpeciesPowersForCharacter,
   isBloodReserveItem,
   isConditionHidden,
   normalizeActorEconomyKey,
   normalizeCraftCompetenceKey,
+  resolveCharacterWorkshopShortcuts,
   sumConditionRollModifiers,
 } from '../../lib/valdombraRules'
 import type { CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
@@ -67,6 +70,9 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [mobileTab, setMobileTab] = useState<'combate' | 'atributos' | 'inventario' | 'magia_oficio'>('combate')
   const [drawerTab, setDrawerTab] = useState<SessionDrawerTab | null>(null)
+  const [ferreiroInitialTab, setFerreiroInitialTab] = useState<FerreiroTab>('comercio')
+  const [activeWorkshopCraftKey, setActiveWorkshopCraftKey] = useState<string | null>(null)
+  const [glossaryInitialPanel, setGlossaryInitialPanel] = useState<'glossary' | 'studies' | 'compendium'>('glossary')
   const { compendium } = useCompendium()
 
   useEffect(() => {
@@ -103,6 +109,20 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
     refetchInterval: canPollLive ? 10_000 : false,
     refetchIntervalInBackground: false,
   })
+  const { data: d5State } = useQuery({
+    queryKey: ['session-d5', sessionId],
+    queryFn: () => api.playerD5Rights(sessionId),
+    enabled: canPollLive,
+    refetchInterval: canPollLive ? 10_000 : false,
+  })
+  const [d5Faces, setD5Faces] = useState<Record<string, string>>({})
+  const claimD5 = useMutation({
+    mutationFn: ({ rightId, face }: { rightId: string; face: number }) => api.playerClaimD5(sessionId, rightId, face),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['session-d5', sessionId] })
+      void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+    },
+  })
   const threats = liveState?.threats ?? EMPTY_THREATS
   const liveBrief = liveState?.liveBrief ?? null
   const myBag = liveState?.myBag
@@ -124,6 +144,30 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
     profile?.characters.find((c) => c.id === seat?.characterId) ??
     profile?.characters.find((c) => c.isPrimary) ??
     profile?.characters[0]
+
+  const workshopShortcuts = useMemo(
+    () => resolveCharacterWorkshopShortcuts(character?.identity),
+    [character?.identity],
+  )
+
+  function openFerreiroDrawer(initial: FerreiroTab) {
+    setFerreiroInitialTab(initial)
+    setDrawerTab('ferreiro')
+  }
+
+  function openWorkshopShortcut(craftKey: string) {
+    if (craftKey === 'ferreiro') {
+      openFerreiroDrawer('ferraria')
+      return
+    }
+    setActiveWorkshopCraftKey(craftKey)
+    setDrawerTab('workshop')
+  }
+
+  function openGlossaryDrawer(panel: 'glossary' | 'studies' | 'compendium' = 'glossary') {
+    setGlossaryInitialPanel(panel)
+    setDrawerTab('glossary')
+  }
 
   function syncCharacterInCache(updated: ProfileCharacterSummary) {
     qc.setQueryData<import('../../types/profile').UserProfile>(playerQueryKeys.profile, (prev) =>
@@ -167,16 +211,18 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
   })
 
   const deathChoiceMutation = useMutation({
-    mutationFn: (body: { mode: 'replace' | 'spectator'; replacementCharacterId?: string }) =>
+    mutationFn: (body: { mode: 'replace' | 'spectator'; nextCharacterId?: string }) =>
       api.sessionDeathChoice(sessionId, body),
-    onSuccess: (_updatedSession, vars) => {
+    onSuccess: (res, vars) => {
       if (character) setSessionDead(sessionId, character.id, false)
+      if (res.replacementCharacter) syncCharacterInCache(res.replacementCharacter)
       setDeadTick((n) => n + 1)
       setDeathReplacementId('')
       push(
-        vars.mode === 'spectator'
-          ? 'Modo Espectador ativado para o restante desta sessão.'
-          : 'Personagem substituto assumiu a mesa com herança de itens e moedas.',
+        res.summary ||
+          (vars.mode === 'spectator'
+            ? 'Modo Espectador ativado para o restante desta sessão.'
+            : 'Personagem substituto assumiu a mesa com herança de itens e moedas.'),
         'success',
       )
       void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
@@ -190,10 +236,21 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
     onError: (e: Error) => push(e.message || 'Não foi possível concluir a escolha.', 'error'),
   })
 
+  const respondMissionMutation = useMutation({
+    mutationFn: ({ missionId, decision }: { missionId: string; decision: 'accept' | 'decline' }) =>
+      api.respondNpcMission(sessionId, missionId, { decision, characterId: character?.id }),
+    onSuccess: (_res, vars) => {
+      push(vars.decision === 'accept' ? 'Missão aceita e registrada na Crônica.' : 'Missão recusada.', 'success')
+      void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+    },
+    onError: (e: Error) => push(e.message || 'Não foi possível responder à missão.', 'error'),
+  })
+
   const chronicle = session ? mesaDisplayName(session) : 'Crônica'
   const ambience = liveBrief?.chronicleAmbience ?? DEFAULT_CHRONICLE_AMBIENCE
   const restMode = liveBrief?.restMode ?? false
   const teatroText =
+    liveBrief?.theaterPublishedText?.trim() ||
     liveBrief?.narrativeSummary?.trim() ||
     'A cena se desenrola conforme a voz do narrador. Aguarde o texto do Teatro da mente na mesa ao vivo.'
   const characterClassResolved = character ? resolveCharacterClass(character) : null
@@ -309,15 +366,37 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
   const activeTurnActor = initiative[activeTurnIndex]?.label ?? character?.name ?? '—'
 
   const initiativeMode = compendium.rules.initiativeRule ?? 'by_class'
-  const initiativeSpec = useMemo(
-    () =>
-      computeInitiativeSpec({
-        mode: initiativeMode,
-        characterClass: characterClassResolved,
-        attributes: character?.balanceStats ?? null,
-      }),
-    [initiativeMode, characterClassResolved, character?.balanceStats],
-  )
+  const characterStats = character?.balanceStats ?? null
+  const initiativeSpec = computeInitiativeSpec({
+    mode: initiativeMode,
+    characterClass: characterClassResolved,
+    attributes: characterStats,
+  })
+  const initiativeRound = liveBrief?.initiativeRound ?? null
+  const myInitiativeEntry =
+    character && initiativeRound ? (initiativeRound.entries.find((e) => e.id === character.id) ?? null) : null
+  const myInitiativeDisplay = (() => {
+    if (myInitiativeEntry) {
+      return formatInitiativeDisplay(myInitiativeEntry)
+    }
+    const folded = initiativeSpec.formula.toLowerCase()
+    const attrLabel = folded.includes('destreza')
+      ? 'Destreza'
+      : folded.includes('percep')
+        ? 'Percepção'
+        : 'Raciocínio'
+    const attrVal = folded.includes('destreza')
+      ? initiativeSpec.destreza
+      : folded.includes('percep')
+        ? Number(characterStats?.percepcao ?? 0)
+        : initiativeSpec.raciocinio
+    return formatInitiativeDisplay({
+      attributeLabel: attrLabel,
+      attributeValue: attrVal,
+      classBonus: initiativeSpec.modifier - attrVal,
+      conditionMod: conditionRollMod,
+    })
+  })()
 
   const dead =
     !!character && (character.hp.current <= 0 || isSessionDead(sessionId, character.id))
@@ -326,31 +405,19 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
   void deadTick
 
   const replacementCandidates = useMemo(
-    () => (profile?.characters ?? []).filter((c) => c.id !== character?.id && c.hp.current > 0),
+    () => (profile?.characters ?? []).filter((c) => c.id !== character?.id && !c.deceased && c.hp.current > 0),
     [profile?.characters, character?.id],
   )
 
   async function rollPlayerInitiative() {
     if (!character || dead || !isLive || !seat || isSpectator || initRolling) return
     setInitRolling(true)
-    const compactFormula =
-      initiativeSpec.modifier > 0
-        ? `1d20+${initiativeSpec.modifier}`
-        : initiativeSpec.modifier < 0
-          ? `1d20${initiativeSpec.modifier}`
-          : '1d20'
     try {
-      const row = await api.rollAtSession(sessionId, {
-        formula: compactFormula,
-        characterName: character.name,
-      })
-      const summary = `Iniciativa · ${initiativeSpec.formula}: ${row.total}`
-      await recordAction(
-        'declaration',
-        summary,
-        `Modo ${initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'} · ${compactFormula} = ${row.total}`,
-      )
-      push(`${character.name} rolou Iniciativa: ${row.total} · ${initiativeSpec.formula}`, 'success')
+      const res = await api.rollPlayerCombatInitiative(sessionId, { characterId: character.id })
+      const msg = res.display.breakdown
+        ? `${character.name} · ${res.display.badge} (${res.display.breakdown})`
+        : `${character.name} · ${res.display.badge}`
+      push(msg, 'success')
       void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
     } catch (e) {
       push(e instanceof Error ? e.message : 'Não foi possível rolar iniciativa.', 'error')
@@ -419,60 +486,19 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
       push('Mesa em modo descanso — ações de combate estão pausadas.', 'error')
       return
     }
-    const listedMana = Math.max(0, skill.manaCost ?? 0)
-    const listedBlood = Math.max(0, skill.bloodCost ?? 0)
-    const manaCost = resources.showMana ? listedMana : 0
-    const bloodCost = resources.showBlood ? listedBlood + (resources.showMana ? 0 : listedMana) : 0
-    const manaPool = character.mana
-    const bloodPool = character.blood
-    if (manaCost > 0) {
-      if (!manaPool) {
-        push(`Esta espécie não usa ${resources.manaLabel} para esta habilidade.`, 'error')
-        return
-      }
-      if (manaPool.current < manaCost) {
-        push(`${resources.manaLabel} insuficiente · ${manaPool.current} de ${manaPool.max}. Precisa de ${manaCost}.`, 'error')
-        return
-      }
-    }
-    if (bloodCost > 0) {
-      if (!bloodPool) {
-        push('Esta espécie não usa pontos de sangue para disciplinas.', 'error')
-        return
-      }
-      if (bloodPool.current < bloodCost) {
-        push(`Sangue insuficiente · ${bloodPool.current} de ${bloodPool.max}. Precisa de ${bloodCost}.`, 'error')
-        return
-      }
-    }
-    if (manaCost > 0 || bloodCost > 0) {
-      setVitalsBusy(true)
-      try {
-        const updated = await api.patchMeCharacter(character.id, {
-          ...(manaCost > 0 && manaPool
-            ? { mana: { current: manaPool.current - manaCost, max: manaPool.max } }
-            : {}),
-          ...(bloodCost > 0 && bloodPool
-            ? { blood: { current: bloodPool.current - bloodCost, max: bloodPool.max } }
-            : {}),
-          expectedRevision: character.sheetRevision,
-        })
-        syncCharacterInCache(updated)
-      } catch (e) {
-        push(e instanceof Error ? e.message : 'Falha ao gastar reserva', 'error')
-        return
-      } finally {
-        setVitalsBusy(false)
-      }
-    }
-    const mod = skill.attributeMod >= 0 ? `+${skill.attributeMod}` : `${skill.attributeMod}`
-    const manaBit = manaCost > 0 ? ` · −${manaCost} ${resources.manaLabel.toLowerCase()}` : ''
-    const bloodBit = bloodCost > 0 ? ` · −${bloodCost} sangue` : ''
-    const line = `${character.name} usou ${skill.name} · ${skill.die} · ${skill.attribute} ${mod}${manaBit}${bloodBit}`
     setVitalsBusy(true)
     try {
-      const ok = await recordAction('skill', line)
-      if (ok) push(line, 'success')
+      const res = await api.executeSessionAction(character.id, {
+        kind: 'skill',
+        sessionId,
+        skillId: skill.id,
+      })
+      syncCharacterInCache(res.character)
+      setUsedLog((prev) => [res.summary, ...prev].slice(0, 8))
+      push(res.summary, 'success')
+      void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+    } catch (e) {
+      push(e instanceof Error ? e.message : 'Falha ao ativar habilidade na sessão', 'error')
     } finally {
       setVitalsBusy(false)
     }
@@ -482,17 +508,17 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
     if (!character || !canActInCombat) return
     const dmg = Math.max(0, Math.floor(amount))
     if (!dmg) return
-    const nextHp = Math.max(0, character.hp.current - dmg)
     setVitalsBusy(true)
     try {
-      const updated = await api.patchMeCharacter(character.id, {
-        hp: { current: nextHp, max: character.hp.max },
-        expectedRevision: character.sheetRevision,
+      const res = await api.executeSessionAction(character.id, {
+        kind: 'damage',
+        sessionId,
+        amount: dmg,
       })
-      syncCharacterInCache(updated)
-      const line = `${character.name} sofreu ${dmg} de dano — HP ${nextHp} de ${character.hp.max}`
-      await recordAction('damage', line)
-      if (nextHp <= 0) {
+      syncCharacterInCache(res.character)
+      setUsedLog((prev) => [res.summary, ...prev].slice(0, 8))
+      void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+      if (res.character.hp.current <= 0) {
         setSessionDead(sessionId, character.id, true)
         setDeadTick((n) => n + 1)
         push(
@@ -502,7 +528,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           'error',
         )
       } else {
-        push(line, 'success')
+        push(res.summary, 'success')
       }
     } catch (e) {
       push(e instanceof Error ? e.message : 'Falha ao aplicar dano', 'error')
@@ -623,6 +649,14 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
               <h1 className="font-headline-lg mt-1 text-xl text-on-surface sm:text-2xl">Sessão ao vivo</h1>
             </div>
             <div className="flex flex-wrap gap-2 no-print">
+              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('comercio')}>
+                <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">hardware</span>
+                Ferreiro
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('leilao')}>
+                <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">gavel</span>
+                Leilão
+              </button>
               <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('shop')}>
                 <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">storefront</span>
                 Mercado
@@ -630,6 +664,14 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
               <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('inventory')}>
                 <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">backpack</span>
                 Inventário e Bancada
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openGlossaryDrawer('glossary')}>
+                <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">auto_stories</span>
+                Glossário
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openGlossaryDrawer('studies')}>
+                <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">menu_book</span>
+                Estudos
               </button>
               <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('sheet')}>
                 <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">assignment</span>
@@ -655,6 +697,23 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             <SessionChip icon="cloud">{formatAmbienceChip(ambience)}</SessionChip>
             <SessionChip icon="landscape">{ambience.environment}</SessionChip>
           </div>
+          {workshopShortcuts.length > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-outline-variant/30 pt-2.5 no-print" aria-label="Atalhos de Ofícios">
+              <span className="font-label-sm text-[10px] tracking-widest text-secondary uppercase">Ofícios:</span>
+              {workshopShortcuts.map((shortcut) => (
+                <button
+                  key={shortcut.craftKey}
+                  type="button"
+                  className="btn-secondary px-2.5 py-1 text-xs"
+                  title={`${shortcut.craftName} · Nível ${shortcut.specialtyLevel}`}
+                  onClick={() => openWorkshopShortcut(shortcut.craftKey)}
+                >
+                  <span className="material-symbols-outlined text-sm text-secondary" aria-hidden="true">{shortcut.icon}</span>
+                  {shortcut.shortcutLabel}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
         {isSpectator ? (
           <div className="border-t border-secondary/35 bg-secondary/10 px-4 py-2 text-xs text-secondary sm:px-6">
@@ -720,7 +779,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                         onClick={() =>
                           deathChoiceMutation.mutate({
                             mode: 'replace',
-                            replacementCharacterId: deathReplacementId || replacementCandidates[0]!.id,
+                            nextCharacterId: deathReplacementId || replacementCandidates[0]!.id,
                           })
                         }
                       >
@@ -733,7 +792,10 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    <Link to="/user/characters/new/lineage" className="btn-secondary text-xs">
+                    <Link
+                      to={`/user/characters/new/lineage?replaceSessionId=${encodeURIComponent(sessionId)}&replaceCharacterId=${encodeURIComponent(character.id)}`}
+                      className="btn-secondary text-xs"
+                    >
                       Criar novo personagem
                     </Link>
                     <button
@@ -813,7 +875,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                               Consumir Reserva de Sangue
                             </button>
                           ) : null}
-                          {powers.slice(0, 2).map((power) => (
+                          {powers.map((power) => (
                             <button
                               key={power.id}
                               type="button"
@@ -976,12 +1038,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 characterName={character.name}
                 character={character}
                 rolls={sessionRolls}
-                initiativeFormula={initiativeSpec.formula}
-                initiativeModifier={initiativeSpec.modifier}
                 conditionRollMod={conditionRollMod}
-                initiativeBusy={initRolling}
                 disabled={dead || isSpectator || !isLive || !seat}
-                onRollInitiative={() => void rollPlayerInitiative()}
                 onRolled={() => void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })}
               />
 
@@ -997,7 +1055,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 >
                   <option value="">Substituir personagem…</option>
                   {(profile?.characters ?? [])
-                    .filter((c) => c.id !== character.id)
+                    .filter((c) => c.id !== character.id && !c.deceased)
                     .map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1043,8 +1101,11 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                   onUse={canActInCombat ? (s) => void activateSkill(s) : undefined}
                   onAdjustCharge={(skill, delta) => {
                     void api
-                      .adjustSkillCharge(character.id, skill.id, delta)
-                      .then((updated) => syncCharacterInCache(updated))
+                      .adjustSkillCharge(character.id, skill.id, delta, sessionId)
+                      .then((res) => {
+                        syncCharacterInCache(res.character)
+                        void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })
+                      })
                       .catch((err: Error) => push(err.message || 'Falha ao atualizar cargas.', 'error'))
                   }}
                 />
@@ -1080,24 +1141,31 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-on-surface-variant">
                 Rodada {currentRound} · {initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'}
+                {initiativeRound
+                  ? ` · ${COMBAT_TURN_ORDER_MODES.find((m) => m.key === initiativeRound.turnOrderMode)?.label ?? 'Alternância 1 para 1'}`
+                  : ''}
               </p>
               {character ? (
                 <button
                   type="button"
                   className="btn-primary px-2.5 py-1 text-xs"
                   disabled={dead || isSpectator || !isLive || !seat || initRolling}
-                  title={`Fórmula ativa: ${initiativeSpec.formula} · mod +${initiativeSpec.modifier}`}
+                  title={`Previsão: ${myInitiativeDisplay.preview}`}
                   onClick={() => void rollPlayerInitiative()}
                 >
                   <span className="material-symbols-outlined text-sm" aria-hidden="true">casino</span>
-                  {initRolling ? 'Rolando…' : 'Rolar Iniciativa'}
+                  {initRolling ? 'Rolando…' : 'Rolar minha iniciativa'}
                 </button>
               ) : null}
             </div>
             {character ? (
-              <p className="mb-2 text-[11px] text-secondary">
-                Fórmula: {initiativeSpec.formula} · bônus +{initiativeSpec.modifier}
-              </p>
+              <div className="mb-2 rounded border border-secondary/35 bg-surface-container-lowest/40 px-2.5 py-1.5 text-[11px]">
+                <p className="font-semibold text-secondary">{myInitiativeDisplay.badge}</p>
+                <p className="text-on-surface-variant">
+                  Previsão: {myInitiativeDisplay.preview}
+                  {myInitiativeDisplay.breakdown ? ` · Resultado: ${myInitiativeDisplay.breakdown}` : ''}
+                </p>
+              </div>
             ) : null}
             {initiative.length === 0 ? (
               <p className="text-sm text-on-surface-variant">Aguardando ordem do mestre.</p>
@@ -1170,7 +1238,27 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
               <ul className="space-y-2">
                 {liveBrief!.sceneNpcs.map((npc) => (
                   <li key={npc.id} className="rounded border border-outline-variant/30 bg-surface-container-low/40 px-3 py-2">
-                    <p className="font-serif text-sm text-on-surface">{npc.name}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <p className="font-serif text-sm text-on-surface">{npc.name}</p>
+                      <div className="flex flex-wrap gap-1 text-[10px]">
+                        <span className="rounded border border-outline-variant/40 bg-surface px-1.5 py-0.5 text-on-surface-variant">
+                          {npc.narrativeRole === 'quest_giver'
+                            ? 'Doador de missão'
+                            : npc.narrativeRole === 'combatant'
+                              ? 'Combatente'
+                              : 'Somente conversa'}
+                        </span>
+                        {npc.attitude ? (
+                          <span className="rounded border border-secondary/40 bg-secondary/10 px-1.5 py-0.5 text-secondary">
+                            {npc.attitude === 'amigavel'
+                              ? 'Amigável'
+                              : npc.attitude === 'hostil'
+                                ? 'Hostil'
+                                : 'Indiferente'}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
                     {npc.description ? (
                       <p className="mt-0.5 text-xs leading-relaxed text-on-surface-variant">{npc.description}</p>
                     ) : null}
@@ -1212,10 +1300,63 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 </ul>
               </div>
             ) : null}
+            {(liveBrief?.npcMissions?.length ?? 0) > 0 ? (
+              <div className="mb-3 space-y-2 rounded border border-secondary/35 bg-surface-container-lowest/40 p-2.5">
+                <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Missões oferecidas na cena</p>
+                <ul className="space-y-2 text-xs">
+                  {liveBrief!.npcMissions!.map((m) => {
+                    const acceptedByMe = Boolean(character && m.acceptedByCharacterIds?.includes(character.id))
+                    const declinedByMe = Boolean(character && m.declinedByCharacterIds?.includes(character.id))
+                    return (
+                      <li key={m.id} className="rounded border border-outline-variant/30 bg-surface-container-low/50 p-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="font-serif font-semibold text-on-surface">{m.title}</span>
+                          <span className="rounded border border-secondary/40 px-1.5 py-0.5 text-[10px] text-secondary">
+                            {m.status === 'completed'
+                              ? 'Concluída'
+                              : acceptedByMe
+                                ? 'Aceita'
+                                : declinedByMe
+                                  ? 'Recusada'
+                                  : 'Oferecida'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                          Solicitante: {m.npcName} · {m.description}
+                        </p>
+                        {m.rewardSummary ? (
+                          <p className="mt-0.5 text-[10px] text-secondary">Recompensa: {m.rewardSummary}</p>
+                        ) : null}
+                        {m.status !== 'completed' && character && isLive && seat && !dead && !isSpectator ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              className="btn-primary px-2 py-0.5 text-[11px]"
+                              disabled={respondMissionMutation.isPending || acceptedByMe}
+                              onClick={() => respondMissionMutation.mutate({ missionId: m.id, decision: 'accept' })}
+                            >
+                              {acceptedByMe ? 'Aceita' : 'Aceitar missão'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary px-2 py-0.5 text-[11px]"
+                              disabled={respondMissionMutation.isPending || declinedByMe}
+                              onClick={() => respondMissionMutation.mutate({ missionId: m.id, decision: 'decline' })}
+                            >
+                              {declinedByMe ? 'Recusada' : 'Recusar'}
+                            </button>
+                          </div>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ) : null}
             {persistedActions.length > 0 || usedLog.length > 0 ? (
               <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto text-xs text-on-surface-variant">
                 {(persistedActions.length > 0
-                  ? persistedActions.map((a) => `${a.actorName}: ${a.summary}`)
+                  ? persistedActions.map((a) => `${a.actorName || a.characterName || 'Sistema'}: ${a.summary}`)
                   : usedLog
                 ).map((line, i) => (
                   <li key={`${line}-${i}`} className="rounded border border-outline-variant/25 px-2 py-1.5">
@@ -1260,7 +1401,39 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           </SessionPanel>
 
           <SessionPanel title="Espólios" icon="shopping_bag" className="h-full">
-            {rewards.length === 0 ? (
+            {(d5State?.rights ?? []).map((right) => (
+              <form
+                key={right.id}
+                className="mb-2 rounded border border-outline-variant/40 p-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const face = Number(d5Faces[right.id])
+                  if (!Number.isInteger(face) || face < 1 || face > 5) return
+                  claimD5.mutate({ rightId: right.id, face })
+                }}
+              >
+                <p className="font-serif text-sm text-on-surface">Espólio de {right.threatName} · D5</p>
+                {right.face ? (
+                  <p className="text-xs text-on-surface-variant">
+                    Face {right.face}. {right.resultLabel || right.status}
+                  </p>
+                ) : (
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      aria-label={`Face do D5 de ${right.threatName}`}
+                      className="input-feudal w-20 py-1 pl-2 text-xs"
+                      inputMode="numeric"
+                      value={d5Faces[right.id] ?? ''}
+                      onChange={(e) => setD5Faces((prev) => ({ ...prev, [right.id]: e.target.value.replace(/[^\d]/g, '') }))}
+                    />
+                    <button type="submit" className="btn-secondary text-xs" disabled={claimD5.isPending}>
+                      Confirmar face
+                    </button>
+                  </div>
+                )}
+              </form>
+            ))}
+            {rewards.length === 0 && (d5State?.rights.length ?? 0) === 0 ? (
               <p className="text-sm text-on-surface-variant">Nenhuma recompensa nesta mesa ainda.</p>
             ) : (
               <ul className="space-y-2 text-sm">
@@ -1276,14 +1449,47 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
       </div>
 
       <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch" data-mobile-section="inventario">
-        <div className="flex h-full flex-col">
-          <FerreiroPanel
-            sessionId={sessionId}
-            characterId={character?.id}
-            characterLevel={character?.level ?? 0}
-            isLive={isLive && !dead && !isSpectator && Boolean(seat)}
-          />
-        </div>
+        <SessionPanel title="Acesso rápido: Ferreiro, Ofícios e Estudos" icon="hardware" className="h-full">
+          <div className="space-y-3 text-xs">
+            <p className="text-on-surface-variant">
+              Abra o Ferreiro, o Leilão, suas oficinas pessoais ou o Caderno de Estudos sem sair da mesa ou perder o estado do combate.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-primary text-xs" onClick={() => openFerreiroDrawer('comercio')}>
+                Abrir Ferreiro
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('encomendar')}>
+                Encomendar peça
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('pedidos')}>
+                Ver Pedidos
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('leilao')}>
+                Abrir Leilão
+              </button>
+              <button type="button" className="btn-secondary text-xs" onClick={() => openGlossaryDrawer('studies')}>
+                Bestiário e Estudos
+              </button>
+            </div>
+            {workshopShortcuts.length > 0 ? (
+              <div className="space-y-1.5 border-t border-outline-variant/30 pt-2.5">
+                <p className="text-[10px] font-semibold uppercase text-secondary">Suas oficinas habilitadas</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {workshopShortcuts.map((shortcut) => (
+                    <button
+                      key={shortcut.craftKey}
+                      type="button"
+                      className="btn-secondary px-2.5 py-1 text-xs"
+                      onClick={() => openWorkshopShortcut(shortcut.craftKey)}
+                    >
+                      {shortcut.shortcutLabel} (Nv {shortcut.specialtyLevel})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </SessionPanel>
 
         <SessionPanel title="Ameaças em cena" icon="pest_control" className="h-full">
           {threats.length === 0 ? (
@@ -1378,16 +1584,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           <p className="text-xs text-on-surface-variant">
             Turno · <strong className="text-primary">{activeTurnActor}</strong>
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('shop')}>
-              Mercado
-            </button>
-            <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('inventory')}>
-              Inventário e Bancada
-            </button>
-            <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('glossary')}>
-              Glossário
-            </button>
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               className="btn-secondary text-xs"
@@ -1422,6 +1619,10 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         character={character}
         playerName={auth?.displayName}
         restMode={restMode}
+        isLive={isLive && !dead && !isSpectator && Boolean(seat)}
+        ferreiroInitialTab={ferreiroInitialTab}
+        activeWorkshopCraftKey={activeWorkshopCraftKey}
+        initialGlossaryPanel={glossaryInitialPanel}
         onSelectTab={setDrawerTab}
         onClose={() => setDrawerTab(null)}
         onCharacterUpdated={(updated) => syncCharacterInCache(updated)}
@@ -1435,24 +1636,16 @@ function SessionRollBox({
   characterName,
   character,
   rolls,
-  initiativeFormula,
-  initiativeModifier = 0,
   conditionRollMod = 0,
-  initiativeBusy = false,
   disabled = false,
-  onRollInitiative,
   onRolled,
 }: {
   sessionId: string
   characterName: string
   character?: ProfileCharacterSummary
   rolls: Array<{ id: string; at: string; characterName: string; formula: string; total: number; secret: boolean }>
-  initiativeFormula?: string
-  initiativeModifier?: number
   conditionRollMod?: number
-  initiativeBusy?: boolean
   disabled?: boolean
-  onRollInitiative?: () => void
   onRolled: () => void
 }) {
   const [formula, setFormula] = useState('1d10')
@@ -1552,7 +1745,12 @@ function SessionRollBox({
   return (
     <div className="space-y-2 rounded border border-outline-variant/35 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold tracking-wider text-secondary uppercase">Rolagem e consulta rápida</p>
+        <div>
+          <p className="text-xs font-semibold tracking-wider text-secondary uppercase">Testes rápidos</p>
+          <p className="text-[11px] text-on-surface-variant">
+            Soma Atributo + Aptidão/Ofício em dados d10 (sem iniciar combate).
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {conditionRollMod !== 0 ? (
             <span className="rounded border border-primary/50 bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
@@ -1569,45 +1767,43 @@ function SessionRollBox({
 
       {character ? (
         <div className="flex flex-wrap gap-1.5">
-          {onRollInitiative ? (
-            <button
-              type="button"
-              className="btn-secondary px-2 py-1 text-[11px]"
-              disabled={disabled || initiativeBusy}
-              title={initiativeFormula ? `${initiativeFormula} · +${initiativeModifier}` : 'Rolar iniciativa'}
-              onClick={onRollInitiative}
-            >
-              Iniciativa · +{initiativeModifier}
-            </button>
-          ) : null}
           <button
             type="button"
             className="btn-secondary px-2 py-1 text-[11px]"
             disabled={disabled || rolling}
+            title={`Percepção ${Number(stats.percepcao ?? 1)} + Prontidão ${Number(stats.prontidao ?? 0)} = ${Math.max(1, Number(stats.percepcao ?? 1) + Number(stats.prontidao ?? 0))}d10`}
             onClick={() => {
-              const pool = Math.max(1, Number(stats.percepcao ?? 1) + Number(stats.prontidao ?? 0))
-              const bonus = craftBonuses.prontidao?.bonus ?? 0
-              quickRoll('Percepção + Prontidão', bonus > 0 ? `${pool}d10+${bonus}` : `${pool}d10`)
+              const perc = Number(stats.percepcao ?? 1)
+              const pront = Number(stats.prontidao ?? 0)
+              const pool = Math.max(1, perc + pront)
+              const totalBonus = (craftBonuses.prontidao?.bonus ?? 0) + Math.trunc(conditionRollMod)
+              const suffix = totalBonus > 0 ? `+${totalBonus}` : totalBonus < 0 ? `${totalBonus}` : ''
+              quickRoll(`Percepção (${perc}) + Prontidão (${pront})`, `${pool}d10${suffix}`)
             }}
           >
-            Prontidão{craftBonuses.prontidao ? ' · +1 Ofício' : ''}
+            Prontidão ({Math.max(1, Number(stats.percepcao ?? 1) + Number(stats.prontidao ?? 0))}d10)
+            {craftBonuses.prontidao ? ' · +1 Ofício' : ''}
           </button>
           {craftSpecs.length > 0 ? (
-            craftSpecs.map((spec) => (
-              <button
-                key={spec.craftKey}
-                type="button"
-                className="btn-secondary border-secondary/45 px-2 py-1 text-[11px] text-secondary"
-                disabled={disabled || rolling}
-                onClick={() => {
-                  const compKey = spec.competenceKey ? normalizeCraftCompetenceKey(spec.competenceKey) : 'oficios'
-                  const pool = Math.max(1, Number(stats.inteligencia ?? 1) + Number(stats[compKey] ?? stats.oficios ?? 0))
-                  quickRoll(`Ofício · ${spec.craftName}`, `${pool}d10+1`)
-                }}
-              >
-                {spec.craftName} · +1 Ofício
-              </button>
-            ))
+            craftSpecs.map((spec) => {
+              const compKey = spec.competenceKey ? normalizeCraftCompetenceKey(spec.competenceKey) : 'oficios'
+              const pool = Math.max(1, Number(stats.inteligencia ?? 1) + Number(stats[compKey] ?? stats.oficios ?? 0))
+              const totalBonus = 1 + Math.trunc(conditionRollMod)
+              const suffix = totalBonus > 0 ? `+${totalBonus}` : totalBonus < 0 ? `${totalBonus}` : ''
+              return (
+                <button
+                  key={spec.craftKey}
+                  type="button"
+                  className="btn-secondary border-secondary/45 px-2 py-1 text-[11px] text-secondary"
+                  disabled={disabled || rolling}
+                  onClick={() => {
+                    quickRoll(`Testar Ofício · ${spec.craftName}`, `${pool}d10${suffix}`)
+                  }}
+                >
+                  Testar Ofício · {spec.craftName} ({pool}d10 · +1 Ofício)
+                </button>
+              )
+            })
           ) : character.identity?.craftName ? (
             <button
               type="button"
@@ -1615,10 +1811,12 @@ function SessionRollBox({
               disabled={disabled || rolling}
               onClick={() => {
                 const pool = Math.max(1, Number(stats.inteligencia ?? 1) + Number(stats.oficios ?? 0))
-                quickRoll(`Ofício · ${character.identity!.craftName}`, `${pool}d10+1`)
+                const totalBonus = 1 + Math.trunc(conditionRollMod)
+                const suffix = totalBonus > 0 ? `+${totalBonus}` : totalBonus < 0 ? `${totalBonus}` : ''
+                quickRoll(`Testar Ofício · ${character.identity!.craftName}`, `${pool}d10${suffix}`)
               }}
             >
-              {character.identity.craftName} · +1 Ofício
+              Testar Ofício · {character.identity.craftName} · +1 Ofício
             </button>
           ) : null}
         </div>

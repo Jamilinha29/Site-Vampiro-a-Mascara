@@ -56,14 +56,28 @@ const AXIS_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
   interpretacao: ['expressao', 'performance', 'empatia', 'aparencia', 'labia', 'carisma'],
 }
 
+const ATTRIBUTE_SCALE_KEYS = new Set([
+  'forca',
+  'destreza',
+  'vigor',
+  'carisma',
+  'manipulacao',
+  'aparencia',
+  'percepcao',
+  'inteligencia',
+  'raciocinio',
+])
+
 function readDot(stats: Record<string, number> | null | undefined, key: string): number {
   const v = stats?.[key]
   if (typeof v !== 'number' || !Number.isFinite(v)) return 0
-  return Math.max(0, Math.min(5, v))
+  const cap = ATTRIBUTE_SCALE_KEYS.has(key) ? Math.max(6, Math.floor(v)) : 5
+  return Math.max(0, Math.min(cap, v))
 }
 
-function dotToPercent(dot: number): number {
-  return Math.round((dot / 5) * 100)
+function dotToPercent(dot: number, key?: string): number {
+  const scale = key && ATTRIBUTE_SCALE_KEYS.has(key) ? Math.max(6, Math.floor(dot)) : 5
+  return Math.round((dot / scale) * 100)
 }
 
 const CANDIDATE_CONTRIBUTORS: Record<BalanceAxisKey, readonly string[]> = {
@@ -81,7 +95,7 @@ function axisFromSheet(stats: Record<string, number> | null | undefined, axis: B
   const baseKeys = AXIS_CONTRIBUTORS[axis]
   const activeCandidateKeys = CANDIDATE_CONTRIBUTORS[axis].filter((k) => readDot(stats, k) > 0)
   const keys = activeCandidateKeys.length > 0 ? [...baseKeys, ...activeCandidateKeys] : baseKeys
-  const percents = keys.map((k) => dotToPercent(readDot(stats, k)))
+  const percents = keys.map((k) => dotToPercent(readDot(stats, k), k))
   if (percents.length === 0) return 0
   return Math.round(percents.reduce((s, v) => s + v, 0) / percents.length)
 }

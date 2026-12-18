@@ -8,7 +8,8 @@ import {
   CharacterPrintSheet,
   type SheetPrintTheme,
 } from '../../components/characters/CharacterPrintSheet'
-import { downloadCharacterSheetFile } from '../../components/characters/downloadCharacterSheet'
+import { exportCharacterSheetPdf } from '../../components/characters/downloadCharacterSheet'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
 import { GrimoireRitualsPanel } from '../../components/characters/GrimoireRitualsPanel'
@@ -16,12 +17,10 @@ import { CraftWorkbenchPanel } from '../../components/characters/CraftWorkbenchP
 import { MigrationPendingBanner } from '../../components/characters/MigrationPendingBanner'
 import { PendingRewardsBanner } from '../../components/characters/PendingRewardsBanner'
 import { SpeciesTraitsPanel } from '../../components/characters/SpeciesTraitsPanel'
+import { HunterStudiesPanel } from '../../components/session/HunterStudiesPanel'
 import {
   canAccessGrimoireTab,
   describeConditionCurePaths,
-  evaluateVampireHunger,
-  getSpeciesPowersForCharacter,
-  isBloodReserveItem,
   isPersistentCondition,
   itemCanRemoveCondition,
 } from '../../lib/valdombraRules'
@@ -47,6 +46,7 @@ const TABS = [
   { id: 'tracos', label: 'Traços de Espécie' },
   { id: 'grimorio', label: 'Grimório' },
   { id: 'bancada', label: 'Bancada de Ofício' },
+  { id: 'estudos', label: 'Estudos' },
   { id: 'habilidades', label: 'Habilidades' },
   { id: 'historico', label: 'Histórico' },
 ] as const
@@ -80,19 +80,8 @@ export default function CharacterHubPage() {
   const [deleting, setDeleting] = useState(false)
   const [inventoryBusy, setInventoryBusy] = useState(false)
   const [submitBusy, setSubmitBusy] = useState(false)
-  const [speciesBusy, setSpeciesBusy] = useState(false)
-
-  useEffect(() => {
-    if (!editOpen && !printOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setEditOpen(false)
-        setPrintOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [editOpen, printOpen])
+  const editDialogRef = useRef<HTMLDivElement | null>(null)
+  useAccessibleDialog(editOpen && !deleteOpen, () => setEditOpen(false), editDialogRef)
 
   useEffect(() => {
     const clearPrintMode = () => {
@@ -119,26 +108,18 @@ export default function CharacterHubPage() {
     }
   }, [printTheme])
 
-  function startSheetPrint() {
-    setPrintStamp(new Date().toLocaleString('pt-BR'))
-    setPrintOpen(false)
-    document.body.classList.remove('sheet-theme-white', 'sheet-theme-beige', 'sheet-theme-dark')
-    document.body.classList.add('sheet-print', `sheet-theme-${printTheme}`)
-    window.setTimeout(() => window.print(), 120)
-  }
-
-  async function handleSheetDownload() {
+  async function handleSheetPdfExport() {
     if (!character || downloadingSheet) return
     setDownloadingSheet(true)
+    setPrintStamp(new Date().toLocaleString('pt-BR'))
     try {
-      const filename = await downloadCharacterSheetFile(sheetContainerRef.current, {
+      setPrintOpen(false)
+      await exportCharacterSheetPdf(sheetContainerRef.current, {
         characterName: character.name,
         theme: printTheme,
       })
-      setPrintOpen(false)
-      push(`Ficha A4 baixada — ${filename}.`, 'success')
     } catch (err) {
-      push(err instanceof Error ? err.message : 'Não foi possível baixar a ficha.', 'error')
+      push(err instanceof Error ? err.message : 'Não foi possível gerar o PDF da ficha.', 'error')
     } finally {
       setDownloadingSheet(false)
     }
@@ -185,7 +166,17 @@ export default function CharacterHubPage() {
     }
   }, [character, view, canAccessGrimoire, setSearchParams])
 
-  const visibleTabs = TABS.filter((tab) => tab.id !== 'grimorio' || canAccessGrimoire)
+  const canViewStudies = Boolean(
+    character &&
+      (character.identity?.hunterOrderKey ||
+        character.identity?.hunterOrderName ||
+        (character.studyGrants?.length ?? 0) > 0 ||
+        /mortal|cacador|caçador/i.test(character.species)),
+  )
+
+  const visibleTabs = TABS.filter(
+    (tab) => (tab.id !== 'grimorio' || canAccessGrimoire) && (tab.id !== 'estudos' || canViewStudies),
+  )
 
   function openEdit() {
     if (!character) return
@@ -256,7 +247,7 @@ export default function CharacterHubPage() {
 
   async function handleInventoryAction(
     item: CharacterInventoryItem,
-    action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard',
+    action: 'equip' | 'unequip' | 'use' | 'consume' | 'discard' | 'dismantle',
   ): Promise<boolean> {
     if (inventoryBusy) return false
     setInventoryBusy(true)
@@ -265,6 +256,7 @@ export default function CharacterHubPage() {
       mergeCharacterIntoProfileCache(qc, updated)
       void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
       void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+      void qc.invalidateQueries({ queryKey: ['shop-stock'] })
       return true
     } catch (err) {
       push(err instanceof Error ? err.message : 'Não foi possível executar ação no item.', 'error')
@@ -275,6 +267,7 @@ export default function CharacterHubPage() {
   }
 
   async function saveCreatedSkills(skills: CreatedSkill[]) {
+    if (character?.deceased) return
     await portrait.patchCharacter({ createdSkills: skills })
   }
 
@@ -323,7 +316,7 @@ export default function CharacterHubPage() {
           playerName={displayName}
           theme={printTheme}
           stamp={printStamp}
-          grimoireItems={grimoireData?.items ?? []}
+          grimoireItems={grimoireData?.accessible ? (grimoireData.entries ?? []) : []}
         />
       </div>
       <div className="character-screen space-y-5 pb-8">
@@ -514,77 +507,16 @@ export default function CharacterHubPage() {
           </div>
         </header>
 
-        {(() => {
-          const hunger = evaluateVampireHunger({ species: character.species, blood: character.blood })
-          const hasBloodReserve = (character.inventory ?? []).some((i) => isBloodReserveItem(i))
-          const speciesPowers = getSpeciesPowersForCharacter(character.species, character.clan)
-          return (
-            <section className="mesa-panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 no-print">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
-                  Gatilhos de Espécie · {character.species}
-                </span>
-                {hunger.isVampire ? (
-                  <button
-                    type="button"
-                    className={`text-xs ${hunger.hungry ? 'btn-primary' : 'btn-secondary'}`}
-                    disabled={!hasBloodReserve || speciesBusy}
-                    title={
-                      hasBloodReserve
-                        ? 'Consome 1 Reserva de Sangue do inventário direto na barra de sangue'
-                        : 'Sem Reserva de Sangue no inventário'
-                    }
-                    onClick={() => {
-                      if (speciesBusy) return
-                      setSpeciesBusy(true)
-                      void api
-                        .performSpeciesAction(character.id, { action: 'consume_blood_reserve' })
-                        .then((res) => {
-                          mergeCharacterIntoProfileCache(qc, res.character)
-                          push(res.summary, 'success')
-                        })
-                        .catch((err: Error) => push(err.message, 'error'))
-                        .finally(() => setSpeciesBusy(false))
-                    }}
-                  >
-                    Consumir Reserva de Sangue
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {speciesPowers.map((power) => (
-                  <button
-                    key={power.id}
-                    type="button"
-                    className="btn-secondary px-2.5 py-1 text-[11px]"
-                    disabled={speciesBusy}
-                    title={power.summary}
-                    onClick={() => {
-                      if (speciesBusy) return
-                      setSpeciesBusy(true)
-                      void api
-                        .performSpeciesAction(character.id, {
-                          action: 'activate_power',
-                          powerName: power.name,
-                          resource: power.resource,
-                          cost: power.cost,
-                          healHp: power.id === 'vamp_regeneracao' ? 3 : 0,
-                        })
-                        .then((res) => {
-                          mergeCharacterIntoProfileCache(qc, res.character)
-                          push(res.summary, 'success')
-                        })
-                        .catch((err: Error) => push(err.message, 'error'))
-                        .finally(() => setSpeciesBusy(false))
-                    }}
-                  >
-                    {power.name} · -{power.cost} {power.resourceLabel}
-                  </button>
-                ))}
-              </div>
-            </section>
-          )
-        })()}
+        {character.deceased ? (
+          <section className="mesa-panel border border-primary/40 bg-primary/10 px-4 py-3 text-sm text-on-surface no-print">
+            <p className="font-semibold text-primary">Personagem falecido · Consulta em modo de leitura</p>
+            <p className="mt-1 text-xs text-on-surface-variant">
+              {character.deathDate ? `Registrado em ${new Date(character.deathDate).toLocaleDateString('pt-BR')}. ` : ''}
+              {character.successorCharacterName ? `Sucessor: ${character.successorCharacterName}. ` : ''}
+              {character.inheritanceSummary || 'Ficha preservada no memorial de Mortos.'}
+            </p>
+          </section>
+        ) : null}
 
         {portrait.error ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-4 py-2 text-sm text-primary">
@@ -650,6 +582,11 @@ export default function CharacterHubPage() {
                 onCharacterUpdated={(updated) => mergeCharacterIntoProfileCache(qc, updated)}
               />
             ) : null}
+            {view === 'estudos' && canViewStudies ? (
+              <section className="mesa-panel p-5">
+                <HunterStudiesPanel character={character} readOnly />
+              </section>
+            ) : null}
             {view === 'habilidades' ? (
               <section className="mesa-panel p-5">
                 <h2 className="font-label-sm mb-3 text-xs text-secondary uppercase">Habilidades</h2>
@@ -670,13 +607,7 @@ export default function CharacterHubPage() {
                     abilities={character.balanceStats}
                     craftSpecializations={character.identity?.craftSpecializations}
                     onChange={saveCreatedSkills}
-                    onAdjustCharge={(skill, delta) => {
-                      void api
-                        .adjustSkillCharge(character.id, skill.id, delta)
-                        .then((updated) => mergeCharacterIntoProfileCache(qc, updated))
-                        .catch((err: Error) => push(err.message || 'Falha ao ajustar cargas.', 'error'))
-                    }}
-                    busy={portrait.saving}
+                    busy={portrait.saving || Boolean(character.deceased)}
                   />
                 </div>
               </section>
@@ -732,6 +663,7 @@ export default function CharacterHubPage() {
             onClick={() => setEditOpen(false)}
           >
             <div
+              ref={editDialogRef}
               className={`card-surface w-full space-y-4 overflow-y-auto p-6 ${
                 progression.level >= sub1Level && characterClass ? 'max-h-[88vh] max-w-2xl' : 'max-w-md'
               }`}
@@ -822,12 +754,11 @@ export default function CharacterHubPage() {
           theme={printTheme}
           character={character}
           playerName={displayName}
-          grimoireItems={grimoireData?.items ?? []}
+          grimoireItems={grimoireData?.accessible ? (grimoireData.entries ?? []) : []}
           downloading={downloadingSheet}
           onTheme={setPrintTheme}
           onClose={() => setPrintOpen(false)}
-          onDownload={() => void handleSheetDownload()}
-          onPrint={startSheetPrint}
+          onPrint={() => void handleSheetPdfExport()}
         />
       </div>
     </>
