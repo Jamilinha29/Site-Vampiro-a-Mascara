@@ -42,6 +42,7 @@ import {
 import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { errorPayload, ValidationError } from '../services/errors.js'
+import { renderCharacterSheetPdf } from '../services/characterSheetPdf.js'
 import {
   applyInitialVirtuesToStats,
   validateAptitudeSpecialties,
@@ -847,6 +848,46 @@ meRouter.get('/characters/:characterId/balance-stats', (req, res) => {
     return
   }
   res.json(result)
+})
+
+const characterSheetPdfSchema = z.object({
+  theme: z.enum(['white', 'beige', 'dark']),
+  markup: z.string().min(1).max(2_500_000),
+  css: z.string().min(1).max(100_000),
+})
+
+meRouter.post('/characters/:characterId/sheet-pdf', async (req, res, next) => {
+  try {
+    const character = getCharacter(req.user!.email, req.params.characterId)
+    if (!character) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+
+    const body = characterSheetPdfSchema.parse(req.body)
+    if (
+      !body.markup.includes('class="gothic-sheet"') ||
+      !body.markup.includes(`data-character-id="${req.params.characterId}"`) ||
+      !body.markup.includes(`data-theme="${body.theme}"`)
+    ) {
+      throw new ValidationError('Modelo de ficha inválido para este personagem.')
+    }
+
+    const pdf = await renderCharacterSheetPdf(body)
+    const safeName =
+      character.name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'personagem'
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="ficha-${safeName}-${body.theme}.pdf"`)
+    res.setHeader('Cache-Control', 'no-store, private')
+    res.status(200).send(pdf)
+  } catch (error) {
+    next(error)
+  }
 })
 
 const patchCharacterSchema = z.object({

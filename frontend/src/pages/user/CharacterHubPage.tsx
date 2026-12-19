@@ -115,6 +115,7 @@ export default function CharacterHubPage() {
     try {
       setPrintOpen(false)
       await exportCharacterSheetPdf(sheetContainerRef.current, {
+        characterId: character.id,
         characterName: character.name,
         theme: printTheme,
       })

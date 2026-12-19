@@ -196,7 +196,13 @@ export async function refreshAccessToken(): Promise<RefreshResult> {
   return refreshInFlight
 }
 
-async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  retried = false,
+  responseType: 'json' | 'blob' = 'json',
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<T> {
   const headers = new Headers(init?.headers)
   if (!headers.has('Content-Type') && init?.body) {
     headers.set('Content-Type', 'application/json')
@@ -216,7 +222,7 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
   }
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   const upstreamSignal = init?.signal
   const onAbort = () => controller.abort()
   if (upstreamSignal?.aborted) {
@@ -254,10 +260,10 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
   if (res.status === 401 && !retried && !path.startsWith('/api/v1/auth/')) {
     const latestAccess = useAuthStore.getState().session?.accessToken
     if (latestAccess && latestAccess !== access) {
-      return request<T>(path, init, true)
+      return request<T>(path, init, true, responseType, timeoutMs)
     }
     const renewed = await refreshAccessToken()
-    if (renewed.token) return request<T>(path, init, true)
+    if (renewed.token) return request<T>(path, init, true, responseType, timeoutMs)
     if (renewed.unauthorized) {
       useAuthStore.getState().clearSession()
     }
@@ -289,6 +295,12 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
   }
   if (res.status === 204) return undefined as T
   const contentType = res.headers.get('content-type') ?? ''
+  if (responseType === 'blob') {
+    if (!contentType.includes('application/pdf')) {
+      throw new ApiError(502, 'O servidor não retornou um PDF válido.', { code: 'INVALID_RESPONSE' })
+    }
+    return (await res.blob()) as T
+  }
   if (!contentType.includes('application/json')) {
     throw new ApiError(502, 'Resposta inesperada do servidor.', { code: 'INVALID_RESPONSE' })
   }
@@ -1412,6 +1424,17 @@ export const api = {
   },
   getMeDashboard: () => request<DashboardPayload>('/api/v1/me/dashboard'),
   getMeProfile: () => request<import('../types/profile').UserProfile>('/api/v1/me/profile'),
+  downloadCharacterSheetPdf: (
+    characterId: string,
+    body: { theme: 'white' | 'beige' | 'dark'; markup: string; css: string },
+  ) =>
+    request<Blob>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/sheet-pdf`,
+      { method: 'POST', body: JSON.stringify(body) },
+      false,
+      'blob',
+      45_000,
+    ),
   submitCharacter: (characterId: string) =>
     request<import('../types/profile').ProfileCharacterSummary>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/submit`, {
       method: 'POST',

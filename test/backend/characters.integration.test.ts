@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import { app, resolveCorsOrigins } from '../../backend/src/index.js'
 import {
@@ -6,6 +6,7 @@ import {
   setRemoteDocumentBackendForTests,
 } from '../../backend/src/services/campaignDocuments.js'
 import { ConflictError } from '../../backend/src/services/errors.js'
+import { setCharacterSheetPdfRendererForTests } from '../../backend/src/services/characterSheetPdf.js'
 import { resetProfilesForTests } from '../../backend/src/services/profileStore.js'
 
 const playerToken = `dev-${Buffer.from('criar-ficha@ci.local').toString('base64url')}`
@@ -15,11 +16,56 @@ describe('POST /api/v1/me/characters', () => {
     setRemoteDocumentBackendForTests(null)
     resetDocumentRevisionsForTests()
     resetProfilesForTests()
+    setCharacterSheetPdfRendererForTests(null)
   })
 
   afterEach(() => {
     setRemoteDocumentBackendForTests(null)
     resetDocumentRevisionsForTests()
+    setCharacterSheetPdfRendererForTests(null)
+  })
+
+  it('exports a PDF only for an owned character and returns the native PDF response', async () => {
+    const created = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({
+        name: 'Miki',
+        species: 'Vampiro / Cainita',
+        level: 1,
+        isPrimary: true,
+        hp: { current: 8, max: 10 },
+        blood: { current: 4, max: 10 },
+        characterClass: 'Combatente',
+        vitals: { caValue: 12, locked: true },
+      })
+      .expect(201)
+
+    const renderedPdf = Buffer.from('%PDF-1.7\nsheet fixture')
+    const renderer = vi.fn(async () => renderedPdf)
+    setCharacterSheetPdfRendererForTests(renderer)
+    const markup = `<div class="gothic-sheet" data-character-id="${created.body.id}" data-theme="white"></div>`
+    const response = await request(app)
+      .post(`/api/v1/me/characters/${created.body.id}/sheet-pdf`)
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ theme: 'white', markup, css: '.gothic-page { width: 210mm; }' })
+      .expect(200)
+      .expect('Content-Type', /application\/pdf/)
+
+    expect(response.body).toEqual(renderedPdf)
+    expect(response.headers['content-disposition']).toContain('ficha-miki-white.pdf')
+    expect(renderer).toHaveBeenCalledWith({
+      theme: 'white',
+      markup,
+      css: '.gothic-page { width: 210mm; }',
+    })
+
+    await request(app)
+      .post('/api/v1/me/characters/not-owned/sheet-pdf')
+      .set('Authorization', `Bearer ${playerToken}`)
+      .send({ theme: 'white', markup, css: '.gothic-page {}' })
+      .expect(404)
+    expect(renderer).toHaveBeenCalledTimes(1)
   })
   it('creates a primary character for authenticated player', async () => {
     const res = await request(app)

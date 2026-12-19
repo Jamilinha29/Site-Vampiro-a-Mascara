@@ -1,5 +1,6 @@
 import characterPrintCss from './characterPrint.css?raw'
 import { resolveSheetKind } from '../../lib/characterSheetKind'
+import { api } from '../../services/api'
 import type { ProfileCharacterSummary } from '../../types/profile'
 
 export type SheetPrintTheme = 'white' | 'beige' | 'dark'
@@ -132,12 +133,9 @@ export async function waitForPrintAssets(
   }
 }
 
-/**
- * Renderiza cada folha A4 em um PDF e inicia o download do arquivo.
- */
 export async function exportCharacterSheetPdf(
   sheetContainer: HTMLElement | null,
-  options: { characterName: string; theme: SheetPrintTheme },
+  options: { characterId: string; characterName: string; theme: SheetPrintTheme },
 ): Promise<string> {
   if (!sheetContainer) {
     throw new Error('Modelo da ficha não encontrado na tela.')
@@ -150,122 +148,41 @@ export async function exportCharacterSheetPdf(
 
   const filename = `ficha-${slugifySheetName(options.characterName)}-${options.theme}.pdf`
   const cloned = sheetRoot.cloneNode(true) as HTMLElement
-  const iframe = document.createElement('iframe')
-  iframe.setAttribute('aria-hidden', 'true')
-  iframe.tabIndex = -1
-  Object.assign(iframe.style, {
-    position: 'fixed',
-    left: '-10000px',
-    top: '0',
-    width: '210mm',
-    height: '297mm',
-    opacity: '0',
-    border: '0',
-    pointerEvents: 'none',
+  cloned.dataset.characterId = options.characterId
+  cloned.dataset.theme = options.theme
+
+  await Promise.all(
+    Array.from(cloned.querySelectorAll('img')).map(async (image) => {
+      const source = image.getAttribute('src') ?? ''
+      if (!source) throw new Error('Uma imagem da ficha está sem endereço.')
+      const dataUrl = await fetchAsDataUrl(source)
+      if (!dataUrl) {
+        throw new Error(`Não foi possível preparar a imagem "${image.alt || 'da ficha'}" para o PDF.`)
+      }
+      if (dataUrl.length > 2_500_000) {
+        throw new Error('Uma imagem da ficha é grande demais para ser incluída no PDF.')
+      }
+      image.setAttribute('src', dataUrl)
+    }),
+  )
+
+  const blob = await api.downloadCharacterSheetPdf(options.characterId, {
+    theme: options.theme,
+    markup: cloned.outerHTML,
+    css: characterPrintCss,
   })
-  document.body.appendChild(iframe)
-  try {
-    await waitForPrintAssets(sheetContainer, options.theme)
-
-    const loaded = new Promise<void>((resolve, reject) => {
-      iframe.addEventListener('load', () => resolve(), { once: true })
-      iframe.addEventListener('error', () => reject(new Error('Não foi possível preparar a ficha para o PDF.')), {
-        once: true,
-      })
-    })
-    const pageBg = options.theme === 'dark' ? '#141311' : options.theme === 'beige' ? '#f0e2c4' : '#fbfbf8'
-    iframe.srcdoc = `<!doctype html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>
-${characterPrintCss}
-html, body {
-  box-sizing: border-box;
-  width: 210mm;
-  margin: 0;
-  padding: 0;
-  background: ${pageBg};
-}
-#pdf-root {
-  width: 210mm;
-}
-#pdf-root .gothic-page {
-  box-sizing: border-box;
-  width: 210mm;
-  height: 297mm;
-  min-height: 297mm;
-  overflow: hidden;
-  break-after: page;
-}
-#pdf-root .gothic-page:last-child {
-  break-after: auto;
-}
-  </style>
-</head>
-<body class="sheet-theme-${options.theme}">
-  <main id="pdf-root">${cloned.outerHTML}</main>
-</body>
-</html>`
-    await loaded
-
-    const frameDocument = iframe.contentDocument
-    const pdfRoot = frameDocument?.getElementById('pdf-root')
-    if (!frameDocument || !pdfRoot) {
-      throw new Error('Não foi possível montar as páginas da ficha para o PDF.')
-    }
-
-    await waitForPrintAssets(pdfRoot, options.theme)
-    if (frameDocument.fonts?.ready) {
-      await frameDocument.fonts.ready
-    }
-    const pages = Array.from(pdfRoot.querySelectorAll<HTMLElement>('.gothic-page'))
-    if (pages.length === 0) {
-      throw new Error('A ficha não possui páginas para exportar.')
-    }
-
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-      import('html2canvas'),
-      import('jspdf'),
-    ])
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true })
-    for (const [index, page] of pages.entries()) {
-      const canvas = await html2canvas(page, {
-        backgroundColor: pageBg,
-        scale: 2,
-        useCORS: true,
-        allowTaint: false,
-        logging: false,
-        imageTimeout: 15000,
-        windowWidth: Math.ceil(page.getBoundingClientRect().width),
-        windowHeight: Math.ceil(page.getBoundingClientRect().height),
-      })
-      if (canvas.width === 0 || canvas.height === 0) {
-        throw new Error(`Não foi possível renderizar a folha ${index + 1} da ficha.`)
-      }
-      if (index > 0) {
-        pdf.addPage('a4', 'portrait')
-      }
-      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST')
-    }
-
-    const blob = pdf.output('blob')
-    if (blob.size === 0) {
-      throw new Error('O arquivo PDF gerado está vazio.')
-    }
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } finally {
-    iframe.remove()
+  if (blob.size === 0) {
+    throw new Error('O arquivo PDF gerado está vazio.')
   }
 
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   return filename
 }
 

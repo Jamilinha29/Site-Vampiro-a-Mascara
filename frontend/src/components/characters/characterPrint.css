@@ -36,33 +36,43 @@
 }
 
 .gothic-page {
+  position: relative;
   box-sizing: border-box;
   width: 210mm;
+  height: 297mm;
   min-height: 297mm;
+}
+
+.g-page-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
 }
 
 .g-frame {
   position: relative;
+  z-index: 1;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   width: auto;
+  height: 285mm;
   min-height: 285mm;
   margin: 6mm;
   border-style: solid;
   border-width: 12mm;
   border-color: transparent;
-  border-image: url('/Impressão_A4/frame.png') 120 / 12mm / 0 stretch;
   background: var(--g-paper);
   background-clip: padding-box;
   color: var(--g-ink);
   padding: 1.5mm 3mm 3mm;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
-}
-
-.gothic-sheet[data-theme='dark'] .g-frame {
-  border-image-source: url('/Impressão_A4/frame-light.png');
 }
 
 .g-orn {
@@ -75,6 +85,7 @@
   width: 5.5mm;
   height: 5.5mm;
   flex: 0 0 auto;
+  align-self: center;
 }
 
 .g-divider {
@@ -141,7 +152,7 @@
   margin: 0;
   font-size: 28pt;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.12em;
   line-height: 1.15;
 }
 
@@ -154,9 +165,9 @@
 .g-sub {
   margin: 1.5mm 0 0.8mm;
   font-size: 9pt;
-  letter-spacing: 0.26em;
+  letter-spacing: 0.1em;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .g-banner-wrap {
@@ -180,15 +191,18 @@
 }
 
 .g-band {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 1.8mm 0 0;
+  min-height: 7mm;
   padding: 1mm 2mm;
   background: var(--g-ink);
   color: var(--g-paper);
   text-align: center;
   font-size: 8pt;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.12em;
   line-height: 1.4;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
@@ -339,7 +353,8 @@
 .g-attr-col h3,
 .g-col-title {
   margin: 0 0 0.8mm;
-  padding-bottom: 0.8mm;
+  min-height: 5mm;
+  padding-bottom: 1mm;
   border-bottom: 0.6px solid var(--g-ink);
   text-align: center;
   font-size: 7.5pt;
@@ -361,17 +376,32 @@
 }
 
 .g-card-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  break-inside: avoid;
   border: 0.6px solid var(--g-rule);
   border-radius: 1mm;
-  padding: 1mm 1.4mm;
+  padding: 1.8mm 2mm;
+  overflow-wrap: anywhere;
 }
 
 .g-cell-copy {
-  margin: 1mm 0 0;
-  font-size: 7.3pt;
-  line-height: 1.4;
-  overflow-wrap: break-word;
+  margin: 1.2mm 0 0;
+  font-size: 7.4pt;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
   word-break: normal;
+}
+
+.g-card-cell .g-rule-line {
+  min-height: 0;
+  padding-bottom: 1mm;
+  line-height: 1.4;
+}
+
+.g-card-cell .g-cell-copy:last-child {
+  padding-bottom: 0.4mm;
 }
 
 .g-subblock {
@@ -381,8 +411,12 @@
 }
 
 .g-box > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0 -1.8mm 1.2mm;
-  padding: 1mm 1.2mm;
+  min-height: 7mm;
+  padding: 1mm 1.8mm;
   background: var(--g-ink);
   color: var(--g-paper);
   font-size: 8pt;
@@ -404,10 +438,11 @@
 }
 
 .g-ab-name {
+  display: block;
   min-width: 0;
   overflow-wrap: break-word;
   word-break: normal;
-  line-height: 1.32;
+  line-height: 1.4;
 }
 
 .g-ab-name small {
@@ -458,6 +493,7 @@
 .g-count {
   font-style: normal;
   font-size: 6.5pt;
+  line-height: 1.35;
   margin-left: 0.8mm;
 }
 
@@ -496,16 +532,30 @@
   border-radius: 1.5mm;
   padding: 0 1.4mm 1.4mm;
   text-align: center;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.g-pair .g-write-lines {
+  flex: 1 1 auto;
+  justify-content: space-between;
+}
+
+.g-pair .g-write-line {
+  flex: 1 1 auto;
 }
 
 .g-bottom h3 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0 -1.4mm 1.2mm;
-  padding: 0.7mm 1mm;
+  min-height: 6.5mm;
+  padding: 1mm;
   background: var(--g-ink);
   color: var(--g-paper);
   font-size: 6.5pt;
   letter-spacing: 0.12em;
+  line-height: 1.35;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -590,7 +640,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1.6mm;
-  align-items: start;
+  align-items: stretch;
 }
 
 .g-pair.g-tall {
@@ -621,6 +671,7 @@
 }
 
 .g-write-line {
+  flex: 0 0 auto;
   min-height: 6mm;
   border-bottom: 0.6px solid var(--g-rule);
 }
@@ -633,7 +684,7 @@
 .g-crest-footer {
   flex: 0 0 auto;
   margin-top: auto;
-  padding-top: 1.8mm;
+  padding-top: 1mm;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -642,8 +693,8 @@
 }
 
 .g-crest-img {
-  width: 10mm;
-  height: 10mm;
+  width: 8mm;
+  height: 8mm;
   object-fit: contain;
   display: block;
 }
@@ -771,10 +822,15 @@
 .g-table th,
 .g-table td {
   border: 0.6px solid var(--g-ink);
-  padding: 0.8mm 1mm;
+  padding: 1mm 1.2mm;
   vertical-align: top;
   text-align: left;
+  line-height: 1.4;
   min-height: 4mm;
+}
+
+.g-table tr {
+  break-inside: avoid;
 }
 
 .g-table th {
@@ -885,6 +941,7 @@ body.sheet-theme-dark { --g-paper: #141311; }
     display: flow-root;
     box-sizing: border-box;
     width: 210mm;
+    height: 297mm;
     min-height: 297mm;
     break-after: page;
     page-break-after: always;
@@ -898,6 +955,7 @@ body.sheet-theme-dark { --g-paper: #141311; }
   .g-frame {
     box-sizing: border-box;
     width: auto;
+    height: 285mm;
     min-height: 285mm;
     margin: 6mm;
   }

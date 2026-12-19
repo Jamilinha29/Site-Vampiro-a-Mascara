@@ -37,16 +37,13 @@ const ANTECEDENTS = [
   { key: 'criados', label: 'Séquito' },
 ] as const
 
-const PAGE2_MAX_SKILLS = 5
 const CONTINUATION_SKILLS_PER_PAGE = 9
-const PAGE2_MAX_INVENTORY = 8
 const CONTINUATION_INVENTORY_PER_PAGE = 22
-
-const INVENTORY_WRITE_ROWS = 6
-const SKILLS_WRITE_LINES = 4
+const INVENTORY_WRITE_ROWS = 1
+const SKILLS_WRITE_LINES = 1
 const PATRIMONY_WRITE_LINES = 5
 
-function sheetAsset(name: 'star' | 'divider' | 'crest', theme: SheetPrintTheme): string {
+function sheetAsset(name: 'frame' | 'star' | 'divider' | 'crest', theme: SheetPrintTheme): string {
   return theme === 'dark' ? `/Impressão_A4/${name}-light.png` : `/Impressão_A4/${name}.png`
 }
 
@@ -90,6 +87,7 @@ function Frame({
 }) {
   return (
     <section className="gothic-page" data-page={pageNumber}>
+      <img className="g-page-frame" src={sheetAsset('frame', theme)} alt="" />
       <div className="g-frame">
         {children}
         <footer className="g-crest-footer">
@@ -112,7 +110,7 @@ function SheetHeader({ banner, theme }: { banner: string; theme: SheetPrintTheme
         VALDOMBRA
         <img className="g-orn g-star" src={sheetAsset('star', theme)} alt="" />
       </h1>
-      <p className="g-sub">AS CRÔNICAS DE BELADONA — 1242</p>
+      <p className="g-sub">AS CRÔNICAS DE BELADONA · 1242</p>
       <img className="g-orn g-divider" src={sheetAsset('divider', theme)} alt="" />
       <div className="g-banner-wrap">
         <p className="g-banner">{banner}</p>
@@ -230,6 +228,58 @@ function AbilityColumn({
   )
 }
 
+function BottomResources({
+  character,
+  resources,
+  stats,
+}: {
+  character: ProfileCharacterSummary
+  resources: ReturnType<typeof resolveResourceProfile>
+  stats: Record<string, number>
+}) {
+  const humanity = readSheetStat(stats, 'humanidade', isVampireSpecies(character.species) ? 0 : 10)
+  const classVirtueLabels = virtueLabelsForClass(resolveCharacterClass(character))
+  const virtues = resources.showDreamEssence
+    ? [
+        { key: 'nobreza', label: 'Nobreza' },
+        { key: 'coragem', label: 'Coragem' },
+        { key: 'esperteza', label: 'Esperteza' },
+      ]
+    : SHEET_VIRTUES.map((v) => ({
+        key: v.key,
+        label:
+          v.key === 'consciencia'
+            ? classVirtueLabels.consciencia
+            : v.key === 'autocontrole'
+              ? classVirtueLabels.autocontrole
+              : classVirtueLabels.coragem,
+      }))
+
+  return (
+    <div className="g-bottom">
+      {resources.showBlood ? (
+        <article>
+          <h3>PONTOS DE SANGUE</h3>
+          <FilledTrack current={character.blood?.current ?? 0} max={character.blood?.max ?? 10} kind="drop" />
+        </article>
+      ) : null}
+      <article>
+        <h3>HUMANIDADE</h3>
+        <FilledTrack current={humanity} max={10} kind="sq" />
+      </article>
+      <article>
+        <h3>VIRTUDES</h3>
+        {virtues.map((virtue) => (
+          <div key={virtue.key} className="g-virtue">
+            <span>{virtue.label}</span>
+            <FilledDots value={readSheetStat(stats, virtue.key, 0)} />
+          </div>
+        ))}
+      </article>
+    </div>
+  )
+}
+
 function PageOne({
   character,
   playerName,
@@ -253,24 +303,9 @@ function PageOne({
   )
   const stats = character.balanceStats ?? {}
   const idn = character.identity
-  const isVampire = isVampireSpecies(character.species)
-  const humanity = readSheetStat(stats, 'humanidade', isVampire ? 0 : 10)
-  const classVirtueLabels = virtueLabelsForClass(resolvedClass)
-  const virtues = resources.showDreamEssence
-    ? [
-        { key: 'nobreza', label: 'Nobreza' },
-        { key: 'coragem', label: 'Coragem' },
-        { key: 'esperteza', label: 'Esperteza' },
-      ]
-    : SHEET_VIRTUES.map((v) => ({
-        key: v.key,
-        label:
-          v.key === 'consciencia'
-            ? classVirtueLabels.consciencia
-            : v.key === 'autocontrole'
-              ? classVirtueLabels.autocontrole
-              : classVirtueLabels.coragem,
-      }))
+  const courage = readSheetStat(stats, 'coragem', 0)
+  const willMax = Math.max(character.will?.max ?? courage, courage)
+  const willCurrent = Math.min(willMax, character.will?.current ?? willMax)
   const talentos = ABILITY_GROUPS.find((group) => group.category === 'Talentos')
   const pericias = ABILITY_GROUPS.find((group) => group.category === 'Perícias')
   const conhecimentos = ABILITY_GROUPS.find((group) => group.category === 'Conhecimentos')
@@ -297,16 +332,16 @@ function PageOne({
               <IdLine label="Comportamento" value={idn?.demeanor} />
               <IdLine label="Conceito" />
               <IdLine label="Condição social" value={idn?.socialRank} />
-              <IdLine label="Nível" />
+              <IdLine label="Nível" value={character.level} />
             </div>
             <div>
               <IdLine label="Espécie" value={character.species} />
               <IdLine label="Linhagem" value={character.clan} />
               <IdLine label="Classe" value={resolvedClass} />
-              <IdLine label="CA" />
-              <IdLine label="HP" />
-              <IdLine label="XP total" />
-              <IdLine label="Próximo nível" />
+              <IdLine label="CA" value={character.vitals?.caValue} />
+              <IdLine label="HP" value={`${character.hp.current} de ${character.hp.max}`} />
+              <IdLine label="XP total" value={character.xp?.total ?? character.xp?.current} />
+              <IdLine label="Próximo nível" value={character.xp?.toNext} />
             </div>
           </div>
         </div>
@@ -322,7 +357,7 @@ function PageOne({
                   return (
                     <div key={item.key} className="g-ab">
                       <span className="g-ab-name">{item.label}</span>
-                      <FilledDots value={val} max={Math.max(5, val)} />
+                      <FilledDots value={val} max={6} />
                     </div>
                   )
                 })}
@@ -334,12 +369,12 @@ function PageOne({
         <div className="g-vitals">
           <div>
             <strong>HP</strong>
-            <FilledTrack current={character.hp.current} max={character.hp.max} kind="sq" blank />
+            <FilledTrack current={character.hp.current} max={character.hp.max} kind="sq" />
           </div>
           {resources.showWill ? (
             <div>
               <strong>Força de Vontade</strong>
-              <FilledTrack current={character.will?.current ?? 0} max={character.will?.max ?? 5} kind="sq" />
+              <FilledTrack current={willCurrent} max={willMax} kind="sq" />
             </div>
           ) : null}
           {resources.showMana ? (
@@ -388,7 +423,7 @@ function PageOne({
                 const mTier = getSpecialtyMasteryTier(spec.specialtyLevel)
                 return (
                   <p key={spec.craftKey} className="g-rule-line">
-                    <strong>{spec.craftName}</strong> — {spec.oficioOrigemId} · Nv. {mTier.level} ·{' '}
+                    <strong>{spec.craftName}</strong> · {spec.oficioOrigemId} · Nv. {mTier.level} ·{' '}
                     {mTier.title}
                     {spec.lastMentorName ? ` · Mentor ${spec.lastMentorName}` : ''}
                   </p>
@@ -405,27 +440,6 @@ function PageOne({
           </div>
         </div>
 
-        <div className="g-bottom">
-          {resources.showBlood ? (
-            <article>
-              <h3>PONTOS DE SANGUE</h3>
-              <FilledTrack current={character.blood?.current ?? 0} max={character.blood?.max ?? 10} kind="drop" />
-            </article>
-          ) : null}
-          <article>
-            <h3>HUMANIDADE</h3>
-            <FilledTrack current={humanity} max={10} kind="sq" />
-          </article>
-          <article>
-            <h3>VIRTUDES</h3>
-            {virtues.map((virtue) => (
-              <div key={virtue.key} className="g-virtue">
-                <span>{virtue.label}</span>
-                <FilledDots value={readSheetStat(stats, virtue.key, 0)} />
-              </div>
-            ))}
-          </article>
-        </div>
       </div>
     </Frame>
   )
@@ -532,22 +546,33 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
   const publicEffects = (character.effects ?? []).filter((e) => !isConditionHidden(e.visibility))
   const backgroundsNote = character.identity?.backgroundsNote?.trim() ?? ''
 
-  const skillsHeading = skills.length
-    ? `Habilidades — ${skills.length} ${skills.length === 1 ? 'registrada' : 'registradas'}`
-    : 'Habilidades'
-  const inventoryHeading = inventory.length
-    ? `Inventário — ${inventory.length} ${inventory.length === 1 ? 'item' : 'itens'}`
-    : 'Inventário'
+  const skillsHeading = 'Habilidades'
+  const inventoryHeading = 'Inventário'
+  const lore = character.identity?.lore?.trim() ?? ''
+  const traitTextSize = speciesTraits.reduce(
+    (total, trait) =>
+      total + (trait.baseEffect?.length ?? 0) + (trait.classSynergyEffect?.length ?? 0),
+    0,
+  )
+  const traitsFitOnPageTwo = speciesTraits.length <= 6 && traitTextSize <= 1200
+  const patrimonyDetailsFit =
+    backgroundsNote.length <= 180 &&
+    publicEffects.length <= 2 &&
+    publicEffects.every((effect) => (effect.effectText?.length ?? 0) <= 180)
 
   const fitsCompactTwoPages =
-    skills.length <= 3 &&
-    inventory.length <= 6 &&
-    studies.length <= 2
+    skills.length === 0 &&
+    inventory.length === 0 &&
+    studies.length === 0 &&
+    lore.length <= 180 &&
+    traitsFitOnPageTwo &&
+    patrimonyDetailsFit
 
-  const page2Skills = fitsCompactTwoPages ? skills : skills.slice(0, PAGE2_MAX_SKILLS)
-  const remainingSkills = fitsCompactTwoPages ? [] : skills.slice(PAGE2_MAX_SKILLS)
-  const page2Inventory = fitsCompactTwoPages ? inventory : inventory.slice(0, PAGE2_MAX_INVENTORY)
-  const remainingInventory = fitsCompactTwoPages ? [] : inventory.slice(PAGE2_MAX_INVENTORY)
+  const page2Skills = fitsCompactTwoPages ? skills : []
+  const remainingSkills = fitsCompactTwoPages ? [] : skills
+  const page2Inventory = fitsCompactTwoPages ? inventory : []
+  const remainingInventory = fitsCompactTwoPages ? [] : inventory
+  const loreFitsOnPageTwo = lore.length <= 180
 
   const renderStudiesBox = () =>
     studies.length > 0 ? (
@@ -556,7 +581,7 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
         <div className="g-stack">
           {studies.map((grant) => (
             <p key={grant.grantKey} className="g-rule-line">
-              <strong>{grant.targetLabel}</strong> —{' '}
+              <strong>{grant.targetLabel}</strong> ·{' '}
               {grant.status === 'applied' && grant.targetKey
                 ? `+${grant.delta} em ${formatReadableAptitudeLabel(grant.targetKey)}`
                 : grant.reason || 'Revisão pendente'}
@@ -566,35 +591,36 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
       </div>
     ) : null
 
+  const renderTraitsBox = (traits: typeof speciesTraits) => (
+    <div className="g-box">
+      <h3>Traços</h3>
+      <div className="g-grid-2">
+        {traits.map((trait) => {
+          const unlocked = character.level >= trait.unlockLevel
+          return (
+            <div key={trait.tier} className="g-card-cell">
+              <p className="g-rule-line">
+                <strong>
+                  Grau {trait.tier} · {trait.name}
+                </strong>{' '}
+                · {unlocked ? 'Desbloqueado' : `Nível ${trait.unlockLevel}`}
+              </p>
+              <p className="g-cell-copy">{trait.baseEffect ?? ''}</p>
+              {trait.classSynergyTitle && trait.classSynergyEffect ? (
+                <p className="g-cell-copy">
+                  <strong>{trait.classSynergyTitle}:</strong> {trait.classSynergyEffect}
+                </p>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+
   const pageTwoContent = (
     <div className="g-body g-sheet-2">
-      <div className="g-box">
-        <h3>
-          Traços de Espécie e Classe — {character.species}
-          {resolvedClass ? ` · ${resolvedClass}` : ''}
-        </h3>
-        <div className="g-grid-2">
-          {speciesTraits.map((trait) => {
-            const unlocked = character.level >= trait.unlockLevel
-            return (
-              <div key={trait.tier} className="g-card-cell">
-                <p className="g-rule-line">
-                  <strong>
-                    Grau {trait.tier} — {trait.name}
-                  </strong>{' '}
-                  · {unlocked ? 'Desbloqueado' : `Nível ${trait.unlockLevel}`}
-                </p>
-                <p className="g-cell-copy">{trait.baseEffect}</p>
-                {trait.classSynergyTitle && trait.classSynergyEffect ? (
-                  <p className="g-cell-copy">
-                    <strong>{trait.classSynergyTitle}:</strong> {trait.classSynergyEffect}
-                  </p>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      </div>
+      {traitsFitOnPageTwo ? renderTraitsBox(speciesTraits) : null}
 
       <div className="g-pair">
         <div className="g-box">
@@ -607,7 +633,7 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
           ))}
         </div>
         <div className="g-box">
-          <h3>Patrimônio e Moedas</h3>
+          <h3>Patrimônio</h3>
           <div className="g-coins" aria-label="Espaço para preencher as moedas">
             {['Ouro', 'Prata', 'Bronze'].map((coin) => (
               <div key={coin} className="g-coin">
@@ -616,15 +642,15 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
               </div>
             ))}
           </div>
-          {backgroundsNote ? <p className="g-cell-copy">{backgroundsNote}</p> : null}
-          {publicEffects.length > 0 ? (
+          {patrimonyDetailsFit && backgroundsNote ? <p className="g-cell-copy">{backgroundsNote}</p> : null}
+          {patrimonyDetailsFit && publicEffects.length > 0 ? (
             <div className="g-subblock">
               <p className="g-lab g-lab-block">Condições Ativas</p>
               {publicEffects.map((ef) => (
                 <p key={ef.id} className="g-rule-line">
                   <strong>{ef.name}</strong>
                   {ef.remainingTurns != null ? ` · ${ef.remainingTurns} turnos` : ''}
-                  {ef.effectText ? ` — ${ef.effectText}` : ''}
+                  {ef.effectText ? ` · ${ef.effectText}` : ''}
                 </p>
               ))}
             </div>
@@ -633,22 +659,30 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
         </div>
       </div>
 
-      <div className="g-box">
-        <h3>
-          {skillsHeading}
-          {remainingSkills.length > 0 ? ' (continua)' : ''}
-        </h3>
-        {page2Skills.length > 0 ? renderSkillRows(page2Skills, resources) : null}
-        {remainingSkills.length === 0 ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
-      </div>
+      {loreFitsOnPageTwo ? (
+        <div className="g-box">
+          <h3>Lore</h3>
+          {lore ? <p className="g-cell-copy">{lore}</p> : null}
+          <RuledWriteLines count={lore ? 2 : 3} />
+        </div>
+      ) : null}
 
-      <div className="g-box">
-        <h3>
-          {inventoryHeading}
-          {remainingInventory.length > 0 ? ' (continua)' : ''}
-        </h3>
-        {renderInventoryTable(page2Inventory, remainingInventory.length === 0)}
-      </div>
+      <BottomResources character={character} resources={resources} stats={stats} />
+
+      {fitsCompactTwoPages ? (
+        <>
+          <div className="g-box">
+            <h3>{skillsHeading}</h3>
+            {page2Skills.length > 0 ? renderSkillRows(page2Skills, resources) : null}
+            <RuledWriteLines count={SKILLS_WRITE_LINES} />
+          </div>
+
+          <div className="g-box">
+            <h3>{inventoryHeading}</h3>
+            {renderInventoryTable(page2Inventory, true)}
+          </div>
+        </>
+      ) : null}
 
       {fitsCompactTwoPages ? (
         renderStudiesBox()
@@ -658,42 +692,75 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
 
   const continuationPages: Array<{ title: string; content: ReactNode }> = []
 
-  if (!fitsCompactTwoPages) {
-    const skillChunks = chunkArray(remainingSkills, CONTINUATION_SKILLS_PER_PAGE)
-    skillChunks.forEach((chunk, index) => {
-      const isLast = index === skillChunks.length - 1
+  if (!traitsFitOnPageTwo && speciesTraits.length > 0) {
+    chunkArray(speciesTraits, 2).forEach((chunk, index) => {
       continuationPages.push({
-        title: `Habilidades (continuação ${index + 1})`,
-        content: (
-          <div className="g-body g-sheet-2">
-            <div className="g-box">
-              <h3>{skillsHeading} — Continuação</h3>
-              {renderSkillRows(chunk, resources)}
-              {isLast ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
-            </div>
-          </div>
-        ),
+        title: `Traços · continuação ${index + 1}`,
+        content: <div className="g-body g-sheet-2">{renderTraitsBox(chunk)}</div>,
       })
     })
+  }
 
-    const inventoryChunks = chunkArray(remainingInventory, CONTINUATION_INVENTORY_PER_PAGE)
-    inventoryChunks.forEach((chunk, index) => {
-      const isLast = index === inventoryChunks.length - 1
+  if (!fitsCompactTwoPages) {
+    const canShareContinuationPage = remainingSkills.length <= 3 && remainingInventory.length <= 6
+    if (canShareContinuationPage && (remainingSkills.length > 0 || remainingInventory.length > 0)) {
       continuationPages.push({
-        title: `Inventário (continuação ${index + 1})`,
+        title: 'Habilidades e Inventário',
         content: (
           <div className="g-body g-sheet-2">
-            <div className="g-box">
-              <h3>
-                {inventoryHeading} — Continuação
-                {!isLast ? ' (segue)' : ''}
-              </h3>
-              {renderInventoryTable(chunk, isLast)}
-            </div>
+            {remainingSkills.length > 0 ? (
+              <div className="g-box">
+                <h3>{skillsHeading}</h3>
+                {renderSkillRows(remainingSkills, resources)}
+                <RuledWriteLines count={SKILLS_WRITE_LINES} />
+              </div>
+            ) : null}
+            {remainingInventory.length > 0 ? (
+              <div className="g-box">
+                <h3>{inventoryHeading}</h3>
+                {renderInventoryTable(remainingInventory, true)}
+              </div>
+            ) : null}
           </div>
         ),
       })
-    })
+    } else {
+      const skillChunks = chunkArray(remainingSkills, CONTINUATION_SKILLS_PER_PAGE)
+      skillChunks.forEach((chunk, index) => {
+        const isLast = index === skillChunks.length - 1
+        continuationPages.push({
+          title: `Habilidades · continuação ${index + 1}`,
+          content: (
+            <div className="g-body g-sheet-2">
+              <div className="g-box">
+                <h3>{skillsHeading} · continuação</h3>
+                {renderSkillRows(chunk, resources)}
+                {isLast ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
+              </div>
+            </div>
+          ),
+        })
+      })
+
+      const inventoryChunks = chunkArray(remainingInventory, CONTINUATION_INVENTORY_PER_PAGE)
+      inventoryChunks.forEach((chunk, index) => {
+        const isLast = index === inventoryChunks.length - 1
+        continuationPages.push({
+          title: `Inventário · continuação ${index + 1}`,
+          content: (
+            <div className="g-body g-sheet-2">
+              <div className="g-box">
+                <h3>
+                  {inventoryHeading} · continuação
+                  {!isLast ? ' · segue' : ''}
+                </h3>
+                {renderInventoryTable(chunk, isLast)}
+              </div>
+            </div>
+          ),
+        })
+      })
+    }
 
     if (studies.length > 0) {
       continuationPages.push({
@@ -707,6 +774,43 @@ function buildPrintPages({ character }: { character: ProfileCharacterSummary }) 
     }
   }
 
+  if (!patrimonyDetailsFit) {
+    continuationPages.push({
+      title: 'Patrimônio',
+      content: (
+        <div className="g-body g-sheet-2">
+          <div className="g-box">
+            <h3>Patrimônio</h3>
+            {backgroundsNote ? <p className="g-cell-copy">{backgroundsNote}</p> : null}
+            {publicEffects.map((effect) => (
+              <p key={effect.id} className="g-rule-line">
+                <strong>{effect.name}</strong>
+                {effect.remainingTurns != null ? ` · ${effect.remainingTurns} turnos` : ''}
+                {effect.effectText ? ` · ${effect.effectText}` : ''}
+              </p>
+            ))}
+            <RuledWriteLines count={8} />
+          </div>
+        </div>
+      ),
+    })
+  }
+
+  if (!loreFitsOnPageTwo && lore) {
+    continuationPages.push({
+      title: 'Lore',
+      content: (
+        <div className="g-body g-sheet-2">
+          <div className="g-box">
+            <h3>Lore</h3>
+            <p className="g-cell-copy">{lore}</p>
+            <RuledWriteLines count={8} />
+          </div>
+        </div>
+      ),
+    })
+  }
+
   return { pageTwoContent, continuationPages, totalPages: 2 + continuationPages.length }
 }
 
@@ -715,7 +819,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp }: She
   const { pageTwoContent, continuationPages, totalPages } = buildPrintPages({ character })
 
   return (
-    <div className="gothic-sheet" data-theme={theme} data-pages={totalPages}>
+    <div className="gothic-sheet" data-theme={theme} data-pages={totalPages} data-character-id={character.id}>
       <PageOne
         character={character}
         playerName={playerName}
@@ -724,7 +828,12 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp }: She
         stamp={stamp}
       />
       <Frame theme={theme} pageNumber={2} totalPages={totalPages} stamp={stamp}>
-        <SheetHeader banner={banner} theme={theme} />
+        <CompactContinuationHeader
+          characterName={character.name}
+          banner={banner}
+          sectionTitle="Dados complementares"
+          theme={theme}
+        />
         {pageTwoContent}
       </Frame>
       {continuationPages.map((page, index) => (
