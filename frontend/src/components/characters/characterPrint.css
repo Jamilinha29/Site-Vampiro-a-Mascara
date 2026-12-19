@@ -5,6 +5,7 @@
   --g-muted: #3d3d3d;
   --g-banner-bg: #161616;
   --g-banner-fg: #fbfbf8;
+  --g-portrait-bg: #ededeb;
   color: var(--g-ink);
   font-family: "Noto Serif", "Times New Roman", serif;
   line-height: 1.2;
@@ -17,6 +18,7 @@
   --g-muted: #4a3c2a;
   --g-banner-bg: #1a140e;
   --g-banner-fg: #f0e2c4;
+  --g-portrait-bg: #e3d6b9;
 }
 
 .gothic-sheet[data-theme='dark'] {
@@ -26,6 +28,7 @@
   --g-muted: #d5cec0;
   --g-banner-bg: #f4f0e6;
   --g-banner-fg: #141311;
+  --g-portrait-bg: #22211f;
 }
 
 .character-print-sheet {
@@ -206,7 +209,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: color-mix(in srgb, var(--g-ink) 6%, var(--g-paper));
+  background: var(--g-portrait-bg);
 }
 
 .g-portrait img {
