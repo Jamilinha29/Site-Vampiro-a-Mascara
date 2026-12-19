@@ -33,6 +33,7 @@ function makeCharacter(overrides: Partial<ProfileCharacterSummary> = {}): Profil
     mana: { current: 18, max: 20 },
     blood: { current: 7, max: 10 },
     will: { current: 4, max: 5 },
+    vitals: { caValue: 14 },
     xp: { current: 35, toNext: 50, total: 185 },
     portraitUrl: null,
     balanceStats: { forca: 2, destreza: 3, raciocinio: 4, armasBrancas: 3, humanidade: 6, consciencia: 3 },
@@ -62,7 +63,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     vi.restoreAllMocks()
   })
 
-  it('16 & 16.1: exibe espécies, deixa campos manuais vazios, mostra moedas pautadas e inclui brasão em todas as folhas', () => {
+  it('16 & 16.1: exibe espécies e valores registrados, mantém Conceito manual vazio e inclui brasão em todas as folhas', () => {
     const speciesCases: Array<{ species: string; otherSpeciesType?: string; expectedBanner: string }> = [
       { species: 'Vampiro', expectedBanner: 'VAMPÍRICO' },
       { species: 'Humano', expectedBanner: 'MORTAL' },
@@ -92,16 +93,24 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
       expect(screen.queryByText(/OUTRAS RAÇAS/i)).toBeNull()
       expect(screen.getByText('XP total')).toBeTruthy()
       expect(screen.getByText('Próximo nível')).toBeTruthy()
-      for (const label of ['Nível', 'Conceito', 'CA', 'HP', 'XP total', 'Próximo nível']) {
+      const expectedValues: Record<string, string> = {
+        Nível: '5',
+        Conceito: '',
+        CA: '14',
+        HP: '24 de 30',
+        'XP total': '185',
+        'Próximo nível': '50',
+      }
+      for (const [label, expectedValue] of Object.entries(expectedValues)) {
         const line = Array.from(container.querySelectorAll('.g-id .g-line')).find(
           (item) => item.querySelector('.g-lab')?.textContent === label,
         )
-        expect(line?.querySelector('.g-val')?.textContent).toBe('')
+        expect(line?.querySelector('.g-val')?.textContent).toBe(expectedValue)
       }
       expect(container.querySelectorAll('.g-coin span')).toHaveLength(3)
       const hpTrack = container.querySelector('.g-vitals > div .g-track')
-      expect(hpTrack?.querySelector('.g-sq.on')).toBeNull()
-      expect(hpTrack?.querySelector('em')).toBeNull()
+      expect(hpTrack?.querySelector('.g-sq.on')).toBeTruthy()
+      expect(hpTrack?.querySelector('em')?.textContent).toBe('24 de 30')
       expect(screen.queryByText('Lore e História')).toBeNull()
       expect(screen.queryByText(/Grimório/)).toBeNull()
       expect(screen.queryByText(/Nenhuma .*registrad/i)).toBeNull()
@@ -109,13 +118,13 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
       // Especialidade legível em vez de chave bruta "armasBrancas"
       expect(screen.getByText(/Armas Brancas: Espadas Longas/)).toBeTruthy()
       // Singular "1 item"
-      expect(screen.getByText('Inventário — 1 item')).toBeTruthy()
-      // Linhas de escrita pautadas (Patrimônio 5, Habilidades 4 e 6 linhas de tabela no Inventário)
-      expect(container.querySelectorAll('.g-write-line').length).toBeGreaterThanOrEqual(9)
-      expect(container.querySelectorAll('tr.g-table-blank').length).toBeGreaterThanOrEqual(6)
+      expect(screen.queryByText('Inventário — 1 item')).toBeNull()
+      // Linhas de escrita pautadas (Patrimônio e Lore) e uma linha livre no Inventário.
+      expect(container.querySelectorAll('.g-write-line').length).toBeGreaterThanOrEqual(8)
+      expect(container.querySelectorAll('tr.g-table-blank').length).toBeGreaterThanOrEqual(1)
       // Brasão no rodapé de CADA página
       const pages = container.querySelectorAll('.gothic-page')
-      expect(pages.length).toBe(2)
+      expect(pages.length).toBe(3)
       const crests = container.querySelectorAll('.g-crest-img')
       expect(crests.length).toBe(pages.length)
       const expectedCrestSrc = theme === 'dark' ? '/Impressão_A4/crest-light.png' : '/Impressão_A4/crest.png'
