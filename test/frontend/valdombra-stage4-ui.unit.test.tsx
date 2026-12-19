@@ -482,7 +482,7 @@ describe('Valdombra 1242 — Etapa 4 Frontend (T07 a T12)', () => {
     )
 
     const incomeButtons = screen.getAllByRole('button', { name: /Creditar Renda de Ofício/i })
-    expect(incomeButtons.length).toBeGreaterThanOrEqual(2)
+    expect(incomeButtons).toHaveLength(1)
     fireEvent.click(incomeButtons[0]!)
     await waitFor(() => expect(grantIncomeSpy).toHaveBeenCalledWith('sess-adm', expect.objectContaining({ operationId: expect.any(String) })))
   })
