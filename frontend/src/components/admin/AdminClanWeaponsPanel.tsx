@@ -5,8 +5,7 @@ import { foldLookup, type ClanWeaponLink } from '../../lib/valdombraRules'
 import { useToast } from '../ui/useToast'
 
 /**
- * Painel configurável de Arma Representativa do Clã (Seção 13.8).
- * Começa vazio até aprovação/cadastro explícito da mestra; nunca fixa os 13 pares propostos.
+ * Painel de armas representativas de clãs, ordens e facções (Seção 13.8).
  */
 export function AdminClanWeaponsPanel() {
   const qc = useQueryClient()
@@ -36,6 +35,8 @@ export function AdminClanWeaponsPanel() {
   const links = useMemo(() => rulesQuery.data?.clanWeaponLinks ?? [], [rulesQuery.data?.clanWeaponLinks])
   const clans = useMemo(() => clansQuery.data ?? [], [clansQuery.data])
   const equipment = useMemo(() => equipmentQuery.data ?? [], [equipmentQuery.data])
+  const linkIdentity = (link: ClanWeaponLink) =>
+    `${link.originType ?? 'vampire_clan'}:${foldLookup(link.clanKey || link.clanName)}`
 
   const saveLinksMutation = useMutation({
     mutationFn: (nextLinks: ClanWeaponLink[]) => {
@@ -91,6 +92,7 @@ export function AdminClanWeaponsPanel() {
     const weapon = equipment.find((e) => e.id === weaponEntityId)
     if (!clan || !weapon) return
     const nextItem: ClanWeaponLink = {
+      originType: 'vampire_clan',
       clanKey: clan.itemKey || foldLookup(clan.name),
       clanName: clan.name,
       weaponEntityId: weapon.id,
@@ -100,7 +102,7 @@ export function AdminClanWeaponsPanel() {
       note: note.trim() || undefined,
       updatedAt: new Date().toISOString(),
     }
-    const filtered = links.filter((l) => foldLookup(l.clanKey) !== foldLookup(nextItem.clanKey))
+    const filtered = links.filter((link) => linkIdentity(link) !== linkIdentity(nextItem))
     saveLinksMutation.mutate([...filtered, nextItem])
   }
 
@@ -110,16 +112,15 @@ export function AdminClanWeaponsPanel() {
     <div className="space-y-4">
       <section className="mesa-panel space-y-3 p-4 sm:p-5">
         <div>
-          <h2 className="font-serif text-lg text-text-primary">Armas representativas de clã</h2>
+          <h2 className="font-serif text-lg text-text-primary">Armas representativas</h2>
           <p className="mt-1 text-xs text-text-secondary">
-            Configure explicitamente a arma inicial entregue (sem equipar e sem custo) no Inventário → Equipamentos de cada novo vampiro do clã.
-            Nenhum vínculo é ativado automaticamente antes da aprovação da mestra.
+            As associações aprovadas de clãs, ordens e facções entregam uma arma sem custo e sem equipá-la. Use a lista para ativar ou desativar cada vínculo.
           </p>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-xs uppercase text-text-secondary">
-            Clã vampírico
+            Clã vampírico (vínculo personalizado)
             <select
               aria-label="Clã vampírico"
               className="input-feudal mt-1 w-full text-xs normal-case"
@@ -178,19 +179,28 @@ export function AdminClanWeaponsPanel() {
 
         {links.length === 0 ? (
           <p className="rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-3 text-xs text-text-secondary">
-            Nenhum vínculo configurado ainda. Quando você aprovar e salvar um vínculo acima, novos vampiros daquele clã receberão 1 cópia no inventário automaticamente.
+            Nenhum vínculo disponível.
           </p>
         ) : (
           <ul className="space-y-2 text-xs">
             {links.map((link) => (
               <li
-                key={link.clanKey}
+                key={linkIdentity(link)}
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-outline-variant/35 bg-surface-container-low/40 px-3 py-2"
               >
                 <div>
                   <span className="font-serif text-sm font-semibold text-on-surface">{link.clanName}</span>
+                  <span className="ml-2 text-[10px] uppercase text-text-muted">
+                    {link.originType === 'mortal_order'
+                      ? 'Ordem mortal'
+                      : link.originType === 'playable_faction'
+                        ? 'Facção'
+                        : 'Clã vampírico'}
+                    {link.builtIn ? ' · padrão aprovado' : ''}
+                  </span>
                   <span className="mx-2 text-outline">→</span>
                   <span className="text-secondary">{link.weaponName}</span>
+                  {link.weaponRarity ? <span className="ml-2 text-text-muted">({link.weaponRarity})</span> : null}
                   {link.handsText ? <span className="ml-2 text-text-muted">({link.handsText})</span> : null}
                   {link.note ? <p className="text-[11px] text-text-secondary">{link.note}</p> : null}
                 </div>
@@ -201,7 +211,9 @@ export function AdminClanWeaponsPanel() {
                     disabled={saveLinksMutation.isPending}
                     onClick={() =>
                       saveLinksMutation.mutate(
-                        links.map((l) => (l.clanKey === link.clanKey ? { ...l, active: !l.active } : l)),
+                        links.map((item) =>
+                          linkIdentity(item) === linkIdentity(link) ? { ...item, active: !item.active } : item,
+                        ),
                       )
                     }
                   >
@@ -211,7 +223,15 @@ export function AdminClanWeaponsPanel() {
                     type="button"
                     className="btn-ghost px-2 py-0.5 text-[11px] text-primary"
                     disabled={saveLinksMutation.isPending}
-                    onClick={() => saveLinksMutation.mutate(links.filter((l) => l.clanKey !== link.clanKey))}
+                    onClick={() =>
+                      saveLinksMutation.mutate(
+                        link.builtIn
+                          ? links.map((item) =>
+                              linkIdentity(item) === linkIdentity(link) ? { ...item, active: false } : item,
+                            )
+                          : links.filter((item) => linkIdentity(item) !== linkIdentity(link)),
+                      )
+                    }
                   >
                     Remover
                   </button>

@@ -119,6 +119,18 @@ export type PartyTreasuryItem = {
   addedAt: string
 }
 
+export type PartyTreasuryContractRecord = {
+  id: string
+  characterId: string
+  characterName: string
+  npcName: string
+  npcType: string
+  contractType: string
+  description: string
+  createdAt: string
+  createdBy: string
+}
+
 export type PartyTreasuryState = {
   gold: number
   silver: number
@@ -126,6 +138,7 @@ export type PartyTreasuryState = {
   bloodCoins: number
   sealedContracts: number
   items: PartyTreasuryItem[]
+  contracts?: PartyTreasuryContractRecord[]
 }
 
 export type GroupJournalEntry = {

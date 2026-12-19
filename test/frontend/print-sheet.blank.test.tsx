@@ -36,7 +36,7 @@ const vampire: ProfileCharacterSummary = {
 describe('ficha impressa em branco', () => {
   afterEach(() => cleanup())
 
-  it('preenche identificação, atributos, virtudes, reservas e histórico na ficha A4', () => {
+  it('preenche os dados registrados e deixa os campos manuais vazios na ficha A4', () => {
     const richVampire: ProfileCharacterSummary = {
       ...vampire,
       identity: {
@@ -71,7 +71,18 @@ describe('ficha impressa em branco', () => {
     expect(screen.getByText('CA')).toBeTruthy()
     expect(screen.getByText('XP total')).toBeTruthy()
     expect(screen.getByText('Próximo nível')).toBeTruthy()
-    expect(screen.getByText(/12 de 20/)).toBeTruthy()
+    expect(screen.queryByText('Diplomata da corte')).toBeNull()
+    expect(screen.queryByText('Lore e História')).toBeNull()
+    expect(screen.queryByText(/Grimório/)).toBeNull()
+    for (const label of ['Nível', 'Conceito', 'CA', 'HP', 'XP total', 'Próximo nível']) {
+      const line = Array.from(container.querySelectorAll('.g-id .g-line')).find(
+        (item) => item.querySelector('.g-lab')?.textContent === label,
+      )
+      expect(line?.querySelector('.g-val')?.textContent).toBe('')
+    }
+    expect(container.querySelectorAll('.g-coin span')).toHaveLength(3)
+    expect(screen.queryByText(/Nenhuma .*registrad/i)).toBeNull()
+    expect(screen.queryByText(/Inventário vazio/i)).toBeNull()
   })
 
   it('oculta Sangue e Mana em ficha Mortal não mágica e mostra Mana em classe mágica', () => {
@@ -99,7 +110,6 @@ describe('ficha impressa em branco', () => {
 
   it('CharacterPrintDialog exibe ação principal Baixar PDF e fecha por Escape', () => {
     const onDownload = vi.fn()
-    const onPrint = vi.fn()
     const onClose = vi.fn()
     const onTheme = vi.fn()
     render(
@@ -110,14 +120,13 @@ describe('ficha impressa em branco', () => {
         playerName="jamill"
         onTheme={onTheme}
         onDownload={onDownload}
-        onPrint={onPrint}
         onClose={onClose}
       />,
     )
 
     expect(screen.getByRole('heading', { name: 'Baixar Ficha A4' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Baixar PDF/i }))
-    expect(onPrint).toHaveBeenCalledTimes(1)
+    expect(onDownload).toHaveBeenCalledTimes(1)
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)

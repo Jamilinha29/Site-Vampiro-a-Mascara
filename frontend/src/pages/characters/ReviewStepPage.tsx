@@ -201,16 +201,20 @@ export default function ReviewStepPage() {
       })
     : null
   const craftIncome = craftIncomeTierForFamily(primaryFamily)
+  const weaponOrigin =
+    store.species === 'vampiro'
+      ? store.clanName
+      : store.hunterOrderName || store.playableFactionName || store.clanName || store.otherSpeciesType
   const clanWeaponLink =
-    store.species === 'vampiro' &&
-    store.clanName?.trim() &&
-    foldLookup(store.clanName) !== 'caitiff' &&
-    !isCaitiffLineageCondition(store.lineageCondition)
+    weaponOrigin?.trim() &&
+    !(store.species === 'vampiro' && (
+      foldLookup(store.clanName) === 'caitiff' || isCaitiffLineageCondition(store.lineageCondition)
+    ))
       ? (compendium.rules.clanWeaponLinks ?? []).find(
-          (l) =>
-            l.active &&
-            (foldLookup(l.clanKey) === foldLookup(store.clanName) ||
-              foldLookup(l.clanName) === foldLookup(store.clanName)),
+          (link) =>
+            link.active &&
+            (foldLookup(link.clanKey) === foldLookup(weaponOrigin) ||
+              foldLookup(link.clanName) === foldLookup(weaponOrigin)),
         ) ?? null
       : null
 
@@ -260,8 +264,8 @@ export default function ReviewStepPage() {
     ...(clanWeaponLink
       ? [
           {
-            label: `Arma representativa do clã (${clanWeaponLink.clanName})`,
-            value: `${clanWeaponLink.weaponName}${clanWeaponLink.handsText ? ` · ${clanWeaponLink.handsText}` : ''} · entregue no Inventário sem equipar`,
+            label: `Arma representativa (${clanWeaponLink.clanName})`,
+            value: `${clanWeaponLink.weaponName}${clanWeaponLink.weaponRarity ? ` · ${clanWeaponLink.weaponRarity}` : ''}${clanWeaponLink.handsText ? ` · ${clanWeaponLink.handsText}` : ''} · entregue no Inventário sem equipar`,
           },
         ]
       : []),

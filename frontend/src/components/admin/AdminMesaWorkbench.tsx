@@ -759,11 +759,6 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  Trocar mesa · {liveCount}
  </Link>
  ) : null}
- {!live ? (
- <Link to="/admin" className="btn-secondary text-xs">
- Início
- </Link>
- ) : null}
  </div>
  </div>
  {session.status === 'scheduled' ? (
@@ -1538,19 +1533,6 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  ))}
  </div>
  <MesaCoinGrant sessionId={session.id} participant={grantParticipant} live={live} />
- <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/25 pt-3">
- <span className="text-[11px] text-on-surface-variant">
- Pausa / entre atos: creditar renda do Ofício Principal aos sentados.
- </span>
- <button
- type="button"
- className="btn-secondary text-xs"
- disabled={!live || grantCraftIncomeMutation.isPending}
- onClick={() => grantCraftIncomeMutation.mutate()}
- >
- {grantCraftIncomeMutation.isPending ? 'Creditando…' : 'Creditar Renda de Ofício'}
- </button>
- </div>
  </section>
 
  <section className="mesa-panel flex h-full flex-col p-4">

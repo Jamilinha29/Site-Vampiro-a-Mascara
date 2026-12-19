@@ -206,6 +206,18 @@ export type PartyTreasuryItem = {
   addedAt: string
 }
 
+export type PartyTreasuryContractRecord = {
+  id: string
+  characterId: string
+  characterName: string
+  npcName: string
+  npcType: string
+  contractType: string
+  description: string
+  createdAt: string
+  createdBy: string
+}
+
 export type PartyTreasuryState = {
   gold: number
   silver: number
@@ -213,6 +225,7 @@ export type PartyTreasuryState = {
   bloodCoins: number
   sealedContracts: number
   items: PartyTreasuryItem[]
+  contracts?: PartyTreasuryContractRecord[]
 }
 
 export const DEFAULT_PARTY_TREASURY: PartyTreasuryState = {
@@ -222,6 +235,7 @@ export const DEFAULT_PARTY_TREASURY: PartyTreasuryState = {
   bloodCoins: 0,
   sealedContracts: 0,
   items: [],
+  contracts: [],
 }
 
 export type GroupJournalEntry = {
@@ -2839,6 +2853,21 @@ export async function closeMesaEncounter(
     throw new ValidationError('Nenhum beneficiário informado está sentado como jogador.')
   }
 
+  const assignments = defeated.length > 0 ? (input.lootAssignments ?? []) : []
+  for (const assignment of assignments) {
+    if (!assignment.label.trim()) continue
+    if (assignment.target === 'party_treasury') {
+      throw new ValidationError('Espólios de encontro devem ser entregues ao inventário de um personagem.')
+    }
+    const targetSeat = seats.find(
+      (seat) =>
+        seat.characterId === assignment.target || sameEmail(seat.email, assignment.target),
+    )
+    if (!targetSeat) {
+      throw new ValidationError('Selecione um personagem sentado para receber cada espólio.')
+    }
+  }
+
   const xpSummary = computeEncounterXp({
     threats: defeated.map((t) => ({ baseXp: t.baseXp, threatLevel: t.threatLevel })),
     multiplierKey: input.multiplierKey ?? 'padrao',
@@ -2875,59 +2904,37 @@ export async function closeMesaEncounter(
     })
   }
 
-  const assignments = defeated.length > 0 ? (input.lootAssignments ?? []) : []
-
-  const treasuryAdded: PartyTreasuryItem[] = []
   const deliveredLoot: Array<{ label: string; destination: string }> = []
 
   for (const assign of assignments) {
     const label = assign.label.trim()
     if (!label) continue
-    if (assign.target === 'party_treasury') {
-      treasuryAdded.push({
-        id: randomUUID(),
-        label,
-        quantity: 1,
+    const targetSeat = seats.find(
+      (seat) =>
+        seat.characterId === assign.target || sameEmail(seat.email, assign.target),
+    )!
+    await addItemToCharacterInventory({
+      email: targetSeat.email,
+      characterId: targetSeat.characterId,
+      item: {
+        name: label,
+        description: `Espólio de encontro (${defeated.map((d) => d.name).join(', ') || 'Combate'}).`,
         category: 'material',
         rarity: 'comum',
-        source: defeated.map((d) => d.name).join(', ') || 'Encontro',
-        addedAt: now(),
-      })
-      deliveredLoot.push({ label, destination: 'Tesouro do Grupo' })
-    } else {
-      const targetSeat = seats.find(
-        (s) => s.characterId === assign.target || sameEmail(s.email, assign.target),
-      )
-      if (targetSeat) {
-        await addItemToCharacterInventory({
-          email: targetSeat.email,
-          characterId: targetSeat.characterId,
-          item: {
-            name: label,
-            description: `Espólio de encontro (${defeated.map((d) => d.name).join(', ') || 'Combate'}).`,
-            category: 'material',
-            rarity: 'comum',
-            weightKg: 0.2,
-            quantity: 1,
-          },
-          actorEmail: user.email,
-          reason: `Espólio recebido: ${label}`,
-          sessionId,
-        })
-        deliveredLoot.push({ label, destination: targetSeat.characterName })
-      }
-    }
+        weightKg: 0.2,
+        quantity: 1,
+      },
+      actorEmail: user.email,
+      reason: `Espólio recebido: ${label}`,
+      sessionId,
+    })
+    deliveredLoot.push({ label, destination: targetSeat.characterName })
   }
 
   const clearDefeated = input.clearDefeatedThreats !== false
   const defeatedIdSet = new Set(defeated.map((d) => d.id))
   const updatedHandout = await runSessionMutation(async () => {
     const row = handouts.get(ensured.id) ?? ensured
-    const prevTreasury = row.partyTreasury ?? { ...DEFAULT_PARTY_TREASURY, items: [] }
-    const nextTreasury: PartyTreasuryState = {
-      ...prevTreasury,
-      items: [...treasuryAdded, ...(prevTreasury.items ?? [])],
-    }
     const nextSlain = [
       ...(row.monstersSlain ?? []),
       ...defeated.map((d) => ({
@@ -2969,7 +2976,7 @@ export async function closeMesaEncounter(
       ...row,
       monstersSlain: nextSlain,
       participants: nextParticipants,
-      partyTreasury: nextTreasury,
+      partyTreasury: row.partyTreasury ?? { ...DEFAULT_PARTY_TREASURY, items: [], contracts: [] },
       settledThreatIds: [...new Set([...(row.settledThreatIds ?? []), ...defeated.map((d) => d.id)])],
       d5Rights: [...openedRights, ...(row.d5Rights ?? [])],
       sceneThreats: clearDefeated

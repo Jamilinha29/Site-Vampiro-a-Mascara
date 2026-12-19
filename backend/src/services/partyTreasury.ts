@@ -7,11 +7,17 @@ import {
   requireSessionManager,
   updateSessionPartyTreasury,
   type PartyTreasuryItem,
+  type PartyTreasuryContractRecord,
   type PartyTreasuryState,
 } from './chronicleStore.js'
 import { creditCoins, debitCoins, type Coin } from './courtStore.js'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js'
-import { addItemToCharacterInventory, debitCharacterTrackedBalance, removeItemFromCharacterInventory } from './profileStore.js'
+import {
+  addItemToCharacterInventory,
+  creditCharacterTrackedBalance,
+  debitCharacterTrackedBalance,
+  removeItemFromCharacterInventory,
+} from './profileStore.js'
 import { TREASURY_CURRENCY_LABELS, type TreasuryCurrencyKey } from './valdombraRules.js'
 
 const WALLET_COINS = new Set<string>(['gold', 'silver', 'copper'])
@@ -21,21 +27,95 @@ export async function adjustPartyTreasury(
   user: { email: string; role: string; displayName?: string },
   input: {
     currencyDeltas?: Partial<Record<TreasuryCurrencyKey, number>>
-    addItem?: {
-      label: string
-      quantity?: number
-      category?: PartyTreasuryItem['category']
-      rarity?: PartyTreasuryItem['rarity']
-      source?: string
+    issueSealedContracts?: {
+      toCharacterId: string
+      amount: number
     }
-    removeItemId?: string
+    createContract?: {
+      characterId: string
+      npcName: string
+      npcType: string
+      contractType: string
+      description: string
+    }
     note?: string
   },
 ) {
   requireSessionManager(sessionId, user)
   const minted = Object.values(input.currencyDeltas ?? {}).some((value) => typeof value === 'number' && value > 0)
-  if (minted || input.addItem) {
-    throw new ValidationError('O Tesouro não cria saldo, pista ou espólio sem uma origem já existente.')
+  if (minted) {
+    throw new ValidationError('O Tesouro não cria saldo de moedas sem uma origem já existente.')
+  }
+  if (input.issueSealedContracts && input.createContract) {
+    throw new ValidationError('Escolha conceder contratos selados ou registrar um contrato de NPC.')
+  }
+  if (
+    (input.issueSealedContracts || input.createContract) &&
+    Object.values(input.currencyDeltas ?? {}).some((value) => typeof value === 'number' && value !== 0)
+  ) {
+    throw new ValidationError('Execute a ação de contrato separadamente dos ajustes de saldo do Tesouro.')
+  }
+  if (input.issueSealedContracts) {
+    const { toCharacterId, amount } = input.issueSealedContracts
+    const qty = Math.floor(amount)
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new ValidationError('Informe uma quantidade inteira positiva de contratos selados.')
+    }
+    const seat = openSeats(sessionId).find((row) => row.characterId === toCharacterId)
+    if (!seat) throw new NotFoundError('O personagem destinatário precisa estar sentado na sessão.')
+    await creditCharacterTrackedBalance(
+      seat.email,
+      seat.characterId,
+      'sealedContracts',
+      qty,
+      'Contrato selado concedido pelo narrador',
+    )
+    const handout = await ensureHandoutForScheduledSession(sessionId)
+    if (!handout) throw new NotFoundError('Handout da mesa não encontrado.')
+    const summary = `Narrador concedeu ${qty} contrato(s) selado(s) para ${seat.characterName}`
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Narrador',
+      kind: 'system',
+      summary,
+    })
+    return { treasury: handout.partyTreasury, handout, summary }
+  }
+  if (input.createContract) {
+    const data = input.createContract
+    const seat = openSeats(sessionId).find((row) => row.characterId === data.characterId)
+    if (!seat) throw new NotFoundError('O personagem do contrato precisa estar sentado na sessão.')
+    const values = {
+      npcName: data.npcName.trim(),
+      npcType: data.npcType.trim(),
+      contractType: data.contractType.trim(),
+      description: data.description.trim(),
+    }
+    if (Object.values(values).some((value) => !value)) {
+      throw new ValidationError('Preencha NPC, tipo de NPC, tipo de contrato e descrição.')
+    }
+    const contract: PartyTreasuryContractRecord = {
+      id: randomUUID(),
+      characterId: seat.characterId,
+      characterName: seat.characterName,
+      ...values,
+      createdAt: new Date().toISOString(),
+      createdBy: user.displayName?.trim() || user.email,
+    }
+    const { handout, treasury } = await updateSessionPartyTreasury(sessionId, (cur) => ({
+      ...cur,
+      contracts: [contract, ...(cur.contracts ?? [])],
+    }))
+    const summary = `Contrato ${contract.contractType} registrado para ${contract.characterName}, firmado com ${contract.npcName}`
+    await recordSessionAction({
+      sessionId,
+      actorEmail: user.email,
+      characterName: user.displayName || 'Narrador',
+      kind: 'system',
+      summary,
+    })
+    return { treasury, handout, summary }
   }
   const { handout, treasury } = await updateSessionPartyTreasury(sessionId, (cur) => {
     const next: PartyTreasuryState = {
@@ -45,6 +125,7 @@ export async function adjustPartyTreasury(
       bloodCoins: Math.floor(cur.bloodCoins ?? 0),
       sealedContracts: Math.floor(cur.sealedContracts ?? 0),
       items: [...(cur.items ?? [])],
+      contracts: [...(cur.contracts ?? [])],
     }
 
     if (input.currencyDeltas) {
@@ -62,34 +143,19 @@ export async function adjustPartyTreasury(
       }
     }
 
-    if (input.addItem?.label?.trim()) {
-      next.items.unshift({
-        id: randomUUID(),
-        label: input.addItem.label.trim().slice(0, 200),
-        quantity: Math.max(1, Math.floor(input.addItem.quantity ?? 1)),
-        category: input.addItem.category ?? 'trinket',
-        rarity: input.addItem.rarity ?? 'comum',
-        source: input.addItem.source?.trim() || 'Narrador',
-        addedAt: new Date().toISOString(),
-      })
-    }
-
-    if (input.removeItemId) {
-      next.items = next.items.filter((i) => i.id !== input.removeItemId)
-    }
-
     return next
   })
 
+  const summary = input.note?.trim() || 'Tesouro do Grupo atualizado'
   await recordSessionAction({
     sessionId,
     actorEmail: user.email,
     characterName: user.displayName || 'Narrador',
     kind: 'system',
-    summary: input.note?.trim() || 'Tesouro do Grupo atualizado',
-  }).catch(() => undefined)
+    summary,
+  })
 
-  return { treasury, handout }
+  return { treasury, handout, summary }
 }
 
 export async function transferTreasuryOrPlayer(
@@ -192,7 +258,13 @@ export async function transferTreasuryOrPlayer(
     if (input.direction === 'player_to_treasury') {
       if (!fromSeat) throw new NotFoundError('Personagem de origem não encontrado na mesa.')
       if (input.coin === 'bloodCoins' || input.coin === 'sealedContracts') {
-        await debitCharacterTrackedBalance(fromSeat.email, fromSeat.characterId, input.coin, amount)
+        await debitCharacterTrackedBalance(
+          fromSeat.email,
+          fromSeat.characterId,
+          input.coin,
+          amount,
+          `Depósito no Tesouro do Grupo: -${amount} ${coinLabel}`,
+        )
       } else if (WALLET_COINS.has(input.coin)) {
         const coinKey = input.coin as Coin
         const debitRes = await debitCoins(
@@ -237,6 +309,14 @@ export async function transferTreasuryOrPlayer(
         amount,
         `Retirada do Tesouro do Grupo: +${amount} ${coinLabel}`,
         { actorEmail: user.email, sessionId, characterId: toSeat.characterId },
+      )
+    } else if (input.coin === 'bloodCoins' || input.coin === 'sealedContracts') {
+      await creditCharacterTrackedBalance(
+        toSeat.email,
+        toSeat.characterId,
+        input.coin,
+        amount,
+        `Retirada do Tesouro do Grupo: +${amount} ${coinLabel}`,
       )
     } else {
       await addItemToCharacterInventory({
@@ -314,38 +394,7 @@ export async function transferTreasuryOrPlayer(
   }
 
   if (input.direction === 'player_to_treasury') {
-    if (!fromSeat) throw new NotFoundError('Personagem de origem não encontrado na mesa.')
-    const removed = await removeItemFromCharacterInventory({
-      email: fromSeat.email,
-      characterId: fromSeat.characterId,
-      itemId: input.itemId,
-      reason: 'Guardou item no Tesouro do Grupo',
-      sessionId,
-    })
-    const { treasury } = await updateSessionPartyTreasury(sessionId, (cur) => ({
-      ...cur,
-      items: [
-        {
-          id: randomUUID(),
-          label: removed.item.name,
-          quantity: 1,
-          category: removed.item.category,
-          rarity: removed.item.rarity,
-          source: fromSeat.characterName,
-          addedAt: new Date().toISOString(),
-        },
-        ...(cur.items ?? []),
-      ],
-    }))
-    const summary = `${fromSeat.characterName} guardou "${removed.item.name}" no Tesouro do Grupo`
-    await recordSessionAction({
-      sessionId,
-      actorEmail: user.email,
-      characterName: fromSeat.characterName,
-      kind: 'declaration',
-      summary,
-    }).catch(() => undefined)
-    return { summary, treasury }
+    throw new ValidationError('Novos itens não podem ser depositados no Tesouro; redistribua os itens antigos já guardados.')
   }
 
   // player_to_player item transfer

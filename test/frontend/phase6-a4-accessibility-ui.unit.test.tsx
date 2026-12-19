@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CharacterPrintDialog,
   CharacterPrintSheet,
-  type PrintableGrimoireEntry,
 } from '../../frontend/src/components/characters/CharacterPrintSheet'
 import { resolvePrintSpeciesBanner } from '../../frontend/src/components/characters/downloadCharacterSheet'
 import { CloseEncounterModal } from '../../frontend/src/components/admin/CloseEncounterModal'
@@ -63,7 +62,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     vi.restoreAllMocks()
   })
 
-  it('16 & 16.1: exibe nome real para as 6 espécies nos 3 temas, separa XP total/Próximo nível, corrige CA/singular e inclui brasão em todas as folhas', () => {
+  it('16 & 16.1: exibe espécies, deixa campos manuais vazios, mostra moedas pautadas e inclui brasão em todas as folhas', () => {
     const speciesCases: Array<{ species: string; otherSpeciesType?: string; expectedBanner: string }> = [
       { species: 'Vampiro', expectedBanner: 'VAMPÍRICO' },
       { species: 'Humano', expectedBanner: 'MORTAL' },
@@ -92,17 +91,27 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
       )
       expect(screen.queryByText(/OUTRAS RAÇAS/i)).toBeNull()
       expect(screen.getByText('XP total')).toBeTruthy()
-      expect(screen.getByText('185')).toBeTruthy()
       expect(screen.getByText('Próximo nível')).toBeTruthy()
-      expect(screen.getByText(/35 de 50 \(faltam 15\)/)).toBeTruthy()
-      // CA sem base repetida ("13" em vez de "13 — base 13")
-      expect(container.textContent).not.toMatch(/— base \d+/)
+      for (const label of ['Nível', 'Conceito', 'CA', 'HP', 'XP total', 'Próximo nível']) {
+        const line = Array.from(container.querySelectorAll('.g-id .g-line')).find(
+          (item) => item.querySelector('.g-lab')?.textContent === label,
+        )
+        expect(line?.querySelector('.g-val')?.textContent).toBe('')
+      }
+      expect(container.querySelectorAll('.g-coin span')).toHaveLength(3)
+      const hpTrack = container.querySelector('.g-vitals > div .g-track')
+      expect(hpTrack?.querySelector('.g-sq.on')).toBeNull()
+      expect(hpTrack?.querySelector('em')).toBeNull()
+      expect(screen.queryByText('Lore e História')).toBeNull()
+      expect(screen.queryByText(/Grimório/)).toBeNull()
+      expect(screen.queryByText(/Nenhuma .*registrad/i)).toBeNull()
+      expect(screen.queryByText(/Inventário vazio/i)).toBeNull()
       // Especialidade legível em vez de chave bruta "armasBrancas"
       expect(screen.getByText(/Armas Brancas: Espadas Longas/)).toBeTruthy()
       // Singular "1 item"
       expect(screen.getByText('Inventário — 1 item')).toBeTruthy()
-      // Linhas de escrita pautadas (Patrimônio 5, Habilidades 4, História 5 + 6 linhas de tabela no Inventário)
-      expect(container.querySelectorAll('.g-write-line').length).toBeGreaterThanOrEqual(14)
+      // Linhas de escrita pautadas (Patrimônio 5, Habilidades 4 e 6 linhas de tabela no Inventário)
+      expect(container.querySelectorAll('.g-write-line').length).toBeGreaterThanOrEqual(9)
       expect(container.querySelectorAll('tr.g-table-blank').length).toBeGreaterThanOrEqual(6)
       // Brasão no rodapé de CADA página
       const pages = container.querySelectorAll('.gothic-page')
@@ -117,7 +126,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     }
   })
 
-  it('16 & 16.1: pagina dinamicamente 45 itens e 15 rituais sem truncar nenhum item ou ritual, repetindo cabeçalho de tabela e brasão', () => {
+  it('16 & 16.1: pagina dinamicamente o inventário e não inclui grimórios na ficha imprimível', () => {
     const fortyFiveItems = Array.from({ length: 45 }, (_, idx) => ({
       id: `inv-${idx + 1}`,
       name: `Relíquia de Teste #${idx + 1}`,
@@ -126,19 +135,11 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
       quantity: 1,
       weightKg: 0.2,
     }))
-    const fifteenRituals: PrintableGrimoireEntry[] = Array.from({ length: 15 }, (_, idx) => ({
-      id: `rit-${idx + 1}`,
-      name: `Ritual Arcano #${idx + 1}`,
-      magicType: 'Taumaturgia',
-      rarity: 'incomum',
-    }))
-
     const { container } = render(
       <CharacterPrintSheet
         character={makeCharacter({ inventory: fortyFiveItems })}
         playerName="Jogador"
         theme="white"
-        grimoireItems={fifteenRituals}
       />,
     )
 
@@ -147,10 +148,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     // 45º item visível e cabeçalho de tabela repetido em páginas de continuação
     expect(screen.getByText('Relíquia de Teste #45')).toBeTruthy()
     expect(container.querySelectorAll('table.g-table thead').length).toBeGreaterThanOrEqual(2)
-    // Todos os 15 rituais visíveis (sem corte .slice(0, 12))
-    expect(screen.getByText('Ritual Arcano #13')).toBeTruthy()
-    expect(screen.getByText('Ritual Arcano #14')).toBeTruthy()
-    expect(screen.getByText('Ritual Arcano #15')).toBeTruthy()
+    expect(screen.queryByText(/Grimório|Ritual Arcano/)).toBeNull()
     // Rodapé com brasão presente em todas as folhas
     expect(container.querySelectorAll('.g-crest-img').length).toBe(pages.length)
   })
@@ -222,7 +220,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
         theme="white"
         character={makeCharacter()}
         onTheme={vi.fn()}
-        onPrint={vi.fn()}
+        onDownload={vi.fn()}
         onClose={onClosePrint}
       />,
     )

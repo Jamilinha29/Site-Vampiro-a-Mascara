@@ -726,20 +726,24 @@ export const api = {
     sessionId: string,
     body: {
       currencyDeltas?: Partial<Record<'gold' | 'silver' | 'copper' | 'bloodCoins' | 'sealedContracts', number>>
-      addItem?: {
-        label: string
-        quantity?: number
-        category?: 'weapon' | 'armor' | 'elixir' | 'ritual' | 'material' | 'trinket' | 'other'
-        rarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
-        source?: string
+      issueSealedContracts?: {
+        toCharacterId: string
+        amount: number
       }
-      removeItemId?: string
+      createContract?: {
+        characterId: string
+        npcName: string
+        npcType: string
+        contractType: string
+        description: string
+      }
       note?: string
     },
   ) =>
     request<{
       treasury: import('../types/chronicle').PartyTreasuryState
       handout: import('../types/chronicle').SessionHandout
+      summary: string
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/treasury/adjust`, {
       method: 'POST',
       body: JSON.stringify(body),

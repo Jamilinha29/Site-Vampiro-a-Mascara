@@ -154,12 +154,6 @@ export default function CharacterHubPage() {
       })
     : false
 
-  const { data: grimoireData } = useQuery({
-    queryKey: ['character-grimoire', character?.id ?? '', characterClass ?? '', character?.species ?? ''],
-    queryFn: () => api.getCharacterGrimoire(character!.id),
-    enabled: Boolean(character?.id) && canAccessGrimoire,
-  })
-
   useEffect(() => {
     if (character && view === 'grimorio' && !canAccessGrimoire) {
       setSearchParams({ view: 'ficha' }, { replace: true })
@@ -316,7 +310,6 @@ export default function CharacterHubPage() {
           playerName={displayName}
           theme={printTheme}
           stamp={printStamp}
-          grimoireItems={grimoireData?.accessible ? (grimoireData.entries ?? []) : []}
         />
       </div>
       <div className="character-screen space-y-5 pb-8">
@@ -754,11 +747,10 @@ export default function CharacterHubPage() {
           theme={printTheme}
           character={character}
           playerName={displayName}
-          grimoireItems={grimoireData?.accessible ? (grimoireData.entries ?? []) : []}
           downloading={downloadingSheet}
           onTheme={setPrintTheme}
           onClose={() => setPrintOpen(false)}
-          onPrint={() => void handleSheetPdfExport()}
+          onDownload={() => void handleSheetPdfExport()}
         />
       </div>
     </>

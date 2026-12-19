@@ -1,21 +1,16 @@
 import { useRef, type ReactNode } from 'react'
 import type { ProfileCharacterSummary } from '../../types/profile'
-import type { ChronicleEntity } from '../../types/chronicle'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import { ABILITY_GROUPS, ATTRIBUTE_GROUPS } from '../../stores/characterWizardStore'
 import { readSheetStat, SHEET_VIRTUES } from '../../lib/characterSheetStats'
 import { resolveCharacterClass } from '../../lib/characterOptions'
-import { computeArmorClass, sumEquippedBonuses } from '../../lib/equipmentMods'
 import {
   OFFICIAL_APTITUDE_LABELS,
-  canAccessGrimoireTab,
   canonicalizeAptitudeKey,
   getSpeciesTraitsForCharacter,
   getSpecialtyMasteryTier,
   isConditionHidden,
   isVampireSpecies,
-  normalizeCoinsFromTotalBronze,
-  totalBronzeFromCoins,
   virtueLabelsForClass,
 } from '../../lib/valdombraRules'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
@@ -46,12 +41,10 @@ const PAGE2_MAX_SKILLS = 5
 const CONTINUATION_SKILLS_PER_PAGE = 9
 const PAGE2_MAX_INVENTORY = 8
 const CONTINUATION_INVENTORY_PER_PAGE = 22
-const CONTINUATION_GRIMOIRE_PER_PAGE = 20
 
 const INVENTORY_WRITE_ROWS = 6
 const SKILLS_WRITE_LINES = 4
 const PATRIMONY_WRITE_LINES = 5
-const LORE_WRITE_LINES = 5
 
 function sheetAsset(name: 'star' | 'divider' | 'crest', theme: SheetPrintTheme): string {
   return theme === 'dark' ? `/Impressão_A4/${name}-light.png` : `/Impressão_A4/${name}.png`
@@ -75,22 +68,11 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
   return chunks
 }
 
-export type PrintableGrimoireEntry = {
-  id: string
-  name: string
-  description?: string
-  magicType?: string
-  rarity?: string
-  cooldownText?: string
-  metadata?: Record<string, unknown>
-}
-
 type SheetProps = {
   character: ProfileCharacterSummary
   playerName?: string
   theme: SheetPrintTheme
   stamp?: string | null
-  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
 }
 
 function Frame({
@@ -182,7 +164,7 @@ function Band({ children }: { children: string }) {
 }
 
 function IdLine({ label, value }: { label: string; value?: string | number | null }) {
-  const shown = value == null || String(value).trim() === '' ? '—' : String(value).trim()
+  const shown = value == null ? '' : String(value).trim()
   return (
     <p className="g-line">
       <span className="g-lab">{label}</span>
@@ -206,22 +188,22 @@ function FilledTrack({
   current,
   max,
   kind,
+  blank = false,
 }: {
   current: number
   max: number
   kind: 'sq' | 'drop'
+  blank?: boolean
 }) {
   const boxCount = Math.min(10, Math.max(1, Math.floor(max)))
-  const safeCurrent = Math.max(0, Math.floor(current))
+  const safeCurrent = blank ? 0 : Math.max(0, Math.floor(current))
   const filledCount = max > 0 ? Math.min(boxCount, Math.round((safeCurrent / max) * boxCount)) : 0
   return (
-    <span className="g-track" aria-label={`${safeCurrent} de ${Math.floor(max)}`}>
+    <span className="g-track" aria-label={blank ? undefined : `${safeCurrent} de ${Math.floor(max)}`}>
       {Array.from({ length: boxCount }, (_, index) => (
         <i key={index} className={`${kind === 'sq' ? 'g-sq' : 'g-drop'}${index < filledCount ? ' on' : ''}`} />
       ))}
-      <em>
-        {safeCurrent} de {Math.floor(max)}
-      </em>
+      {blank ? null : <em>{safeCurrent} de {Math.floor(max)}</em>}
     </span>
   )
 }
@@ -271,16 +253,6 @@ function PageOne({
   )
   const stats = character.balanceStats ?? {}
   const idn = character.identity
-  const bonuses = sumEquippedBonuses(character.inventory)
-  const ca = computeArmorClass(character, bonuses)
-  const caDisplay = ca.total !== ca.base ? `${ca.total} (base ${ca.base})` : `${ca.total}`
-  const xpCurrent = Math.max(0, Math.floor(character.xp?.current ?? 0))
-  const xpTotal = Math.max(xpCurrent, Math.floor(character.xp?.total ?? xpCurrent))
-  const xpToNext = Math.floor(character.xp?.toNext ?? 100)
-  const nextLevelDisplay =
-    xpToNext <= 0
-      ? 'Nível máximo'
-      : `${xpCurrent} de ${xpToNext} (faltam ${Math.max(0, xpToNext - xpCurrent)})`
   const isVampire = isVampireSpecies(character.species)
   const humanity = readSheetStat(stats, 'humanidade', isVampire ? 0 : 10)
   const classVirtueLabels = virtueLabelsForClass(resolvedClass)
@@ -323,18 +295,18 @@ function PageOne({
               <IdLine label="Crônica" value={idn?.chronicleName || 'Beladona'} />
               <IdLine label="Natureza" value={idn?.nature} />
               <IdLine label="Comportamento" value={idn?.demeanor} />
-              <IdLine label="Conceito" value={idn?.concept} />
+              <IdLine label="Conceito" />
               <IdLine label="Condição social" value={idn?.socialRank} />
-              <IdLine label="Nível" value={character.level} />
+              <IdLine label="Nível" />
             </div>
             <div>
               <IdLine label="Espécie" value={character.species} />
               <IdLine label="Linhagem" value={character.clan} />
               <IdLine label="Classe" value={resolvedClass} />
-              <IdLine label="CA" value={caDisplay} />
-              <IdLine label="HP" value={`${Math.floor(character.hp.current)} de ${Math.floor(character.hp.max)}`} />
-              <IdLine label="XP total" value={xpTotal} />
-              <IdLine label="Próximo nível" value={nextLevelDisplay} />
+              <IdLine label="CA" />
+              <IdLine label="HP" />
+              <IdLine label="XP total" />
+              <IdLine label="Próximo nível" />
             </div>
           </div>
         </div>
@@ -362,7 +334,7 @@ function PageOne({
         <div className="g-vitals">
           <div>
             <strong>HP</strong>
-            <FilledTrack current={character.hp.current} max={character.hp.max} kind="sq" />
+            <FilledTrack current={character.hp.current} max={character.hp.max} kind="sq" blank />
           </div>
           {resources.showWill ? (
             <div>
@@ -422,18 +394,14 @@ function PageOne({
                   </p>
                 )
               })
-            ) : (
-              <p className="g-rule-line">{idn?.craftName || 'Nenhum ofício registrado'}</p>
-            )}
+            ) : idn?.craftName ? <p className="g-rule-line">{idn.craftName}</p> : null}
             {specialtyLines.length > 0 ? (
               specialtyLines.map((line) => (
                 <p key={line} className="g-rule-line">
                   {line}
                 </p>
               ))
-            ) : (
-              <p className="g-rule-line">Nenhuma especialidade de aptidão escolhida.</p>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -541,13 +509,7 @@ function renderInventoryTable(
   )
 }
 
-function buildPrintPages({
-  character,
-  grimoireItems = [],
-}: {
-  character: ProfileCharacterSummary
-  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
-}) {
+function buildPrintPages({ character }: { character: ProfileCharacterSummary }) {
   const resolvedClass = resolveCharacterClass(character)
   const resources = resolveResourceProfile(
     character.species,
@@ -556,13 +518,6 @@ function buildPrintPages({
     character.secondarySubclass,
   )
   const stats = character.balanceStats ?? {}
-  const canAccessGrimoire = canAccessGrimoireTab({
-    species: character.species,
-    characterClass: resolvedClass,
-    subclass: character.subclass,
-    secondarySubclass: character.secondarySubclass,
-    otherSpeciesType: character.identity?.otherSpeciesType ?? null,
-  })
   const speciesTraits = getSpeciesTraitsForCharacter({
     species: character.species,
     characterClass: resolvedClass,
@@ -575,39 +530,24 @@ function buildPrintPages({
   const inventory = character.inventory ?? []
   const studies = character.studyGrants ?? []
   const publicEffects = (character.effects ?? []).filter((e) => !isConditionHidden(e.visibility))
-  const walletCoins = character.wallet
-    ? normalizeCoinsFromTotalBronze(totalBronzeFromCoins(character.wallet))
-    : { gold: 0, silver: 0, bronze: 0 }
-  const loreText = character.identity?.lore?.trim() || ''
+  const backgroundsNote = character.identity?.backgroundsNote?.trim() ?? ''
 
-  const skillsHeading =
-    skills.length === 1 ? 'Habilidades — 1 registrada' : `Habilidades — ${skills.length} registradas`
-  const inventoryHeading =
-    inventory.length === 1 ? 'Inventário — 1 item' : `Inventário — ${inventory.length} itens`
-  const grimoireHeading =
-    grimoireItems.length === 1 ? 'Grimório — 1 registro' : `Grimório — ${grimoireItems.length} registros`
+  const skillsHeading = skills.length
+    ? `Habilidades — ${skills.length} ${skills.length === 1 ? 'registrada' : 'registradas'}`
+    : 'Habilidades'
+  const inventoryHeading = inventory.length
+    ? `Inventário — ${inventory.length} ${inventory.length === 1 ? 'item' : 'itens'}`
+    : 'Inventário'
 
   const fitsCompactTwoPages =
     skills.length <= 3 &&
     inventory.length <= 6 &&
-    (!canAccessGrimoire || grimoireItems.length <= 6) &&
-    studies.length <= 2 &&
-    loreText.length <= 260
+    studies.length <= 2
 
   const page2Skills = fitsCompactTwoPages ? skills : skills.slice(0, PAGE2_MAX_SKILLS)
   const remainingSkills = fitsCompactTwoPages ? [] : skills.slice(PAGE2_MAX_SKILLS)
   const page2Inventory = fitsCompactTwoPages ? inventory : inventory.slice(0, PAGE2_MAX_INVENTORY)
   const remainingInventory = fitsCompactTwoPages ? [] : inventory.slice(PAGE2_MAX_INVENTORY)
-
-  const renderLoreBox = () => (
-    <div className="g-box">
-      <h3>Lore e História</h3>
-      <p className="g-cell-copy whitespace-pre-line">
-        {loreText || 'Nenhuma história pessoal registrada na ficha.'}
-      </p>
-      <RuledWriteLines count={LORE_WRITE_LINES} />
-    </div>
-  )
 
   const renderStudiesBox = () =>
     studies.length > 0 ? (
@@ -625,28 +565,6 @@ function buildPrintPages({
         </div>
       </div>
     ) : null
-
-  const renderGrimoireBox = (
-    items: Array<ChronicleEntity | PrintableGrimoireEntry>,
-    title: string,
-  ) => (
-    <div className="g-box">
-      <h3>{title}</h3>
-      {items.length === 0 ? (
-        <p className="g-cell-copy">Nenhuma magia ou ritual compatível catalogado.</p>
-      ) : (
-        <div className="g-grid-2">
-          {items.map((g) => (
-            <p key={g.id} className="g-rule-line">
-              <strong>{g.name}</strong>
-              {g.magicType ? ` · ${g.magicType}` : ''}
-              {g.rarity ? ` · ${g.rarity}` : ''}
-            </p>
-          ))}
-        </div>
-      )}
-    </div>
-  )
 
   const pageTwoContent = (
     <div className="g-body g-sheet-2">
@@ -690,13 +608,15 @@ function buildPrintPages({
         </div>
         <div className="g-box">
           <h3>Patrimônio e Moedas</h3>
-          <p className="g-rule-line">
-            <strong>Ouro:</strong> {walletCoins.gold} · <strong>Prata:</strong> {walletCoins.silver} ·{' '}
-            <strong>Bronze:</strong> {walletCoins.bronze}
-          </p>
-          <p className="g-cell-copy">
-            {character.identity?.backgroundsNote?.trim() || 'Nenhuma posse ou vínculo detalhado.'}
-          </p>
+          <div className="g-coins" aria-label="Espaço para preencher as moedas">
+            {['Ouro', 'Prata', 'Bronze'].map((coin) => (
+              <div key={coin} className="g-coin">
+                <strong>{coin}:</strong>
+                <span />
+              </div>
+            ))}
+          </div>
+          {backgroundsNote ? <p className="g-cell-copy">{backgroundsNote}</p> : null}
           {publicEffects.length > 0 ? (
             <div className="g-subblock">
               <p className="g-lab g-lab-block">Condições Ativas</p>
@@ -718,11 +638,7 @@ function buildPrintPages({
           {skillsHeading}
           {remainingSkills.length > 0 ? ' (continua)' : ''}
         </h3>
-        {page2Skills.length === 0 ? (
-          <p className="g-cell-copy">Nenhuma habilidade registrada na ficha.</p>
-        ) : (
-          renderSkillRows(page2Skills, resources)
-        )}
+        {page2Skills.length > 0 ? renderSkillRows(page2Skills, resources) : null}
         {remainingSkills.length === 0 ? <RuledWriteLines count={SKILLS_WRITE_LINES} /> : null}
       </div>
 
@@ -731,22 +647,11 @@ function buildPrintPages({
           {inventoryHeading}
           {remainingInventory.length > 0 ? ' (continua)' : ''}
         </h3>
-        {inventory.length === 0 ? (
-          <>
-            <p className="g-cell-copy">Inventário vazio.</p>
-            {renderInventoryTable([], true)}
-          </>
-        ) : (
-          renderInventoryTable(page2Inventory, remainingInventory.length === 0)
-        )}
+        {renderInventoryTable(page2Inventory, remainingInventory.length === 0)}
       </div>
 
       {fitsCompactTwoPages ? (
-        <>
-          {renderLoreBox()}
-          {canAccessGrimoire ? renderGrimoireBox(grimoireItems, grimoireHeading) : null}
-          {renderStudiesBox()}
-        </>
+        renderStudiesBox()
       ) : null}
     </div>
   )
@@ -790,39 +695,11 @@ function buildPrintPages({
       })
     })
 
-    if (canAccessGrimoire && grimoireItems.length > 8) {
+    if (studies.length > 0) {
       continuationPages.push({
-        title: 'História e Registros',
+        title: 'Estudos de Caçador',
         content: (
           <div className="g-body g-sheet-2">
-            {renderLoreBox()}
-            {renderStudiesBox()}
-          </div>
-        ),
-      })
-      const grimoireChunks = chunkArray(grimoireItems, CONTINUATION_GRIMOIRE_PER_PAGE)
-      grimoireChunks.forEach((chunk, index) => {
-        continuationPages.push({
-          title: grimoireChunks.length > 1 ? `Grimório (${index + 1}/${grimoireChunks.length})` : 'Grimório',
-          content: (
-            <div className="g-body g-sheet-2">
-              {renderGrimoireBox(
-                chunk,
-                grimoireChunks.length > 1
-                  ? `${grimoireHeading} — Parte ${index + 1} de ${grimoireChunks.length}`
-                  : grimoireHeading,
-              )}
-            </div>
-          ),
-        })
-      })
-    } else {
-      continuationPages.push({
-        title: canAccessGrimoire ? 'História e Grimório' : 'História e Registros',
-        content: (
-          <div className="g-body g-sheet-2">
-            {renderLoreBox()}
-            {canAccessGrimoire ? renderGrimoireBox(grimoireItems, grimoireHeading) : null}
             {renderStudiesBox()}
           </div>
         ),
@@ -833,12 +710,9 @@ function buildPrintPages({
   return { pageTwoContent, continuationPages, totalPages: 2 + continuationPages.length }
 }
 
-export function CharacterPrintSheet({ character, playerName, theme, stamp, grimoireItems }: SheetProps) {
+export function CharacterPrintSheet({ character, playerName, theme, stamp }: SheetProps) {
   const banner = resolvePrintSpeciesBanner(character)
-  const { pageTwoContent, continuationPages, totalPages } = buildPrintPages({
-    character,
-    grimoireItems,
-  })
+  const { pageTwoContent, continuationPages, totalPages } = buildPrintPages({ character })
 
   return (
     <div className="gothic-sheet" data-theme={theme} data-pages={totalPages}>
@@ -879,22 +753,18 @@ export function CharacterPrintDialog({
   theme,
   character,
   playerName,
-  grimoireItems,
   onTheme,
   onClose,
   onDownload,
-  onPrint,
   downloading = false,
 }: {
   open: boolean
   theme: SheetPrintTheme
   character: ProfileCharacterSummary
   playerName?: string
-  grimoireItems?: Array<ChronicleEntity | PrintableGrimoireEntry>
   onTheme: (theme: SheetPrintTheme) => void
   onClose: () => void
   onDownload?: () => void
-  onPrint?: () => void
   downloading?: boolean
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null)
@@ -902,8 +772,7 @@ export function CharacterPrintDialog({
 
   if (!open) return null
   const banner = resolvePrintSpeciesBanner(character)
-  const { totalPages } = buildPrintPages({ character, grimoireItems })
-  const handlePdfExport = onPrint ?? onDownload
+  const { totalPages } = buildPrintPages({ character })
   return (
     <div
       className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -923,8 +792,8 @@ export function CharacterPrintDialog({
           </h2>
           <p className="mt-1 text-sm text-on-surface-variant">
             Escolha a cor do papel para gerar o PDF A4 ({totalPages} folhas) no modelo{' '}
-            {banner.toLocaleLowerCase('pt-BR')}, com todos os atributos, ofícios, habilidades, inventário, grimório e
-            linhas pautadas prontos para abrir sem internet ou imprimir.
+            {banner.toLocaleLowerCase('pt-BR')}, com atributos, ofícios, habilidades, inventário, antecedentes e
+            linhas pautadas prontos para imprimir.
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cor da ficha">
@@ -960,7 +829,6 @@ export function CharacterPrintDialog({
                 character={character}
                 playerName={playerName}
                 theme={theme}
-                grimoireItems={grimoireItems}
               />
             </div>
           </div>
@@ -973,7 +841,7 @@ export function CharacterPrintDialog({
             type="button"
             className="btn-primary text-xs"
             disabled={downloading}
-            onClick={handlePdfExport}
+            onClick={onDownload}
           >
             <span className="material-symbols-outlined text-sm" aria-hidden="true">picture_as_pdf</span>
             {downloading ? 'Preparando PDF…' : 'Baixar PDF'}

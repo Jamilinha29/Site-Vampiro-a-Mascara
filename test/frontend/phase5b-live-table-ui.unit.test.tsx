@@ -48,6 +48,7 @@ const VAMP_CHAR: ProfileCharacterSummary = {
   createdSkills: [],
   effects: [],
   history: [],
+  wallet: { gold: 3, silver: 2, bronze: 18, bloodCoins: 1, sealedContracts: 2, faeFavors: 0 },
 }
 
 describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Reservas e Mortos (Seções 13–15)', () => {
@@ -156,6 +157,15 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Reser
           },
         ],
         sceneNpcs: [],
+        partyTreasury: {
+          gold: 0,
+          silver: 0,
+          copper: 0,
+          bloodCoins: 0,
+          sealedContracts: 0,
+          items: [],
+          contracts: [],
+        },
         chronicleAmbience: { environment: 'Interior urbano', climate: 'Névoa', moon: 'Minguante', atmosphere: 'Tenso' },
       },
       myBag: { rewards: [] },
@@ -181,9 +191,128 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Reser
     // Sem botões duplicados de Mercado / Inventário e Bancada no rodapé (existem 1 vez no topo)
     expect(screen.getAllByRole('button', { name: /^Mercado$/i })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: /^Glossário$/i })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /^Ferreiro$/i })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /^Leilão$/i })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /^Abrir Ferreiro$/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Abrir Leilão$/i })).toBeNull()
+    expect(screen.getByText(/Consulta fora de combate: role uma reserva de d10 para Prontidão ou Ofício/i)).toBeInTheDocument()
+    expect(screen.getByText(/Narração compartilhada da cena publicada pelo narrador/i)).toBeInTheDocument()
+    expect(screen.getByText(/Saldo pessoal para contribuir: 3 ouro · 2 prata · 18 bronze/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Nenhum item depositado no cofre/i)).toBeNull()
+    expect(screen.queryByText(/Itens antigos · redistribuição do cofre/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Inventário$/i }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
-  it('13.2, 13.4 & 17.2: AdminMesaWorkbench oculta Início ao vivo, filtra Item quebrado/Hostil em Condições em cena e abre prévia em Marcar próxima sessão', async () => {
+  it('17.3: Tesouro vazio não exibe bloco de itens e narrador pode conceder contratos selados ou registrar contrato de NPC', async () => {
+    const { PartyTreasuryPanel } = await import('../../frontend/src/components/session/PartyTreasuryPanel')
+    const adjustSpy = vi.spyOn(api, 'adminAdjustPartyTreasury').mockResolvedValue({
+      treasury: {
+        gold: 0,
+        silver: 0,
+        copper: 0,
+        bloodCoins: 0,
+        sealedContracts: 0,
+        items: [],
+        contracts: [],
+      },
+      handout: {} as never,
+      summary: 'Ação registrada',
+    })
+
+    wrap(
+      <PartyTreasuryPanel
+        sessionId="sess-treasury"
+        treasury={{ gold: 0, silver: 0, copper: 0, bloodCoins: 0, sealedContracts: 0, items: [], contracts: [] }}
+        seats={[
+          {
+            email: 'jog@ci.local',
+            displayName: 'Jogadora',
+            characterId: 'char-treasury',
+            characterName: 'Camilo Brujah',
+            joinedAt: '2026-12-01T18:00:00.000Z',
+          },
+        ]}
+        mode="admin"
+        live
+      />,
+    )
+
+    expect(screen.queryByText(/Nenhum item depositado no cofre/i)).toBeNull()
+    expect(screen.queryByText(/Itens antigos · redistribuição do cofre/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Conceder selados' }))
+    await waitFor(() =>
+      expect(adjustSpy).toHaveBeenNthCalledWith(1, 'sess-treasury', {
+        issueSealedContracts: { toCharacterId: 'char-treasury', amount: 1 },
+      }),
+    )
+
+    fireEvent.change(screen.getByLabelText('Nome do NPC do contrato'), { target: { value: 'Dona Amália' } })
+    fireEvent.change(screen.getByLabelText('Tipo de NPC do contrato'), { target: { value: 'Informante' } })
+    fireEvent.change(screen.getByLabelText('Tipo de contrato do NPC'), { target: { value: 'Busca' } })
+    fireEvent.change(screen.getByLabelText('Descrição do contrato de NPC'), {
+      target: { value: 'Recuperar uma carta no cais.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar contrato do NPC' }))
+    await waitFor(() =>
+      expect(adjustSpy).toHaveBeenNthCalledWith(2, 'sess-treasury', {
+        createContract: {
+          characterId: 'char-treasury',
+          npcName: 'Dona Amália',
+          npcType: 'Informante',
+          contractType: 'Busca',
+          description: 'Recuperar uma carta no cais.',
+        },
+      }),
+    )
+  })
+
+  it('17.3: destino de espólio do encontro é o inventário de um personagem, nunca o Tesouro do Grupo', async () => {
+    const { CloseEncounterModal } = await import('../../frontend/src/components/admin/CloseEncounterModal')
+    wrap(
+      <CloseEncounterModal
+        open
+        session={
+          {
+            id: 'sess-loot',
+            title: 'Sessão',
+            scheduledAt: '2026-12-01T18:00:00.000Z',
+            status: 'open',
+            seats: [
+              {
+                email: 'jog@ci.local',
+                displayName: 'Jogadora',
+                characterId: 'char-loot',
+                characterName: 'Camilo Brujah',
+                joinedAt: '2026-12-01T18:00:00.000Z',
+              },
+            ],
+            createdAt: '2026-12-01T18:00:00.000Z',
+          } as never
+        }
+        threats={
+          [
+            {
+              id: 'dead-threat',
+              name: 'Fera',
+              hpCurrent: 0,
+              hpMax: 10,
+              threatLevel: 1,
+              baseXp: 10,
+              lootItems: ['Presa rara'],
+            },
+          ] as never
+        }
+        onClose={vi.fn()}
+      />,
+    )
+
+    const destination = screen.getByRole('combobox', { name: 'Destino do espólio Presa rara' })
+    expect(destination).toHaveValue('char-loot')
+    expect(screen.queryByRole('option', { name: 'Tesouro do Grupo' })).toBeNull()
+  })
+
+  it('13.2, 13.4 & 17.2: AdminMesaWorkbench não duplica o link Início, filtra condições incompatíveis e abre prévia da próxima sessão', async () => {
     const { AdminMesaWorkbench } = await import('../../frontend/src/components/admin/AdminMesaWorkbench')
     useAuthStore.setState({
       session: { email: 'mestre@ci.local', displayName: 'Mestre', role: 'narrator', accessToken: 'tok-m' } as never,
@@ -203,7 +332,7 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Reser
       sceneThreats: [],
       sceneNpcs: [],
       chronicleAmbience: { environment: 'Interior urbano', climate: 'Névoa', moon: 'Minguante', atmosphere: 'Tenso' },
-      restMode: false,
+      restMode: true,
       round: 1,
       activeTurnIndex: 0,
       initiativeOrder: [],
@@ -238,9 +367,10 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Reser
       />,
     )
 
-    // Sem botão interno "Início" durante sessão aberta (Seção 17.2)
+    // O painel da mesa não repete o link "Início" (Seção 17.2)
     await screen.findByText(/Condições em cena — Personagens/i)
     expect(screen.queryByRole('link', { name: /^Início$/i })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^Creditar Renda de Ofício$/i })).toHaveLength(1)
 
     // Condições inválidas (Item quebrado / Hostil) NÃO aparecem no seletor de PJs; dano só aparece ao escolher Envenenado
     const condSelect = screen.getByLabelText('Condição compatível')

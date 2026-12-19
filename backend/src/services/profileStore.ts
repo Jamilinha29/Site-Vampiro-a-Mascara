@@ -3720,6 +3720,7 @@ export async function debitCharacterTrackedBalance(
   characterId: string,
   key: 'bloodCoins' | 'sealedContracts',
   amount: number,
+  label = 'Depósito no Tesouro do Grupo',
 ) {
   return runProfileMutation(async () => {
     const profile = getProfile(email)
@@ -3740,6 +3741,58 @@ export async function debitCharacterTrackedBalance(
       throw new ValidationError('Saldo insuficiente para esta transferência.')
     }
     character.wallet = { ...wallet, [key]: available - qty }
+    character.walletLedger = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'debit' as const,
+        coin: key,
+        amount: qty,
+        label,
+      },
+      ...(character.walletLedger ?? []),
+    ].slice(0, 120)
+    character.sheetRevision = (character.sheetRevision ?? 0) + 1
+    await commitProfiles([profile])
+    return character.wallet
+  })
+}
+
+export async function creditCharacterTrackedBalance(
+  email: string,
+  characterId: string,
+  key: 'bloodCoins' | 'sealedContracts',
+  amount: number,
+  label: string,
+) {
+  return runProfileMutation(async () => {
+    const profile = getProfile(email)
+    const character = profile?.characters.find((c) => c.id === characterId)
+    if (!profile || !character) throw new NotFoundError('Personagem não encontrado.')
+    const qty = Math.floor(amount)
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new ValidationError('Informe uma quantidade inteira positiva.')
+    }
+    const wallet = character.wallet ?? {
+      gold: 0,
+      silver: 0,
+      bronze: 0,
+      bloodCoins: 0,
+      sealedContracts: 0,
+      faeFavors: 0,
+    }
+    character.wallet = { ...wallet, [key]: Math.floor(wallet[key] ?? 0) + qty }
+    character.walletLedger = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'credit' as const,
+        coin: key,
+        amount: qty,
+        label,
+      },
+      ...(character.walletLedger ?? []),
+    ].slice(0, 120)
     character.sheetRevision = (character.sheetRevision ?? 0) + 1
     await commitProfiles([profile])
     return character.wallet
@@ -5109,7 +5162,7 @@ export function adjustCharacterWalletCoinInMemory(
   coin: 'gold' | 'silver' | 'copper',
   delta: number,
   label: string,
-): { ok: true; wallet: CharacterWallet } | { ok: false; error: string } {
+): { ok: true; wallet: CharacterWallet; conversionNotice?: string } | { ok: false; error: string } {
   const p = getProfile(email)
   if (!p) return { ok: true, wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 } }
   const ch = resolveWalletCharacter(p, characterId)
@@ -5146,7 +5199,7 @@ export function adjustCharacterWalletCoinInMemory(
       },
       ...(ch.walletLedger ?? []),
     ].slice(0, 120)
-    return { ok: true, wallet: { ...w } }
+    return { ok: true, wallet: { ...w }, ...(notice ? { conversionNotice: notice } : {}) }
   }
   const costAmount = Math.abs(intDelta)
   const res = subtractCoinsWithChange(w, { [walletCoin]: costAmount })

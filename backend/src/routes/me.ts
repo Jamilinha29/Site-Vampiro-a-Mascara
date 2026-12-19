@@ -89,6 +89,7 @@ import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { purgeUserNotificationReads } from '../services/notificationStore.js'
 import { listOperationsFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
+import { findActiveRepresentativeWeaponLink } from '../services/rulesState.js'
 import {
   STARTING_CHARACTER_XP,
   adjustCreatedSkillCharge,
@@ -786,42 +787,50 @@ meRouter.post('/characters', async (req, res, next) => {
       )
     }
 
-    // Seção 13.8: entregar 1 cópia automática da arma representativa do clã quando vínculo ativo estiver configurado
-    if (
+    // Seção 13.8: conceder arma representativa compatível com clã, ordem ou facção.
+    const isCaitiffVampire =
       isVampireSpecies(body.species) &&
-      body.clan?.trim() &&
-      foldLookup(body.clan) !== 'caitiff' &&
-      !isCaitiffLineageCondition(normalizedIdentityPatch?.lineageCondition)
-    ) {
-      const targetClanFold = foldLookup(body.clan)
-      const activeClanLink = (rules.clanWeaponLinks ?? []).find(
-        (link) =>
-          link.active &&
-          (foldLookup(link.clanKey) === targetClanFold || foldLookup(link.clanName) === targetClanFold),
-      )
-      if (activeClanLink) {
-        await refreshEntitiesFromDatabase().catch(() => undefined)
-        const weaponEntity = getEntity(activeClanLink.weaponEntityId)
-        if (weaponEntity && weaponEntity.kind === 'equipment') {
-          await grantClanWeaponToCharacter({
-            email: req.user!.email,
-            characterId: created.id,
-            clanKey: activeClanLink.clanKey,
-            actorEmail: req.user!.email,
-            weaponItem: {
-              name: weaponEntity.name,
-              description: weaponEntity.description,
-              category: 'weapon',
-              rarity: weaponEntity.rarity ?? 'comum',
-              weightKg: weaponEntity.weightKg ?? 1.5,
-              status: 'ok',
-              statsLabel: weaponEntity.statsText || weaponEntity.handsText || undefined,
-              durability: { current: 10, max: 10 },
-              sourceEntityId: weaponEntity.id,
-            },
-          })
-        }
+      (foldLookup(body.clan) === 'caitiff' ||
+        isCaitiffLineageCondition(normalizedIdentityPatch?.lineageCondition))
+    const weaponLink = isCaitiffVampire
+      ? null
+      : findActiveRepresentativeWeaponLink([
+          body.clan,
+          normalizedIdentityPatch?.hunterOrderKey,
+          normalizedIdentityPatch?.hunterOrderName,
+          ...body.species.split('·').map((part) => part.trim()),
+        ], rules.clanWeaponLinks ?? [])
+    if (weaponLink) {
+      if (!weaponLink.builtIn) await refreshEntitiesFromDatabase().catch(() => undefined)
+      const weaponEntity =
+        getEntity(weaponLink.weaponEntityId) ??
+        listEntities({ kind: 'equipment' }).find(
+          (entity) => foldLookup(entity.name) === foldLookup(weaponLink.weaponName),
+        )
+      if (!weaponEntity && !weaponLink.builtIn) {
+        throw new ValidationError('A arma representativa configurada não foi encontrada no catálogo.')
       }
+      if (weaponEntity && weaponEntity.kind !== 'equipment') {
+        throw new ValidationError('A referência da arma representativa não é um equipamento.')
+      }
+      await grantClanWeaponToCharacter({
+        email: req.user!.email,
+        characterId: created.id,
+        clanKey: weaponLink.clanKey,
+        actorEmail: req.user!.email,
+        weaponItem: {
+          name: weaponEntity?.name ?? weaponLink.weaponName,
+          description:
+            weaponEntity?.description ?? `Arma representativa de ${weaponLink.clanName}.`,
+          category: 'weapon',
+          rarity: weaponLink.weaponRarity ?? weaponEntity?.rarity ?? 'comum',
+          weightKg: weaponEntity?.weightKg ?? 1.5,
+          status: 'ok',
+          statsLabel: weaponLink.handsText ?? weaponEntity?.statsText ?? weaponEntity?.handsText ?? undefined,
+          durability: { current: 10, max: 10 },
+          ...(weaponEntity ? { sourceEntityId: weaponEntity.id } : {}),
+        },
+      })
     }
 
     const finalChar = getCharacter(req.user!.email, created.id) ?? created

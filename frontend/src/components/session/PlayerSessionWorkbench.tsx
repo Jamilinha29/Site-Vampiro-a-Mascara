@@ -1230,6 +1230,9 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
 
       <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
         <SessionPanel title="Teatro da mente" icon="theater_comedy" className="h-full">
+          <p className="mb-2 text-[11px] text-on-surface-variant">
+            Narração compartilhada da cena publicada pelo narrador; não é um mapa de combate.
+          </p>
           <p className="font-serif text-sm leading-relaxed whitespace-pre-wrap text-on-surface">{teatroText}</p>
           <p className="mt-3 text-xs text-on-surface-variant">Tom: {ambience.atmosphere}</p>
           {(liveBrief?.sceneNpcs?.length ?? 0) > 0 ? (
@@ -1448,49 +1451,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         </div>
       </div>
 
-      <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch" data-mobile-section="inventario">
-        <SessionPanel title="Acesso rápido: Ferreiro, Ofícios e Estudos" icon="hardware" className="h-full">
-          <div className="space-y-3 text-xs">
-            <p className="text-on-surface-variant">
-              Abra o Ferreiro, o Leilão, suas oficinas pessoais ou o Caderno de Estudos sem sair da mesa ou perder o estado do combate.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-primary text-xs" onClick={() => openFerreiroDrawer('comercio')}>
-                Abrir Ferreiro
-              </button>
-              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('encomendar')}>
-                Encomendar peça
-              </button>
-              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('pedidos')}>
-                Ver Pedidos
-              </button>
-              <button type="button" className="btn-secondary text-xs" onClick={() => openFerreiroDrawer('leilao')}>
-                Abrir Leilão
-              </button>
-              <button type="button" className="btn-secondary text-xs" onClick={() => openGlossaryDrawer('studies')}>
-                Bestiário e Estudos
-              </button>
-            </div>
-            {workshopShortcuts.length > 0 ? (
-              <div className="space-y-1.5 border-t border-outline-variant/30 pt-2.5">
-                <p className="text-[10px] font-semibold uppercase text-secondary">Suas oficinas habilitadas</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {workshopShortcuts.map((shortcut) => (
-                    <button
-                      key={shortcut.craftKey}
-                      type="button"
-                      className="btn-secondary px-2.5 py-1 text-xs"
-                      onClick={() => openWorkshopShortcut(shortcut.craftKey)}
-                    >
-                      {shortcut.shortcutLabel} (Nv {shortcut.specialtyLevel})
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </SessionPanel>
-
+      <div className="grid gap-4">
         <SessionPanel title="Ameaças em cena" icon="pest_control" className="h-full">
           {threats.length === 0 ? (
             <p className="text-sm text-on-surface-variant">Nenhum monstro em cena — o mestre adiciona pela mesa.</p>
@@ -1545,6 +1506,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             seats={session?.seats ?? []}
             mode="player"
             myCharacterId={character?.id}
+            personalWallet={character?.wallet}
             live={isLive && !dead && !isSpectator && Boolean(seat)}
           />
         </SessionPanel>
@@ -1568,6 +1530,10 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
               type="button"
               onClick={() => {
                 setMobileTab(id)
+                if (id === 'inventario') {
+                  setDrawerTab('inventory')
+                  return
+                }
                 const section = document.querySelector(`[data-mobile-section="${id}"]`)
                 section?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               }}
@@ -1748,7 +1714,7 @@ function SessionRollBox({
         <div>
           <p className="text-xs font-semibold tracking-wider text-secondary uppercase">Testes rápidos</p>
           <p className="text-[11px] text-on-surface-variant">
-            Soma Atributo + Aptidão/Ofício em dados d10 (sem iniciar combate).
+            Consulta fora de combate: role uma reserva de d10 para Prontidão ou Ofício. Condições e bônus aplicáveis entram no cálculo; não é iniciativa, ataque nem dano.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

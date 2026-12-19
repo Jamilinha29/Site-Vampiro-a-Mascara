@@ -727,7 +727,6 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         createdAt: '2026-11-28T00:00:00.000Z',
       },
     ])
-
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -2215,6 +2214,34 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
         metadata: { tier: 'Baixo Clã', epithet: 'Os Ratos de Esgoto', disciplines: 'Animalismo, Ofuscação, Potência', weakness: 'Aparência 0' },
       },
     ])
+    vi.spyOn(api, 'getCompendium').mockResolvedValue({
+      rules: {
+        version: 1,
+        maxLevel: 20,
+        subclassLevel: 5,
+        startingXp: 0,
+        shopBudgetCopper: 0,
+        updatedAt: '',
+        clanWeaponLinks: [
+          {
+            originType: 'playable_faction',
+            clanKey: 'clã belmont',
+            clanName: 'Clã Belmont',
+            weaponEntityId: 'builtin-weapon:playable_faction:clã-belmont',
+            weaponName: 'Besta de Patrulha das Marchas',
+            weaponRarity: 'comum',
+            active: true,
+            builtIn: true,
+          },
+        ],
+      },
+      attributes: [],
+      abilities: [],
+      crafts: [],
+      resources: [],
+      conditions: [],
+      screens: [],
+    })
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -2230,6 +2257,10 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Elfo')).toBeInTheDocument()
     expect(screen.getByText('Anão')).toBeInTheDocument()
     expect(screen.queryByText(/Fantasma/i)).toBeNull()
+    const factionSelect = await screen.findByRole('combobox', { name: 'Facção ou clã jogável' })
+    await screen.findByRole('option', { name: 'Clã Belmont' })
+    fireEvent.change(factionSelect, { target: { value: 'Clã Belmont' } })
+    expect(useCharacterWizardStore.getState().playableFactionName).toBe('Clã Belmont')
 
     // Switch to Vampiro: High/Low clan groups, clan detail card, collapsible Bloodlines, independent conditions
     fireEvent.click(screen.getByRole('button', { name: /Vampiros/i }))

@@ -401,7 +401,7 @@ function WizardNav({
             name: name.trim(),
             species: speciesFinal,
             clan:
-              state.clanName ??
+              (species === 'outros' ? state.playableFactionName : state.clanName) ??
               (species === 'vampiro' && isCaitiffLineageCondition(state.lineageCondition)
                 ? 'Caitiff'
                 : undefined),

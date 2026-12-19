@@ -339,17 +339,18 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
   if (qty <= 0) return getCourtWallet(email, meta?.characterId)
   let before = '0'
   let after = '0'
+  const conversionNotices: string[] = []
   const adjustment = /estorno|compens/i.test(label)
   const wallet = await runCourtMutation(async () => {
     const profile = getProfile(email)
     const targetCharExists = Boolean(meta?.characterId && profile?.characters.some((c) => c.id === meta.characterId))
     if (meta?.characterId && targetCharExists) {
       const charAfter = adjustCharacterWalletCoinInMemory(email, meta.characterId, coin, qty, label)
+      if (charAfter.ok && charAfter.conversionNotice) conversionNotices.push(charAfter.conversionNotice)
       const unitKey = (coin === 'copper' ? 'bronze' : coin) as 'gold' | 'silver' | 'bronze'
       const afterVal = charAfter.ok ? charAfter.wallet[unitKey] : 0
       before = String(Math.max(0, afterVal - qty))
       after = String(afterVal)
-      pushLedger(email, 'credit', coin, qty, label)
     } else {
       const w = ensureWalletForCredit(email)
       before = String(w[coin])
@@ -359,17 +360,23 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
         if (bronzeGroups > 0) {
           w.copper -= bronzeGroups * 100
           w.silver += bronzeGroups
+          conversionNotices.push(`${bronzeGroups * 100} Bronze convertidos em ${bronzeGroups} Prata`)
         }
         const silverGroups = Math.floor(w.silver / 500)
         if (silverGroups > 0) {
           w.silver -= silverGroups * 500
           w.gold += silverGroups
+          conversionNotices.push(`${silverGroups * 500} Prata convertidos em ${silverGroups} Ouro`)
         }
       }
       after = String(w[coin])
-      pushLedger(email, 'credit', coin, qty, label)
-      adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)
+      const mirroredCharacter = adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)
+      if (mirroredCharacter.ok && mirroredCharacter.conversionNotice) {
+        conversionNotices.push(mirroredCharacter.conversionNotice)
+      }
     }
+    const conversionNotice = [...new Set(conversionNotices)].join('. ')
+    pushLedger(email, 'credit', coin, qty, conversionNotice ? `${label} — ${conversionNotice}` : label)
     await saveCourt()
     await commitProfileIfExists(email)
     return getCourtWallet(email, meta?.characterId)

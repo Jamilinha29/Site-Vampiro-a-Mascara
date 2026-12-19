@@ -10,9 +10,10 @@ import {
   publishEntity,
   resetEntitiesForTests,
   resetSessionsForTests,
+  updateSessionPartyTreasury,
   updateScheduledSession,
 } from '../../backend/src/services/chronicleStore.js'
-import { creditCoins, getCourtWallet, resetCourtForTests } from '../../backend/src/services/courtStore.js'
+import { creditCoins, getCourtWallet, listCourtLedger, resetCourtForTests } from '../../backend/src/services/courtStore.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { ensureProfile, getCharacter, resetProfilesForTests, upsertCharacter } from '../../backend/src/services/profileStore.js'
 import { mergeReferenceKind, resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
@@ -316,7 +317,7 @@ describe('Fase 2 — travas de mesa, durabilidade, subclasse, tesouro e D5', () 
     expect(String(viewed.weaknesses)).not.toContain('Ácido')
   })
 
-  it('converte moeda no crédito e não cria saldo de contrato nem de tesouro', async () => {
+  it('conserva contratos selados no saldo e registra contratos de NPC sem criar itens de bolsa', async () => {
     expect(resolveD5Prize(1, [
       { itemId: 'a', name: 'A', quantity: 1, rarity: 'comum', rank: 1 },
       { itemId: 'b', name: 'B', quantity: 1, rarity: 'raro', rank: 5 },
@@ -335,6 +336,7 @@ describe('Fase 2 — travas de mesa, durabilidade, subclasse, tesouro e D5', () 
     await creditCoins(pEmail, 'copper', 99, 'Troco', { characterId: hero.id })
     await creditCoins(pEmail, 'copper', 1, 'Mais um bronze', { characterId: hero.id })
     expect(getCourtWallet(pEmail, hero.id)).toMatchObject({ silver: 1, bronze: 0 })
+    expect(listCourtLedger(pEmail).some((entry) => entry.label.includes('100 Bronze convertidos em 1 Prata'))).toBe(true)
 
     const session = await createScheduledSession({
       title: 'Cofre',
@@ -360,5 +362,79 @@ describe('Fase 2 — travas de mesa, durabilidade, subclasse, tesouro e D5', () 
       .set('Authorization', `Bearer ${gmToken}`)
       .send({ currencyDeltas: { sealedContracts: 1 } })
     expect(minted.status).toBe(400)
+
+    const issued = await request(app)
+      .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/adjust`)
+      .set('Authorization', `Bearer ${gmToken}`)
+      .send({ issueSealedContracts: { toCharacterId: hero.id, amount: 2 } })
+    expect(issued.status).toBe(200)
+    expect(getCharacter(pEmail, hero.id)?.wallet?.sealedContracts).toBe(2)
+
+    const contributed = await request(app)
+      .post(`/api/v1/content/sessions/${session.id}/treasury/transfer`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ direction: 'player_to_treasury', fromCharacterId: hero.id, coin: 'sealedContracts', amount: 1 })
+    expect(contributed.status).toBe(200)
+    expect(contributed.body.treasury.sealedContracts).toBe(1)
+    expect(getCharacter(pEmail, hero.id)?.wallet?.sealedContracts).toBe(1)
+
+    const withdrawn = await request(app)
+      .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/transfer`)
+      .set('Authorization', `Bearer ${gmToken}`)
+      .send({ direction: 'treasury_to_player', toCharacterId: hero.id, coin: 'sealedContracts', amount: 1 })
+    expect(withdrawn.status).toBe(200)
+    expect(withdrawn.body.treasury.sealedContracts).toBe(0)
+    expect(getCharacter(pEmail, hero.id)?.wallet?.sealedContracts).toBe(2)
+
+    const registered = await request(app)
+      .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/adjust`)
+      .set('Authorization', `Bearer ${gmToken}`)
+      .send({
+        createContract: {
+          characterId: hero.id,
+          npcName: 'Dona Amália',
+          npcType: 'Informante',
+          contractType: 'Busca e entrega',
+          description: 'Recuperar a carta no cais e entregar à contratante.',
+        },
+      })
+    expect(registered.status).toBe(200)
+    expect(registered.body.treasury.contracts[0]).toMatchObject({
+      characterId: hero.id,
+      characterName: hero.name,
+      npcName: 'Dona Amália',
+      npcType: 'Informante',
+      contractType: 'Busca e entrega',
+      description: 'Recuperar a carta no cais e entregar à contratante.',
+    })
+    expect(getCharacter(pEmail, hero.id)?.inventory).toHaveLength(0)
+
+    const legacyItem = {
+      id: 'legacy-treasury-item',
+      label: 'Chave antiga',
+      quantity: 1,
+      category: 'trinket' as const,
+      rarity: 'comum' as const,
+      source: 'Cofre legado',
+      addedAt: new Date().toISOString(),
+    }
+    await updateSessionPartyTreasury(session.id, (current) => ({ ...current, items: [legacyItem] }))
+    const newDeposit = await request(app)
+      .post(`/api/v1/content/sessions/${session.id}/treasury/transfer`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ direction: 'player_to_treasury', fromCharacterId: hero.id, itemId: 'item-p1' })
+    expect(newDeposit.status).toBe(400)
+
+    const legacyWithdrawal = await request(app)
+      .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/transfer`)
+      .set('Authorization', `Bearer ${gmToken}`)
+      .send({
+        direction: 'treasury_to_player',
+        toCharacterId: hero.id,
+        itemId: legacyItem.id,
+      })
+    expect(legacyWithdrawal.status).toBe(200)
+    expect(legacyWithdrawal.body.treasury.items).toHaveLength(0)
+    expect(getCharacter(pEmail, hero.id)?.inventory.some((item) => item.name === 'Chave antiga')).toBe(true)
   })
 })

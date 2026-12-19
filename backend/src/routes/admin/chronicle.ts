@@ -170,7 +170,7 @@ import {
 } from '../../services/catalogSync.js'
 import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
 import { listSessionCareNpcs, performNpcCare, quoteNpcCare, type CareType } from '../../services/npcCare.js'
-import { readRules } from '../../services/rulesState.js'
+import { findActiveRepresentativeWeaponLink, readRules } from '../../services/rulesState.js'
 import { forgetRollsForSession } from '../../services/sessionRolls.js'
 import { publishGlobalShopEvent, publishSessionEvent } from '../../services/sessionRealtime.js'
 import {
@@ -1879,6 +1879,9 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
       active: z.boolean(),
       handsText: z.string().trim().max(80).optional(),
       note: z.string().trim().max(300).optional(),
+      originType: z.enum(['vampire_clan', 'mortal_order', 'playable_faction']).optional(),
+      weaponRarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']).optional(),
+      builtIn: z.boolean().optional(),
     })
     const body = z
       .object({
@@ -1923,7 +1926,7 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
   }
 })
 
-/** Seção 13.8: Prévia e concessão controlada de arma representativa de clã para fichas legadas. */
+/** Seção 13.8: Prévia e concessão controlada de armas representativas para fichas legadas. */
 adminChronicleRouter.get('/clan-weapons/legacy-preview', requireAdmin, async (_req, res, next) => {
   try {
     await Promise.all([syncRulesIfStale(), syncProfilesIfStale(), refreshEntitiesFromDatabase()])
@@ -1942,20 +1945,27 @@ adminChronicleRouter.get('/clan-weapons/legacy-preview', requireAdmin, async (_r
     }> = []
     for (const profile of listProfiles()) {
       for (const ch of profile.characters) {
-        if (ch.deceased || !isVampireSpecies(ch.species) || !ch.clan?.trim()) continue
-        if (foldLookup(ch.clan) === 'caitiff' || isCaitiffLineageCondition(ch.identity?.lineageCondition)) continue
-        const clanFold = foldLookup(ch.clan)
-        const link = activeLinks.find(
-          (l) => foldLookup(l.clanKey) === clanFold || foldLookup(l.clanName) === clanFold,
+        if (ch.deceased) continue
+        if (
+          isVampireSpecies(ch.species) &&
+          (foldLookup(ch.clan) === 'caitiff' || isCaitiffLineageCondition(ch.identity?.lineageCondition))
+        ) continue
+        const link = findActiveRepresentativeWeaponLink(
+          [ch.clan, ch.identity?.hunterOrderKey, ch.identity?.hunterOrderName],
+          activeLinks,
         )
         if (!link) continue
-        const hasCopy = (ch.inventory ?? []).some((i) => i.sourceEntityId === link.weaponEntityId)
+        const hasCopy = (ch.inventory ?? []).some(
+          (item) =>
+            item.sourceEntityId === link.weaponEntityId ||
+            (link.builtIn && foldLookup(item.name) === foldLookup(link.weaponName)),
+        )
         candidates.push({
           email: profile.email,
           ownerName: profile.displayName,
           characterId: ch.id,
           characterName: ch.name,
-          clan: ch.clan,
+          clan: ch.identity?.hunterOrderName || ch.clan || link.clanName,
           weaponEntityId: link.weaponEntityId,
           weaponName: link.weaponName,
           alreadyGranted: Boolean(ch.clanWeaponGrantedKey),
@@ -1989,21 +1999,35 @@ adminChronicleRouter.post('/clan-weapons/legacy-grant', requireAdmin, async (req
           skipped.push({ characterId: ch.id, reason: 'Concessão de arma de clã já registrada nesta ficha.' })
           continue
         }
-        if (ch.deceased || !isVampireSpecies(ch.species) || !ch.clan?.trim()) {
+        if (
+          ch.deceased ||
+          (isVampireSpecies(ch.species) &&
+            (foldLookup(ch.clan) === 'caitiff' || isCaitiffLineageCondition(ch.identity?.lineageCondition)))
+        ) {
           skipped.push({ characterId: ch.id, reason: 'Ficha não elegível.' })
           continue
         }
-        const clanFold = foldLookup(ch.clan)
-        const link = activeLinks.find(
-          (l) => foldLookup(l.clanKey) === clanFold || foldLookup(l.clanName) === clanFold,
+        const link = findActiveRepresentativeWeaponLink(
+          [ch.clan, ch.identity?.hunterOrderKey, ch.identity?.hunterOrderName],
+          activeLinks,
         )
         if (!link) {
-          skipped.push({ characterId: ch.id, reason: 'Sem vínculo ativo configurado para o clã.' })
+          skipped.push({ characterId: ch.id, reason: 'Sem vínculo ativo para o clã, ordem ou facção.' })
           continue
         }
-        const entity = getEntity(link.weaponEntityId)
-        if (!entity || entity.kind !== 'equipment') {
+        const entity =
+          getEntity(link.weaponEntityId) ??
+          (link.builtIn
+            ? listEntities({ kind: 'equipment' }).find(
+                (candidate) => foldLookup(candidate.name) === foldLookup(link.weaponName),
+              )
+            : null)
+        if (!entity && !link.builtIn) {
           skipped.push({ characterId: ch.id, reason: 'Arma vinculada não encontrada no catálogo.' })
+          continue
+        }
+        if (entity && entity.kind !== 'equipment') {
+          skipped.push({ characterId: ch.id, reason: 'A referência vinculada não é um equipamento.' })
           continue
         }
         const result = await grantClanWeaponToCharacter({
@@ -2012,19 +2036,19 @@ adminChronicleRouter.post('/clan-weapons/legacy-grant', requireAdmin, async (req
           clanKey: link.clanKey,
           actorEmail: req.user!.email,
           weaponItem: {
-            name: entity.name,
-            description: entity.description,
+            name: entity?.name ?? link.weaponName,
+            description: entity?.description ?? `Arma representativa de ${link.clanName}.`,
             category: 'weapon',
-            rarity: entity.rarity ?? 'comum',
-            weightKg: entity.weightKg ?? 1.5,
+            rarity: link.weaponRarity ?? entity?.rarity ?? 'comum',
+            weightKg: entity?.weightKg ?? 1.5,
             status: 'ok',
-            statsLabel: entity.statsText || entity.handsText || undefined,
+            statsLabel: link.handsText ?? entity?.statsText ?? entity?.handsText ?? undefined,
             durability: { current: 10, max: 10 },
-            sourceEntityId: entity.id,
+            ...(entity ? { sourceEntityId: entity.id } : {}),
           },
         })
         if (result.granted) {
-          granted.push({ characterId: ch.id, characterName: ch.name, weaponName: entity.name })
+          granted.push({ characterId: ch.id, characterName: ch.name, weaponName: link.weaponName })
         } else {
           skipped.push({ characterId: ch.id, reason: 'Concessão já registrada anteriormente.' })
         }
@@ -2809,7 +2833,7 @@ adminChronicleRouter.post('/sessions/:sessionId/journal', async (req, res, next)
   }
 })
 
-/** Etapa 3.3: Ajustar Tesouro do Grupo (moedas inteiras, pistas ou espólios). */
+/** Ajustar saldos rastreados e registrar contratos de NPC no Tesouro do Grupo. */
 adminChronicleRouter.post('/sessions/:sessionId/treasury/adjust', async (req, res, next) => {
   try {
     const body = z
@@ -2823,20 +2847,28 @@ adminChronicleRouter.post('/sessions/:sessionId/treasury/adjust', async (req, re
             sealedContracts: z.number().int().optional(),
           })
           .optional(),
-        addItem: z
+        issueSealedContracts: z
           .object({
-            label: z.string().trim().min(1).max(200),
-            quantity: z.number().int().min(1).max(999).optional(),
-            category: z.enum(['weapon', 'armor', 'elixir', 'ritual', 'material', 'trinket', 'other']).optional(),
-            rarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']).optional(),
-            source: z.string().max(160).optional(),
+            toCharacterId: z.string().min(1).max(160),
+            amount: z.number().int().min(1).max(999),
           })
           .optional(),
-        removeItemId: z.string().max(160).optional(),
+        createContract: z
+          .object({
+            characterId: z.string().min(1).max(160),
+            npcName: z.string().trim().min(1).max(120),
+            npcType: z.string().trim().min(1).max(120),
+            contractType: z.string().trim().min(1).max(120),
+            description: z.string().trim().min(1).max(1000),
+          })
+          .optional(),
         note: z.string().max(240).optional(),
       })
+      .strict()
       .parse(req.body)
-    res.json(await adjustPartyTreasury(req.params.sessionId, req.user!, body))
+    const result = await adjustPartyTreasury(req.params.sessionId, req.user!, body)
+    publishSessionEvent(req.params.sessionId, 'treasury_update')
+    res.json(result)
   } catch (e) {
     next(e)
   }

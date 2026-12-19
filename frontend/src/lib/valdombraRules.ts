@@ -5166,11 +5166,14 @@ export function evaluateConditionDomainForTarget(params: {
 }
 
 export type ClanWeaponLink = {
+  originType?: 'vampire_clan' | 'mortal_order' | 'playable_faction'
   clanKey: string
   clanName: string
   weaponEntityId: string
   weaponName: string
+  weaponRarity?: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
   active: boolean
+  builtIn?: boolean
   handsText?: string | null
   note?: string | null
   updatedAt?: string

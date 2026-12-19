@@ -53,7 +53,7 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
     const defaults: Record<string, string> = {}
     for (const t of threats) {
       for (const item of t.lootItems ?? []) {
-        defaults[`${t.id}::${item}`] = 'party_treasury'
+        defaults[`${t.id}::${item}`] = openSeats[0]?.characterId ?? ''
       }
     }
     return defaults
@@ -94,7 +94,7 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
       opRef.current ??= crypto.randomUUID()
       const lootAssignments = lootRows.map((row) => ({
         label: row.label,
-        target: lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? 'party_treasury',
+        target: lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? openSeats[0]?.characterId ?? '',
       }))
       return api.adminCloseEncounter(session.id, {
         threatIds: selectedThreats,
@@ -294,6 +294,9 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
             <p className="text-xs font-semibold uppercase text-on-surface-variant">
               Ganhos e espólios dos monstros derrotados · {lootRows.length}
             </p>
+              {openSeats.length === 0 ? (
+                <p className="text-xs text-warning">Sente um personagem à mesa para poder atribuir os espólios.</p>
+              ) : null}
             <ul className="space-y-1.5">
               {lootRows.map((row) => (
                 <li
@@ -307,7 +310,7 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
                   <select
                     aria-label={`Destino do espólio ${row.label}`}
                     className="input-feudal w-48 py-1 pl-2 text-xs normal-case"
-                    value={lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? 'party_treasury'}
+                    value={lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? openSeats[0]?.characterId ?? ''}
                     onChange={(e) =>
                       setLootTargets((prev) => ({
                         ...prev,
@@ -315,7 +318,7 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
                       }))
                     }
                   >
-                    <option value="party_treasury">Tesouro do Grupo</option>
+                    <option value="">Selecione personagem</option>
                     {openSeats.map((s) => (
                       <option key={s.characterId} value={s.characterId}>
                         Inventário · {s.characterName}
@@ -352,7 +355,14 @@ function CloseEncounterModalBody({ session, threats, settledThreatIds = [], onCl
           <button
             type="button"
             className="btn-primary text-xs"
-            disabled={closeMutation.isPending || (selectedPlayers.length === 0 && !closeWithoutXp)}
+            disabled={
+              closeMutation.isPending ||
+              (selectedPlayers.length === 0 && !closeWithoutXp) ||
+              lootRows.some(
+                (row) =>
+                  !(lootTargets[row.key] ?? lootTargets[row.defaultKey] ?? openSeats[0]?.characterId),
+              )
+            }
             onClick={() => closeMutation.mutate()}
           >
             {closeMutation.isPending

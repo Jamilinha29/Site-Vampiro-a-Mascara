@@ -113,6 +113,7 @@ export default function LineageStepPage() {
   const bloodlineName = useCharacterWizardStore((s) => s.bloodlineName)
   const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
   const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const playableFactionName = useCharacterWizardStore((s) => s.playableFactionName)
   const faithOrientation = useCharacterWizardStore((s) => s.faithOrientation)
   const setSpecies = useCharacterWizardStore((s) => s.setSpecies)
   const setClan = useCharacterWizardStore((s) => s.setClan)
@@ -121,6 +122,7 @@ export default function LineageStepPage() {
   const setLineageCondition = useCharacterWizardStore((s) => s.setLineageCondition)
   const setBloodline = useCharacterWizardStore((s) => s.setBloodline)
   const setOtherSpecies = useCharacterWizardStore((s) => s.setOtherSpecies)
+  const setPlayableFaction = useCharacterWizardStore((s) => s.setPlayableFaction)
   const setFaithOrientation = useCharacterWizardStore((s) => s.setFaithOrientation)
 
   const [clanQuery, setClanQuery] = useState('')
@@ -141,6 +143,12 @@ export default function LineageStepPage() {
   const { data: raceCatalog } = useQuery({
     queryKey: ['reference-catalog', 'race'],
     queryFn: () => api.listReferenceCatalog('race'),
+    enabled: species === 'outros',
+  })
+
+  const { data: compendium } = useQuery({
+    queryKey: ['character-creation-compendium'],
+    queryFn: () => api.getCompendium(),
     enabled: species === 'outros',
   })
 
@@ -201,6 +209,9 @@ export default function LineageStepPage() {
   }, [bloodlines, clanName])
 
   const selectedOther = playableOtherRaces.find((o) => o.id === otherSpeciesKind)
+  const playableFactions = (compendium?.rules.clanWeaponLinks ?? []).filter(
+    (link) => link.active && link.originType === 'playable_faction',
+  )
 
   return (
     <CharacterWizardLayout>
@@ -298,6 +309,25 @@ export default function LineageStepPage() {
                 </div>
               </div>
             ) : null}
+            <label className="block max-w-xl text-xs font-bold tracking-wider text-secondary uppercase">
+              Facção ou clã jogável (opcional)
+              <select
+                aria-label="Facção ou clã jogável"
+                className="input-feudal mt-1 w-full text-xs normal-case"
+                value={playableFactionName ?? ''}
+                onChange={(event) => setPlayableFaction(event.target.value || null)}
+              >
+                <option value="">Sem facção ou clã</option>
+                {playableFactions.map((link) => (
+                  <option key={link.clanKey} value={link.clanName}>
+                    {link.clanName}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block font-normal normal-case text-on-surface-variant">
+                Quando houver uma arma representativa aprovada, ela será adicionada ao inventário sem ser equipada.
+              </span>
+            </label>
           </div>
         ) : null}
       </Section>

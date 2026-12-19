@@ -494,9 +494,91 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Arma 
     expect(updated.history?.some((h) => h.detail?.includes('Provação na catedral'))).toBe(true)
   })
 
-  it('13.8 (M10), 14 & 15 Arma de clã configurável (sem fixar os 13 pares), Glamour debita Mana, 40 Bronze na criação normal e 27 Bronze na substituição pós-morte', async () => {
-    // Por padrão, clanWeaponLinks começa vazio (respeita [NÃO FIXAR — AGUARDAR APROVAÇÃO])
-    expect(readRules().clanWeaponLinks).toEqual([])
+  it('13.8 entrega armas padrão de ordens e facções mesmo sem entidades no catálogo', async () => {
+    const defaultLinks = readRules().clanWeaponLinks
+    expect(defaultLinks.filter((link) => link.builtIn)).toHaveLength(36)
+
+    const orderResponse = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', p1Token)
+      .send({
+        name: 'Inquisidor da Aurora',
+        species: 'Humano',
+        characterClass: 'Cavaleiro',
+        level: 1,
+        hp: { current: 12, max: 12 },
+        identityPatch: { hunterOrderKey: 'inquisidores', hunterOrderName: 'Inquisidores' },
+      })
+    expect(orderResponse.status, JSON.stringify(orderResponse.body)).toBe(201)
+    const orderCharacter = orderResponse.body
+    expect(orderCharacter.inventory.some((item: { name: string }) =>
+      item.name === 'Estrela da Manhã dos Inquisidores',
+    )).toBe(true)
+    expect(
+      orderCharacter.inventory.find((item: { name: string }) =>
+        item.name === 'Estrela da Manhã dos Inquisidores',
+      ),
+    ).toMatchObject({ equipped: false })
+
+    const vampireCharacter = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', p1Token)
+      .send({
+        name: 'Brujah da Guarda',
+        species: 'Vampiro',
+        clan: 'Brujah',
+        characterClass: 'Cavaleiro',
+        level: 1,
+        hp: { current: 12, max: 12 },
+        blood: { current: 10, max: 10 },
+      })
+      .expect(201)
+    expect(vampireCharacter.body.inventory.some((item: { name: string }) =>
+      item.name === 'Gládio da Guarda de Valedorn',
+    )).toBe(true)
+
+    const factionCharacter = await request(app)
+      .post('/api/v1/me/characters')
+      .set('Authorization', p2Token)
+      .send({
+        name: 'Guardião Belmont',
+        species: 'Humano',
+        clan: 'Clã Belmont',
+        characterClass: 'Cavaleiro',
+        level: 1,
+        hp: { current: 12, max: 12 },
+      })
+      .expect(201)
+    expect(factionCharacter.body.inventory.some((item: { name: string }) =>
+      item.name === 'Besta de Patrulha das Marchas',
+    )).toBe(true)
+
+    const legacy = await upsertCharacter(P3_EMAIL, {
+      name: 'Belmont legado',
+      species: 'Humano',
+      clan: 'Clã Belmont',
+      characterClass: 'Cavaleiro',
+      level: 1,
+      hp: { current: 12, max: 12 },
+    })
+    const preview = await request(app)
+      .get('/api/v1/admin/chronicle/clan-weapons/legacy-preview')
+      .set('Authorization', adminToken)
+      .expect(200)
+    expect(
+      preview.body.candidates.find((candidate: { characterId: string }) => candidate.characterId === legacy.id),
+    ).toMatchObject({ weaponName: 'Besta de Patrulha das Marchas', alreadyGranted: false })
+    await request(app)
+      .post('/api/v1/admin/chronicle/clan-weapons/legacy-grant')
+      .set('Authorization', adminToken)
+      .send({ characterIds: [legacy.id] })
+      .expect(200)
+    expect(getCharacter(P3_EMAIL, legacy.id)?.inventory?.some((item) =>
+      item.name === 'Besta de Patrulha das Marchas',
+    )).toBe(true)
+  })
+
+  it('13.8 (M10), 14 & 15 permite personalização de armas, Glamour debita Mana, 40 Bronze na criação normal e 27 Bronze na substituição pós-morte', async () => {
 
     // Mestra configura vínculo ativo para Brujah
     const axe = await createEntity({
@@ -658,7 +740,7 @@ describe('Fase 5B — Mesa ao Vivo, NPCs, Agenda, Iniciativa, Condições, Arma 
       .get('/api/v1/admin/chronicle/clan-weapons/legacy-preview')
       .set('Authorization', adminToken)
       .expect(200)
-    expect(legacyPreview.body.activeLinksCount).toBe(1)
+    expect(legacyPreview.body.activeLinksCount).toBe(36)
     const viktorPreview = legacyPreview.body.candidates.find((c: { characterId: string }) => c.characterId === brujahRes.body.id)
     expect(viktorPreview.alreadyGranted).toBe(true)
   })

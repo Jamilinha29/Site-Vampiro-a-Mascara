@@ -13,6 +13,7 @@ import {
   publishEntity,
   resetEntitiesForTests,
   resetSessionsForTests,
+  updateSessionPartyTreasury,
   updateScheduledSession,
 } from '../../backend/src/services/chronicleStore.js'
 import { creditCoins, getCourtWallet, listCourtLedger, resetCourtForTests } from '../../backend/src/services/courtStore.js'
@@ -269,7 +270,7 @@ describe('Funcionalidades Avançadas — Etapa 3: Mentores, Névoa de Informaç�
     expect(negRes.status).toBe(400)
     expect(getCourtWallet(p1Email).gold).toBe(6)
 
-    // Narrador adiciona Moedas de Sangue e Contrato Selado no Tesouro do Grupo
+    // O narrador não pode fabricar moedas ou depositar itens arbitrários no Tesouro.
     const adj = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/adjust`)
       .set('Authorization', `Bearer ${gmToken}`)
@@ -280,7 +281,18 @@ describe('Funcionalidades Avançadas — Etapa 3: Mentores, Névoa de Informaç�
     expect(adj.status).toBe(400)
     expect(adj.body.treasury).toBeUndefined()
 
-    // P1 transfere item da bolsa para o Tesouro do Grupo e depois P2 recebe item do Tesouro
+    const legacyItem = {
+      id: 'legacy-key',
+      label: 'Chave da Cripta',
+      quantity: 1,
+      category: 'trinket' as const,
+      rarity: 'incomum' as const,
+      source: 'Cofre anterior',
+      addedAt: new Date().toISOString(),
+    }
+    await updateSessionPartyTreasury(session.id, (current) => ({ ...current, items: [legacyItem] }))
+
+    // Novos depósitos são recusados; o jogador ainda pode retirar os itens legados.
     const toVault = await request(app)
       .post(`/api/v1/content/sessions/${session.id}/treasury/transfer`)
       .set('Authorization', `Bearer ${p1Token}`)
@@ -289,10 +301,8 @@ describe('Funcionalidades Avançadas — Etapa 3: Mentores, Névoa de Informaç�
         fromCharacterId: c1.id,
         itemId: 'item-p1',
       })
-    expect(toVault.status).toBe(200)
-    expect(getCharacter(p1Email, c1.id)?.inventory.find((i) => i.id === 'item-p1')).toBeUndefined()
-    const vaultedItem = toVault.body.treasury.items.find((i: { label: string }) => i.label === 'Chave da Cripta')
-    expect(vaultedItem).toBeDefined()
+    expect(toVault.status).toBe(400)
+    expect(getCharacter(p1Email, c1.id)?.inventory.find((i) => i.id === 'item-p1')).toBeDefined()
 
     const fromVault = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/treasury/transfer`)
@@ -300,7 +310,7 @@ describe('Funcionalidades Avançadas — Etapa 3: Mentores, Névoa de Informaç�
       .send({
         direction: 'treasury_to_player',
         toCharacterId: c2.id,
-        itemId: vaultedItem.id,
+        itemId: legacyItem.id,
       })
     expect(fromVault.status).toBe(200)
     expect(getCharacter(p2Email, c2.id)?.inventory.some((i) => i.name === 'Chave da Cripta')).toBe(true)

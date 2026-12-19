@@ -52,6 +52,7 @@ type WizardState = {
   bloodlineName: string | null
   otherSpeciesKind: string | null
   otherSpeciesType: string | null
+  playableFactionName: string | null
   faithOrientation: FaithOrientation | null
   faithPath: FaithPathChoice | null
   cathedralId: string | null
@@ -103,6 +104,7 @@ type WizardState = {
   setLineageCondition: (condition: string) => void
   setBloodline: (id: string | null, name: string | null) => void
   setOtherSpecies: (kind: string | null, type?: string | null) => void
+  setPlayableFaction: (name: string | null) => void
   setFaithOrientation: (v: FaithOrientation | null) => void
   setFaithPath: (v: FaithPathChoice | null) => void
   setCathedral: (id: string | null, name: string | null) => void
@@ -288,6 +290,7 @@ const initial = {
   bloodlineName: null as string | null,
   otherSpeciesKind: null as string | null,
   otherSpeciesType: null as string | null,
+  playableFactionName: null as string | null,
   faithOrientation: 'depois' as FaithOrientation | null,
   faithPath: null as FaithPathChoice | null,
   cathedralId: null as string | null,
@@ -351,6 +354,7 @@ export const useCharacterWizardStore = create<WizardState>()(
           bloodlineName: null,
           otherSpeciesKind: null,
           otherSpeciesType: null,
+          playableFactionName: null,
           socialRank: defaultSocialRank(species),
         }),
       setClan: (clanId, clanName) => set({ clanId, clanName }),
@@ -363,6 +367,7 @@ export const useCharacterWizardStore = create<WizardState>()(
           otherSpeciesKind: kind,
           otherSpeciesType: type ?? null,
         }),
+      setPlayableFaction: (playableFactionName) => set({ playableFactionName }),
       setFaithOrientation: (faithOrientation) => {
         if (faithOrientation === 'verdadeira') {
           set({

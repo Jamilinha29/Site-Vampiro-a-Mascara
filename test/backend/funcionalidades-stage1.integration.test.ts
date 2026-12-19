@@ -269,6 +269,20 @@ describe('Funcionalidades Avançadas — Etapa 1: Condições, Economia de Turno
     expect(Number.isInteger(check.xpTotal)).toBe(true)
     expect(Number.isInteger(check.xpPerPlayer)).toBe(true)
 
+    const invalidClose = await request(app)
+      .post(`/api/v1/admin/chronicle/sessions/${session.id}/close-encounter`)
+      .set('Authorization', `Bearer ${gmToken}`)
+      .send({
+        threatIds: [threatId],
+        multiplierKey: 'boss',
+        playerCharacterIds: [c1.id, c2.id],
+        lootAssignments: [{ label: 'Núcleo de Brasa', target: 'party_treasury' }],
+        clearDefeatedThreats: true,
+      })
+    expect(invalidClose.status).toBe(400)
+    expect(getCharacter(p1Email, c1.id)?.level).toBe(1)
+    expect(getCharacter(p2Email, c2.id)?.level).toBe(1)
+
     const closeRes = await request(app)
       .post(`/api/v1/admin/chronicle/sessions/${session.id}/close-encounter`)
       .set('Authorization', `Bearer ${gmToken}`)
@@ -277,7 +291,7 @@ describe('Funcionalidades Avançadas — Etapa 1: Condições, Economia de Turno
         multiplierKey: 'boss',
         playerCharacterIds: [c1.id, c2.id],
         lootAssignments: [
-          { label: 'Núcleo de Brasa', target: 'party_treasury' },
+          { label: 'Núcleo de Brasa', target: c2.id },
           { label: 'Coroa Queimada', target: c1.id },
         ],
         clearDefeatedThreats: true,
@@ -286,7 +300,7 @@ describe('Funcionalidades Avançadas — Etapa 1: Condições, Economia de Turno
     expect(closeRes.body.xp.xpTotal).toBe(202)
     expect(closeRes.body.xp.xpPerPlayer).toBe(101)
     expect(closeRes.body.handout.sceneThreats).toHaveLength(0)
-    expect(closeRes.body.handout.partyTreasury.items.some((i: { label: string }) => i.label === 'Núcleo de Brasa')).toBe(true)
+    expect(closeRes.body.handout.partyTreasury.items.some((i: { label: string }) => i.label === 'Núcleo de Brasa')).toBe(false)
 
     const updatedC1 = getCharacter(p1Email, c1.id)
     const updatedC2 = getCharacter(p2Email, c2.id)
@@ -294,5 +308,6 @@ describe('Funcionalidades Avançadas — Etapa 1: Condições, Economia de Turno
     expect(updatedC1!.level).toBeGreaterThan(1)
     expect(updatedC2!.level).toBeGreaterThan(1)
     expect(updatedC1!.inventory.some((item) => item.name === 'Coroa Queimada')).toBe(true)
+    expect(updatedC2!.inventory.some((item) => item.name === 'Núcleo de Brasa')).toBe(true)
   })
 })
