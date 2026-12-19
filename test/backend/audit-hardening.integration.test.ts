@@ -221,6 +221,7 @@ describe('audit security & domain hardening regressions', () => {
     expect(createRes.body.vitals?.locked).toBe(true)
     expect(createRes.body.balanceStats?.forca).toBe(3)
     const charId = createRes.body.id as string
+    const initialInventory = getCharacter(PLAYER_EMAIL, charId)?.inventory ?? []
 
     // Player cannot overwrite/forge inventory via PATCH /me/characters/:id (Etapa 15)
     const forgeAttempt = await request(app)
@@ -239,7 +240,7 @@ describe('audit security & domain hardening regressions', () => {
         ],
       })
     expect(forgeAttempt.status).toBe(403)
-    expect(getCharacter(PLAYER_EMAIL, charId)?.inventory).toHaveLength(0)
+    expect(getCharacter(PLAYER_EMAIL, charId)?.inventory).toEqual(initialInventory)
 
     // Legitimately seed a broken owned item on the server
     const existingChar = getCharacter(PLAYER_EMAIL, charId)!
