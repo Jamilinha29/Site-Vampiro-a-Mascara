@@ -32,24 +32,15 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  const [notifyChronicle, setNotifyChronicle] = useState(p.notifyChronicle ?? true)
  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null)
 
+ const bioLength = bio.trim().length
+ const bioTooLong = bioLength > 500
+
  const save = useMutation({
  mutationFn: async () => {
- const accountPatch: { displayName?: string; handle?: string } = {}
- if (displayName.trim() !== profile.displayName) {
- accountPatch.displayName = displayName.trim()
+ if (bioTooLong) {
+ throw new Error('A biografia deve ter no máximo 500 caracteres.')
  }
- if (handle.trim() !== profile.handle) {
- accountPatch.handle = handle.trim()
- }
- if (accountPatch.displayName !== undefined || accountPatch.handle !== undefined) {
- const updatedAccount = await api.patchMeAccount(accountPatch)
- setDisplayName(updatedAccount.displayName)
- setHandle(updatedAccount.handle)
- if (session && updatedAccount.displayName) {
- updateSession({ displayName: updatedAccount.displayName })
- }
- }
- await api.patchMePreferences({
+ const payload: Parameters<typeof api.patchMeSettings>[0] = {
  courtTitle: courtTitle.trim() || null,
  chronicleSlogan: chronicleSlogan.trim() || null,
  archiveFocus: archiveFocus.trim() || null,
@@ -57,11 +48,24 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  bio: bio.trim() || null,
  notifySessions,
  notifyChronicle,
- })
+ }
+ if (displayName.trim() !== profile.displayName) {
+ payload.displayName = displayName.trim()
+ }
+ if (handle.trim() !== profile.handle) {
+ payload.handle = handle.trim()
+ }
+ const updated = await api.patchMeSettings(payload)
+ setDisplayName(updated.displayName)
+ setHandle(updated.handle)
+ if (session && updated.displayName) {
+ updateSession({ displayName: updated.displayName })
+ }
  },
  onSuccess: () => {
  setFeedback({ text: 'Configurações salvas.', isError: false })
  void qc.invalidateQueries({ queryKey: ['me-profile'] })
+ void qc.invalidateQueries({ queryKey: ['me-notifications'] })
  },
  onError: (e: Error) => {
  void qc.invalidateQueries({ queryKey: ['me-profile'] })
@@ -150,13 +154,24 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  />
  </label>
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
- Biografia do narrador
+ <span className="flex items-center justify-between gap-2">
+ <span>Biografia do narrador</span>
+ <span className={`font-mono text-[11px] normal-case ${bioTooLong ? 'font-semibold text-error' : 'text-text-muted'}`}>
+ {bioLength}/500
+ </span>
+ </span>
  <textarea
- className="input-feudal textarea-compact mt-1"
+ className={`input-feudal textarea-compact mt-1 ${bioTooLong ? 'border-error/70' : ''}`}
  value={bio}
  onChange={(e) => setBio(e.target.value)}
  placeholder="Estilo de condução, temas preferidos, limites da mesa…"
+ aria-invalid={bioTooLong}
  />
+ {bioTooLong ? (
+ <span className="mt-1 block text-[11px] normal-case text-error">
+ Reduza a biografia para até 500 caracteres antes de salvar.
+ </span>
+ ) : null}
  </label>
  </div>
  </Block>
@@ -187,7 +202,7 @@ function AdminSettingsForm({ profile }: { profile: UserProfile }) {
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={save.isPending || displayName.trim().length < 2 || handle.trim().length < 3}
+ disabled={save.isPending || bioTooLong || displayName.trim().length < 2 || handle.trim().length < 3}
  onClick={() => save.mutate()}
  >
  {save.isPending ? 'Salvando…' : 'Salvar configurações'}

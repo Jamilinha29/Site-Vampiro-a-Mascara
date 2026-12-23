@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import {
   ATTRIBUTE_KEYS,
   CHARACTER_CLASS_OPTIONS,
@@ -110,6 +110,17 @@ type WizardState = {
   setCathedral: (id: string | null, name: string | null) => void
   setSocialRank: (v: string | null) => void
   setCharacterClass: (v: string | null) => void
+  applyServerRollConversion: (converted: {
+    draftRollToken: string
+    characterClass: string
+    hpDie: string
+    hpRoll: number | null
+    manaDie: string
+    manaRoll: number | null
+    caDie: string | null
+    caBaseRoll: number | null
+  }) => void
+  clearExpiredRollsPreservingDraft: () => void
   setCraft: (key: string | null, name: string | null) => void
   toggleCraftFamily: (family: string) => {
     action: 'added' | 'removed' | 'cap_reached'
@@ -336,6 +347,63 @@ const initial = {
   selectedBlock: null as SelectedWizardBlock | null,
 }
 
+function resolveWizardScopeKey(): string {
+  if (typeof window === 'undefined') return 'beladona-character-wizard:anon'
+  try {
+    const raw =
+      window.localStorage.getItem('beladona-auth') ??
+      window.sessionStorage.getItem('beladona-auth')
+    if (raw) {
+      const parsed = JSON.parse(raw) as { state?: { session?: { email?: string; userId?: string } | null } }
+      const owner = parsed?.state?.session?.userId || parsed?.state?.session?.email
+      if (owner) return `beladona-character-wizard:${owner.trim().toLowerCase()}`
+    }
+  } catch {
+    // fallback anon
+  }
+  return 'beladona-character-wizard:anon'
+}
+
+export function isWizardDraftSessionScoped(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    const hasLocal = Boolean(window.localStorage.getItem('beladona-auth'))
+    const hasSession = Boolean(window.sessionStorage.getItem('beladona-auth'))
+    return hasSession && !hasLocal
+  } catch {
+    return false
+  }
+}
+
+const scopedWizardStorage: StateStorage = {
+  getItem: (_name) => {
+    if (typeof window === 'undefined') return null
+    const key = resolveWizardScopeKey()
+    if (isWizardDraftSessionScoped()) {
+      return window.sessionStorage.getItem(key)
+    }
+    return window.localStorage.getItem(key) ?? window.localStorage.getItem('beladona-character-wizard')
+  },
+  setItem: (_name, value) => {
+    if (typeof window === 'undefined') return
+    const key = resolveWizardScopeKey()
+    if (isWizardDraftSessionScoped()) {
+      window.sessionStorage.setItem(key, value)
+      window.localStorage.removeItem(key)
+      window.localStorage.removeItem('beladona-character-wizard')
+    } else {
+      window.localStorage.setItem(key, value)
+    }
+  },
+  removeItem: (_name) => {
+    if (typeof window === 'undefined') return
+    const key = resolveWizardScopeKey()
+    window.sessionStorage.removeItem(key)
+    window.localStorage.removeItem(key)
+    window.localStorage.removeItem('beladona-character-wizard')
+  },
+}
+
 export const useCharacterWizardStore = create<WizardState>()(
   persist(
     (set, get) => ({
@@ -415,7 +483,8 @@ export const useCharacterWizardStore = create<WizardState>()(
           const oldSides = dieSidesFromNotation(oldDie) ?? 8
           const newSides = dieSidesFromNotation(newDie) ?? 8
           if (oldSides <= 0 || newSides <= 0) return null
-          return Math.max(1, Math.min(newSides, Math.floor((val * newSides) / oldSides)))
+          // R11: mesma regra arredondada do servidor até resposta canônica de /creation-roll/convert
+          return Math.max(1, Math.min(newSides, Math.round((val * newSides) / oldSides)))
         }
         const nextHp = rescale(prev.hpRoll, oldProfile?.hpDie ?? prev.hpDie, nextProfile?.hpDie ?? '1d8')
         const nextMana = rescale(prev.manaRoll, oldProfile?.manaDie ?? prev.manaDie, nextProfile?.manaDie ?? '1d8')
@@ -434,6 +503,37 @@ export const useCharacterWizardStore = create<WizardState>()(
           virtues: initialVirtuesForClass(characterClass),
         })
       },
+      applyServerRollConversion: (converted) =>
+        set({
+          draftRollToken: converted.draftRollToken,
+          characterClass: converted.characterClass,
+          hpDie: converted.hpDie,
+          hpRoll: converted.hpRoll,
+          hpValue: converted.hpRoll,
+          hpRolledLocked: converted.hpRoll != null,
+          manaDie: converted.manaDie,
+          manaRoll: converted.manaRoll,
+          manaValue: converted.manaRoll,
+          manaRolledLocked: converted.manaRoll != null,
+          caDie: converted.caDie,
+          caBaseRoll: converted.caBaseRoll,
+          caValue: converted.caBaseRoll,
+          caRolledLocked: converted.caBaseRoll != null,
+          virtues: initialVirtuesForClass(converted.characterClass),
+        }),
+      clearExpiredRollsPreservingDraft: () =>
+        set({
+          draftRollToken: null,
+          hpRoll: null,
+          hpValue: null,
+          hpRolledLocked: false,
+          manaRoll: null,
+          manaValue: null,
+          manaRolledLocked: false,
+          caBaseRoll: null,
+          caValue: null,
+          caRolledLocked: false,
+        }),
       setCraft: (craftKey, craftName) => set({ craftKey, craftName }),
       toggleCraftFamily: (family) => {
         const canonical = resolveCanonicalCraftFamily(family) ?? family.trim()
@@ -608,6 +708,7 @@ export const useCharacterWizardStore = create<WizardState>()(
     }),
     {
       name: 'beladona-character-wizard',
+      storage: createJSONStorage(() => scopedWizardStorage),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<WizardState>
         const merged = { ...currentState, ...persisted }

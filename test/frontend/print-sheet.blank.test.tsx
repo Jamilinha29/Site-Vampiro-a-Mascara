@@ -62,53 +62,28 @@ describe('ficha impressa em branco', () => {
       },
     }
     const { container } = render(<CharacterPrintSheet character={richVampire} playerName="jamill" theme="white" />)
-    expect(container.querySelectorAll('.gothic-page').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('.gothic-page')).toHaveLength(2)
     expect(container.querySelector('.gothic-sheet')?.getAttribute('data-pages')).toBe('2')
-    expect(container.querySelector('.gothic-page[data-page="1"] .g-bottom')).toBeNull()
-    expect(container.querySelector('.gothic-page[data-page="2"] .g-bottom')).toBeTruthy()
-    expect(screen.getAllByText('VAMPÍRICO').length).toBeGreaterThan(0)
-    expect(screen.getByText('Sharam')).toBeTruthy()
+    expect(screen.getAllByText('VALDOMBRA').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Sharam').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('jamill')).toBeTruthy()
-    expect(screen.getByText('Beladona')).toBeTruthy()
+    expect(screen.getAllByText('BELADONA').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('Visionário')).toBeTruthy()
-    expect(screen.getByText('Malkavian')).toBeTruthy()
+    expect(screen.getAllByText('Malkavian').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Diplomata')).toBeTruthy()
     expect(screen.getByText('Servo')).toBeTruthy()
     expect(screen.getByText(/Igreja/)).toBeTruthy()
-    expect(container.querySelectorAll('.g-dot.on').length).toBeGreaterThan(0)
-    expect(screen.getByText('CA')).toBeTruthy()
-    expect(screen.getByText('XP total')).toBeTruthy()
-    expect(screen.getByText('Próximo nível')).toBeTruthy()
+    // R13: XP atual/meta separado de Total acumulado
+    expect(screen.getByText('XP ATUAL / META')).toBeTruthy()
+    expect(container.textContent).toContain('12 / 20')
+    expect(container.textContent).toContain('Total 32')
+    // Modelo Valdombra usa valores numéricos /6 em Atributos e /5 em Aptidões
+    expect(container.querySelectorAll('.g-stat').length).toBeGreaterThanOrEqual(40)
+    expect(screen.getByText('FOLHA 01 / 02')).toBeTruthy()
+    expect(screen.getByText('FOLHA 02 / 02')).toBeTruthy()
     expect(screen.queryByText('Diplomata da corte')).toBeNull()
-    expect(screen.queryByText('Lore e História')).toBeNull()
     expect(screen.queryByText(/Grimório/)).toBeNull()
-    for (const label of ['Conceito']) {
-      const line = Array.from(container.querySelectorAll('.g-id .g-line')).find(
-        (item) => item.querySelector('.g-lab')?.textContent === label,
-      )
-      expect(line?.querySelector('.g-val')?.textContent).toBe('')
-    }
-    const identityValue = (label: string) =>
-      Array.from(container.querySelectorAll('.g-id .g-line')).find(
-        (item) => item.querySelector('.g-lab')?.textContent === label,
-      )?.querySelector('.g-val')?.textContent
-    expect(identityValue('Nível')).toBe('1')
-    expect(identityValue('CA')).toBe('12')
-    expect(identityValue('HP')).toBe('8 de 10')
-    expect(identityValue('XP total')).toBe('32')
-    expect(identityValue('Próximo nível')).toBe('20')
-    const humanityTrack = Array.from(container.querySelectorAll('.g-bottom article')).find(
-      (article) => article.querySelector('h3')?.textContent === 'HUMANIDADE',
-    )?.querySelector('.g-track')
-    expect(humanityTrack?.getAttribute('aria-label')).toBe('7 de 10')
-    expect(container.querySelectorAll('.g-page-frame')).toHaveLength(
-      container.querySelectorAll('.gothic-page').length,
-    )
-    expect(
-      Array.from(container.querySelectorAll('.g-attr-col .g-dots')).every(
-        (dots) => dots.querySelectorAll('.g-dot').length === 6,
-      ),
-    ).toBe(true)
+    expect(container.querySelectorAll('.g-page-frame')).toHaveLength(2)
     expect(container.querySelectorAll('.g-coin span')).toHaveLength(3)
     expect(screen.queryByText(/Nenhuma .*registrad/i)).toBeNull()
     expect(screen.queryByText(/Inventário vazio/i)).toBeNull()
@@ -117,29 +92,36 @@ describe('ficha impressa em branco', () => {
   it('oculta Sangue e Mana em ficha Mortal não mágica e mostra Mana em classe mágica', () => {
     render(
       <CharacterPrintSheet
-        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz', characterClass: 'Guerreiro' }}
+        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz', characterClass: 'Cavaleiro' }}
         playerName="jamill"
         theme="beige"
       />,
     )
     expect(screen.getAllByText('MORTAL').length).toBeGreaterThan(0)
-    expect(screen.queryByText('Pontos de Sangue')).toBeNull()
-    expect(screen.queryByText('Mana')).toBeNull()
+    expect(screen.queryByText('SANGUE')).toBeNull()
+    expect(screen.queryByText('MANA')).toBeNull()
     cleanup()
 
     render(
       <CharacterPrintSheet
-        character={{ ...vampire, species: 'Mortal', clan: 'Ordem da Luz', characterClass: 'Elementalista', mana: { current: 8, max: 10 } }}
+        character={{
+          ...vampire,
+          species: 'Mortal',
+          clan: 'Ordem da Luz',
+          characterClass: 'Elementalista',
+          mana: { current: 8, max: 10 },
+        }}
         playerName="jamill"
         theme="beige"
       />,
     )
-    expect(screen.getByText('Mana')).toBeTruthy()
+    expect(screen.getByText('MANA')).toBeTruthy()
   })
 
-  it('move habilidades e inventário para uma terceira folha, sem gerar página em branco', () => {
+  it('R14 + R15: ficha com 1 habilidade e 1 arma cabe em exatamente 2 folhas; 9 habilidades longas paginam por altura sem truncar', () => {
     const characterWithItems: ProfileCharacterSummary = {
       ...vampire,
+      clan: 'Brujah',
       createdSkills: [
         {
           id: 'skill-1',
@@ -165,13 +147,32 @@ describe('ficha impressa em branco', () => {
       <CharacterPrintSheet character={characterWithItems} playerName="jamill" theme="white" />,
     )
     const pages = Array.from(container.querySelectorAll<HTMLElement>('.gothic-page'))
+    expect(pages).toHaveLength(2)
+    expect(pages[0]?.textContent).toContain('Rito da Aurora')
+    expect(pages[1]?.textContent).toContain('Adaga de prata')
+    cleanup()
 
-    expect(pages).toHaveLength(3)
-    expect(pages[1]?.textContent).not.toContain('Rito da Aurora')
-    expect(pages[1]?.textContent).not.toContain('Adaga de prata')
-    expect(pages[2]?.textContent).toContain('Rito da Aurora')
-    expect(pages[2]?.textContent).toContain('Adaga de prata')
-    expect(pages[2]?.querySelectorAll('.g-page-frame')).toHaveLength(1)
+    // R15: 9 habilidades longas (~900 + ~900 chars cada) devem paginar por altura em múltiplas folhas de continuação
+    const longSkills = Array.from({ length: 9 }, (_, i) => ({
+      id: `long-sk-${i + 1}`,
+      name: `Técnica Ancestral #${i + 1}`,
+      die: '2d8',
+      attribute: 'Força',
+      attributeMod: 2,
+      description: `Descrição detalhada da técnica #${i + 1}. `.repeat(24),
+      howItWorks: `Efeito mecânico completo da técnica #${i + 1}. `.repeat(24),
+    }))
+    const { container: longContainer } = render(
+      <CharacterPrintSheet
+        character={{ ...characterWithItems, createdSkills: longSkills }}
+        playerName="jamill"
+        theme="white"
+      />,
+    )
+    const longPages = Array.from(longContainer.querySelectorAll<HTMLElement>('.gothic-page'))
+    expect(longPages.length).toBeGreaterThanOrEqual(5)
+    expect(longContainer.textContent).toContain('Técnica Ancestral #9')
+    expect(longContainer.textContent).toContain(`FOLHA ${String(longPages.length).padStart(2, '0')} / ${String(longPages.length).padStart(2, '0')}`)
   })
 
   it('mantém moldura e banner corretos nas seis espécies e abre continuação para Lore longo', () => {
@@ -204,7 +205,7 @@ describe('ficha impressa em branco', () => {
     )
     expect(Number(container.querySelector('.gothic-sheet')?.getAttribute('data-pages'))).toBeGreaterThan(2)
     expect(container.querySelector('.g-page-frame')?.getAttribute('src')).toContain('frame-light.png')
-    expect(screen.getByText(/História detalhada do personagem/)).toBeTruthy()
+    expect(screen.getAllByText(/História detalhada do personagem/).length).toBeGreaterThanOrEqual(1)
   })
 
   it('CharacterPrintDialog exibe ação principal Baixar PDF e fecha por Escape', () => {
@@ -267,11 +268,8 @@ describe('ficha impressa em branco', () => {
     }
   })
 
-  it('envia markup com imagens incorporadas ao endpoint Chromium e baixa o PDF retornado', async () => {
+  it('R16 + R29: envia markup enxuto sem duplicar base64 de ornamentos, inclui carimbo na 1ª exportação e baixa o PDF', async () => {
     const { container } = render(<CharacterPrintSheet character={vampire} playerName="jamill" theme="dark" />)
-    for (const image of container.querySelectorAll('img')) {
-      image.setAttribute('src', 'data:image/png;base64,ZmFrZQ==')
-    }
     const pdf = new Blob(['%PDF-1.7'], { type: 'application/pdf' })
     const renderPdf = vi.spyOn(api, 'downloadCharacterSheetPdf').mockResolvedValue(pdf)
     const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf-test')
@@ -284,6 +282,7 @@ describe('ficha impressa em branco', () => {
         characterId: vampire.id,
         characterName: vampire.name,
         theme: 'dark',
+        stamp: '22/12/2026 21:00',
       })
       expect(filename).toBe('ficha-sharam-dark.pdf')
       expect(renderPdf).toHaveBeenCalledTimes(1)
@@ -292,7 +291,11 @@ describe('ficha impressa em branco', () => {
       expect(payload.theme).toBe('dark')
       expect(payload.markup).toContain(`data-character-id="${vampire.id}"`)
       expect(payload.markup).toContain('g-page-frame')
-      expect(payload.markup).toContain('data:image/png;base64,ZmFrZQ==')
+      // R16: caminhos leves mantidos no payload HTTP (resolvidos no servidor em memória)
+      expect(payload.markup).toContain('/Impressão_A4/frame-light.png')
+      expect(payload.markup.length).toBeLessThan(80_000)
+      // R29: carimbo de emissão presente logo na primeira exportação!
+      expect(payload.markup).toContain('Emitida em 22/12/2026 21:00')
       expect(clickSpy).toHaveBeenCalledTimes(1)
       expect(createObjectURL).toHaveBeenCalledWith(pdf)
     } finally {

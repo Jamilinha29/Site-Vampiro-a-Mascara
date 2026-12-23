@@ -87,7 +87,7 @@
   ],
   "functions": {
     "api/index.ts": {
-      "includeFiles": "backend/dist/**",
+      "includeFiles": "{backend/dist/**,frontend/public/Impressão_A4/**}",
       "maxDuration": 30
     }
   }

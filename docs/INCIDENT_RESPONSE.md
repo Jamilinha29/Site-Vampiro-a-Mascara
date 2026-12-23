@@ -43,10 +43,11 @@
 
 #### Runbook D — Corrupção ou perda de dados
 1. Pausar operações de escrita críticas (ou fazer rollback da versão defeituosa).
-2. Baixar o artefato mais recente do workflow `Backup cifrado de desastre` (`.bld.enc`) ou último `GET /api/v1/admin/chronicle/backup`.
-3. Validar integridade antes de restaurar:
+2. Baixar o artefato mais recente (`beladona-disaster-backup`) do workflow **`Disaster Backup`** (`.github/workflows/disaster-backup.yml`, contendo `<arquivo>.json.gz.enc` + `latest-manifest.json`) ou o último `GET /api/v1/admin/chronicle/backup`.
+3. Validar manifesto/integridade e descriptografar antes de restaurar:
    ```bash
-   npm run backup:check -- backups/<arquivo>.bld.enc
+   npm run backup:check
+   BELADONA_BACKUP_KEY=... npm run backup:decrypt -- backups/<arquivo>.json.gz.enc backups/saida.json
    ```
 4. Testar simulação em `/api/v1/admin/chronicle/backup/drill` antes de aplicar `restore` (ou restaurar snapshot PITR no Supabase, conforme plano).
 
@@ -59,6 +60,7 @@
 - Corrigir a causa raiz em branch dedicada com teste automatizado de regressão.
 - Executar localmente antes do merge/deploy:
   - `npm run verify:git`
+  - `npm run pack:clean -- --dry-run`
   - `npm run lint`
   - `npm run build:vercel`
   - `npm run verify:bundle`

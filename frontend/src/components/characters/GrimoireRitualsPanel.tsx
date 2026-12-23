@@ -30,6 +30,9 @@ export function GrimoireRitualsPanel({
   const { push } = useToast()
   const [search, setSearch] = useState('')
   const [onlyReady, setOnlyReady] = useState(false)
+  const [compactPage, setCompactPage] = useState(1)
+  const [showAllCompact, setShowAllCompact] = useState(false)
+  const COMPACT_PAGE_SIZE = 6
   const resolvedClass = resolveCharacterClass(character)
   const canAccess = canAccessGrimoireTab({
     species: character.species,
@@ -154,7 +157,14 @@ export function GrimoireRitualsPanel({
 
   if (!canAccess) return null
 
-  const visibleList = compact ? filtered.slice(0, 6) : filtered
+  const totalFiltered = filtered.length
+  const pageCount = Math.max(1, Math.ceil(totalFiltered / COMPACT_PAGE_SIZE))
+  const safeCompactPage = Math.min(compactPage, pageCount)
+  const pageStart = (safeCompactPage - 1) * COMPACT_PAGE_SIZE
+  const visibleList =
+    compact && !showAllCompact
+      ? filtered.slice(pageStart, pageStart + COMPACT_PAGE_SIZE)
+      : filtered
 
   return (
     <div className="space-y-3">
@@ -163,25 +173,35 @@ export function GrimoireRitualsPanel({
           <h3 className="font-label-sm text-xs tracking-wider text-secondary uppercase">
             Grimório · {spells.length} disponíveis
           </h3>
-          {!compact ? (
+          {compact && totalFiltered > 0 ? (
+            <p className="mt-0.5 text-[11px] text-on-surface-variant">
+              Mostrando {showAllCompact ? `1–${totalFiltered}` : `${pageStart + 1}–${Math.min(pageStart + visibleList.length, totalFiltered)}`} de {totalFiltered} rito(s) no filtro
+            </p>
+          ) : !compact ? (
             <p className="mt-0.5 text-xs text-on-surface-variant">
               Exibe apenas magias, preces e ritos compatíveis com sua classe, espécie e religião, com checagem automática de componentes na bolsa.
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-form-row">
           <input
             aria-label="Buscar magia ou ritual"
-            className="input-feudal w-44 py-1 pl-2 text-xs normal-case"
+            className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-44"
             placeholder="Buscar magia ou rito…"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setCompactPage(1)
+            }}
           />
-          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-on-surface-variant">
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-on-surface-variant whitespace-nowrap">
             <input
               type="checkbox"
               checked={onlyReady}
-              onChange={(e) => setOnlyReady(e.target.checked)}
+              onChange={(e) => {
+                setOnlyReady(e.target.checked)
+                setCompactPage(1)
+              }}
             />
             Apenas prontos
           </label>
@@ -191,11 +211,38 @@ export function GrimoireRitualsPanel({
       {isLoading ? (
         <p className="text-xs text-on-surface-variant">Carregando registros do Grimório…</p>
       ) : visibleList.length === 0 ? (
-        <p className="text-xs text-on-surface-variant">
-          Nenhuma magia ou ritual compatível encontrado no Grimório.
-        </p>
+        <div className="space-y-2 rounded border border-outline-variant/30 p-3 text-xs text-on-surface-variant">
+          <p>
+            Nenhuma magia ou ritual compatível encontrado
+            {search.trim() ? ` para “${search.trim()}”` : ''}.
+          </p>
+          {search.trim() || onlyReady ? (
+            <button
+              type="button"
+              className="btn-secondary text-xs"
+              onClick={() => {
+                setSearch('')
+                setOnlyReady(false)
+                setCompactPage(1)
+              }}
+            >
+              Limpar filtros do grimório
+            </button>
+          ) : null}
+        </div>
       ) : (
-        <ul className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+        <>
+        <ul
+          aria-label="Lista de ritos do grimório"
+          tabIndex={compact && showAllCompact ? 0 : undefined}
+          className={`grid gap-2.5 ${
+            compact
+              ? showAllCompact
+                ? 'grid-cols-1 lg:max-h-[34rem] lg:overflow-y-auto lg:pr-1'
+                : 'grid-cols-1'
+              : 'sm:grid-cols-2 lg:grid-cols-3'
+          }`}
+        >
           {visibleList.map(({ ritual, lockedByLevel, requiredLevel, lockReason }) => {
             const comp = checkRitualComponentsInInventory(character.inventory, ritual)
             const blockedByLevel = lockedByLevel
@@ -261,6 +308,45 @@ export function GrimoireRitualsPanel({
             )
           })}
         </ul>
+        {compact && totalFiltered > COMPACT_PAGE_SIZE ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant/25 pt-2 text-xs">
+            {!showAllCompact ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="btn-secondary px-2 py-1 text-[11px]"
+                  disabled={safeCompactPage <= 1}
+                  onClick={() => setCompactPage(Math.max(1, safeCompactPage - 1))}
+                >
+                  Anterior
+                </button>
+                <span className="text-[11px] text-on-surface-variant tabular-nums">
+                  {safeCompactPage} / {pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="btn-secondary px-2 py-1 text-[11px]"
+                  disabled={safeCompactPage >= pageCount}
+                  onClick={() => setCompactPage(Math.min(pageCount, safeCompactPage + 1))}
+                >
+                  Próxima
+                </button>
+              </div>
+            ) : (
+              <span className="text-[11px] text-on-surface-variant">
+                Exibindo todos os {totalFiltered} ritos
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn-ghost px-2 py-1 text-[11px] text-secondary"
+              onClick={() => setShowAllCompact((v) => !v)}
+            >
+              {showAllCompact ? 'Voltar para páginas (6)' : `Ver todos (${totalFiltered})`}
+            </button>
+          </div>
+        ) : null}
+        </>
       )}
     </div>
   )

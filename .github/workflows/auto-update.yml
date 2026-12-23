@@ -54,6 +54,7 @@ jobs:
           npm run build:vercel
           npm run verify:git
           npm run verify:bundle
+          npm run pack:clean -- --dry-run
           npm run test:ci
 
       - name: Abrir Pull Request de atualização para revisão humana
@@ -70,4 +71,4 @@ jobs:
           git push origin "$BRANCH"
           gh pr create --base main --head "$BRANCH" \
             --title "chore(deps): atualização semanal de dependências" \
-            --body "Atualização compatível validada por lint, build, verify:git, verify:bundle e test:ci. Revise o diff antes de realizar o merge."
+            --body "Atualização compatível validada por lint, build, verify:git, verify:bundle, pack:clean (--dry-run) e test:ci. Revise o diff antes de realizar o merge."

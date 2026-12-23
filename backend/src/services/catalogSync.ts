@@ -665,7 +665,31 @@ export function buildComplementaryEntityPatch(
   return changed ? (patch as Partial<Omit<ChronicleEntity, 'id' | 'createdAt'>>) : null
 }
 
-/** Atualiza campos de origem e preserva retrato, estoque já movimentado e descrição editada à mão. */
+function sameEntityFieldValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a === 'string' && typeof b === 'string') return a.trim() === b.trim()
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false
+  try {
+    const normalize = (val: unknown): unknown => {
+      if (Array.isArray(val)) return val.map(normalize)
+      if (val && typeof val === 'object') {
+        return Object.keys(val as Record<string, unknown>)
+          .sort()
+          .reduce<Record<string, unknown>>((acc, key) => {
+            const v = (val as Record<string, unknown>)[key]
+            if (v !== undefined) acc[key] = normalize(v)
+            return acc
+          }, {})
+      }
+      return typeof val === 'string' ? val.trim() : val
+    }
+    return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b))
+  } catch {
+    return false
+  }
+}
+
+/** Atualiza apenas os campos alterados da nova planilha, mantendo itens idênticos intocados e preservando retrato, estoque e campos vazios. */
 export function buildImportedEntityPatch(
   existing: ChronicleEntity,
   incoming: Partial<ChronicleEntity>,
@@ -676,21 +700,23 @@ export function buildImportedEntityPatch(
     if (field === 'stockTotal' || field === 'imageUrl') continue
     const incomingVal = incoming[field]
     if (isEmptyVal(incomingVal)) continue
-    if (field === 'description') {
-      const stamped = existing.extraMetadata?.importDescription
-      const current = (existing.description ?? '').trim()
-      const manual = stamped !== undefined && current !== stamped.trim()
-      if (manual) continue
-    }
-    if (existing[field] !== incomingVal) {
+    if (!sameEntityFieldValue(existing[field], incomingVal)) {
       patch[field] = incomingVal
       changed = true
     }
   }
+  if (isEmptyVal(existing.imageUrl) && !isEmptyVal(incoming.imageUrl)) {
+    patch.imageUrl = incoming.imageUrl
+    changed = true
+  }
   if (incoming.extraMetadata?.publishRevoked === 'sim' && existing.visibility !== 'draft') {
     patch.visibility = 'draft'
     changed = true
-  } else if (incoming.visibility === 'published' && existing.visibility !== 'published' && incoming.extraMetadata?.publishDecision === 'sim') {
+  } else if (
+    incoming.visibility === 'published' &&
+    existing.visibility !== 'published' &&
+    incoming.extraMetadata?.publishDecision === 'sim'
+  ) {
     patch.visibility = 'published'
     changed = true
   }
@@ -700,9 +726,9 @@ export function buildImportedEntityPatch(
     nextMeta.importDescription = patch.description
     metaChanged = true
   }
-  for (const key of ['importOrigin', 'importSheet', 'publishDecision', 'publishRevoked'] as const) {
-    const value = incoming.extraMetadata?.[key]
-    if (value && nextMeta[key] !== value) {
+  for (const [key, value] of Object.entries(incoming.extraMetadata ?? {})) {
+    if (!value || !value.trim()) continue
+    if ((nextMeta[key] ?? '').trim() !== value.trim()) {
       nextMeta[key] = value
       metaChanged = true
     }

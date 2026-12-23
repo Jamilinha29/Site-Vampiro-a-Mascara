@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { api } from '../../services/api'
 import type { ChronicleEntity, SessionHandout } from '../../types/chronicle'
 
@@ -9,34 +10,59 @@ const SHEET_SPECIES_OPTIONS = ['Vampiro', 'Mortal', 'Outras espécies'] as const
 const GENERAL_BOOK_GROUP = 'Geral e Outros livros'
 
 export default function DownloadsPage() {
- const qc = useQueryClient()
  const { push } = useToast()
+ const [refreshingAll, setRefreshingAll] = useState(false)
  const [inspectAct, setInspectAct] = useState<{
  handout: SessionHandout
  tab: 'summary' | 'deeds'
  } | null>(null)
+ const inspectDialogRef = useRef<HTMLDivElement | null>(null)
+ useAccessibleDialog(Boolean(inspectAct), () => setInspectAct(null), inspectDialogRef)
 
- useEffect(() => {
- if (!inspectAct) return
- const onKey = (e: KeyboardEvent) => {
- if (e.key === 'Escape') setInspectAct(null)
- }
- window.addEventListener('keydown', onKey)
- return () => window.removeEventListener('keydown', onKey)
- }, [inspectAct])
-
- const { data: rules } = useQuery({
+ const rulesQuery = useQuery({
  queryKey: ['content-downloads', 'rules'],
  queryFn: () => api.getDownloadsContent('rules'),
  })
- const { data: sheets } = useQuery({
+ const sheetsQuery = useQuery({
  queryKey: ['content-downloads', 'sheets'],
  queryFn: () => api.getDownloadsContent('sheets'),
  })
- const { data: handouts } = useQuery({
+ const handoutsQuery = useQuery({
  queryKey: ['content-downloads', 'handouts'],
  queryFn: () => api.getDownloadsContent('handouts'),
  })
+
+ const rules = rulesQuery.data
+ const sheets = sheetsQuery.data
+ const handouts = handoutsQuery.data
+
+ async function handleRenewAllLinks() {
+ if (refreshingAll) return
+ setRefreshingAll(true)
+ try {
+ const results = await Promise.allSettled([
+ handoutsQuery.refetch(),
+ sheetsQuery.refetch(),
+ rulesQuery.refetch(),
+ ])
+ const labels = ['Acontecimentos Passados', 'Fichas oficiais', 'Compêndio']
+ const failedLabels: string[] = []
+ results.forEach((res, idx) => {
+ if (res.status === 'rejected' || (res.status === 'fulfilled' && res.value.isError)) {
+ failedLabels.push(labels[idx]!)
+ }
+ })
+ if (failedLabels.length === 0) {
+ push('Links de download atualizados em todas as pastas.', 'success')
+ } else if (failedLabels.length === labels.length) {
+ push('Não foi possível renovar os links de download. Tente novamente.', 'error')
+ } else {
+ push(`Falha ao atualizar: ${failedLabels.join(', ')}. As demais pastas foram renovadas.`, 'error')
+ }
+ } finally {
+ setRefreshingAll(false)
+ }
+ }
 
  const actCards = handouts?.handouts ?? []
  const handoutFiles = handouts?.files ?? []
@@ -83,21 +109,30 @@ export default function DownloadsPage() {
  <button
  type="button"
  className="btn-secondary text-xs"
- onClick={() => {
- void qc.invalidateQueries({ queryKey: ['content-downloads'] })
- push('Links de download atualizados.', 'success')
- }}
+ disabled={refreshingAll}
+ onClick={() => void handleRenewAllLinks()}
  >
  <span className="material-symbols-outlined text-base" aria-hidden="true">refresh</span>
- Renovar links
+ {refreshingAll ? 'Renovando…' : 'Renovar links'}
  </button>
  </header>
 
  <section className="space-y-3">
  <h2 className="font-headline-sm text-lg text-on-surface">Acontecimentos Passados</h2>
- <div className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-3">
+ {handoutsQuery.isLoading ? (
+ <p className="text-sm text-on-surface-variant">Carregando acontecimentos passados…</p>
+ ) : handoutsQuery.isError ? (
+ <div className="mesa-panel flex flex-wrap items-center justify-between gap-2 border-primary/40 p-4 text-xs text-primary">
+ <span>Não foi possível carregar Acontecimentos Passados.</span>
+ <button type="button" className="btn-secondary text-xs" onClick={() => void handoutsQuery.refetch()}>
+ Tentar novamente
+ </button>
+ </div>
+ ) : (
+ <>
+ <div className="mesa-paineis-independentes grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
  {actCards.map((h) => (
- <article key={h.id} className="mesa-panel flex h-full flex-col p-4">
+ <article key={h.id} className="mesa-panel flex flex-col p-4">
  <p className="font-serif text-lg text-on-surface">{h.chronicleName ?? h.title}</p>
  <p className="mt-2 line-clamp-3 text-sm text-on-surface-variant">
  {h.narrativeSummary || 'Resumo narrativo ainda não publicado.'}
@@ -141,6 +176,8 @@ export default function DownloadsPage() {
  ))}
  </ul>
  ) : null}
+ </>
+ )}
  </section>
 
  {inspectAct ? (
@@ -152,6 +189,7 @@ export default function DownloadsPage() {
  onClick={() => setInspectAct(null)}
  >
  <div
+ ref={inspectDialogRef}
  className="mesa-panel max-h-[85vh] w-full max-w-2xl overflow-y-auto p-6"
  onClick={(e) => e.stopPropagation()}
  >
@@ -214,9 +252,19 @@ export default function DownloadsPage() {
 
  <section className="space-y-4">
  <h2 className="font-headline-sm text-lg text-on-surface">Fichas oficiais imprimíveis</h2>
- <div className="grid auto-rows-fr gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+ {sheetsQuery.isLoading ? (
+ <p className="text-sm text-on-surface-variant">Carregando fichas oficiais…</p>
+ ) : sheetsQuery.isError ? (
+ <div className="mesa-panel flex flex-wrap items-center justify-between gap-2 border-primary/40 p-4 text-xs text-primary">
+ <span>Não foi possível carregar Fichas oficiais imprimíveis.</span>
+ <button type="button" className="btn-secondary text-xs" onClick={() => void sheetsQuery.refetch()}>
+ Tentar novamente
+ </button>
+ </div>
+ ) : (
+ <div className="mesa-paineis-independentes grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
  {sheetSpeciesGroups.map(([speciesName, files]) => (
- <article key={speciesName} className="mesa-panel flex h-full flex-col p-4">
+ <article key={speciesName} className="mesa-panel flex flex-col p-4">
  <header className="flex items-center justify-between gap-2 border-b border-outline-variant/30 pb-2.5">
  <div className="flex min-w-0 items-center gap-2">
  <span className="material-symbols-outlined text-2xl text-primary" aria-hidden>
@@ -254,11 +302,21 @@ export default function DownloadsPage() {
  </article>
  ))}
  </div>
+ )}
  </section>
 
  <section className="space-y-4">
  <h2 className="font-headline-sm text-lg text-on-surface">Compêndio</h2>
- {compendiumClanGroups.length === 0 ? (
+ {rulesQuery.isLoading ? (
+ <p className="text-sm text-on-surface-variant">Carregando livros do Compêndio…</p>
+ ) : rulesQuery.isError ? (
+ <div className="mesa-panel flex flex-wrap items-center justify-between gap-2 border-primary/40 p-4 text-xs text-primary">
+ <span>Não foi possível carregar os arquivos do Compêndio.</span>
+ <button type="button" className="btn-secondary text-xs" onClick={() => void rulesQuery.refetch()}>
+ Tentar novamente
+ </button>
+ </div>
+ ) : compendiumClanGroups.length === 0 ? (
  <EmptyState
  compact
  icon="menu_book"
@@ -266,7 +324,7 @@ export default function DownloadsPage() {
  description="Os tomos e livros de clã publicados pelo narrador aparecerão organizados aqui."
  />
  ) : (
- <div className="grid gap-4 lg:grid-cols-2">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
  {compendiumClanGroups.map(([clanName, files]) => (
  <article key={clanName} className="mesa-panel flex flex-col p-4">
  <header className="flex items-center justify-between gap-2 border-b border-outline-variant/30 pb-2.5">

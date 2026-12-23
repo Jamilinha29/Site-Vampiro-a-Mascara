@@ -162,7 +162,7 @@ describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', 
       })
     expect(created.status).toBe(201)
     expect(created.body.level).toBe(0)
-    expect(created.body.xp).toEqual({ current: 0, toNext: 25 })
+    expect(created.body.xp).toEqual({ current: 0, toNext: 25, total: 0 })
 
     const earlySub = await request(app)
       .patch(`/api/v1/me/characters/${created.body.id}`)

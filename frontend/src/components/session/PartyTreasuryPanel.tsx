@@ -135,10 +135,10 @@ export function PartyTreasuryPanel({
       </div>
 
       {live ? (
-        <div className="grid gap-2 rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-3 sm:grid-cols-12">
+        <div className="inline-form-row rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-3">
           <select
             aria-label="Direção da transferência"
-            className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-4"
+            className="input-feudal w-full py-1.5 pl-2 text-xs normal-case sm:w-auto sm:min-w-[12.5rem] lg:flex-1"
             value={direction}
             onChange={(e) =>
               setDirection(e.target.value as 'treasury_to_player' | 'player_to_treasury' | 'player_to_player')
@@ -152,7 +152,7 @@ export function PartyTreasuryPanel({
           {direction !== 'treasury_to_player' ? (
             <select
               aria-label="Personagem de origem"
-              className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-4"
+              className="input-feudal w-full py-1.5 pl-2 text-xs normal-case sm:w-auto sm:min-w-[9.5rem] lg:flex-1"
               value={mode === 'player' && myCharacterId ? myCharacterId : fromCharId}
               disabled={mode === 'player'}
               onChange={(e) => setFromCharId(e.target.value)}
@@ -169,7 +169,7 @@ export function PartyTreasuryPanel({
           {direction !== 'player_to_treasury' ? (
             <select
               aria-label="Personagem de destino"
-              className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-4"
+              className="input-feudal w-full py-1.5 pl-2 text-xs normal-case sm:w-auto sm:min-w-[9.5rem] lg:flex-1"
               value={toCharId}
               onChange={(e) => setToCharId(e.target.value)}
             >
@@ -184,7 +184,7 @@ export function PartyTreasuryPanel({
 
           <select
             aria-label="Moeda da transferência"
-            className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-4"
+            className="input-feudal w-full py-1.5 pl-2 text-xs normal-case sm:w-auto sm:min-w-[8.5rem]"
             value={coin}
             onChange={(e) => setCoin(e.target.value as TreasuryCurrencyKey)}
           >
@@ -204,14 +204,14 @@ export function PartyTreasuryPanel({
             min={1}
             step={1}
             aria-label="Quantidade inteira de moedas"
-            className="input-feudal py-1.5 pl-2 text-xs normal-case sm:col-span-3"
+            className="input-feudal w-full py-1.5 pl-2 text-xs normal-case sm:w-20 shrink-0"
             value={amount}
             onChange={(e) => setAmount(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
           />
 
           <button
             type="button"
-            className="btn-primary text-xs sm:col-span-5"
+            className="btn-primary shrink-0 whitespace-nowrap text-xs"
             disabled={transferMutation.isPending}
             onClick={() =>
               transferMutation.mutate({
@@ -263,8 +263,8 @@ export function PartyTreasuryPanel({
           <h3 className="text-xs font-semibold uppercase tracking-wide text-secondary">
             Ações do narrador
           </h3>
-          <div className="grid gap-2 sm:grid-cols-12">
-            <label className="text-[11px] text-on-surface-variant sm:col-span-6">
+          <div className="inline-form-row">
+            <label className="flex-1 text-[11px] text-on-surface-variant">
               Personagem que recebe contratos selados
               <select
                 aria-label="Personagem que recebe contratos selados"
@@ -280,7 +280,7 @@ export function PartyTreasuryPanel({
                 ))}
               </select>
             </label>
-            <label className="text-[11px] text-on-surface-variant sm:col-span-3">
+            <label className="w-full text-[11px] text-on-surface-variant sm:w-28 shrink-0">
               Quantidade
               <input
                 aria-label="Quantidade de contratos selados"
@@ -297,7 +297,7 @@ export function PartyTreasuryPanel({
             </label>
             <button
               type="button"
-              className="btn-primary text-xs sm:col-span-3 sm:self-end"
+              className="btn-primary shrink-0 whitespace-nowrap text-xs sm:self-end"
               disabled={adminTreasuryMutation.isPending || !effectiveContractCharacterId}
               onClick={() =>
                 adminTreasuryMutation.mutate({

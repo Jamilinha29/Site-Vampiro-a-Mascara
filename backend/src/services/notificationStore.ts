@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { listHandouts, listPublishedSessionsForPlayers } from './chronicleStore.js'
+import { getProfile } from './profileStore.js'
 import {
   checkRemoteDocumentRevision,
   commitDocument,
@@ -150,51 +151,61 @@ function mesaLabel(chronicleName: string | undefined, title: string) {
 export function listNotificationsForUser(email: string, timeZone?: string): AppNotification[] {
   const key = emailKey(email)
   const read = readByUser.get(key) ?? new Set<string>()
+  const prefs = getProfile(email)?.preferences
+  const allowSessionNotices = prefs?.notifySessions !== false
+  const allowChronicleNotices = prefs?.notifyChronicle !== false
   const now = Date.now()
   const items: AppNotification[] = []
 
   // Somente sessões públicas ou em que o usuário participa (não vazar sessões privadas)
   const allVisibleSessions = listPublishedSessionsForPlayers(email, { includeClosed: true })
-  const sessions = allVisibleSessions
-    .filter((s) => s.status !== 'closed')
-    .filter((s) => new Date(s.scheduledAt).getTime() >= now - 86_400_000)
-    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+  if (allowSessionNotices) {
+    const sessions = allVisibleSessions
+      .filter((s) => s.status !== 'closed')
+      .filter((s) => new Date(s.scheduledAt).getTime() >= now - 86_400_000)
+      .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
 
-  for (const s of sessions) {
-    const id = `session-${s.id}`
-    const upcoming = new Date(s.scheduledAt).getTime() >= now
-    const label = mesaLabel(s.chronicleName, s.title)
-    items.push({
-      id,
-      kind: 'session',
-      title: upcoming ? 'Sessão de RPG marcada' : 'Sessão recente',
-      message: `${label} · ${formatSessionWhen(s.scheduledAt, timeZone)}`,
-      createdAt: s.scheduledAt,
-      href: `/user/sessions/${s.id}/table`,
-      unread: !read.has(id),
-      scheduledAt: s.scheduledAt,
-      sessionLabel: label,
-    })
+    for (const s of sessions) {
+      const id = `session-${s.id}`
+      const upcoming = new Date(s.scheduledAt).getTime() >= now
+      const label = mesaLabel(s.chronicleName, s.title)
+      items.push({
+        id,
+        kind: 'session',
+        title: upcoming ? 'Sessão de RPG marcada' : 'Sessão recente',
+        message: `${label} · ${formatSessionWhen(s.scheduledAt, timeZone)}`,
+        createdAt: s.scheduledAt,
+        href:
+          s.modalidade === 'presencial' || s.needsModalityChoice
+            ? `/user/sessions#${s.id}`
+            : `/user/sessions/${s.id}/table`,
+        unread: !read.has(id),
+        scheduledAt: s.scheduledAt,
+        sessionLabel: label,
+      })
+    }
   }
 
   const visibleSessionIds = new Set(allVisibleSessions.map((s) => s.id))
-  const chronicles = listHandouts(false)
-    .filter((h) => h.status === 'closed' && h.publishedToPlayers)
-    .filter((h) => !h.scheduledSessionId || visibleSessionIds.has(h.scheduledSessionId))
-    .sort((a, b) => (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt))
-    .slice(0, 6)
+  if (allowChronicleNotices) {
+    const chronicles = listHandouts(false)
+      .filter((h) => h.status === 'closed' && h.publishedToPlayers)
+      .filter((h) => !h.scheduledSessionId || visibleSessionIds.has(h.scheduledSessionId))
+      .sort((a, b) => (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt))
+      .slice(0, 6)
 
-  for (const h of chronicles) {
-    const id = `chronicle-${h.id}`
-    items.push({
-      id,
-      kind: 'chronicle',
-      title: 'Crônica publicada',
-      message: `${mesaLabel(h.chronicleName, h.title)} — resumo disponível para leitura.`,
-      createdAt: h.closedAt ?? h.createdAt,
-      href: h.scheduledSessionId ? `/user/sessions#${h.scheduledSessionId}` : '/user/sessions',
-      unread: !read.has(id),
-    })
+    for (const h of chronicles) {
+      const id = `chronicle-${h.id}`
+      items.push({
+        id,
+        kind: 'chronicle',
+        title: 'Crônica publicada',
+        message: `${mesaLabel(h.chronicleName, h.title)} — resumo disponível para leitura.`,
+        createdAt: h.closedAt ?? h.createdAt,
+        href: h.scheduledSessionId ? `/user/sessions#${h.scheduledSessionId}` : '/user/sessions',
+        unread: !read.has(id),
+      })
+    }
   }
 
   for (const notice of listSentNotices()) {

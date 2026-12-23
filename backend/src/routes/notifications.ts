@@ -4,6 +4,7 @@ import { requireUser } from '../middlewares/optionalUser.js'
 import { requireAdmin, requireNarrator } from '../middlewares/requireNarrator.js'
 import { syncSessionsIfStale } from '../services/chronicleStore.js'
 import { requestTimeZone } from '../services/dateFormat.js'
+import { syncProfilesIfStale } from '../services/profileStore.js'
 import {
   createSentNotice,
   listNotificationsForUser,
@@ -20,6 +21,7 @@ export const notificationsRouter = Router()
 notificationsRouter.use(requireUser)
 notificationsRouter.use((_req, _res, next) => {
   void Promise.all([
+    syncProfilesIfStale(),
     syncSessionsIfStale(),
     syncNoticesIfStale(),
     syncNotificationReadsIfStale(),

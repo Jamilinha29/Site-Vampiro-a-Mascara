@@ -90,17 +90,21 @@ export function documentWeight(body: unknown) {
   return body == null ? 0 : 1
 }
 
-/** Escolhe a cópia mais nova com revisão monotônica. Uma cópia vazia não apaga a que tem dados. */
+/**
+ * Escolhe a cópia mais nova com revisão monotônica (R03).
+ * Uma revisão válida mais nova (inclusive lista vazia confirmada) prevalece sobre revisões antigas;
+ * em revisão empatada, preserva a cópia não vazia para proteger carga inicial.
+ */
 export function chooseDocument<T>(local: Envelope<T> | null, remote: Envelope<T> | null): Envelope<T> | null {
   if (!local) return remote
   if (!remote) return local
+  const localRev = Number(local.revision ?? 0)
+  const remoteRev = Number(remote.revision ?? 0)
+  if (remoteRev !== localRev) return remoteRev > localRev ? remote : local
   const localWeight = documentWeight(local.body)
   const remoteWeight = documentWeight(remote.body)
   if (localWeight === 0 && remoteWeight > 0) return remote
   if (remoteWeight === 0 && localWeight > 0) return local
-  const localRev = Number(local.revision ?? 0)
-  const remoteRev = Number(remote.revision ?? 0)
-  if (remoteRev !== localRev) return remoteRev > localRev ? remote : local
   return remote.updatedAt >= local.updatedAt ? remote : local
 }
 
@@ -232,6 +236,9 @@ async function defaultRemoteLoad(id: string): Promise<Envelope<unknown> | null> 
         return null
       }
       console.warn('[estado] Falha ao ler', id, error.message)
+      if (isSharedDeploymentEnvironment()) {
+        throw new PersistenceError(`Falha ao ler o documento ${id} no banco.`, error)
+      }
       return null
     }
     if (!data?.payload) return null
@@ -241,7 +248,11 @@ async function defaultRemoteLoad(id: string): Promise<Envelope<unknown> | null> 
     if (norm) norm.revision = Math.max(norm.revision, dbRev)
     return norm
   } catch (err) {
+    if (err instanceof PersistenceError) throw err
     console.warn('[estado] Falha de rede ao ler', id, err instanceof Error ? err.message : err)
+    if (isSharedDeploymentEnvironment()) {
+      throw new PersistenceError(`Falha de conexão ao ler o documento ${id}.`, err)
+    }
     return null
   }
 }

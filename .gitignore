@@ -5,6 +5,7 @@ node_modules/
 *.tsbuildinfo
 coverage/
 .vercel/
+release/
 
 # Environment & secrets
 .env
@@ -26,6 +27,10 @@ beladona-backup.json
 backups/
 *.dump
 *.sql.gz
+backup*.sql
+dump*.sql
+**/backup*.sql
+**/dump*.sql
 *.enc
 *.bak
 *.db

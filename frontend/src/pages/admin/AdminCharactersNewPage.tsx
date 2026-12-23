@@ -21,7 +21,7 @@ export default function AdminCharactersNewPage() {
  Ver lista
  </Link>
  </header>
- <div className="grid auto-rows-fr grid-cols-1 gap-4 *:min-w-0 lg:grid-cols-2 lg:items-stretch">
+ <div className="mesa-paineis-independentes grid grid-cols-1 gap-4 *:min-w-0 lg:grid-cols-2">
  <AdminEntityPanel
  kind="npc"
  registryVariant="npc"

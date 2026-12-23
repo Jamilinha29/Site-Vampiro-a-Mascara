@@ -25,9 +25,12 @@ import { hydrateIdempotencyStore } from './services/idempotencyStore.js'
 import { ensureMediaBuckets } from './services/mediaStorage.js'
 import { hydrateNotices } from './services/notificationStore.js'
 import { hydrateOperations } from './services/operationLog.js'
+import { hydrateCreationRollTokens } from './services/creationRollToken.js'
+import { hydratePresencialResults } from './services/presencialResults.js'
 import { hydrateProfiles } from './services/profileStore.js'
 import { hydrateReferenceCatalog } from './services/referenceCatalog.js'
 import { hydrateRolls } from './services/sessionRolls.js'
+import { hydratePendingRefunds } from './services/shopPurchase.js'
 import { hydrateShop } from './services/shopStore.js'
 import { hydrateWorkshopRecipes } from './services/workshopRecipes.js'
 import { hydrateWorkshopOrders } from './services/workshopOrders.js'
@@ -152,6 +155,9 @@ const STARTUP_DOCUMENT_IDS = [
   'workshop-recipes',
   'workshop-orders',
   'hunter-studies',
+  'creation-roll-tokens',
+  'presencial-results',
+  'pending-refunds',
 ] as const
 
 async function initializeBackend() {
@@ -184,6 +190,9 @@ async function initializeBackend() {
     ['workshopRecipes', hydrateWorkshopRecipes],
     ['workshopOrders', hydrateWorkshopOrders],
     ['hunterStudies', hydrateHunterStudies],
+    ['creationRollTokens', hydrateCreationRollTokens],
+    ['presencialResults', hydratePresencialResults],
+    ['pendingRefunds', hydratePendingRefunds],
   ]
   const results = await Promise.allSettled(hydrationTasks.map(([, task]) => task()))
   for (let i = 0; i < results.length; i++) {

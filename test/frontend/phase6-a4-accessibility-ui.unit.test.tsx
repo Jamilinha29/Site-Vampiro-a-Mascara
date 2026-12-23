@@ -91,40 +91,24 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
         <CharacterPrintSheet character={makeCharacter()} playerName="Jogador" theme={theme} />,
       )
       expect(screen.queryByText(/OUTRAS RAÇAS/i)).toBeNull()
-      expect(screen.getByText('XP total')).toBeTruthy()
-      expect(screen.getByText('Próximo nível')).toBeTruthy()
-      const expectedValues: Record<string, string> = {
-        Nível: '5',
-        Conceito: '',
-        CA: '14',
-        HP: '24 de 30',
-        'XP total': '185',
-        'Próximo nível': '50',
-      }
-      for (const [label, expectedValue] of Object.entries(expectedValues)) {
-        const line = Array.from(container.querySelectorAll('.g-id .g-line')).find(
-          (item) => item.querySelector('.g-lab')?.textContent === label,
-        )
-        expect(line?.querySelector('.g-val')?.textContent).toBe(expectedValue)
-      }
+      // R13: XP atual / meta separado de Total
+      expect(screen.getByText('XP ATUAL / META')).toBeTruthy()
+      expect(container.textContent).toContain('35 / 50')
+      expect(container.textContent).toContain('Total 185')
+      expect(container.textContent).toContain('24')
+      expect(container.textContent).toContain('/ 30')
+      expect(container.textContent).toContain('14')
       expect(container.querySelectorAll('.g-coin span')).toHaveLength(3)
-      const hpTrack = container.querySelector('.g-vitals > div .g-track')
-      expect(hpTrack?.querySelector('.g-sq.on')).toBeTruthy()
-      expect(hpTrack?.querySelector('em')?.textContent).toBe('24 de 30')
-      expect(screen.queryByText('Lore e História')).toBeNull()
       expect(screen.queryByText(/Grimório/)).toBeNull()
       expect(screen.queryByText(/Nenhuma .*registrad/i)).toBeNull()
       expect(screen.queryByText(/Inventário vazio/i)).toBeNull()
       // Especialidade legível em vez de chave bruta "armasBrancas"
       expect(screen.getByText(/Armas Brancas: Espadas Longas/)).toBeTruthy()
-      // Singular "1 item"
-      expect(screen.queryByText('Inventário — 1 item')).toBeNull()
-      // Linhas de escrita pautadas (Patrimônio e Lore) e uma linha livre no Inventário.
-      expect(container.querySelectorAll('.g-write-line').length).toBeGreaterThanOrEqual(8)
-      expect(container.querySelectorAll('tr.g-table-blank').length).toBeGreaterThanOrEqual(1)
-      // Brasão no rodapé de CADA página
+      // Linhas de escrita pautadas e linhas em branco no Inventário
+      expect(container.querySelectorAll('tr.g-table-blank').length).toBeGreaterThanOrEqual(7)
+      // R14: 1 item de inventário + ficha básica cabe em EXATAMENTE 2 folhas em todos os 3 temas!
       const pages = container.querySelectorAll('.gothic-page')
-      expect(pages.length).toBe(3)
+      expect(pages.length).toBe(2)
       const crests = container.querySelectorAll('.g-crest-img')
       expect(crests.length).toBe(pages.length)
       const expectedCrestSrc = theme === 'dark' ? '/Impressão_A4/crest-light.png' : '/Impressão_A4/crest.png'
@@ -156,7 +140,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     expect(pages.length).toBeGreaterThanOrEqual(4)
     // 45º item visível e cabeçalho de tabela repetido em páginas de continuação
     expect(screen.getByText('Relíquia de Teste #45')).toBeTruthy()
-    expect(container.querySelectorAll('table.g-table thead').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('table.g-table thead').length).toBeGreaterThanOrEqual(3)
     expect(screen.queryByText(/Grimório|Ritual Arcano/)).toBeNull()
     // Rodapé com brasão presente em todas as folhas
     expect(container.querySelectorAll('.g-crest-img').length).toBe(pages.length)

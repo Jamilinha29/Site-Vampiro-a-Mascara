@@ -326,6 +326,11 @@ export default function ShopPage() {
   const seatKnown = stock?.openSeatCount !== undefined
   const seatOk = !seatKnown || stock.openSeatCount === 1
   const restBlocked = Boolean(stock?.restMode)
+  const commerceBlockedReason =
+    stock?.commerceBlockedReason ??
+    (!seatedOrPrimary?.isActiveInTable
+      ? 'Modo vitrine: compras, lances e oficinas só ficam disponíveis durante uma sessão ONLINE aberta com personagem ativo na mesa.'
+      : null)
 
   const showcaseCols = selected
     ? pageItems.length <= 1
@@ -344,6 +349,15 @@ export default function ShopPage() {
         </div>
         <CurrencyVault variant="header" />
       </header>
+
+      {commerceBlockedReason ? (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200"
+        >
+          <strong>Somente vitrine:</strong> {commerceBlockedReason}
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
         <div className="relative min-w-0 flex-1">
@@ -836,7 +850,7 @@ function PurchasePanel({
           </dl>
           {openSeatCount === 0 ? (
             <p className="mt-2.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-danger">
-              Sem assento ativo em mesa aberta — entre em uma sessão ao vivo para comprar.
+              Sem assento ativo em sessão online aberta — sessões presenciais ou fechadas liberam apenas visualização da vitrine.
             </p>
           ) : openSeatCount && openSeatCount > 1 ? (
             <p className="mt-2.5 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-danger">

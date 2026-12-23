@@ -71,8 +71,14 @@ export function encryptPayload(plainGz, secret) {
 
 /** Descriptografa tanto BLD2 (scrypt + salt) quanto legado BLD1 (sha256). */
 export function decryptPayload(raw, secret) {
+  if (!Buffer.isBuffer(raw) || raw.length < 4) {
+    throw new Error('Arquivo de backup inválido ou truncado.')
+  }
   const magic = raw.subarray(0, 4).toString('ascii')
   if (magic === 'BLD2') {
+    if (raw.length < 48) {
+      throw new Error('Arquivo de backup BLD2 truncado ou corrompido.')
+    }
     const salt = raw.subarray(4, 20)
     const iv = raw.subarray(20, 32)
     const tag = raw.subarray(32, 48)
@@ -83,6 +89,9 @@ export function decryptPayload(raw, secret) {
     return Buffer.concat([decipher.update(enc), decipher.final()])
   }
   if (magic === 'BLD1') {
+    if (raw.length < 32) {
+      throw new Error('Arquivo de backup BLD1 truncado ou corrompido.')
+    }
     const iv = raw.subarray(4, 16)
     const tag = raw.subarray(16, 32)
     const enc = raw.subarray(32)
@@ -146,6 +155,8 @@ export function buildLogicalRestoreBundle(tables, exportedAt) {
   const courtDoc = docs.get('court') ?? {}
   const rulesDoc = docs.get('campaign-rules') ?? docs.get('rules')
   const boardDoc = docs.get('campaign-board') ?? docs.get('board')
+  const shopDoc = docs.get('shop')
+  const workshopOrdersDoc = docs.get('workshop-orders')
   return {
     schemaVersion: '2026-11-24',
     exportedAt,
@@ -153,6 +164,8 @@ export function buildLogicalRestoreBundle(tables, exportedAt) {
     sessions: Array.isArray(sessionsDoc.sessions) ? sessionsDoc.sessions : [],
     handouts: Array.isArray(sessionsDoc.handouts) ? sessionsDoc.handouts : [],
     wallets: courtDoc.wallets && typeof courtDoc.wallets === 'object' ? courtDoc.wallets : {},
+    shop: shopDoc && typeof shopDoc === 'object' && !Array.isArray(shopDoc) ? shopDoc : undefined,
+    workshopOrders: Array.isArray(workshopOrdersDoc) ? workshopOrdersDoc : undefined,
     rules: rulesDoc && typeof rulesDoc === 'object' ? rulesDoc : undefined,
     board: Array.isArray(boardDoc) ? boardDoc : undefined,
   }
@@ -193,6 +206,8 @@ async function runExport() {
     sessions: restoreBundle.sessions,
     handouts: restoreBundle.handouts,
     wallets: restoreBundle.wallets,
+    shop: restoreBundle.shop,
+    workshopOrders: restoreBundle.workshopOrders,
     rules: restoreBundle.rules,
     board: restoreBundle.board,
   }
@@ -283,25 +298,38 @@ async function runCheck() {
     process.exitCode = 1
     return
   }
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  const ageHours = (Date.now() - new Date(manifest.exportedAt).getTime()) / 3_600_000
+  let manifest
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  } catch (err) {
+    console.error('[backup] Manifesto latest-manifest.json inválido:', err instanceof Error ? err.message : err)
+    process.exitCode = 1
+    return
+  }
+  const exportedMs = new Date(manifest?.exportedAt).getTime()
+  const ageHours = Number.isFinite(exportedMs) ? (Date.now() - exportedMs) / 3_600_000 : Number.POSITIVE_INFINITY
   const maxAgeHours = Number(process.env.BELADONA_BACKUP_MAX_AGE_HOURS || 48)
-  const fileExists = fs.existsSync(path.join(dir, manifest.fileName))
-  const ok = fileExists && ageHours <= maxAgeHours
+  const fileExists = typeof manifest?.fileName === 'string' && manifest.fileName.length > 0 && fs.existsSync(path.join(dir, manifest.fileName))
+  const ok = fileExists && Number.isFinite(ageHours) && ageHours <= maxAgeHours
   console.log(
     JSON.stringify({
       ok,
-      ageHours: Number(ageHours.toFixed(2)),
+      ageHours: Number.isFinite(ageHours) ? Number(ageHours.toFixed(2)) : null,
       maxAgeHours,
       fileExists,
-      externalStatus: manifest.externalStatus,
-      sha256: manifest.sha256,
+      externalStatus: manifest?.externalStatus ?? 'unknown',
+      sha256: manifest?.sha256 ?? null,
     }),
   )
   if (!ok) process.exitCode = 1
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+const invokedUrl = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : ''
+const isMain =
+  Boolean(invokedUrl) &&
+  (process.platform === 'win32'
+    ? import.meta.url.toLowerCase() === invokedUrl.toLowerCase()
+    : import.meta.url === invokedUrl)
 if (isMain) {
   const cmd = process.argv[2] ?? 'check'
   if (cmd === 'export') {
@@ -316,7 +344,13 @@ if (isMain) {
       console.error('[backup] falha ao descriptografar:', err instanceof Error ? err.message : err)
       process.exitCode = 1
     }
+  } else if (cmd === 'check') {
+    void runCheck().catch((err) => {
+      console.error('[backup] erro ao verificar manifesto:', err instanceof Error ? err.message : err)
+      process.exitCode = 1
+    })
   } else {
-    void runCheck()
+    console.error(`[backup] Subcomando desconhecido: "${cmd}". Use: export | decrypt <arquivo.enc> [saida.json] | check`)
+    process.exitCode = 1
   }
 }

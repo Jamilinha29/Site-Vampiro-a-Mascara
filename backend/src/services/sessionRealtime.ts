@@ -113,6 +113,7 @@ export function publishSessionEvent(
       sub.res.write(frame)
     } catch {
       clearInterval(sub.heartbeat)
+      if (sub.serverlessClose) clearTimeout(sub.serverlessClose)
       bucket.delete(sub)
     }
   }

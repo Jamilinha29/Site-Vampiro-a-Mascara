@@ -254,6 +254,8 @@ courtRouter.get('/session-board', async (req, res, next) => {
         scheduledAt: s.scheduledAt,
         status: s.status,
         listing: s.listing ?? 'private',
+        modalidade: s.modalidade ?? 'online',
+        needsModalityChoice: Boolean(s.needsModalityChoice || (s.status !== 'closed' && !s.modalidade)),
         narratorName: narrator?.displayName ?? 'Narrador',
         seatedNames: options?.redactSeated ? [] : seated.map((seat) => seat.displayName),
         hasConfirmedPresence,
@@ -569,11 +571,36 @@ courtRouter.post('/auctions/:auctionId/bid', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Leilão não encontrado.', { requestId: req.requestId }))
       return
     }
-    const session = requireSessionParticipant(existing.sessionId, req.user!)
-    const seat = (session.seats ?? []).find(
+    const existingSession = getScheduledSession(existing.sessionId)
+    const seat = (existingSession?.seats ?? []).find(
       (s) => !s.leftAt && s.email.toLowerCase() === req.user!.email.toLowerCase(),
     )
     const effectiveCharacterId = seat?.characterId ?? body.characterId
+    if (!effectiveCharacterId) {
+      res.status(403).json(
+        errorPayload(
+          'FORBIDDEN',
+          'Lances em leilão exigem sessão online aberta com seu personagem sentado e ativo.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
+    const seatedSession = requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: effectiveCharacterId,
+      sessionId: existing.sessionId,
+    })
+    const handout = await ensureHandoutForScheduledSession(seatedSession.id)
+    if (handout?.restMode) {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Mesa em modo descanso — lances suspensos até a retomada.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
     const result = await placeBid({
       auctionId: req.params.auctionId,
       email: req.user!.email,
@@ -600,7 +627,17 @@ courtRouter.post('/auctions/:auctionId/withdraw', async (req, res, next) => {
       res.status(404).json(errorPayload('NOT_FOUND', 'Leilão não encontrado.', { requestId: req.requestId }))
       return
     }
-    requireSessionParticipant(existing.sessionId, req.user!)
+    const auctionSession = requireSessionParticipant(existing.sessionId, req.user!)
+    if (auctionSession.modalidade === 'presencial') {
+      res.status(403).json(
+        errorPayload(
+          'PRESENCIAL_NO_COMMERCE',
+          'Sessões presenciais não possuem leilões ao vivo.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
     const result = await withdrawBid(req.params.auctionId, req.user!.email)
     if (!result.ok) {
       res.status(400).json(errorPayload('VALIDATION_ERROR', result.error, { requestId: req.requestId }))
@@ -735,6 +772,26 @@ admin.post('/grant-coins', async (req, res, next) => {
       })
       .parse(req.body)
     const session = requireSessionManager(body.sessionId, req.user!)
+    if (session.modalidade === 'presencial') {
+      res.status(409).json(
+        errorPayload(
+          'PRESENCIAL_NO_VIRTUAL_TABLE',
+          'Sessões presenciais não possuem mesa virtual ao vivo. Registre moedas pelo resultado pós-sessão presencial.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
+    if (session.needsModalityChoice || (session.status !== 'closed' && !session.modalidade)) {
+      res.status(409).json(
+        errorPayload(
+          'MODALITY_REQUIRED',
+          'Defina se esta sessão é Online ou Presencial antes de conceder moedas ao vivo.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
     if (session.status === 'closed') {
       res.status(409).json(
         errorPayload('CONFLICT', 'Não é possível conceder moedas em mesa encerrada.', {
@@ -879,8 +936,35 @@ admin.post('/sessions/:sessionId/auctions', async (req, res, next) => {
         npcCoin: coinSchema.optional(),
       })
       .parse(req.body)
-    if (!getScheduledSession(req.params.sessionId)) {
+    const auctionSession = getScheduledSession(req.params.sessionId)
+    if (!auctionSession) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Sessão não encontrada', { requestId: req.requestId }))
+      return
+    }
+    if (auctionSession.modalidade === 'presencial') {
+      res.status(403).json(
+        errorPayload(
+          'PRESENCIAL_NO_COMMERCE',
+          'Sessões presenciais não possuem leilões ao vivo na mesa virtual.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
+    if (auctionSession.needsModalityChoice || (auctionSession.status !== 'closed' && !auctionSession.modalidade)) {
+      res.status(409).json(
+        errorPayload(
+          'MODALITY_REQUIRED',
+          'Defina se esta sessão é Online ou Presencial antes de abrir leilões.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
+    if (auctionSession.status === 'closed') {
+      res.status(409).json(
+        errorPayload('CONFLICT', 'Não é possível abrir leilão em mesa encerrada.', { requestId: req.requestId }),
+      )
       return
     }
     const auctionEntity = getEntity(body.entityId)

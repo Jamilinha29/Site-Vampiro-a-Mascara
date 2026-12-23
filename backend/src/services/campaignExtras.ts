@@ -15,15 +15,32 @@ import {
   openSeats,
   replaceSessionBundle,
   seatedSessionIds,
+  syncSessionsIfStale,
   type ScheduledSession,
   type SessionHandout,
 } from './chronicleStore.js'
-import { listWalletSnapshot, replaceWalletMap, syncCourtIfStale } from './courtStore.js'
+import {
+  listWalletSnapshot,
+  replaceWalletMap,
+  syncCourtIfStale,
+} from './courtStore.js'
+import {
+  restoreShopSnapshotDurable,
+  snapshotShopState,
+  syncShopIfStale,
+} from './shopStore.js'
+import {
+  restoreWorkshopOrdersDurable,
+  snapshotWorkshopOrders,
+  syncWorkshopOrdersIfStale,
+  type WorkshopOrder,
+} from './workshopOrders.js'
 import {
   charactersOutsideRules,
   listProfiles,
   noteRuleChange,
   replaceProfiles,
+  syncProfilesIfStale,
   type UserProfile,
 } from './profileStore.js'
 import {
@@ -32,7 +49,7 @@ import {
 } from './progressionRules.js'
 import { readRules, writeRules, type CampaignRules } from './rulesState.js'
 import { recordOperation } from './operationLog.js'
-import { ValidationError } from './errors.js'
+import { ConflictError, ValidationError } from './errors.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 
 export type BoardCard = {
@@ -85,9 +102,24 @@ type BackupFile = {
   wallets?: ReturnType<typeof listWalletSnapshot>
   rules?: Partial<CampaignRules>
   board?: BoardCard[]
+  shop?: ReturnType<typeof snapshotShopState>
+  workshopOrders?: WorkshopOrder[]
 }
 
-const SCHEMA_VERSION = '2026-11-24'
+const SCHEMA_VERSION = '2026-12-22'
+export const RESTORE_POINT_COVERAGE_INCLUDED = [
+  'Perfis, fichas, inventários, atributos, habilidades e revisões',
+  'Sessões agendadas, mesas ao vivo, participantes e materiais (handouts)',
+  'Carteiras e saldos da corte',
+  'Estoque da loja e compras acumuladas',
+  'Pedidos e reservas de materiais da oficina',
+  'Regras globais da campanha e quadro narrativo',
+] as const
+export const RESTORE_POINT_COVERAGE_EXCLUDED = [
+  'Arquivos binários de mídia no Storage (apenas referências são restauradas)',
+  'Contas e credenciais no provedor de autenticação (Supabase Auth)',
+  'Log imutável de auditoria operacional e variáveis de ambiente',
+] as const
 const board: BoardCard[] = []
 const secrets: TableSecret[] = []
 const filters = new Map<string, SavedFilter>()
@@ -98,11 +130,19 @@ export type VisualRestorePointSummary = {
   name: string
   createdAt: string
   operatorEmail: string
+  schemaVersion?: string
+  economicCoherent?: boolean
   counts: {
     profiles: number
     characters: number
     sessions: number
     wallets: number
+    shopSoldUnits?: number
+    workshopOrders?: number
+  }
+  coverage?: {
+    included: readonly string[]
+    excluded: readonly string[]
   }
 }
 
@@ -125,10 +165,10 @@ export async function hydrateCampaignExtras() {
     loadDocument<BackupMetadataEntry[]>('backup-metadata'),
     loadDocument<StoredVisualRestorePoint[]>('visual-restore-points'),
   ])
-  if (boardDoc && documentWeight(boardDoc.body) > 0) {
+  if (boardDoc && Array.isArray(boardDoc.body)) {
     board.splice(0, board.length, ...boardDoc.body)
   }
-  if (secretDoc && documentWeight(secretDoc.body) > 0) {
+  if (secretDoc && Array.isArray(secretDoc.body)) {
     secrets.splice(0, secrets.length, ...secretDoc.body)
   }
   filters.clear()
@@ -185,8 +225,8 @@ export async function syncSecretsIfStale() {
   }
 }
 
-export async function syncRulesIfStale() {
-  const remoteRev = await checkRemoteDocumentRevision('campaign-rules')
+export async function syncRulesIfStale(opts?: { fresh?: boolean }) {
+  const remoteRev = await checkRemoteDocumentRevision('campaign-rules', opts)
   if (remoteRev > getLoadedDocumentRevision('campaign-rules')) {
     const doc = await loadDocument<CampaignRules>('campaign-rules')
     if (doc?.body?.maxLevel) {
@@ -262,6 +302,7 @@ export async function removeBoardCard(id: string) {
 
 export async function proposeRules(
   next: Pick<CampaignRules, 'maxLevel' | 'subclassLevel' | 'startingXp' | 'shopBudgetCopper'> & {
+    expectedVersion?: number
     secondarySubclassLevel?: number
     era?: CampaignRules['era']
     allowEpochDependent?: boolean
@@ -275,7 +316,22 @@ export async function proposeRules(
   decision: 'keep-existing' | 'mark-review',
 ) {
   return runExclusive('store:rules', async () => {
-    await syncRulesIfStale()
+    await syncRulesIfStale({ fresh: true })
+    const prevRules = readRules()
+    if (
+      typeof next.expectedVersion === 'number' &&
+      Number.isFinite(next.expectedVersion) &&
+      prevRules.version !== next.expectedVersion
+    ) {
+      throw new ConflictError(
+        `As regras da campanha mudaram para a versão ${prevRules.version} enquanto você editava a versão ${next.expectedVersion}. Revise as diferenças antes de gravar.`,
+        {
+          expectedVersion: next.expectedVersion,
+          currentVersion: prevRules.version,
+          currentRules: prevRules,
+        },
+      )
+    }
     const maxLevel = Math.min(MAX_CHARACTER_LEVEL, Math.max(1, next.maxLevel))
     const subclassLevel = Math.min(maxLevel, Math.max(1, next.subclassLevel))
     const secondarySubclassLevel = Math.min(
@@ -283,7 +339,6 @@ export async function proposeRules(
       Math.max(subclassLevel, next.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL),
     )
     const affected = charactersOutsideRules(maxLevel, subclassLevel, secondarySubclassLevel)
-    const prevRules = readRules()
     const saved: CampaignRules = {
       version: prevRules.version + 1,
       maxLevel,
@@ -519,6 +574,8 @@ const backupPayloadSchema = z
     wallets: z.record(z.string(), backupWalletSchema).optional(),
     rules: z.record(z.string(), z.unknown()).optional(),
     board: z.array(z.object({ id: z.string().min(1), title: z.string().min(1) }).passthrough()).optional(),
+    shop: z.record(z.string(), z.unknown()).optional(),
+    workshopOrders: z.array(z.object({ id: z.string().min(1) }).passthrough()).optional(),
   })
   .refine(
     (obj) =>
@@ -528,7 +585,9 @@ const backupPayloadSchema = z
         obj.handouts !== undefined ||
         obj.wallets !== undefined ||
         obj.rules !== undefined ||
-        obj.board !== undefined,
+        obj.board !== undefined ||
+        obj.shop !== undefined ||
+        obj.workshopOrders !== undefined,
       ),
     { message: 'Arquivo de backup vazio ou sem seções reconhecidas.' },
   )
@@ -649,8 +708,12 @@ export function listBackupMetadata() {
 export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
   return runExclusive('store:restore', async () => {
     await Promise.all([
+      syncProfilesIfStale({ fresh: true }),
+      syncSessionsIfStale({ fresh: true }),
       syncCourtIfStale({ fresh: true }),
-      syncRulesIfStale(),
+      syncShopIfStale({ fresh: true }),
+      syncWorkshopOrdersIfStale({ fresh: true }),
+      syncRulesIfStale({ fresh: true }),
       syncBoardIfStale(),
     ])
     const file = validateBackupPayload(raw)
@@ -659,6 +722,8 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
     const prevSessions = clone(listScheduledSessions())
     const prevHandouts = clone(listHandouts(true))
     const prevWallets = clone(listWalletSnapshot())
+    const prevShop = clone(snapshotShopState())
+    const prevWorkshopOrders = clone(snapshotWorkshopOrders())
     const prevRules = clone(readRules())
     const prevBoard = clone(board)
 
@@ -668,6 +733,10 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
         await replaceSessionBundle(file.sessions, file.handouts)
       }
       if (file.wallets) await replaceWalletMap(file.wallets)
+      if (file.shop) await restoreShopSnapshotDurable(file.shop)
+      if (Array.isArray(file.workshopOrders)) {
+        await restoreWorkshopOrdersDurable(file.workshopOrders)
+      }
       if (file.rules && typeof file.rules === 'object') {
         const nextRules: CampaignRules = {
           ...readRules(),
@@ -691,6 +760,7 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
           characters: report.characters,
           sessions: report.sessions,
           wallets: report.wallets,
+          workshopOrders: Array.isArray(file.workshopOrders) ? file.workshopOrders.length : 0,
         },
         checksumSha256: checksum,
         externalRef: null,
@@ -706,11 +776,19 @@ export async function restoreBackup(raw: unknown, operatorEmail = 'system') {
         kind: 'restore',
         summary: `Backup restaurado (${report.characters} fichas, ${report.sessions} mesas)`,
       })
-      return { ...report, wrote: true, current: campaignSnapshot() }
+      return {
+        ...report,
+        workshopOrders: Array.isArray(file.workshopOrders) ? file.workshopOrders.length : 0,
+        shopRestored: Boolean(file.shop),
+        wrote: true,
+        current: campaignSnapshot(),
+      }
     } catch (err) {
       await replaceProfiles(prevProfiles).catch(() => undefined)
       await replaceSessionBundle(prevSessions, prevHandouts).catch(() => undefined)
       await replaceWalletMap(prevWallets).catch(() => undefined)
+      await restoreShopSnapshotDurable(prevShop).catch(() => undefined)
+      await restoreWorkshopOrdersDurable(prevWorkshopOrders).catch(() => undefined)
       writeRules(prevRules)
       await commitDocument('campaign-rules', prevRules).catch(() => undefined)
       board.splice(0, board.length, ...prevBoard)
@@ -743,6 +821,8 @@ export function campaignSnapshot(user?: { email: string; role: string }) {
     sessions: scopedSessions,
     handouts: scopedHandouts,
     wallets: user && user.role !== 'admin' ? {} : listWalletSnapshot(),
+    shop: user && user.role !== 'admin' ? undefined : snapshotShopState(),
+    workshopOrders: user && user.role !== 'admin' ? [] : snapshotWorkshopOrders(),
     storageManifest: collectStorageManifest(),
     backupHistory: listBackupMetadata().slice(0, 10),
     openSeats: scopedSessions
@@ -763,7 +843,22 @@ export async function syncVisualRestorePointsIfStale() {
 
 /** Lista apenas metadados visuais (sem jamais expor código JSON bruto ao usuário). */
 export function listVisualRestorePoints(): VisualRestorePointSummary[] {
-  return restorePoints.map(({ snapshot: _snap, ...summary }) => ({ ...summary }))
+  return restorePoints.map(({ snapshot, ...summary }) => {
+    const economicCoherent = Boolean(snapshot?.shop !== undefined && Array.isArray(snapshot?.workshopOrders))
+    return {
+      ...summary,
+      schemaVersion: summary.schemaVersion ?? snapshot?.schemaVersion ?? 'legacy',
+      economicCoherent,
+      coverage: {
+        included: economicCoherent
+          ? RESTORE_POINT_COVERAGE_INCLUDED
+          : [
+              'Perfis, fichas, inventários, mesas, materiais, carteiras, regras e quadro (ponto legado sem estoque da loja nem pedidos da oficina)',
+            ],
+        excluded: RESTORE_POINT_COVERAGE_EXCLUDED,
+      },
+    }
+  })
 }
 
 export async function createVisualRestorePoint(
@@ -773,20 +868,40 @@ export async function createVisualRestorePoint(
   const cleanName = name.trim().slice(0, 140)
   if (!cleanName) throw new ValidationError('Informe um nome para o ponto de restauração.')
   return runExclusive('store:restore-points', async () => {
-    await syncVisualRestorePointsIfStale()
+    await Promise.all([
+      syncVisualRestorePointsIfStale(),
+      syncProfilesIfStale({ fresh: true }),
+      syncSessionsIfStale({ fresh: true }),
+      syncCourtIfStale({ fresh: true }),
+      syncShopIfStale({ fresh: true }),
+      syncWorkshopOrdersIfStale({ fresh: true }),
+      syncRulesIfStale({ fresh: true }),
+      syncBoardIfStale(),
+    ])
     const snap = campaignSnapshot()
     const profiles = clone(snap.profiles)
+    const shopSnap = clone(snapshotShopState())
+    const workshopSnap = clone(snapshotWorkshopOrders())
     const characters = profiles.reduce((acc, p) => acc + (p.characters?.length ?? 0), 0)
+    const shopSoldUnits = Object.values(shopSnap.soldCounts ?? {}).reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0)
     const entry: StoredVisualRestorePoint = {
       id: randomUUID(),
       name: cleanName,
       createdAt: new Date().toISOString(),
       operatorEmail,
+      schemaVersion: SCHEMA_VERSION,
+      economicCoherent: true,
       counts: {
         profiles: profiles.length,
         characters,
         sessions: snap.sessions.length,
         wallets: Object.keys(snap.wallets ?? {}).length,
+        shopSoldUnits,
+        workshopOrders: workshopSnap.length,
+      },
+      coverage: {
+        included: RESTORE_POINT_COVERAGE_INCLUDED,
+        excluded: RESTORE_POINT_COVERAGE_EXCLUDED,
       },
       snapshot: {
         schemaVersion: SCHEMA_VERSION,
@@ -795,6 +910,8 @@ export async function createVisualRestorePoint(
         sessions: clone(snap.sessions),
         handouts: clone(snap.handouts),
         wallets: clone(snap.wallets),
+        shop: shopSnap,
+        workshopOrders: workshopSnap,
         rules: clone(snap.rules),
         board: clone(snap.board),
       },
@@ -823,6 +940,12 @@ export async function restoreVisualRestorePoint(id: string, operatorEmail: strin
   await syncVisualRestorePointsIfStale()
   const target = restorePoints.find((rp) => rp.id === id)
   if (!target) throw new ValidationError('Ponto de restauração não encontrado.')
+  // R06: impedir restauração econômica parcial a partir de pontos legados sem estoque/pedidos
+  if (target.snapshot.shop === undefined || !Array.isArray(target.snapshot.workshopOrders)) {
+    throw new ValidationError(
+      'Este ponto de restauração é de uma versão anterior e não contém o estoque da loja nem os pedidos da oficina. Crie um novo ponto completo ou use a recuperação de desastre em linha de comando para evitar divergência entre saldo, bolsa e estoque.',
+    )
+  }
   const report = await restoreBackup(target.snapshot, operatorEmail)
   return {
     id: target.id,
@@ -831,6 +954,8 @@ export async function restoreVisualRestorePoint(id: string, operatorEmail: strin
     characters: report.characters,
     sessions: report.sessions,
     wallets: report.wallets,
+    workshopOrders: report.workshopOrders,
+    shopRestored: report.shopRestored,
   }
 }
 

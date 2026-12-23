@@ -62,7 +62,13 @@ export function hasConfirmedPresenceOnSession(
 export function evaluateClientLiveGate(
   session: Pick<
     ScheduledSession,
-    'status' | 'scheduledAt' | 'hasConfirmedPresence' | 'myPresenceConfirmed' | 'presence'
+    | 'status'
+    | 'scheduledAt'
+    | 'hasConfirmedPresence'
+    | 'myPresenceConfirmed'
+    | 'presence'
+    | 'modalidade'
+    | 'needsModalityChoice'
   >,
   userEmail?: string,
   nowMs = Date.now(),
@@ -70,10 +76,22 @@ export function evaluateClientLiveGate(
   confirmed: boolean
   timeReached: boolean
   canEnterLive: boolean
-  reason?: 'closed' | 'presence_required' | 'before_schedule' | 'not_open'
+  reason?:
+    | 'closed'
+    | 'presence_required'
+    | 'before_schedule'
+    | 'not_open'
+    | 'presencial_no_virtual_table'
+    | 'modality_required'
 } {
   const confirmed = hasConfirmedPresenceOnSession(session, userEmail)
   const timeReached = isScheduledTimeReached(session.scheduledAt, nowMs)
+  if (session.modalidade === 'presencial') {
+    return { confirmed, timeReached, canEnterLive: false, reason: 'presencial_no_virtual_table' }
+  }
+  if (session.needsModalityChoice) {
+    return { confirmed, timeReached, canEnterLive: false, reason: 'modality_required' }
+  }
   if (session.status === 'closed') {
     return { confirmed, timeReached, canEnterLive: false, reason: 'closed' }
   }
@@ -89,9 +107,15 @@ export function evaluateClientLiveGate(
   return { confirmed, timeReached, canEnterLive: true }
 }
 
-/** Mesa agendada para hoje (mais recente se houver várias). */
+/** Mesa online agendada para hoje (mais recente se houver várias). */
 export function findTodayMesaSession(sessions: ScheduledSession[], ref = new Date()) {
-  const today = sessions.filter((s) => s.status !== 'closed' && isSameCalendarDay(new Date(s.scheduledAt), ref))
+  const today = sessions.filter(
+    (s) =>
+      s.status !== 'closed' &&
+      s.modalidade !== 'presencial' &&
+      !s.needsModalityChoice &&
+      isSameCalendarDay(new Date(s.scheduledAt), ref),
+  )
   if (today.length === 0) return null
   return today.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { PresencialResultsModal } from '../../components/admin/PresencialResultsModal'
 import { SessionActInlinePanel } from '../../components/session/SessionActInlinePanel'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
@@ -10,6 +11,7 @@ import {
  formatScheduledDateTimeLong,
  isScheduledTimeReached,
 } from '../../lib/mesaSession'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { useAuthStore } from '../../stores/authStore'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
@@ -33,11 +35,12 @@ function formatDuration(ms: number) {
 }
 
 function statusLabel(
- s: Pick<ScheduledSession, 'status' | 'scheduledAt' | 'hasConfirmedPresence' | 'myPresenceConfirmed' | 'presence'>,
+ s: Pick<ScheduledSession, 'status' | 'scheduledAt' | 'hasConfirmedPresence' | 'myPresenceConfirmed' | 'presence' | 'modalidade' | 'needsModalityChoice'>,
  userEmail: string | undefined,
  nowMs: number,
 ) {
- if (s.status === 'closed') return 'Encerrada'
+ if (s.status === 'closed') return s.modalidade === 'presencial' ? 'Encerrada · Presencial' : 'Encerrada'
+ if (s.modalidade === 'presencial') return 'Presencial · Sem sala virtual'
  const gate = evaluateClientLiveGate(s, userEmail, nowMs)
  if (gate.canEnterLive) return 'Ao vivo'
  if (gate.confirmed && !gate.timeReached) return 'Confirmada · Aguardando horário'
@@ -50,6 +53,7 @@ export default function SessionsPage() {
  const [panel, setPanel] = useState<PanelState>(null)
  const [confirmModal, setConfirmModal] = useState<ConfirmModalState>(null)
  const [joinSessionId, setJoinSessionId] = useState<string | null>(null)
+ const [presencialModalSession, setPresencialModalSession] = useState<ScheduledSession | null>(null)
  const [publicJoin, setPublicJoin] = useState(false)
  const [boardQuery, setBoardQuery] = useState('')
  const [boardSearch, setBoardSearch] = useState('')
@@ -58,23 +62,17 @@ export default function SessionsPage() {
  const [accessCode, setAccessCode] = useState('')
  const [characterId, setCharacterId] = useState('')
  const [nowMs, setNowMs] = useState(() => Date.now())
+ const confirmDialogRef = useRef<HTMLDivElement | null>(null)
+ const joinDialogRef = useRef<HTMLDivElement | null>(null)
  const auth = useAuthStore((s) => s.session)
  const canConfirmPresence = Boolean(auth)
  const qc = useQueryClient()
  const navigate = useNavigate()
+ const location = useLocation()
  const { push } = useToast()
 
- useEffect(() => {
- if (!confirmModal && !joinSessionId) return
- const onKey = (e: KeyboardEvent) => {
- if (e.key === 'Escape') {
- setConfirmModal(null)
- setJoinSessionId(null)
- }
- }
- window.addEventListener('keydown', onKey)
- return () => window.removeEventListener('keydown', onKey)
- }, [confirmModal, joinSessionId])
+ useAccessibleDialog(Boolean(confirmModal), () => setConfirmModal(null), confirmDialogRef)
+ useAccessibleDialog(Boolean(joinSessionId), () => setJoinSessionId(null), joinDialogRef)
 
  useEffect(() => {
  const id = window.setInterval(() => setNowMs(Date.now()), 15_000)
@@ -162,8 +160,29 @@ export default function SessionsPage() {
  sorted.find((s) => s.status !== 'closed' && new Date(s.scheduledAt).getTime() >= nowMs) ??
  sorted.find((s) => s.status !== 'closed') ??
  null
- const history = sorted.filter((s) => s.id !== next?.id)
- const nextGate = next ? evaluateClientLiveGate(next, auth?.email, nowMs) : null
+  const history = sorted.filter((s) => s.id !== next?.id)
+  const nextGate = next ? evaluateClientLiveGate(next, auth?.email, nowMs) : null
+
+  const hashTargetId = location.hash.replace(/^#/, '').replace(/^session-/, '').trim()
+  const hashMatchedSession = hashTargetId ? scheduled.find((s) => s.id === hashTargetId) ?? null : null
+  const effectivePanel =
+    panel ?? (hashMatchedSession ? { sessionId: hashMatchedSession.id, mode: 'summary' as const } : null)
+  const highlightedSessionId = hashMatchedSession?.id ?? null
+
+  // R31: Deep-link por âncora (#<sessionId> ou #session-<sessionId>) foca e rola até o ato correspondente
+  useEffect(() => {
+    if (!hashMatchedSession) return
+    const timer = window.setTimeout(() => {
+      const el =
+        document.getElementById(`session-${hashMatchedSession.id}`) ??
+        document.getElementById(hashMatchedSession.id)
+      if (el) {
+        el.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+        el.focus?.()
+      }
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [hashMatchedSession])
 
  function togglePanel(sessionId: string, mode: 'summary' | 'canon') {
  setPanel((prev) => (prev?.sessionId === sessionId && prev.mode === mode ? null : { sessionId, mode }))
@@ -228,6 +247,7 @@ export default function SessionsPage() {
  search
  </span>
  <input
+ aria-label="Procurar sessão por crônica, narrador ou amigo"
  className="input-feudal input-feudal--icon w-full"
  value={boardQuery}
  onChange={(e) => setBoardQuery(e.target.value)}
@@ -261,7 +281,18 @@ export default function SessionsPage() {
  })
  return
  }
- if (found.status === 'open' && timeReached) {
+ if (found.modalidade === 'presencial') {
+ push(
+ 'Participação confirmada em sessão presencial! Ela ocorre fora do aplicativo — após o encerramento pelo narrador, registre os resultados pela Central de Sessões.',
+ 'info',
+ )
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+ void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+ void qc.invalidateQueries({ queryKey: ['session-board'] })
+ return
+ }
+ if (found.status === 'open' && timeReached && found.canEnterLive !== false) {
  void qc.invalidateQueries({ queryKey: playerQueryKeys.scheduledSessions })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
  void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
@@ -329,20 +360,29 @@ export default function SessionsPage() {
  <ul className="grid gap-2 md:grid-cols-2">
  {[...(board?.publicTables ?? []), ...(board?.friendTables ?? [])].map((table) => {
  const isPublic = table.listing === 'public'
+ const isPresencial = table.modalidade === 'presencial'
  const gate = evaluateClientLiveGate(
  {
  status: table.status,
  scheduledAt: table.scheduledAt,
+ modalidade: table.modalidade,
  hasConfirmedPresence: table.hasConfirmedPresence,
  presence: [],
  },
  auth?.email,
  nowMs,
  )
+ const canEnterBoardLive = gate.canEnterLive && !isPresencial && table.canEnterLive !== false
  return (
  <li key={table.id} className="rounded border border-outline-variant/30 px-3 py-2 text-sm">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <p className="font-serif text-on-surface">{table.title}</p>
+ <div className="flex flex-wrap items-center gap-1.5">
+ {isPresencial ? (
+ <span className="rounded-full border border-amber-500/45 bg-amber-950/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+ Presencial
+ </span>
+ ) : null}
  <span
  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
  isPublic
@@ -353,9 +393,10 @@ export default function SessionsPage() {
  {isPublic ? 'Pública' : table.hasUnlockedCode ? 'Privada · Liberada' : 'Privada'}
  </span>
  </div>
+ </div>
  <p className="text-xs text-on-surface-variant">
  {table.narratorName} · {formatScheduledDateTime(table.scheduledAt)} ·{' '}
- {gate.canEnterLive ? 'Ao vivo' : gate.confirmed ? 'Confirmada' : 'Agendada'}
+ {isPresencial ? 'Presencial' : canEnterBoardLive ? 'Ao vivo' : gate.confirmed ? 'Confirmada' : 'Agendada'}
  </p>
  <div className="mt-2 flex flex-wrap items-center gap-2">
  {!gate.confirmed && canConfirmPresence ? (
@@ -378,7 +419,7 @@ export default function SessionsPage() {
  Confirmar participação
  </button>
  ) : null}
- {gate.canEnterLive ? (
+ {canEnterBoardLive ? (
  <button
  type="button"
  className="btn-primary"
@@ -402,10 +443,23 @@ export default function SessionsPage() {
  </section>
 
  {next && nextGate ? (
- <section className="mesa-panel overflow-hidden">
+ <section
+ id={`session-${next.id}`}
+ tabIndex={-1}
+ className={`mesa-panel overflow-hidden ${highlightedSessionId === next.id ? 'ring-2 ring-secondary' : ''}`}
+ >
  <div className="bg-gradient-to-r from-primary-container/40 to-surface-container-high px-4 py-4 sm:px-5">
  <div className="flex flex-wrap items-center gap-2">
  <span className="font-label-sm text-[0.65rem] text-secondary uppercase">Próxima sessão</span>
+ <span
+ className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase ${
+ next.modalidade === 'presencial'
+ ? 'border-amber-500/45 bg-amber-500/10 text-amber-300'
+ : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+ }`}
+ >
+ {next.modalidade === 'presencial' ? 'Presencial' : 'Online'}
+ </span>
  <span
  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase ${
  (next.listing ?? 'private') === 'public'
@@ -425,6 +479,11 @@ export default function SessionsPage() {
  <p className="mt-2 text-sm text-on-surface-variant">
  {formatScheduledDateTimeLong(next.scheduledAt)}
  </p>
+ {next.modalidade === 'presencial' ? (
+ <p className="mt-2 rounded border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+ Sessão presencial: jogada fora do aplicativo com ficha impressa/papel. Não abre sala virtual; ao término, você poderá enviar suas anotações para confirmação do narrador.
+ </p>
+ ) : null}
  {next.startedAt ? (
  <p className="mt-1 text-xs text-on-surface-variant">
  Início registrado: {formatScheduledDateTime(next.startedAt)}
@@ -457,7 +516,7 @@ export default function SessionsPage() {
  Participação confirmada
  </span>
  ) : null}
- {nextGate.canEnterLive ? (
+ {next.modalidade === 'presencial' ? null : nextGate.canEnterLive ? (
  <button
  type="button"
  className="btn-primary text-xs"
@@ -503,15 +562,32 @@ export default function SessionsPage() {
 
  <section>
  <h2 className="font-headline-sm mb-4 text-lg">Todas as mesas</h2>
- <div className="grid auto-rows-fr gap-3 md:grid-cols-2">
+ <div className="mesa-paineis-independentes grid gap-3 md:grid-cols-2">
  {history.map((s, i) => {
  const gate = evaluateClientLiveGate(s, auth?.email, nowMs)
+ const isPresencial = s.modalidade === 'presencial'
  return (
- <article key={s.id} className="mesa-panel flex h-full flex-col justify-between p-4">
+ <article
+ key={s.id}
+ id={`session-${s.id}`}
+ tabIndex={-1}
+ className={`mesa-panel flex flex-col justify-between p-4 ${highlightedSessionId === s.id ? 'ring-2 ring-secondary' : ''}`}
+ >
  <div>
+ <div className="flex flex-wrap items-center gap-2">
  <p className="text-xs text-secondary uppercase">
  {statusLabel(s, auth?.email, nowMs)} · Capítulo {String(i + 1).padStart(2, '0')}
  </p>
+ <span
+ className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+ isPresencial
+ ? 'border-amber-500/45 bg-amber-500/10 text-amber-300'
+ : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+ }`}
+ >
+ {isPresencial ? 'Presencial' : 'Online'}
+ </span>
+ </div>
  <h3 className="mt-1 font-serif text-lg text-on-surface">{s.chronicleName ?? s.title}</h3>
  <p className="mt-2 text-sm text-on-surface-variant">
  {formatScheduledDateTime(s.scheduledAt)}
@@ -527,7 +603,7 @@ export default function SessionsPage() {
  ) : null}
  </div>
  <div className="mt-4 flex flex-wrap gap-2">
- {gate.canEnterLive ? (
+ {!isPresencial && gate.canEnterLive ? (
  <button
  type="button"
  className="btn-primary text-xs"
@@ -538,6 +614,15 @@ export default function SessionsPage() {
  : (s.listing ?? 'private') === 'public' || s.hasUnlockedCode
  ? 'Entrar na mesa'
  : 'Entrar com código'}
+ </button>
+ ) : null}
+ {isPresencial && s.status === 'closed' ? (
+ <button
+ type="button"
+ className="btn-primary text-xs"
+ onClick={() => setPresencialModalSession(s)}
+ >
+ Anotações / Recibo presencial
  </button>
  ) : null}
  {canConfirmPresence && !gate.confirmed && s.status !== 'closed' ? (
@@ -560,20 +645,20 @@ export default function SessionsPage() {
  ) : null}
  <button
  type="button"
- className={`btn-secondary text-xs ${panel?.sessionId === s.id && panel.mode === 'summary' ? 'border-secondary text-secondary' : ''}`}
+ className={`btn-secondary text-xs ${effectivePanel?.sessionId === s.id && effectivePanel.mode === 'summary' ? 'border-secondary text-secondary' : ''}`}
  onClick={() => togglePanel(s.id, 'summary')}
  >
  Ver resumo
  </button>
  <button
  type="button"
- className={`btn-secondary text-xs ${panel?.sessionId === s.id && panel.mode === 'canon' ? 'border-secondary text-secondary' : ''}`}
+ className={`btn-secondary text-xs ${effectivePanel?.sessionId === s.id && effectivePanel.mode === 'canon' ? 'border-secondary text-secondary' : ''}`}
  onClick={() => togglePanel(s.id, 'canon')}
  >
  Crônica canônica
  </button>
  </div>
- {panel?.sessionId === s.id ? <SessionActInlinePanel sessionId={s.id} mode={panel.mode} /> : null}
+ {effectivePanel?.sessionId === s.id ? <SessionActInlinePanel sessionId={s.id} mode={effectivePanel.mode} /> : null}
  </article>
  )
  })}
@@ -598,7 +683,11 @@ export default function SessionsPage() {
  aria-label="Confirmar participação"
  onClick={() => setConfirmModal(null)}
  >
- <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
+ <div
+ ref={confirmDialogRef}
+ className="card-surface w-full max-w-md space-y-4 p-6"
+ onClick={(e) => e.stopPropagation()}
+ >
  <h2 className="font-headline-sm text-lg text-on-surface">Confirmar participação</h2>
  <p className="text-xs text-on-surface-variant">
  <strong className="text-on-surface">{confirmModal.title}</strong>
@@ -648,7 +737,11 @@ export default function SessionsPage() {
  aria-label="Entrar na mesa"
  onClick={() => setJoinSessionId(null)}
  >
- <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
+ <div
+ ref={joinDialogRef}
+ className="card-surface w-full max-w-md space-y-4 p-6"
+ onClick={(e) => e.stopPropagation()}
+ >
  <h2 className="font-headline-sm text-lg text-on-surface">Entrar na mesa</h2>
  <p className="text-xs text-on-surface-variant">
  {publicJoin
@@ -697,6 +790,12 @@ export default function SessionsPage() {
  </div>
  </div>
  ) : null}
+ <PresencialResultsModal
+ open={Boolean(presencialModalSession)}
+ mode="player"
+ session={presencialModalSession}
+ onClose={() => setPresencialModalSession(null)}
+ />
  </div>
  )
 }

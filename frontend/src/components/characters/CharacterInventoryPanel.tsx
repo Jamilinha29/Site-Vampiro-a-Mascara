@@ -77,6 +77,11 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
   const capacity = character.carryCapacityKg ?? 28
   const load = items.reduce((s, i) => s + (i.weightKg || 0) * (i.quantity ?? 1), 0)
   const isVampire = isVampireSpecies(character.species)
+  // R40: Fora de sessão ONLINE aberta (quando conectado ao fluxo do servidor via onItemAction), inventário fica em modo consulta/histórico/impressão
+  const outsideOnlineSession =
+    Boolean(onItemAction) &&
+    !(character.activeTable?.status === 'open' && character.activeTable?.seatMode !== 'spectator')
+  const actionDisabled = Boolean(busy || outsideOnlineSession)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -133,6 +138,14 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
 
   return (
     <div className="space-y-4">
+      {outsideOnlineSession ? (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200"
+        >
+          <strong>Modo consulta fora de sessão online:</strong> equipar, desequipar, usar, consumir, descartar ou desmontar itens exige sessão online aberta (em sessões presenciais, as mudanças de papel entram pelo registro pós-sessão confirmado pelo narrador).
+        </div>
+      ) : null}
       <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
         <section className="mesa-panel flex h-full flex-col justify-between p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -353,7 +366,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
                   <button
                     type="button"
                     className="btn-secondary flex-1"
-                    disabled={busy || item.status === 'broken'}
+                    disabled={actionDisabled || item.status === 'broken'}
+                    title={outsideOnlineSession ? 'Disponível apenas em sessão online aberta' : undefined}
                     onClick={() => void toggleEquip(item)}
                   >
                     {item.equipped ? 'Desequipar' : 'Equipar'}
@@ -363,13 +377,15 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
                   <button
                     type="button"
                     className="btn-primary flex-1"
-                    disabled={busy || item.status === 'broken' || blockedForNonVampire}
+                    disabled={actionDisabled || item.status === 'broken' || blockedForNonVampire}
                     title={
-                      blockedForNonVampire
-                        ? 'Apenas vampiros consomem reserva de sangue'
-                        : item.category === 'food' && isVampire
-                          ? 'Alimentos mortais não curam HP de Vampiro'
-                          : undefined
+                      outsideOnlineSession
+                        ? 'Disponível apenas em sessão online aberta'
+                        : blockedForNonVampire
+                          ? 'Apenas vampiros consomem reserva de sangue'
+                          : item.category === 'food' && isVampire
+                            ? 'Alimentos mortais não curam HP de Vampiro'
+                            : undefined
                     }
                     onClick={() => void runAction(item, 'consume')}
                   >
@@ -379,7 +395,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
                   <button
                     type="button"
                     className="btn-secondary flex-1"
-                    disabled={busy || item.status === 'broken' || item.status === 'cooldown'}
+                    disabled={actionDisabled || item.status === 'broken' || item.status === 'cooldown'}
+                    title={outsideOnlineSession ? 'Disponível apenas em sessão online aberta' : undefined}
                     onClick={() => void runAction(item, 'use')}
                   >
                     Usar
@@ -495,7 +512,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
               <button
                 type="button"
                 className="text-xs text-primary underline hover:opacity-80 disabled:opacity-50"
-                disabled={busy}
+                disabled={actionDisabled}
+                title={outsideOnlineSession ? 'Disponível apenas em sessão online aberta' : undefined}
                 onClick={() => setConfirmDiscardItem(inspectItem)}
               >
                 Descartar item permanentemente
@@ -504,7 +522,8 @@ export function CharacterInventoryPanel({ character, onChangeInventory, onItemAc
                 <button
                   type="button"
                   className="btn-secondary text-xs"
-                  disabled={busy}
+                  disabled={actionDisabled}
+                  title={outsideOnlineSession ? 'Disponível apenas em sessão online aberta' : undefined}
                   onClick={() => void runAction(inspectItem, 'dismantle')}
                 >
                   Quebrar e recuperar materiais

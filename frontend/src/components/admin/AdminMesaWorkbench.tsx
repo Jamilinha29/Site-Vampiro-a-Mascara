@@ -71,7 +71,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  !session.narratorEmail ||
  session.narratorEmail.toLowerCase() === currentUserEmail
  const mesa = useMesaHandout(session.id)
- useSessionRealtime(session.id, session.status === 'open')
+ const realtime = useSessionRealtime(session.id, session.status === 'open')
  const { compendium } = useCompendium({ includeProposed: true })
  const round = mesa.handout?.round ?? 1
  const activeTurnIdx = mesa.handout?.activeTurnIndex ?? 0
@@ -640,6 +640,15 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
 
  return (
  <div className="min-w-0 space-y-3 pb-4">
+ {realtime.status === 'reconnecting' ? (
+ <div
+ role="status"
+ aria-live="polite"
+ className="rounded-lg border border-amber-500/45 bg-amber-950/40 px-4 py-2 text-xs text-amber-200"
+ >
+ Reconectando sincronização em tempo real com os jogadores… Os dados continuam atualizando automaticamente.
+ </div>
+ ) : null}
  <header className="mesa-panel overflow-hidden">
  <div className="flex flex-wrap items-start justify-between gap-3 px-3.5 py-3 sm:px-4">
  <div>
@@ -682,18 +691,20 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  type="button"
  className={`btn-secondary text-xs ${restMode ? 'border-secondary text-secondary' : ''}`}
  disabled={!live || restModeMutation.isPending}
+ title="Pausa combate, compras e ações de turno sem aplicar cura automática"
  onClick={toggleRestMode}
  >
- Modo descanso
+ {restMode ? 'Retomar mesa (Sair do descanso)' : 'Pausar mesa (Modo descanso)'}
  </button>
  <button
  type="button"
  className="btn-secondary border-secondary/50 text-xs text-secondary"
  disabled={!live}
+ title="Aplica a recuperação de descanso curto, longo ou entre atos (HP/Mana/Vontade/condições)"
  onClick={() => setRestModalOpen(true)}
  >
  <span className="material-symbols-outlined text-sm" aria-hidden="true">hotel</span>
- Acionar Descanso
+ Aplicar Descanso (Recuperação)
  </button>
  <button
  type="button"
@@ -871,8 +882,8 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </div>
  </section>
 
- <div className="grid gap-3 md:grid-cols-2 md:items-stretch">
- <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <div className="mesa-paineis-independentes grid gap-3 md:grid-cols-2">
+ <section className="mesa-panel flex flex-col p-3.5 sm:p-4">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Ameaças em cena</h2>
  {live ? (
@@ -891,7 +902,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <MesaSceneThreatsPanel sessionId={session.id} live={live} threats={threats} />
  </div>
  </section>
- <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <section className="mesa-panel flex flex-col p-3.5 sm:p-4">
  <MesaSceneNpcsPanel
  sessionId={session.id}
  live={live}
@@ -1282,8 +1293,8 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </section>
  ) : null}
 
- <div className="grid gap-3 lg:grid-cols-2 lg:items-stretch">
- <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <div className="mesa-paineis-independentes grid gap-3 lg:grid-cols-2">
+ <section className="mesa-panel flex flex-col p-3.5 sm:p-4">
  <div className="flex min-h-0 flex-1 flex-col rounded border border-secondary/40 bg-secondary/5 p-2.5 text-xs">
  <div className="flex items-center justify-between gap-2">
  <span className="font-semibold text-secondary uppercase">Sussurro do narrador</span>
@@ -1306,7 +1317,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </div>
  </section>
 
- <section className="mesa-panel flex h-full flex-col p-3.5 sm:p-4">
+ <section className="mesa-panel flex flex-col p-3.5 sm:p-4">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <div>
  <h2 className="font-label-sm text-xs text-secondary uppercase">Ordem de turnos</h2>
@@ -1314,10 +1325,10 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  Rodada {round} · {initiativeMode === 'uniform' ? 'Iniciativa: Regra Única' : 'Iniciativa: Por Classe'}
  </p>
  </div>
- <div className="flex flex-wrap items-center gap-2">
+ <div className="inline-form-row">
  <select
  aria-label="Modo de ordem de turnos"
- className="input-feudal py-1 pl-2 text-xs normal-case"
+ className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-auto"
  value={turnOrderMode}
  disabled={!live || turnOrderModeMutation.isPending}
  onChange={(e) => turnOrderModeMutation.mutate(e.target.value as CombatTurnOrderMode)}
@@ -1330,7 +1341,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </select>
  <button
  type="button"
- className="btn-secondary px-2.5 py-1 text-xs"
+ className="btn-secondary shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
  disabled={!live || rollInitiativeMutation.isPending}
  title="Rola iniciativa apenas para monstros vivos e NPCs combatentes, preservando as rolagens dos jogadores"
  onClick={() => rollInitiativeMutation.mutate()}
@@ -1466,8 +1477,8 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </section>
  </div>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="mesa-panel flex h-full flex-col p-4">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
+ <section className="mesa-panel flex flex-col p-4">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Concessão rápida</h2>
  <label className="mt-3 block text-xs uppercase text-on-surface-variant">
  Jogador na mesa
@@ -1493,21 +1504,21 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  : null}
  </select>
  </label>
- <div className="mt-3 flex flex-wrap items-end gap-2">
+ <div className="mt-3 inline-form-row sm:items-end">
  <label className="text-xs uppercase text-on-surface-variant">
  XP
  <input
  type="number"
  min={1}
  max={250}
- className="input-feudal mt-1 block w-24 py-1 pl-2 text-sm normal-case"
+ className="input-feudal mt-1 block w-full py-1 pl-2 text-sm normal-case sm:w-24"
  value={grantXp}
  onChange={(e) => setGrantXp(Number(e.target.value) || 1)}
  />
  </label>
  <button
  type="button"
- className="btn-primary text-xs"
+ className="btn-primary shrink-0 whitespace-nowrap text-xs sm:self-end"
  disabled={!grantParticipant || !live || awardXpMutation.isPending}
  onClick={grantXpToParticipant}
  >
@@ -1535,7 +1546,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  <MesaCoinGrant sessionId={session.id} participant={grantParticipant} live={live} />
  </section>
 
- <section className="mesa-panel flex h-full flex-col p-4">
+ <section className="mesa-panel flex flex-col p-4">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Objetivos do ato</h2>
  {handout.missions.length === 0 ? (
  <p className="mt-2 text-xs text-on-surface-variant">Continuidade da crônica.</p>
@@ -1562,7 +1573,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </ul>
  )}
  <form
- className="mt-auto flex flex-wrap items-end gap-2 border-t border-outline-variant/25 pt-3"
+ className="mt-3 inline-form-row border-t border-outline-variant/25 pt-3"
  onSubmit={(e) => {
  e.preventDefault()
  const title = missionTitle.trim()
@@ -1579,7 +1590,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  placeholder="Ex: Descobrir o traidor"
  />
  </label>
- <label className="w-32 text-[0.65rem] uppercase text-on-surface-variant">
+ <label className="w-full sm:w-32 shrink-0 text-[0.65rem] uppercase text-on-surface-variant">
  Prioridade
  <select
  className="input-feudal mt-1 normal-case"
@@ -1593,7 +1604,7 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  </label>
  <button
  type="submit"
- className="btn-secondary text-xs"
+ className="btn-secondary shrink-0 whitespace-nowrap text-xs sm:self-end"
  disabled={!missionTitle.trim() || saveMissions.isPending}
  >
  Adicionar
@@ -1614,11 +1625,11 @@ export function AdminMesaWorkbench({ session, actNumber, liveCount = 0 }: Props)
  onAudit={(summary) => logAudit(summary)}
  />
 
- <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="mesa-panel flex h-full flex-col p-4">
+ <div className="space-y-4">
+ <section className="mesa-panel flex flex-col p-4">
  <GroupJournalPanel entries={handout.groupJournal ?? []} />
  </section>
- <section className="mesa-panel flex h-full flex-col p-4">
+ <section className="mesa-panel flex flex-col p-4">
  <PartyTreasuryPanel
  sessionId={session.id}
  treasury={handout.partyTreasury}

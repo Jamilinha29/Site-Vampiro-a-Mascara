@@ -305,6 +305,7 @@ export default function FriendsPage() {
  </span>
  <input
  ref={searchInputRef}
+ aria-label="Buscar jogadores por nome, usuário ou código"
  className="input-feudal input-feudal--icon w-full"
  value={query}
  onChange={(e) => {

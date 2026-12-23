@@ -10,46 +10,44 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const checkDistRequired = process.argv.includes('--check-dist')
 
-function tracked(pattern) {
-  try {
-    return execSync(`git ls-files ${pattern}`, { cwd: root, encoding: 'utf8' }).trim()
-  } catch {
-    return ''
-  }
-}
-
-const forbidden = [
-  '.env',
-  '.env.local',
-  '.env.production',
-  '.env.staging',
-  'beladona-backup.json',
-  'readme_local.md',
-  'README_LOCAL.md',
-  'readme_local2.md',
-  'README_LOCAL2.md',
-  'AGENTS.md',
-]
-for (const name of forbidden) {
-  if (tracked(name)) {
-    console.error(`[verify:git] ${name} está no índice do Git — remova com git rm --cached.`)
-    process.exit(1)
-  }
-}
-
 const trackedFiles = execSync('git ls-files -z', { cwd: root, encoding: 'utf8' })
   .split('\0')
   .filter(Boolean)
 const untrackedFiles = execSync('git ls-files --others --exclude-standard -z', { cwd: root, encoding: 'utf8' })
   .split('\0')
   .filter(Boolean)
+
+const forbiddenTrackedPatterns = [
+  { label: 'arquivo .env', regex: /(^|\/)\.env(?:\..+)?$/i, allow: /(^|\/)\.env\.example$/i },
+  { label: 'documentação local privada', regex: /(^|\/)readme_local[^/]*\.md$/i },
+  { label: 'AGENTS.md local', regex: /(^|\/)AGENTS\.md$/i },
+  { label: 'backup local Beladona', regex: /(^|\/)beladona-backup[^/]*\.json$/i },
+  {
+    label: 'credenciais sensíveis JSON',
+    regex: /(^|\/)(?:credentials\.json|[^/]*serviceAccount[^/]*\.json|[^/]*-firebase-adminsdk-[^/]*\.json)$/i,
+  },
+]
+
+for (const rel of trackedFiles) {
+  for (const rule of forbiddenTrackedPatterns) {
+    if (rule.regex.test(rel) && !(rule.allow && rule.allow.test(rel))) {
+      console.error(`[verify:git] ${rel} (${rule.label}) está no índice do Git — remova com git rm --cached.`)
+      process.exit(1)
+    }
+  }
+}
+
 const all = [...new Set([...trackedFiles, ...untrackedFiles])]
 
+const binaryExtRe = /\.(?:png|jpe?g|webp|gif|ico|bmp|avif|woff2?|ttf|otf|eot|pdf|mp3|ogg|wav|mp4|webm|zip|gz|tar|br)$/i
+
 const secretPatterns = [
-  { name: 'Supabase service/secret key', regex: /\bsb_secret_(?!test|exemplo|fake|dummy|placeholder)[A-Za-z0-9_-]{10,}\b/ },
-  { name: 'Resend API key', regex: /\bre_(?!test|exemplo|fake|dummy|placeholder)[A-Za-z0-9_]{16,}\b/ },
-  { name: 'Private key PEM', regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+  { name: 'Supabase service/secret key', regex: /\bsb_secret_(?!test|exemplo|example|fake|dummy|placeholder)[A-Za-z0-9_-]{10,}\b/ },
+  { name: 'Resend API key', regex: /\bre_(?!test|exemplo|example|fake|dummy|placeholder)[A-Za-z0-9_]{16,}\b/ },
+  { name: 'Private key PEM', regex: /-----BEGIN (?:(?:RSA|EC|OPENSSH|DSA|ENCRYPTED) )?PRIVATE KEY-----/ },
   { name: 'Real JWT token', regex: /\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/ },
+  { name: 'AWS access key', regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'GitHub personal access token', regex: /\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b/ },
 ]
 
 function containsServiceRoleJwt(content) {
@@ -71,19 +69,28 @@ for (const rel of all) {
     console.error(`[verify:git] Arquivo de ambiente sensível rastreado: ${rel}`)
     process.exit(1)
   }
-  if (/\.(sql\.gz|dump|enc|pem|key|p12|pfx|bak|sqlite|sqlite3|db)$/i.test(rel) || /(^|\/)(backup|dump)[^/]*\.sql$/i.test(rel)) {
+  if (
+    /\.(sql\.gz|dump|enc|pem|key|p12|pfx|bak|sqlite|sqlite3|db)$/i.test(rel) ||
+    /(^|\/)(backup|dump)[^/]*\.sql$/i.test(rel)
+  ) {
     console.error(`[verify:git] Arquivo sensível ou dump de banco rastreado: ${rel}`)
     process.exit(1)
   }
-  if (rel === '.env.example' || rel === 'scripts/verify-git-clean.js') continue
+  if (rel === '.env.example' || rel === 'scripts/verify-git-clean.js' || binaryExtRe.test(rel)) continue
   const abs = path.join(root, rel)
-  if (!fs.existsSync(abs) || fs.statSync(abs).size > 512_000) continue
+  if (!fs.existsSync(abs)) continue
+  const st = fs.statSync(abs)
+  if (!st.isFile() || st.size === 0 || st.size > 512_000) continue
   const text = fs.readFileSync(abs, 'utf8')
   for (const pattern of secretPatterns) {
     if (pattern.regex.test(text)) {
       console.error(`[verify:git] ${pattern.name} encontrado em ${rel}`)
       process.exit(1)
     }
+  }
+  if (containsServiceRoleJwt(text)) {
+    console.error(`[verify:git] Supabase service_role JWT encontrado em ${rel}`)
+    process.exit(1)
   }
 }
 
@@ -108,12 +115,14 @@ if (fs.existsSync(distDir)) {
         stack.push(full)
         continue
       }
-      if (!/\.(js|css|html)$/i.test(entry.name)) continue
+      if (!/\.(js|mjs|cjs|css|html)$/i.test(entry.name)) continue
       const content = fs.readFileSync(full, 'utf8')
       if (
         /\bsb_secret_[A-Za-z0-9_-]{10,}\b/.test(content) ||
         /\bre_[A-Za-z0-9_]{16,}\b/.test(content) ||
-        /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(content) ||
+        /-----BEGIN (?:(?:RSA|EC|OPENSSH|DSA|ENCRYPTED) )?PRIVATE KEY-----/.test(content) ||
+        /\bAKIA[0-9A-Z]{16}\b/.test(content) ||
+        /\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b/.test(content) ||
         containsServiceRoleJwt(content)
       ) {
         console.error(`[verify:git] Segredo de servidor vazou no bundle público: ${path.relative(root, full)}`)

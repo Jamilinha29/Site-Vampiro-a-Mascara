@@ -157,6 +157,18 @@ export function resetWorkshopOrdersForTests() {
   orders = []
 }
 
+export function snapshotWorkshopOrders(): WorkshopOrder[] {
+  return JSON.parse(JSON.stringify(orders)) as WorkshopOrder[]
+}
+
+export async function restoreWorkshopOrdersDurable(snapshot: WorkshopOrder[]): Promise<void> {
+  return runExclusive('store:workshop-orders', async () => {
+    const next = Array.isArray(snapshot) ? (JSON.parse(JSON.stringify(snapshot)) as WorkshopOrder[]) : []
+    orders = next
+    await commitDocument(DOC_ID, orders)
+  })
+}
+
 function effectiveElapsed(order: WorkshopOrder, nowMs: number): number {
   let elapsed = Math.max(0, Math.floor(order.elapsedActiveMs || 0))
   if (order.status === 'in_progress' && order.activeSinceIso) {
@@ -508,6 +520,16 @@ export async function createWorkshopOrder(params: {
     const session = getScheduledSession(params.sessionId)
     if (!session || session.status !== 'open') {
       throw new ForbiddenError('A fabricação e as encomendas exigem sessão aberta com o personagem sentado.')
+    }
+    if (session.modalidade === 'presencial') {
+      throw new ForbiddenError(
+        'Encomendas e fabricação online não estão disponíveis em sessões presenciais.',
+      )
+    }
+    if (session.needsModalityChoice) {
+      throw new ConflictError(
+        'A narradora precisa definir se esta sessão é Online ou Presencial antes de liberar a oficina.',
+      )
     }
     const character = getCharacter(params.email, params.characterId)
     if (!character) throw new NotFoundError('Personagem não encontrado.')

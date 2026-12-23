@@ -651,11 +651,15 @@ function prepareMergePlan(
         incMeta: Record<string, unknown> | undefined,
       ): Record<string, unknown> | undefined => {
         if (!currMeta && !incMeta) return undefined
-        if (!isComplement) return { ...(currMeta ?? {}), ...(incMeta ?? {}) }
         const out: Record<string, unknown> = { ...(currMeta ?? {}) }
         for (const [k, v] of Object.entries(incMeta ?? {})) {
           if (v === undefined || v === null) continue
           if (typeof v === 'string' && !v.trim()) continue
+          if (Array.isArray(v) && v.length === 0) continue
+          if (!isComplement) {
+            out[k] = v
+            continue
+          }
           const cur = out[k]
           if (
             cur === undefined ||

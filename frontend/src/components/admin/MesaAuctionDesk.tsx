@@ -184,10 +184,10 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  ))}
  </ul>
  {auction.status === 'open' ? (
- <div className="mt-2 flex flex-wrap items-end gap-2">
+ <div className="mt-2 inline-form-row">
  <input
  aria-label="Nome do NPC licitante"
- className="input-feudal w-36 py-1 pl-2 text-xs normal-case"
+ className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-36"
  placeholder="Outro NPC"
  value={extraNpcByAuction[auction.id] ?? ''}
  onChange={(e) => setExtraNpcByAuction((prev) => ({ ...prev, [auction.id]: e.target.value }))}
@@ -196,14 +196,14 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  aria-label="Valor do lance NPC"
  type="number"
  min={1}
- className="input-feudal w-20 py-1 pl-2 text-xs normal-case"
+ className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-20"
  value={extraAmountByAuction[auction.id] ?? 8}
  onChange={(e) =>
  setExtraAmountByAuction((prev) => ({ ...prev, [auction.id]: Math.max(1, Number(e.target.value) || 1) }))
  }
  />
  <select
- className="input-feudal py-1 pl-2 text-xs normal-case"
+ className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-auto sm:min-w-[6rem]"
  aria-label="Moeda do lance NPC"
  value={extraCoinByAuction[auction.id] ?? 'silver'}
  onChange={(e) =>
@@ -216,7 +216,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  </select>
  <button
  type="button"
- className="btn-secondary"
+ className="btn-secondary shrink-0 whitespace-nowrap"
  disabled={!live || npcBid.isPending || !(extraNpcByAuction[auction.id] ?? '').trim()}
  onClick={() => npcBid.mutate(auction.id)}
  >
@@ -224,7 +224,7 @@ export function MesaAuctionDesk({ sessionId, live }: Props) {
  </button>
  <button
  type="button"
- className="btn-secondary"
+ className="btn-secondary shrink-0 whitespace-nowrap"
  disabled={!live || close.isPending}
  onClick={() => close.mutate(auction.id)}
  >

@@ -16,6 +16,8 @@ import {
   getScheduledSession,
   getEntity,
   handleSessionDeathChoice,
+  hasConfirmedSessionPresence,
+  isSessionManager,
   joinSessionWithCode,
   leaveSessionSeat,
   releaseCharacterFromSessions,
@@ -35,13 +37,20 @@ import {
 } from '../services/chronicleStore.js'
 import { creditCoins, exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
 import {
+  consumeCreationRollToken,
+  convertCreationRollForClass,
   performSingleCreationRoll,
   speciesClassUsesMana,
-  verifyAndConsumeCreationRollToken,
+  validateCreationRollToken,
 } from '../services/creationRollToken.js'
+import {
+  commitDocument,
+  loadDocument,
+  runExclusive,
+} from '../services/campaignDocuments.js'
 import { dbLoadGrimoireSpells } from '../services/entityDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
-import { errorPayload, ValidationError } from '../services/errors.js'
+import { ConflictError, errorPayload, ValidationError } from '../services/errors.js'
 import { renderCharacterSheetPdf } from '../services/characterSheetPdf.js'
 import {
   applyInitialVirtuesToStats,
@@ -89,12 +98,17 @@ import { referenceVisibleToPlayer } from '../services/playerCatalogAccess.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { purgeUserNotificationReads } from '../services/notificationStore.js'
-import { listOperationsFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
+import { listOperationsFor, listOperationsPageFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
 import { findActiveRepresentativeWeaponLink } from '../services/rulesState.js'
+import {
+  getOrInitPresencialRecord,
+  submitPlayerPresencialProposal,
+} from '../services/presencialResults.js'
 import {
   STARTING_CHARACTER_XP,
   adjustCreatedSkillCharge,
   castCharacterRitual,
+  collectProfileMediaUrls,
   deleteOwnedCharacter,
   deleteProfileRecord,
   ensureProfile,
@@ -111,6 +125,7 @@ import {
   performInventoryItemAction,
   performSpeciesAction,
   publicPlayerId,
+  purgeProfileRevisions,
   refreshEffects,
   removePersistentConditionValidated,
   resolveCharacterMigrationChoices,
@@ -120,6 +135,7 @@ import {
   updateProfileAccount,
   updateProfileMedia,
   updateProfilePreferences,
+  updateProfileSettingsAtomic,
   upsertCharacter,
   xpRequiredToAdvance,
 } from '../services/profileStore.js'
@@ -278,6 +294,40 @@ meRouter.patch('/profile/preferences', async (req, res, next) => {
   }
 })
 
+const atomicSettingsSchema = z.object({
+  displayName: z.string().trim().min(2).max(80).optional(),
+  handle: z.string().trim().min(3).max(32).optional(),
+  fiefOrigin: z.string().max(200).nullable().optional(),
+  narrativePreference: z.string().max(200).nullable().optional(),
+  bio: z.string().max(500, 'A biografia pode ter no máximo 500 caracteres.').nullable().optional(),
+  visibility: z.enum(['private', 'court', 'open']).optional(),
+  notifySessions: z.boolean().optional(),
+  notifyChronicle: z.boolean().optional(),
+  courtTitle: z.string().max(120).nullable().optional(),
+  chronicleSlogan: z.string().max(200).nullable().optional(),
+  archiveFocus: z.string().max(200).nullable().optional(),
+  defaultRpgTitle: z.string().max(200).nullable().optional(),
+})
+
+meRouter.patch('/profile/settings', async (req, res, next) => {
+  try {
+    const body = atomicSettingsSchema.parse(req.body ?? {})
+    const { displayName, handle, ...preferences } = body
+    const updated = await updateProfileSettingsAtomic(req.user!.email, {
+      ...(displayName !== undefined ? { displayName } : {}),
+      ...(handle !== undefined ? { handle } : {}),
+      preferences,
+    })
+    if (!updated) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Perfil não encontrado', { requestId: req.requestId }))
+      return
+    }
+    res.json({ ...updated, publicId: publicPlayerId(updated.email) })
+  } catch (e) {
+    next(e)
+  }
+})
+
 meRouter.patch('/profile/account', async (req, res, next) => {
   try {
     const body = accountSchema.parse(req.body)
@@ -400,10 +450,11 @@ const createCharacterSchema = z.object({
   createdSkills: z.array(createdSkillSchema).max(20).optional(),
   replacingSessionId: z.string().trim().min(1).max(160).optional(),
   replacingCharacterId: z.string().trim().min(1).max(160).optional(),
+  operationId: z.string().trim().min(4).max(120).optional(),
 })
 
-/** Etapa 2: Sorteio único e travado no servidor para HP, Mana ou CA Base durante a criação. */
-meRouter.post('/characters/creation-roll', (req, res, next) => {
+/** Etapa 2: Sorteio único e travado no servidor para HP, Mana ou CA Base durante a criação (R09). */
+meRouter.post('/characters/creation-roll', async (req, res, next) => {
   try {
     const body = z
       .object({
@@ -421,7 +472,7 @@ meRouter.post('/characters/creation-roll', (req, res, next) => {
       throw new ValidationError('Informe qual dado inicial deseja rolar.')
     }
 
-    const rolled = performSingleCreationRoll({
+    const rolled = await performSingleCreationRoll({
       email: req.user!.email,
       draftRollToken: body.draftRollToken,
       vitalKind: resolvedVitalKind,
@@ -453,389 +504,504 @@ meRouter.post('/characters/creation-roll', (req, res, next) => {
   }
 })
 
+/** R11: Conversão canônica única no servidor ao trocar de classe durante a criação. */
+meRouter.post('/characters/creation-roll/convert', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        draftRollToken: z.string().trim().min(1).max(240),
+        characterClass: z.string().trim().min(1).max(80),
+        species: z.string().trim().min(1).max(180),
+        attributes: z.record(z.string(), z.number()).optional(),
+      })
+      .parse(req.body ?? {})
+    const converted = await convertCreationRollForClass({
+      email: req.user!.email,
+      draftRollToken: body.draftRollToken,
+      characterClass: body.characterClass,
+      species: body.species,
+      attributes: body.attributes,
+    })
+    res.json(converted)
+  } catch (e) {
+    next(e)
+  }
+})
+
 meRouter.post('/characters', async (req, res, next) => {
   try {
-    await syncRulesIfStale().catch(() => undefined)
+    await syncRulesIfStale({ fresh: true }).catch(() => undefined)
     const rules = readRules()
     const body = createCharacterSchema.parse(req.body)
-    validatePlayableOtherSpecies(body.species)
+    const headerOpId = req.header('idempotency-key')?.trim()
+    const resolvedOperationId = body.operationId?.trim() || (headerOpId && headerOpId.length >= 4 ? headerOpId : undefined)
 
-    const classProfile = getOfficialClassProfile(body.characterClass)
-    validateClassVitalRolls({
-      characterClass: body.characterClass,
-      hpDie: body.vitals?.hpDie,
-      hpRoll: body.vitals?.hpRoll,
-      manaDie: body.vitals?.manaDie,
-      manaRoll: body.vitals?.manaRoll,
-      caDie: body.vitals?.caDie,
-      caBaseRoll: body.vitals?.caBaseRoll,
-      caValue: body.vitals?.caValue,
-    })
+    const executeCreation = async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+      validatePlayableOtherSpecies(body.species)
 
-    const usesMana = speciesClassUsesMana(body.species, body.characterClass)
-    const vigorBonus = Math.max(0, Math.floor(Number(body.balanceStats?.vigor ?? 0)))
-    const manaAttrKey = classProfile?.manaAttribute ?? 'inteligencia'
-    const manaAttrBonus = Math.max(0, Math.floor(Number(body.balanceStats?.[manaAttrKey] ?? 0)))
-
-    const hpSides = parseDieSides(body.vitals?.hpDie)
-    const effectiveHpSides = dieSidesFromNotation(classProfile?.hpDie) ?? hpSides
-    const maxAllowedHp = effectiveHpSides != null ? effectiveHpSides + vigorBonus : 100
-    if (body.hp.max < 1 || body.hp.max > maxAllowedHp || body.hp.current < 0 || body.hp.current > body.hp.max) {
-      throw new ValidationError(
-        effectiveHpSides != null
-          ? `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp} para ${classProfile?.hpDie ?? body.vitals?.hpDie}${vigorBonus ? ` somando ${vigorBonus} de Vigor` : ''}.`
-          : `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp}.`,
-      )
-    }
-    const manaSides = parseDieSides(body.vitals?.manaDie)
-    const effectiveManaSides = dieSidesFromNotation(classProfile?.manaDie) ?? manaSides
-    if (usesMana && body.mana) {
-      const maxAllowedMana = effectiveManaSides != null ? effectiveManaSides + manaAttrBonus : 100
-      if (body.mana.max < 0 || body.mana.max > maxAllowedMana || body.mana.current < 0 || body.mana.current > body.mana.max) {
+      // R12: respeitar allowLevelZero configurado na campanha.
+      // Nível 0 só é aplicado quando explicitamente solicitado e permitido pelas regras;
+      // omissão ou tentativa de forjar nível > 1 sempre normaliza para 1.
+      if (body.level === 0 && !rules.allowLevelZero) {
         throw new ValidationError(
-          effectiveManaSides != null
-            ? `A reserva inicial — ${body.mana.max} — deve ficar entre 1 e ${maxAllowedMana} para ${classProfile?.manaDie ?? body.vitals?.manaDie}${manaAttrBonus ? ` somando ${manaAttrBonus}` : ''}.`
-            : `A reserva inicial — ${body.mana.max} — deve ficar entre 0 e ${maxAllowedMana}.`,
+          'A criação no nível 0 está desabilitada pelas regras atuais da campanha. O nível inicial mínimo é 1.',
         )
       }
-    }
-    for (const [label, pool] of [
-      ['Sangue', body.blood],
-      ['Força de Vontade', body.will],
-      ['Essência dos Sonhos', body.dreamEssence],
-    ] as const) {
-      if (pool && (pool.max < 0 || pool.max > 100 || pool.current < 0 || pool.current > pool.max)) {
-        throw new ValidationError(`Reserva de ${label} inválida para criação inicial.`)
-      }
-    }
-    if (body.identityPatch?.socialRank === 'Nobre' && !body.identityPatch.sire?.trim()) {
-      throw new ValidationError('Personagens de condição Nobre precisam informar o Senhor Feudal ou Sire.')
-    }
-    validateInitialAttributes(body.balanceStats)
-    const validatedCraft = validateCraftSpecializations({
-      craftFamilies: body.identityPatch?.craftFamilies,
-      craftSpecializations: body.identityPatch?.craftSpecializations,
-    })
-    validateAptitudeSpecialties({
-      specialties: body.identityPatch?.specialties,
-      balanceStats: body.balanceStats,
-      enforceMinDots: 1,
-      species: body.species,
-      clan: body.clan,
-      characterClass: body.characterClass,
-      religion: body.faith,
-    })
+      const startLevel = body.level === 0 && rules.allowLevelZero ? 0 : 1
 
-    const hasSubmittedVitalRolls =
-      body.vitals?.hpRoll != null || body.vitals?.caBaseRoll != null || body.vitals?.manaRoll != null
-    let verifiedRolls = {
-      hpRoll: body.vitals?.hpRoll ?? null,
-      manaRoll: body.vitals?.manaRoll ?? null,
-      caBaseRoll: body.vitals?.caBaseRoll ?? null,
-    }
-    const submittedRollToken = body.draftRollToken ?? body.vitals?.draftRollToken
-    if (submittedRollToken) {
-      verifiedRolls = verifyAndConsumeCreationRollToken({
-        token: submittedRollToken,
-        email: req.user!.email,
+      const classProfile = getOfficialClassProfile(body.characterClass)
+      validateClassVitalRolls({
         characterClass: body.characterClass,
-        species: body.species,
+        hpDie: body.vitals?.hpDie,
         hpRoll: body.vitals?.hpRoll,
+        manaDie: body.vitals?.manaDie,
         manaRoll: body.vitals?.manaRoll,
+        caDie: body.vitals?.caDie,
         caBaseRoll: body.vitals?.caBaseRoll,
+        caValue: body.vitals?.caValue,
       })
-    } else if (hasSubmittedVitalRolls) {
-      throw new ValidationError(
-        'As rolagens de HP, Mana e CA Base precisam ser geradas pelo sorteio único oficial da criação.',
-      )
-    }
-    const enforcedBalanceStats = applyInitialVirtuesToStats(
-      body.balanceStats,
-      body.characterClass,
-      body.species,
-    )
-    const normalizedIdentityPatch = body.identityPatch
-      ? {
-          ...body.identityPatch,
-          ...(validatedCraft.craftFamilies !== undefined ? { craftFamilies: validatedCraft.craftFamilies } : {}),
-          ...(validatedCraft.craftSpecializations !== undefined
-            ? { craftSpecializations: validatedCraft.craftSpecializations }
-            : {}),
-        }
-      : undefined
 
-    // Fase 4 (7.1): validar e normalizar ordem de caçador sem alterar clã vampírico
-    if (!isVampireSpecies(body.species) && (normalizedIdentityPatch?.hunterOrderKey || normalizedIdentityPatch?.hunterOrderName)) {
-      const orders = listEffectiveReference('mortal_order', { includeProposed: false })
-      const reqKey = normalizeHunterOrderKey(
-        normalizedIdentityPatch.hunterOrderKey || normalizedIdentityPatch.hunterOrderName,
-      )
-      const matched = orders.find(
-        (o) =>
-          normalizeHunterOrderKey(o.itemKey) === reqKey ||
-          normalizeHunterOrderKey(o.name) === reqKey,
-      )
-      if (matched) {
-        const orderRace = typeof matched.metadata?.race === 'string' ? matched.metadata.race : ''
-        const isMortalChar = foldLookup(body.species).includes('mortal') || foldLookup(body.species).includes('cacador') || foldLookup(body.species).includes('humano')
-        if (isMortalChar && orderRace && !isHunterOrderCompatibleWithMortalCreation(orderRace)) {
-          throw new ValidationError(`A ordem "${matched.name}" pertence à raça ${orderRace} e não está habilitada para criação mortal.`)
-        }
-        normalizedIdentityPatch.hunterOrderKey = normalizeHunterOrderKey(matched.itemKey || matched.name)
-        normalizedIdentityPatch.hunterOrderName = matched.name
-      } else if (reqKey) {
-        normalizedIdentityPatch.hunterOrderKey = reqKey
-        normalizedIdentityPatch.hunterOrderName = normalizedIdentityPatch.hunterOrderName || reqKey
-      }
-    }
+      const usesMana = speciesClassUsesMana(body.species, body.characterClass)
+      const vigorBonus = Math.max(0, Math.floor(Number(body.balanceStats?.vigor ?? 0)))
+      const manaAttrKey = classProfile?.manaAttribute ?? 'inteligencia'
+      const manaAttrBonus = Math.max(0, Math.floor(Number(body.balanceStats?.[manaAttrKey] ?? 0)))
 
-    const startLevel = body.level === 0 ? 0 : 1
-    const startingXp = rules.startingXp ?? STARTING_CHARACTER_XP
-    const resolvedCaBaseRoll = verifiedRolls.caBaseRoll ?? null
-    const resolvedCaBase =
-      resolvedCaBaseRoll != null
-        ? computeCaBaseFromRoll(resolvedCaBaseRoll)
-        : body.vitals?.caValue ?? null
-    const resolvedHpPool =
-      verifiedRolls.hpRoll != null
-        ? (() => {
-            const hpMax = computeMaxHp(verifiedRolls.hpRoll, body.balanceStats)
-            return { current: hpMax, max: hpMax }
-          })()
-        : body.hp
-    const resolvedManaPool = usesMana
-      ? verifiedRolls.manaRoll != null
-        ? (() => {
-            const manaMax = computeMaxMana(verifiedRolls.manaRoll, body.characterClass, body.balanceStats)
-            return { current: manaMax, max: manaMax }
-          })()
-        : body.mana
-      : undefined
-
-    const craftCatalog = listEffectiveReference('craft')
-    const craftFamilyByKey: Record<string, string | null | undefined> = {}
-    for (const entry of craftCatalog) {
-      if (entry.itemKey) craftFamilyByKey[entry.itemKey] = entry.groupName
-      if (entry.id) craftFamilyByKey[entry.id] = entry.groupName
-    }
-    const primaryCraftSpec =
-      normalizedIdentityPatch?.craftSpecializations?.find((s) => s.role === 'primary') ??
-      normalizedIdentityPatch?.craftSpecializations?.[0]
-    const primaryCraftFamily = resolvePrimaryCraftFamily(normalizedIdentityPatch, craftFamilyByKey)
-    const starterToolSpec = primaryCraftFamily
-      ? initialToolForCraft({
-          family: primaryCraftFamily,
-          craftKey: primaryCraftSpec?.craftKey ?? normalizedIdentityPatch?.craftKey,
-          craftName: primaryCraftSpec?.craftName ?? normalizedIdentityPatch?.craftName,
-        })
-      : null
-    const starterInventory = starterToolSpec
-      ? [
-          {
-            id: randomUUID(),
-            name: starterToolSpec.name,
-            description: starterToolSpec.description,
-            category: starterToolSpec.category,
-            rarity: starterToolSpec.rarity,
-            weightKg: starterToolSpec.weightKg,
-            equipped: false,
-            status: 'ok' as const,
-          },
-        ]
-      : []
-
-    const readyCatalog = listEffectiveReference('ready_skill', { includeProposed: false })
-    const normalizedCreatedSkills = (body.createdSkills ?? []).map((sk) => {
-      if (sk.readySkillKey) {
-        const matchedReady = readyCatalog.find(
-          (r) =>
-            r.itemKey === sk.readySkillKey ||
-            r.id === sk.readySkillKey ||
-            foldLookup(r.name) === foldLookup(sk.readySkillKey),
-        )
-        if (!matchedReady) {
-          throw new ValidationError(`Habilidade pronta não encontrada no catálogo: ${sk.readySkillKey}.`)
-        }
-        const metaClasses = foldLookup(String(matchedReady.metadata?.['Classes Indicadas'] ?? matchedReady.className ?? ''))
-        const metaSpecies = foldLookup(String(matchedReady.metadata?.['Espécies Indicadas'] ?? ''))
-        const charCls = foldLookup(body.characterClass)
-        const charSpeciesKey = resolveSpeciesTraitRaceKey(body.species)
-        if (metaClasses && !metaClasses.includes('todas') && charCls && !metaClasses.includes(charCls)) {
-          throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra classe.`)
-        }
-        if (metaSpecies && !metaSpecies.includes('todas') && !metaSpecies.includes(charSpeciesKey)) {
-          throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra espécie.`)
-        }
-      }
-      const maxCharges =
-        typeof sk.maxCharges === 'number' && sk.maxCharges > 0
-          ? Math.max(1, Math.min(5, Math.floor(sk.maxCharges)))
-          : undefined
-      return {
-        ...sk,
-        origin: 'player' as const,
-        manaCost: usesMana ? Math.max(0, Math.floor(sk.manaCost ?? 0)) : undefined,
-        bloodCost: isVampireSpecies(body.species) ? Math.max(0, Math.floor(sk.bloodCost ?? 0)) : undefined,
-        maxCharges,
-        ...(maxCharges != null ? { currentCharges: 0 } : {}),
-      }
-    })
-    const maxInitialSkills = getMaxPlayerSkills(startLevel)
-    if (countPlayerSkills(normalizedCreatedSkills) > maxInitialSkills) {
-      throw new ValidationError(
-        `Limite inicial de habilidades excedido para o nível ${startLevel} — máximo ${maxInitialSkills}.`,
-      )
-    }
-
-    // Seção 15: validar vínculo de substituição pós-morte antes de criar (substituto não recebe 40 Bronze)
-    let isValidatedPostDeathReplacement = false
-    if (body.replacingSessionId || body.replacingCharacterId) {
-      if (!body.replacingSessionId || !body.replacingCharacterId) {
-        throw new ValidationError('Informe sessão e personagem falecido para criar substituto pós-morte.')
-      }
-      const targetSession = getScheduledSession(body.replacingSessionId)
-      const prevChar = getCharacter(req.user!.email, body.replacingCharacterId)
-      const seatedOnDead = targetSession?.seats?.some(
-        (s) =>
-          !s.leftAt &&
-          s.email.toLowerCase() === req.user!.email.toLowerCase() &&
-          s.characterId === body.replacingCharacterId,
-      )
-      if (
-        !targetSession ||
-        targetSession.status !== 'open' ||
-        !seatedOnDead ||
-        !prevChar ||
-        (prevChar.hp.current > 0 && !prevChar.deceased)
-      ) {
+      const hpSides = parseDieSides(body.vitals?.hpDie)
+      const effectiveHpSides = dieSidesFromNotation(classProfile?.hpDie) ?? hpSides
+      const maxAllowedHp = effectiveHpSides != null ? effectiveHpSides + vigorBonus : 100
+      if (body.hp.max < 1 || body.hp.max > maxAllowedHp || body.hp.current < 0 || body.hp.current > body.hp.max) {
         throw new ValidationError(
-          'Vínculo de substituição pós-morte inválido: exige mesa aberta com seu personagem caído em 0 HP.',
+          effectiveHpSides != null
+            ? `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp} para ${classProfile?.hpDie ?? body.vitals?.hpDie}${vigorBonus ? ` somando ${vigorBonus} de Vigor` : ''}.`
+            : `O HP inicial — ${body.hp.max} — deve ficar entre 1 e ${maxAllowedHp}.`,
         )
       }
-      isValidatedPostDeathReplacement = true
-    }
+      const manaSides = parseDieSides(body.vitals?.manaDie)
+      const effectiveManaSides = dieSidesFromNotation(classProfile?.manaDie) ?? manaSides
+      if (usesMana && body.mana) {
+        const maxAllowedMana = effectiveManaSides != null ? effectiveManaSides + manaAttrBonus : 100
+        if (body.mana.max < 0 || body.mana.max > maxAllowedMana || body.mana.current < 0 || body.mana.current > body.mana.max) {
+          throw new ValidationError(
+            effectiveManaSides != null
+              ? `A reserva inicial — ${body.mana.max} — deve ficar entre 1 e ${maxAllowedMana} para ${classProfile?.manaDie ?? body.vitals?.manaDie}${manaAttrBonus ? ` somando ${manaAttrBonus}` : ''}.`
+              : `A reserva inicial — ${body.mana.max} — deve ficar entre 0 e ${maxAllowedMana}.`,
+          )
+        }
+      }
+      for (const [label, pool] of [
+        ['Sangue', body.blood],
+        ['Força de Vontade', body.will],
+        ['Essência dos Sonhos', body.dreamEssence],
+      ] as const) {
+        if (pool && (pool.max < 0 || pool.max > 100 || pool.current < 0 || pool.current > pool.max)) {
+          throw new ValidationError(`Reserva de ${label} inválida para criação inicial.`)
+        }
+      }
+      if (body.identityPatch?.socialRank === 'Nobre' && !body.identityPatch.sire?.trim()) {
+        throw new ValidationError('Personagens de condição Nobre precisam informar o Senhor Feudal ou Sire.')
+      }
+      validateInitialAttributes(body.balanceStats)
+      const validatedCraft = validateCraftSpecializations({
+        craftFamilies: body.identityPatch?.craftFamilies,
+        craftSpecializations: body.identityPatch?.craftSpecializations,
+      })
+      validateAptitudeSpecialties({
+        specialties: body.identityPatch?.specialties,
+        balanceStats: body.balanceStats,
+        enforceMinDots: 1,
+        species: body.species,
+        clan: body.clan,
+        characterClass: body.characterClass,
+        religion: body.faith,
+      })
 
-    // Seção 14: inicializar Força de Vontade conforme a Coragem para mortais/humanos e demais fichas sem valor prévio
-    const coragemBase = Math.max(1, Math.min(10, Math.floor(Number(enforcedBalanceStats?.coragem ?? 1) || 1)))
-    const resolvedWillPool =
-      body.will && body.will.max > 0 ? body.will : { current: coragemBase, max: coragemBase }
-
-    const created = await upsertCharacter(req.user!.email, {
-      name: body.name,
-      species: body.species,
-      clan: body.clan ?? undefined,
-      faith: body.faith,
-      identityPatch: normalizedIdentityPatch,
-      inventory: starterInventory,
-      createdSkills: normalizedCreatedSkills,
-      level: startLevel,
-      approval: 'draft',
-      isPrimary: body.isPrimary ?? true,
-      hp: resolvedHpPool,
-      blood: isVampireSpecies(body.species) ? body.blood : undefined,
-      mana: resolvedManaPool,
-      will: resolvedWillPool,
-      dreamEssence: resolveSpeciesTraitRaceKey(body.species) === 'feerico' ? body.dreamEssence : undefined,
-      xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel), total: startingXp },
-      subclass: null,
-      secondarySubclass: null,
-      characterClass: body.characterClass ?? null,
-      balanceStats: enforcedBalanceStats,
-      vitals: {
-        hpDie: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
-        dadoHp: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
-        hpRoll: verifiedRolls.hpRoll ?? null,
-        manaDie: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
-        dadoMana: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
-        manaRoll: usesMana ? (verifiedRolls.manaRoll ?? null) : null,
-        caDie: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
-        dadoCa: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
-        divisorCa: 2,
-        iniciativa: classProfile?.initiativeByClass.formula ?? '1d20 + Raciocínio',
-        caBaseRoll: resolvedCaBaseRoll,
-        caValue: resolvedCaBase,
-        locked: true,
-      },
-      claimedRewardLevels: startLevel >= 1 ? [1] : [],
-      unlockedSpeciesTraitTiers: startLevel >= 1 ? [1] : [],
-      pendingRewards: {
-        aptitudePoints: 0,
-        attributePoints: 0,
-        pendingPrimarySubclass: false,
-        pendingSecondarySubclass: false,
-      },
-      schemaVersion: CURRENT_CHARACTER_SCHEMA_VERSION,
-      levelUpHistory: [],
-      lastRolledLevel: startLevel,
-      wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 },
-      walletLedger: [],
-      initialToolGranted: starterInventory.length > 0,
-      startingBronzeGranted: !isValidatedPostDeathReplacement,
-      predecessorCharacterId: isValidatedPostDeathReplacement ? body.replacingCharacterId : undefined,
-      turnEconomy: { action: false, reaction: false, movement: false },
-      discoveredCodexIds: [],
-      pendingMigrationChoices: {},
-    })
-
-    // Seção 15: toda nova ficha comum recebe 40 moedas de Bronze registradas no extrato (exceto substituto pós-morte)
-    if (!isValidatedPostDeathReplacement) {
-      await creditCoins(
-        req.user!.email,
-        'copper',
-        STARTING_CHARACTER_BRONZE,
-        'Moedas iniciais da criação do personagem',
-        { characterId: created.id },
+      // R10: validar o token SEM consumir ainda — só consome após todas as validações e gravação confirmada.
+      const hasSubmittedVitalRolls =
+        body.vitals?.hpRoll != null || body.vitals?.caBaseRoll != null || body.vitals?.manaRoll != null
+      let verifiedRolls = {
+        hpRoll: body.vitals?.hpRoll ?? null,
+        manaRoll: body.vitals?.manaRoll ?? null,
+        caBaseRoll: body.vitals?.caBaseRoll ?? null,
+      }
+      const submittedRollToken = body.draftRollToken ?? body.vitals?.draftRollToken
+      if (submittedRollToken) {
+        const validatedToken = await validateCreationRollToken({
+          token: submittedRollToken,
+          email: req.user!.email,
+          characterClass: body.characterClass,
+          species: body.species,
+          hpRoll: body.vitals?.hpRoll,
+          manaRoll: body.vitals?.manaRoll,
+          caBaseRoll: body.vitals?.caBaseRoll,
+        })
+        verifiedRolls = {
+          hpRoll: validatedToken.hpRoll,
+          manaRoll: validatedToken.manaRoll,
+          caBaseRoll: validatedToken.caBaseRoll,
+        }
+      } else if (hasSubmittedVitalRolls) {
+        throw new ValidationError(
+          'As rolagens de HP, Mana e CA Base precisam ser geradas pelo sorteio único oficial da criação.',
+        )
+      }
+      const enforcedBalanceStats = applyInitialVirtuesToStats(
+        body.balanceStats,
+        body.characterClass,
+        body.species,
       )
-    }
+      const normalizedIdentityPatch = body.identityPatch
+        ? {
+            ...body.identityPatch,
+            ...(validatedCraft.craftFamilies !== undefined ? { craftFamilies: validatedCraft.craftFamilies } : {}),
+            ...(validatedCraft.craftSpecializations !== undefined
+              ? { craftSpecializations: validatedCraft.craftSpecializations }
+              : {}),
+          }
+        : undefined
 
-    // Seção 13.8: conceder arma representativa compatível com clã, ordem ou facção.
-    const isCaitiffVampire =
-      isVampireSpecies(body.species) &&
-      (foldLookup(body.clan) === 'caitiff' ||
-        isCaitiffLineageCondition(normalizedIdentityPatch?.lineageCondition))
-    const weaponLink = isCaitiffVampire
-      ? null
-      : findActiveRepresentativeWeaponLink([
-          body.clan,
-          normalizedIdentityPatch?.hunterOrderKey,
-          normalizedIdentityPatch?.hunterOrderName,
-          ...body.species.split('·').map((part) => part.trim()),
-        ], rules.clanWeaponLinks ?? [])
-    if (weaponLink) {
-      if (!weaponLink.builtIn) await refreshEntitiesFromDatabase().catch(() => undefined)
-      const weaponEntity =
-        getEntity(weaponLink.weaponEntityId) ??
-        listEntities({ kind: 'equipment' }).find(
-          (entity) => foldLookup(entity.name) === foldLookup(weaponLink.weaponName),
+      // Fase 4 (7.1): validar e normalizar ordem de caçador sem alterar clã vampírico
+      if (!isVampireSpecies(body.species) && (normalizedIdentityPatch?.hunterOrderKey || normalizedIdentityPatch?.hunterOrderName)) {
+        const orders = listEffectiveReference('mortal_order', { includeProposed: false })
+        const reqKey = normalizeHunterOrderKey(
+          normalizedIdentityPatch.hunterOrderKey || normalizedIdentityPatch.hunterOrderName,
         )
-      if (!weaponEntity && !weaponLink.builtIn) {
-        throw new ValidationError('A arma representativa configurada não foi encontrada no catálogo.')
+        const matched = orders.find(
+          (o) =>
+            normalizeHunterOrderKey(o.itemKey) === reqKey ||
+            normalizeHunterOrderKey(o.name) === reqKey,
+        )
+        if (matched) {
+          const orderRace = typeof matched.metadata?.race === 'string' ? matched.metadata.race : ''
+          const isMortalChar = foldLookup(body.species).includes('mortal') || foldLookup(body.species).includes('cacador') || foldLookup(body.species).includes('humano')
+          if (isMortalChar && orderRace && !isHunterOrderCompatibleWithMortalCreation(orderRace)) {
+            throw new ValidationError(`A ordem "${matched.name}" pertence à raça ${orderRace} e não está habilitada para criação mortal.`)
+          }
+          normalizedIdentityPatch.hunterOrderKey = normalizeHunterOrderKey(matched.itemKey || matched.name)
+          normalizedIdentityPatch.hunterOrderName = matched.name
+        } else if (reqKey) {
+          normalizedIdentityPatch.hunterOrderKey = reqKey
+          normalizedIdentityPatch.hunterOrderName = normalizedIdentityPatch.hunterOrderName || reqKey
+        }
       }
-      if (weaponEntity && weaponEntity.kind !== 'equipment') {
-        throw new ValidationError('A referência da arma representativa não é um equipamento.')
+
+      const startingXp = rules.startingXp ?? STARTING_CHARACTER_XP
+      const resolvedCaBaseRoll = verifiedRolls.caBaseRoll ?? null
+      const resolvedCaBase =
+        resolvedCaBaseRoll != null
+          ? computeCaBaseFromRoll(resolvedCaBaseRoll)
+          : body.vitals?.caValue ?? null
+      const resolvedHpPool =
+        verifiedRolls.hpRoll != null
+          ? (() => {
+              const hpMax = computeMaxHp(verifiedRolls.hpRoll, body.balanceStats)
+              return { current: hpMax, max: hpMax }
+            })()
+          : body.hp
+      const resolvedManaPool = usesMana
+        ? verifiedRolls.manaRoll != null
+          ? (() => {
+              const manaMax = computeMaxMana(verifiedRolls.manaRoll, body.characterClass, body.balanceStats)
+              return { current: manaMax, max: manaMax }
+            })()
+          : body.mana
+        : undefined
+
+      const craftCatalog = listEffectiveReference('craft')
+      const craftFamilyByKey: Record<string, string | null | undefined> = {}
+      for (const entry of craftCatalog) {
+        if (entry.itemKey) craftFamilyByKey[entry.itemKey] = entry.groupName
+        if (entry.id) craftFamilyByKey[entry.id] = entry.groupName
       }
-      await grantClanWeaponToCharacter({
-        email: req.user!.email,
-        characterId: created.id,
-        clanKey: weaponLink.clanKey,
-        actorEmail: req.user!.email,
-        weaponItem: {
+      const primaryCraftSpec =
+        normalizedIdentityPatch?.craftSpecializations?.find((s) => s.role === 'primary') ??
+        normalizedIdentityPatch?.craftSpecializations?.[0]
+      const primaryCraftFamily = resolvePrimaryCraftFamily(normalizedIdentityPatch, craftFamilyByKey)
+      const starterToolSpec = primaryCraftFamily
+        ? initialToolForCraft({
+            family: primaryCraftFamily,
+            craftKey: primaryCraftSpec?.craftKey ?? normalizedIdentityPatch?.craftKey,
+            craftName: primaryCraftSpec?.craftName ?? normalizedIdentityPatch?.craftName,
+          })
+        : null
+      const starterInventory: Array<{
+        id: string
+        name: string
+        description?: string
+        category: 'weapon' | 'armor' | 'elixir' | 'food' | 'ritual' | 'material' | 'trinket' | 'other'
+        rarity: 'comum' | 'incomum' | 'raro' | 'ancestral' | 'proibido'
+        weightKg: number
+        equipped: boolean
+        slot?: 'head' | 'torso' | 'hands' | 'feet' | 'rings' | 'accessory' | null
+        status: 'ok'
+        statsLabel?: string
+        durability?: { current: number; max: number }
+        sourceEntityId?: string
+      }> = starterToolSpec
+        ? [
+            {
+              id: randomUUID(),
+              name: starterToolSpec.name,
+              description: starterToolSpec.description,
+              category: starterToolSpec.category,
+              rarity: starterToolSpec.rarity,
+              weightKg: starterToolSpec.weightKg,
+              equipped: false,
+              status: 'ok' as const,
+            },
+          ]
+        : []
+
+      const readyCatalog = listEffectiveReference('ready_skill', { includeProposed: false })
+      const normalizedCreatedSkills = (body.createdSkills ?? []).map((sk) => {
+        if (sk.readySkillKey) {
+          const matchedReady = readyCatalog.find(
+            (r) =>
+              r.itemKey === sk.readySkillKey ||
+              r.id === sk.readySkillKey ||
+              foldLookup(r.name) === foldLookup(sk.readySkillKey),
+          )
+          if (!matchedReady) {
+            throw new ValidationError(`Habilidade pronta não encontrada no catálogo: ${sk.readySkillKey}.`)
+          }
+          const metaClasses = foldLookup(String(matchedReady.metadata?.['Classes Indicadas'] ?? matchedReady.className ?? ''))
+          const metaSpecies = foldLookup(String(matchedReady.metadata?.['Espécies Indicadas'] ?? ''))
+          const charCls = foldLookup(body.characterClass)
+          const charSpeciesKey = resolveSpeciesTraitRaceKey(body.species)
+          if (metaClasses && !metaClasses.includes('todas') && charCls && !metaClasses.includes(charCls)) {
+            throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra classe.`)
+          }
+          if (metaSpecies && !metaSpecies.includes('todas') && !metaSpecies.includes(charSpeciesKey)) {
+            throw new ValidationError(`A habilidade "${matchedReady.name}" pertence a outra espécie.`)
+          }
+        }
+        const maxCharges =
+          typeof sk.maxCharges === 'number' && sk.maxCharges > 0
+            ? Math.max(1, Math.min(5, Math.floor(sk.maxCharges)))
+            : undefined
+        return {
+          ...sk,
+          origin: 'player' as const,
+          manaCost: usesMana ? Math.max(0, Math.floor(sk.manaCost ?? 0)) : undefined,
+          bloodCost: isVampireSpecies(body.species) ? Math.max(0, Math.floor(sk.bloodCost ?? 0)) : undefined,
+          maxCharges,
+          ...(maxCharges != null ? { currentCharges: 0 } : {}),
+        }
+      })
+      const maxInitialSkills = getMaxPlayerSkills(startLevel)
+      if (countPlayerSkills(normalizedCreatedSkills) > maxInitialSkills) {
+        throw new ValidationError(
+          `Limite inicial de habilidades excedido para o nível ${startLevel} — máximo ${maxInitialSkills}.`,
+        )
+      }
+
+      // Seção 15: validar vínculo de substituição pós-morte antes de criar (substituto não recebe 40 Bronze)
+      let isValidatedPostDeathReplacement = false
+      if (body.replacingSessionId || body.replacingCharacterId) {
+        if (!body.replacingSessionId || !body.replacingCharacterId) {
+          throw new ValidationError('Informe sessão e personagem falecido para criar substituto pós-morte.')
+        }
+        const targetSession = getScheduledSession(body.replacingSessionId)
+        const prevChar = getCharacter(req.user!.email, body.replacingCharacterId)
+        const seatedOnDead = targetSession?.seats?.some(
+          (s) =>
+            !s.leftAt &&
+            s.email.toLowerCase() === req.user!.email.toLowerCase() &&
+            s.characterId === body.replacingCharacterId,
+        )
+        if (
+          !targetSession ||
+          targetSession.status !== 'open' ||
+          !seatedOnDead ||
+          !prevChar ||
+          (prevChar.hp.current > 0 && !prevChar.deceased)
+        ) {
+          throw new ValidationError(
+            'Vínculo de substituição pós-morte inválido: exige mesa aberta com seu personagem caído em 0 HP.',
+          )
+        }
+        isValidatedPostDeathReplacement = true
+      }
+
+      // R02: validar arma representativa da origem ANTES de gravar personagem ou creditar moedas!
+      const isCaitiffVampire =
+        isVampireSpecies(body.species) &&
+        (foldLookup(body.clan) === 'caitiff' ||
+          isCaitiffLineageCondition(normalizedIdentityPatch?.lineageCondition))
+      const weaponLink = isCaitiffVampire
+        ? null
+        : findActiveRepresentativeWeaponLink(
+            [
+              body.clan,
+              normalizedIdentityPatch?.hunterOrderKey,
+              normalizedIdentityPatch?.hunterOrderName,
+              ...body.species.split('·').map((part) => part.trim()),
+            ],
+            rules.clanWeaponLinks ?? [],
+          )
+      let clanWeaponGrantKey: string | undefined
+      let clanWeaponHistoryEntry:
+        | { id: string; at: string; kind: 'creation'; title: string; detail: string }
+        | undefined
+      if (weaponLink) {
+        if (!weaponLink.builtIn) await refreshEntitiesFromDatabase().catch(() => undefined)
+        const weaponEntity =
+          getEntity(weaponLink.weaponEntityId) ??
+          listEntities({ kind: 'equipment' }).find(
+            (entity) => foldLookup(entity.name) === foldLookup(weaponLink.weaponName),
+          )
+        if (!weaponEntity && !weaponLink.builtIn) {
+          throw new ValidationError('A arma representativa configurada não foi encontrada no catálogo.')
+        }
+        if (weaponEntity && weaponEntity.kind !== 'equipment') {
+          throw new ValidationError('A referência da arma representativa não é um equipamento.')
+        }
+        const weaponCopy = {
+          id: randomUUID(),
           name: weaponEntity?.name ?? weaponLink.weaponName,
-          description:
-            weaponEntity?.description ?? `Arma representativa de ${weaponLink.clanName}.`,
-          category: 'weapon',
-          rarity: weaponLink.weaponRarity ?? weaponEntity?.rarity ?? 'comum',
+          description: weaponEntity?.description ?? `Arma representativa de ${weaponLink.clanName}.`,
+          category: 'weapon' as const,
+          rarity: weaponLink.weaponRarity ?? weaponEntity?.rarity ?? ('comum' as const),
           weightKg: weaponEntity?.weightKg ?? 1.5,
-          status: 'ok',
+          equipped: false,
+          slot: null,
+          status: 'ok' as const,
           statsLabel: weaponLink.handsText ?? weaponEntity?.statsText ?? weaponEntity?.handsText ?? undefined,
           durability: { current: 10, max: 10 },
           ...(weaponEntity ? { sourceEntityId: weaponEntity.id } : {}),
+        }
+        starterInventory.push(weaponCopy)
+        clanWeaponGrantKey = `clan-weapon:${foldLookup(weaponLink.clanKey)}`
+        clanWeaponHistoryEntry = {
+          id: randomUUID(),
+          at: new Date().toISOString(),
+          kind: 'creation',
+          title: `Arma representativa do clã recebida: ${weaponCopy.name}`,
+          detail: `Entregue ao inventário sem equipar automaticamente (${weaponLink.clanKey}).`,
+        }
+      }
+
+      // Seção 14: inicializar Força de Vontade conforme a Coragem para mortais/humanos e demais fichas sem valor prévio
+      const coragemBase = Math.max(1, Math.min(10, Math.floor(Number(enforcedBalanceStats?.coragem ?? 1) || 1)))
+      const resolvedWillPool =
+        body.will && body.will.max > 0 ? body.will : { current: coragemBase, max: coragemBase }
+
+      const creationStamp = new Date().toISOString()
+      const creationHistory = [
+        ...(clanWeaponHistoryEntry ? [clanWeaponHistoryEntry] : []),
+        {
+          id: randomUUID(),
+          at: creationStamp,
+          kind: 'creation' as const,
+          title: `Inscrito nos registros de Beladona como ${body.species}`,
+          detail:
+            [
+              body.clan ? `Linhagem: ${body.clan}` : null,
+              body.characterClass ? `Classe: ${body.characterClass}` : null,
+              primaryCraftSpec?.craftName || normalizedIdentityPatch?.craftName
+                ? `Ofício: ${primaryCraftSpec?.craftName || normalizedIdentityPatch?.craftName}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined,
         },
+      ]
+
+      const created = await upsertCharacter(req.user!.email, {
+        name: body.name,
+        species: body.species,
+        clan: body.clan ?? undefined,
+        faith: body.faith,
+        identityPatch: normalizedIdentityPatch,
+        inventory: starterInventory,
+        createdSkills: normalizedCreatedSkills,
+        level: startLevel,
+        approval: 'draft',
+        isPrimary: body.isPrimary ?? true,
+        hp: resolvedHpPool,
+        blood: isVampireSpecies(body.species) ? body.blood : undefined,
+        mana: resolvedManaPool,
+        will: resolvedWillPool,
+        dreamEssence: resolveSpeciesTraitRaceKey(body.species) === 'feerico' ? body.dreamEssence : undefined,
+        xp: { current: startingXp, toNext: xpRequiredToAdvance(startLevel), total: startingXp },
+        subclass: null,
+        secondarySubclass: null,
+        characterClass: body.characterClass ?? null,
+        balanceStats: enforcedBalanceStats,
+        vitals: {
+          hpDie: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
+          dadoHp: body.vitals?.hpDie ?? (verifiedRolls.hpRoll != null ? (classProfile?.hpDie ?? null) : null),
+          hpRoll: verifiedRolls.hpRoll ?? null,
+          manaDie: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
+          dadoMana: usesMana ? (body.vitals?.manaDie ?? (verifiedRolls.manaRoll != null ? (classProfile?.manaDie ?? null) : null)) : null,
+          manaRoll: usesMana ? (verifiedRolls.manaRoll ?? null) : null,
+          caDie: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
+          dadoCa: body.vitals?.caDie ?? (resolvedCaBaseRoll != null ? (classProfile?.caDie ?? null) : null),
+          divisorCa: 2,
+          iniciativa: classProfile?.initiativeByClass.formula ?? '1d20 + Raciocínio',
+          caBaseRoll: resolvedCaBaseRoll,
+          caValue: resolvedCaBase,
+          locked: true,
+        },
+        claimedRewardLevels: startLevel >= 1 ? [1] : [],
+        unlockedSpeciesTraitTiers: startLevel >= 1 ? [1] : [],
+        pendingRewards: {
+          aptitudePoints: 0,
+          attributePoints: 0,
+          pendingPrimarySubclass: false,
+          pendingSecondarySubclass: false,
+        },
+        schemaVersion: CURRENT_CHARACTER_SCHEMA_VERSION,
+        levelUpHistory: [],
+        lastRolledLevel: startLevel,
+        wallet: { gold: 0, silver: 0, bronze: 0, bloodCoins: 0, sealedContracts: 0, faeFavors: 0 },
+        walletLedger: [],
+        initialToolGranted: Boolean(starterToolSpec),
+        startingBronzeGranted: !isValidatedPostDeathReplacement,
+        ...(clanWeaponGrantKey ? { clanWeaponGrantedKey: clanWeaponGrantKey } : {}),
+        predecessorCharacterId: isValidatedPostDeathReplacement ? body.replacingCharacterId : undefined,
+        turnEconomy: { action: false, reaction: false, movement: false },
+        discoveredCodexIds: [],
+        pendingMigrationChoices: {},
+        history: creationHistory,
       })
+
+      // R02: creditar 40 Bronze com rollback da ficha se o crédito falhar
+      if (!isValidatedPostDeathReplacement) {
+        try {
+          await creditCoins(
+            req.user!.email,
+            'copper',
+            STARTING_CHARACTER_BRONZE,
+            'Moedas iniciais da criação do personagem',
+            { characterId: created.id },
+          )
+        } catch (creditErr) {
+          await deleteOwnedCharacter(req.user!.email, created.id).catch(() => undefined)
+          throw creditErr
+        }
+      }
+
+      // R10: consumir token de rolagem SOMENTE após confirmação completa da gravação + moedas
+      if (submittedRollToken) {
+        await consumeCreationRollToken(submittedRollToken, req.user!.email)
+      }
+
+      const finalChar = getCharacter(req.user!.email, created.id) ?? created
+      return { status: 201, body: finalChar as unknown as Record<string, unknown> }
     }
 
-    const finalChar = getCharacter(req.user!.email, created.id) ?? created
-    res.status(201).json(finalChar)
+    const { operationId: _ignoredOperationId, ...canonicalCreationPayload } = body
+    const result = resolvedOperationId
+      ? await runIdempotent({
+          actorEmail: req.user!.email,
+          operationId: resolvedOperationId,
+          kind: 'character_create',
+          requestPayload: canonicalCreationPayload,
+          execute: executeCreation,
+        })
+      : await executeCreation()
+
+    res.status(result.status).json(result.body)
   } catch (e) {
     next(e)
   }
@@ -1161,16 +1327,16 @@ meRouter.post('/characters/:characterId/items/:itemId/action', async (req, res, 
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
       return
     }
-    if (body.action === 'consume' || body.action === 'use' || body.action === 'dismantle') {
-      requireSeatedOpenSessionForAction({
-        email: req.user!.email,
-        role: req.user!.role,
-        characterId: req.params.characterId,
-        sessionId: body.sessionId,
-        requireAlive: body.action === 'use',
-        characterHpCurrent: ch.hp.current,
-      })
-    }
+    // R40: Política única da ficha oficial — equipar, desequipar, descartar, usar, consumir e desmontar
+    // exigem sessão online aberta com o personagem sentado e ativo (no presencial passam pelo fechamento aprovado).
+    requireSeatedOpenSessionForAction({
+      email: req.user!.email,
+      role: req.user!.role,
+      characterId: req.params.characterId,
+      sessionId: body.sessionId,
+      requireAlive: body.action === 'use',
+      characterHpCurrent: ch.hp.current,
+    })
 
     const exec = async () => {
       const updated = await performInventoryItemAction({
@@ -2027,7 +2193,7 @@ meRouter.get('/dashboard', async (req, res, next) => {
           hp: c.hp,
           blood: c.blood,
           will: c.will ?? { current: 0, max: 0 },
-          xp: { current: c.xp?.current ?? 0, max: c.xp?.toNext ?? 0 },
+          xp: { current: c.xp?.current ?? 0, max: c.xp?.toNext ?? 0, total: c.xp?.total ?? c.xp?.current ?? 0 },
         }
       }),
     })
@@ -2132,6 +2298,26 @@ meRouter.post('/sessions/:sessionId/join', async (req, res, next) => {
       { id: character.id, name: character.name },
     )
     if (!result.ok) {
+      if (result.reason === 'presencial_no_virtual_table') {
+        res.status(409).json(
+          errorPayload(
+            'PRESENCIAL_NO_VIRTUAL_TABLE',
+            'Sessões presenciais não possuem sala virtual ao vivo. Acompanhe pelo registro presencial.',
+            { requestId: req.requestId },
+          ),
+        )
+        return
+      }
+      if (result.reason === 'modality_required') {
+        res.status(409).json(
+          errorPayload(
+            'MODALITY_REQUIRED',
+            'A narradora precisa definir se esta sessão é Online ou Presencial antes de entrar ao vivo.',
+            { requestId: req.requestId },
+          ),
+        )
+        return
+      }
       const scheduledLabel =
         result.reason === 'before_schedule' && result.scheduledAt
           ? formatDateTimeBR(result.scheduledAt, requestTimeZone(req))
@@ -2208,6 +2394,26 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
       res.status(404).json(errorPayload('NOT_FOUND', 'Sessão não encontrada', { requestId: req.requestId }))
       return
     }
+    if (session.modalidade === 'presencial') {
+      res.status(409).json(
+        errorPayload(
+          'PRESENCIAL_NO_VIRTUAL_TABLE',
+          'Sessões presenciais não possuem sala virtual ao vivo para troca de assento.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
+    if (session.needsModalityChoice || (session.status !== 'closed' && !session.modalidade)) {
+      res.status(409).json(
+        errorPayload(
+          'MODALITY_REQUIRED',
+          'A narradora precisa definir se esta sessão é Online ou Presencial antes de usar a sala virtual.',
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
     if (session.status === 'closed') {
       res.status(409).json(
         errorPayload('CONFLICT', 'A mesa já foi encerrada.', { requestId: req.requestId }),
@@ -2230,6 +2436,133 @@ meRouter.post('/sessions/:sessionId/replace-character', async (req, res, next) =
       name: character.name,
     })
     res.json(updated ? toParticipantSessionDTO(updated, req.user!.email) : null)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R39: Consulta pelo jogador do próprio registro presencial e recibos confirmados. */
+meRouter.get('/sessions/:sessionId/presencial-record', async (req, res, next) => {
+  try {
+    const email = req.user!.email.trim().toLowerCase()
+    const session = getScheduledSession(req.params.sessionId)
+    if (!session) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Sessão não encontrada.', { requestId: req.requestId }))
+      return
+    }
+    const isAssociated =
+      isSessionManager(session.id, req.user!) ||
+      (session.effectiveParticipants ?? []).some((p) => p.participantEmail.trim().toLowerCase() === email) ||
+      (session.seats ?? []).some((s) => s.email.trim().toLowerCase() === email) ||
+      hasConfirmedSessionPresence(session, email)
+    if (!isAssociated) {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Você não participou desta sessão presencial.', { requestId: req.requestId }),
+      )
+      return
+    }
+    const { record, previews } = await getOrInitPresencialRecord(req.params.sessionId)
+    const ownEntries = record.entries.filter((e) => e.participantEmail.trim().toLowerCase() === email)
+    const ownPreviews = previews.filter((p) => ownEntries.some((e) => e.characterId === p.characterId))
+    const ownReceipts = record.receipts.filter((r) => r.participantEmail.trim().toLowerCase() === email)
+    res.json({
+      sessionId: record.sessionId,
+      campaignId: record.campaignId,
+      recordVersion: record.recordVersion,
+      status: record.status,
+      returnReason: record.returnReason ?? null,
+      entries: ownEntries,
+      previews: ownPreviews,
+      receipts: ownReceipts,
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R39/R41/R42: Jogador envia proposta pós-sessão presencial apenas da ficha com que participou. */
+meRouter.post('/sessions/:sessionId/presencial-proposal', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        characterId: z.string().trim().min(1).max(160),
+        resources: z
+          .object({
+            hpFinal: z.number().int().min(0).max(9999).nullable().optional(),
+            hpDelta: z.number().int().min(-9999).max(9999).nullable().optional(),
+            bloodFinal: z.number().int().min(0).max(999).nullable().optional(),
+            bloodDelta: z.number().int().min(-999).max(999).nullable().optional(),
+            willFinal: z.number().int().min(0).max(999).nullable().optional(),
+            willDelta: z.number().int().min(-999).max(999).nullable().optional(),
+            manaFinal: z.number().int().min(0).max(999).nullable().optional(),
+            manaDelta: z.number().int().min(-999).max(999).nullable().optional(),
+            dreamEssenceFinal: z.number().int().min(0).max(999).nullable().optional(),
+            dreamEssenceDelta: z.number().int().min(-999).max(999).nullable().optional(),
+            note: z.string().max(400).optional(),
+          })
+          .optional(),
+        conditions: z
+          .array(
+            z.object({
+              action: z.enum(['add', 'remove']),
+              name: z.string().trim().min(1).max(120),
+              effectText: z.string().max(400).optional(),
+              remainingTurns: z.number().int().min(0).max(999).nullable().optional(),
+            }),
+          )
+          .max(30)
+          .optional(),
+        missions: z
+          .array(
+            z.object({
+              title: z.string().trim().min(1).max(200),
+              status: z.enum(['progress', 'completed', 'failed']),
+              note: z.string().max(400).optional(),
+            }),
+          )
+          .max(20)
+          .optional(),
+        xpGain: z.number().int().min(0).max(100_000).optional(),
+        xpOrigin: z.string().max(240).optional(),
+        currencyAdjustments: z
+          .array(
+            z.object({
+              kind: z.enum(['reward', 'narrative_loss']),
+              coin: z.enum(['gold', 'silver', 'copper']),
+              amount: z.number().int().min(1).max(100_000),
+              reason: z.string().trim().min(2).max(240),
+            }),
+          )
+          .max(20)
+          .optional(),
+        inventoryChanges: z
+          .array(
+            z.object({
+              id: z.string().max(120).optional(),
+              action: z.enum(['espolio', 'recompensa', 'consumo', 'perda', 'desgaste', 'equipamento']),
+              itemId: z.string().max(160).nullable().optional(),
+              entityId: z.string().max(160).nullable().optional(),
+              itemName: z.string().trim().min(1).max(180),
+              quantity: z.number().int().min(1).max(999).default(1),
+              origin: z.string().trim().min(1).max(240),
+              justification: z.string().max(240).optional(),
+              alreadyReflectedInFinalResources: z.boolean().optional(),
+              durabilityDelta: z.number().int().min(-100).max(100).optional(),
+              equipState: z.boolean().optional(),
+            }),
+          )
+          .max(40)
+          .optional(),
+        notes: z.string().max(1000).optional(),
+      })
+      .parse(req.body ?? {})
+
+    const result = await submitPlayerPresencialProposal({
+      sessionId: req.params.sessionId,
+      playerEmail: req.user!.email,
+      entry: body,
+    })
+    res.json(result)
   } catch (e) {
     next(e)
   }
@@ -2386,19 +2719,26 @@ meRouter.get('/export', async (req, res, next) => {
     const email = req.user!.email
     await Promise.all([
       syncProfilesIfStale({ fresh: true }),
-      syncCourtIfStale(),
+      syncCourtIfStale({ fresh: true }),
       syncFiltersIfStale(),
-      syncOperationsIfStale(),
+      syncOperationsIfStale({ fresh: true }),
     ])
     const profile = await ensureProfile(email, req.user!.displayName, req.user!.role)
     const court = exportCourtDataForUser(email)
     const savedFilters = readSavedFilters(email)
-    const operations = listOperationsFor(email, { email, role: req.user!.role }, { limit: 200 })
+    const allOperations = req.query.allOperations === '1' || req.query.allOperations === 'true'
+    const rawLimit = Number(req.query.operationsLimit)
+    const rawOffset = Number(req.query.operationsOffset)
+    const opsPage = listOperationsPageFor(email, { email, role: req.user!.role }, {
+      all: allOperations,
+      limit: Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 200,
+      offset: Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0,
+    })
     const payload = {
       schemaVersion: 'lgpd-export-v1',
       exportedAt: new Date().toISOString(),
       controller: 'As Crônicas de Beladona',
-      legalNotice: 'Exportação de dados pessoais em formato estruturado (LGPD, Art. 18, II e V).',
+      legalNotice: 'Exportação integral de dados pessoais em formato estruturado (LGPD, Art. 18, II e V).',
       account: {
         userId: req.user!.userId,
         publicId: publicPlayerId(profile.email),
@@ -2422,7 +2762,15 @@ meRouter.get('/export', async (req, res, next) => {
       characters: redactProfileForPlayer(profile).characters,
       court,
       savedFilters,
-      operations,
+      operations: opsPage.items,
+      operationsMeta: {
+        total: opsPage.total,
+        returned: opsPage.items.length,
+        offset: opsPage.offset,
+        limit: opsPage.limit,
+        hasMore: opsPage.hasMore,
+        nextOffset: opsPage.nextOffset,
+      },
     }
     res.setHeader('Cache-Control', 'no-store, private')
     res.setHeader('Content-Disposition', 'attachment; filename="beladona-meus-dados.json"')
@@ -2438,6 +2786,50 @@ meRouter.get('/export', async (req, res, next) => {
   }
 })
 
+type DeletionStepName = 'media' | 'revisions' | 'court' | 'sessions' | 'filters' | 'notifications' | 'profile' | 'authProvider'
+type AccountDeletionJob = {
+  email: string
+  userId: string
+  startedAt: string
+  updatedAt: string
+  mediaUrls: string[]
+  remainingMediaUrls: string[]
+  steps: Record<DeletionStepName, 'pending' | 'done' | 'failed'>
+  lastErrors: Partial<Record<DeletionStepName, string>>
+}
+
+const DELETION_JOBS_DOC = 'account-deletion-jobs'
+
+async function loadDeletionJobs(): Promise<Record<string, AccountDeletionJob>> {
+  const doc = await loadDocument<Record<string, AccountDeletionJob>>(DELETION_JOBS_DOC).catch(() => null)
+  return doc?.body && typeof doc.body === 'object' ? { ...doc.body } : {}
+}
+
+async function persistDeletionJobUpdate(
+  emailKey: string,
+  nextJob: AccountDeletionJob | null,
+  localJobs: Record<string, AccountDeletionJob>,
+): Promise<void> {
+  if (nextJob) localJobs[emailKey] = nextJob
+  else delete localJobs[emailKey]
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await commitDocument(DELETION_JOBS_DOC, localJobs)
+      return
+    } catch (err) {
+      if (err instanceof ConflictError && attempt < 2) {
+        const latest = await loadDeletionJobs()
+        for (const k of Object.keys(localJobs)) delete localJobs[k]
+        Object.assign(localJobs, latest)
+        if (nextJob) localJobs[emailKey] = nextJob
+        else delete localJobs[emailKey]
+        continue
+      }
+      return
+    }
+  }
+}
+
 meRouter.delete('/account', async (req, res, next) => {
   try {
     const body = z
@@ -2447,24 +2839,190 @@ meRouter.delete('/account', async (req, res, next) => {
       .parse(req.body ?? {})
     void body
     const email = req.user!.email
+    const emailKey = email.trim().toLowerCase()
     const userId = req.user!.userId
     const authHeader = req.headers.authorization
 
-    const removedProfile = await deleteProfileRecord(email)
-    for (const url of removedProfile.mediaUrls) {
-      await deleteStoredMedia(url, {
-        allowedBuckets: [PROFILE_BUCKET],
-        ownerEmail: email,
-        allowLegacyPath: !isProfileMediaReferencedByOthers(url, email),
-      }).catch(() => undefined)
+    const outcome = await runExclusive(`account-delete:${emailKey}`, async () => {
+      const jobs = await loadDeletionJobs()
+      const nowIso = new Date().toISOString()
+      const existingJob = jobs[emailKey]
+      const initialMedia = existingJob ? existingJob.mediaUrls : collectProfileMediaUrls(email)
+      const job: AccountDeletionJob = existingJob
+        ? { ...existingJob, updatedAt: nowIso, lastErrors: {} }
+        : {
+            email: emailKey,
+            userId,
+            startedAt: nowIso,
+            updatedAt: nowIso,
+            mediaUrls: initialMedia,
+            remainingMediaUrls: [...initialMedia],
+            steps: {
+              media: 'pending',
+              revisions: 'pending',
+              court: 'pending',
+              sessions: 'pending',
+              filters: 'pending',
+              notifications: 'pending',
+              profile: 'pending',
+              authProvider: 'pending',
+            },
+            lastErrors: {},
+          }
+
+      const persistProgress = async () => {
+        job.updatedAt = new Date().toISOString()
+        await persistDeletionJobUpdate(emailKey, job, jobs)
+      }
+
+      // 1) Mídia (retomável por URL pendente)
+      if (job.steps.media !== 'done') {
+        const failedUrls: string[] = []
+        let mediaErrMsg = ''
+        for (const url of job.remainingMediaUrls) {
+          try {
+            await deleteStoredMedia(url, {
+              allowedBuckets: [PROFILE_BUCKET],
+              ownerEmail: email,
+              allowLegacyPath: !isProfileMediaReferencedByOthers(url, email),
+              strict: true,
+            })
+          } catch (err) {
+            failedUrls.push(url)
+            mediaErrMsg = err instanceof Error ? err.message : String(err)
+          }
+        }
+        job.remainingMediaUrls = failedUrls
+        if (failedUrls.length === 0) {
+          job.steps.media = 'done'
+        } else {
+          job.steps.media = 'failed'
+          job.lastErrors.media = mediaErrMsg || 'Falha ao remover arquivos de mídia.'
+        }
+        await persistProgress()
+      }
+
+      // 2) Revisões de personagem
+      if (job.steps.revisions !== 'done') {
+        try {
+          await purgeProfileRevisions(email)
+          job.steps.revisions = 'done'
+        } catch (err) {
+          job.steps.revisions = 'failed'
+          job.lastErrors.revisions = err instanceof Error ? err.message : String(err)
+        }
+        await persistProgress()
+      }
+
+      // 3) Corte, Sessões, Filtros e Notificações
+      const parallelSteps: Array<[DeletionStepName, () => Promise<unknown>]> = [
+        ['court', () => purgeUserCourtData(email)],
+        ['sessions', () => purgeUserFromSessions(email)],
+        ['filters', () => deleteSavedFiltersForUser(email)],
+        ['notifications', () => purgeUserNotificationReads(email)],
+      ]
+      for (const [stepName, runner] of parallelSteps) {
+        if (job.steps[stepName] === 'done') continue
+        try {
+          await runner()
+          job.steps[stepName] = 'done'
+        } catch (err) {
+          job.steps[stepName] = 'failed'
+          job.lastErrors[stepName] = err instanceof Error ? err.message : String(err)
+        }
+        await persistProgress()
+      }
+
+      // 4) Perfil (somente após mídia/revisões/vínculos concluídos ou para não perder lista de mídias)
+      const preProfileReady =
+        job.steps.media === 'done' &&
+        job.steps.revisions === 'done' &&
+        job.steps.court === 'done' &&
+        job.steps.sessions === 'done' &&
+        job.steps.filters === 'done' &&
+        job.steps.notifications === 'done'
+
+      if (preProfileReady && job.steps.profile !== 'done') {
+        try {
+          await deleteProfileRecord(email)
+          job.steps.profile = 'done'
+        } catch (err) {
+          job.steps.profile = 'failed'
+          job.lastErrors.profile = err instanceof Error ? err.message : String(err)
+        }
+        await persistProgress()
+      }
+
+      // Se o middleware de autenticação recriou um perfil mínimo durante a retomada após falha em authProvider,
+      // remove-o novamente antes de encerrar o usuário no provedor de autenticação.
+      if (preProfileReady && job.steps.profile === 'done' && getProfile(email)) {
+        try {
+          await deleteProfileRecord(email)
+        } catch (err) {
+          job.steps.profile = 'failed'
+          job.lastErrors.profile = err instanceof Error ? err.message : String(err)
+          await persistProgress()
+        }
+      }
+
+      // 5) Provedor de autenticação (Supabase Auth) — somente após perfil removido
+      if (preProfileReady && job.steps.profile === 'done' && job.steps.authProvider !== 'done') {
+        try {
+          await deleteSupabaseAuthUser(userId)
+          job.steps.authProvider = 'done'
+        } catch (err) {
+          job.steps.authProvider = 'failed'
+          job.lastErrors.authProvider = err instanceof Error ? err.message : String(err)
+        }
+        await persistProgress()
+      }
+
+      const pendingSteps = (Object.entries(job.steps) as Array<[DeletionStepName, string]>)
+        .filter(([, st]) => st !== 'done')
+        .map(([k]) => k)
+      const completedSteps = (Object.entries(job.steps) as Array<[DeletionStepName, string]>)
+        .filter(([, st]) => st === 'done')
+        .map(([k]) => k)
+
+      if (pendingSteps.length > 0) {
+        return {
+          complete: false as const,
+          steps: job.steps,
+          completedSteps,
+          pendingSteps,
+          errors: job.lastErrors,
+        }
+      }
+
+      await persistDeletionJobUpdate(emailKey, null, jobs)
+      return {
+        complete: true as const,
+        steps: job.steps,
+        completedSteps,
+        pendingSteps: [] as DeletionStepName[],
+      }
+    })
+
+    if (!outcome.complete) {
+      res.status(502).json(
+        errorPayload(
+          'ACCOUNT_DELETION_INCOMPLETE',
+          `A exclusão da conta não foi concluída por completo. Etapas pendentes: ${outcome.pendingSteps.join(', ')}. Você pode tentar novamente para retomar apenas o que faltou.`,
+          {
+            requestId: req.requestId,
+            details: {
+              resumable: true,
+              completedSteps: outcome.completedSteps,
+              pendingSteps: outcome.pendingSteps,
+              steps: outcome.steps,
+              errors: outcome.errors,
+            },
+          },
+        ),
+      )
+      return
     }
-    await Promise.all([
-      purgeUserCourtData(email),
-      purgeUserFromSessions(email),
-      deleteSavedFiltersForUser(email),
-      purgeUserNotificationReads(email),
-    ])
-    await deleteSupabaseAuthUser(userId)
+
     invalidateAuthTokenCache({ token: authHeader, email })
     void recordOperation({
       email: 'anonimizado',
@@ -2472,7 +3030,7 @@ meRouter.delete('/account', async (req, res, next) => {
       kind: 'action',
       summary: 'Conta excluída a pedido do titular (LGPD Art. 18, VI)',
     })
-    res.json({ ok: true, deletedAt: new Date().toISOString() })
+    res.json({ ok: true, deletedAt: new Date().toISOString(), steps: outcome.steps })
   } catch (e) {
     next(e)
   }

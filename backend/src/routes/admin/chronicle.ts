@@ -43,6 +43,7 @@ import {
   completeNpcMission,
   createEntity,
   createHandout,
+  createRetroactivePresencialSession,
   createScheduledSession,
   deleteEntity,
   deleteScheduledSession,
@@ -58,6 +59,7 @@ import {
   listHandouts,
   listLiveMesasForNarrator,
   listScheduledSessionsForManager,
+  setSessionEffectiveParticipants,
   listSessionActions,
   listSessionUndoStack,
   offerNpcMission,
@@ -97,7 +99,7 @@ import {
 } from '../../services/chronicleStore.js'
 import { COIN_LABEL, areFriends, creditCoins, debitCoins, syncCourtIfStale } from '../../services/courtStore.js'
 import { adjustPartyTreasury, transferTreasuryOrPlayer } from '../../services/partyTreasury.js'
-import { errorPayload, ValidationError } from '../../services/errors.js'
+import { AppError, errorPayload, ValidationError } from '../../services/errors.js'
 import { runIdempotent } from '../../services/idempotencyStore.js'
 import {
   CATALOG_BUCKET,
@@ -122,7 +124,9 @@ import {
 import {
   interveneWorkshopOrderByNarrator,
   listWorkshopOrdersForSessionAdmin,
+  syncWorkshopOrdersIfStale,
 } from '../../services/workshopOrders.js'
+import { syncShopIfStale } from '../../services/shopStore.js'
 import {
   listHunterStudyQueueForAdmin,
   reviewHunterStudyByNarrator,
@@ -148,6 +152,7 @@ import {
   applyCharacterRest,
   applyCharacterXp,
   ensureProfileCharactersMigrated,
+  findCharacterOwnerBySeat,
   getProfile,
   grantClanWeaponToCharacter,
   listCharacterRevisions,
@@ -168,6 +173,13 @@ import {
   type CatalogImportMode,
   type EntityImportCandidate,
 } from '../../services/catalogSync.js'
+import {
+  confirmPresencialResults,
+  getOrInitPresencialRecord,
+  rectifyPresencialResult,
+  returnPresencialForAdjustment,
+  saveNarratorPresencialDraft,
+} from '../../services/presencialResults.js'
 import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
 import { listSessionCareNpcs, performNpcCare, quoteNpcCare, type CareType } from '../../services/npcCare.js'
 import { findActiveRepresentativeWeaponLink, readRules } from '../../services/rulesState.js'
@@ -198,6 +210,56 @@ adminChronicleRouter.use((req, _res, next) => {
       else next()
     })
 })
+
+function assertOnlineVirtualSession(session: {
+  modalidade?: 'online' | 'presencial'
+  needsModalityChoice?: boolean
+  status?: string
+}) {
+  if (session.modalidade === 'presencial') {
+    throw new AppError(
+      409,
+      'PRESENCIAL_NO_VIRTUAL_TABLE',
+      'Sessões presenciais não possuem mesa virtual ao vivo. Use o registro pós-sessão presencial.',
+    )
+  }
+  if (session.needsModalityChoice || (session.status !== 'closed' && !session.modalidade)) {
+    throw new AppError(
+      409,
+      'MODALITY_REQUIRED',
+      'Defina se esta sessão é Online ou Presencial antes de usar os controles da mesa virtual.',
+    )
+  }
+}
+
+function resolveEffectiveParticipantEmail(
+  user: { email: string; role: string },
+  input: {
+    participantEmail?: string
+    participantId?: string
+    characterId: string
+  },
+): string {
+  if (input.participantEmail?.trim()) return input.participantEmail.trim().toLowerCase()
+  let resolved: string | undefined
+  if (input.participantId?.trim()) {
+    const candidate = resolvePlayerEmailParam(input.participantId)
+    if (candidate && candidate.includes('@')) resolved = candidate.trim().toLowerCase()
+  }
+  if (!resolved) {
+    const owner = findCharacterOwnerBySeat(input.characterId)
+    if (owner?.email) resolved = owner.email.trim().toLowerCase()
+  }
+  if (!resolved) {
+    throw new ValidationError(
+      `Não foi possível identificar o jogador responsável pelo personagem "${input.characterId}". Informe o e-mail ou identificador válido do participante.`,
+    )
+  }
+  if (!canInspectPlayer(user, resolved)) {
+    throw new AppError(403, 'FORBIDDEN', 'Sem permissão para vincular este jogador sem informar o e-mail.')
+  }
+  return resolved
+}
 
 function canManageEntity(entity: { narratorScope?: string | null }, user: { email: string; role: string }) {
   if (user.role === 'admin') return true
@@ -436,7 +498,7 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
         z.object({
           rows: z.array(z.unknown()).max(2000),
           fieldMap: z.record(z.string(), z.string()).optional(),
-          mode: z.enum(['complement', 'sync', 'skip']).optional(),
+          mode: z.enum(['complement', 'update', 'sync', 'skip']).optional(),
         }),
       ])
       .parse(req.body)
@@ -446,7 +508,13 @@ adminChronicleRouter.post('/entities/import', async (req, res, next) => {
       (Array.isArray(envelope) ? undefined : envelope.mode) ??
       (typeof req.query.mode === 'string' ? req.query.mode : undefined)
     const mode: CatalogImportMode =
-      modeRaw === 'sync' ? 'sync' : modeRaw === 'skip' ? 'skip' : 'complement'
+      modeRaw === 'sync'
+        ? 'sync'
+        : modeRaw === 'update'
+          ? 'update'
+          : modeRaw === 'skip'
+            ? 'skip'
+            : 'complement'
 
     const rows: z.infer<typeof entitySchema>[] = []
     const rejected: Array<{ line: number; name?: string; message: string }> = []
@@ -887,6 +955,7 @@ const scheduledSchema = z.object({
   chronicleName: z.string().min(1).max(120).optional(),
   tableMeta: sessionTableMetaSchema.optional(),
   listing: z.enum(['public', 'private']).optional(),
+  modalidade: z.enum(['online', 'presencial']).optional().default('online'),
   allowCoNarrator: z.boolean().optional(),
   operationId: z.string().trim().min(4).max(160).optional(),
   validateFutureAndConflict: z.boolean().optional(),
@@ -904,6 +973,7 @@ const patchScheduledSchema = z.object({
   chronicleName: z.string().min(1).max(120).optional(),
   tableMeta: sessionTableMetaSchema.optional(),
   listing: z.enum(['public', 'private']).optional(),
+  modalidade: z.enum(['online', 'presencial']).optional(),
   allowCoNarrator: z.boolean().optional(),
 })
 
@@ -932,6 +1002,8 @@ adminChronicleRouter.post('/scheduled-sessions', async (req, res, next) => {
         scheduledAt: body.scheduledAt,
         timeZone: body.timeZone ?? null,
         chronicleName: body.chronicleName ?? null,
+        listing: body.listing ?? 'private',
+        modalidade: body.modalidade,
       },
       execute: async () => {
         const created = await createScheduledSession({
@@ -942,6 +1014,7 @@ adminChronicleRouter.post('/scheduled-sessions', async (req, res, next) => {
           tableMeta,
           narratorEmail: req.user!.email,
           listing: body.listing,
+          modalidade: body.modalidade,
           allowCoNarrator: body.allowCoNarrator,
           validateFutureAndConflict: body.validateFutureAndConflict,
         })
@@ -976,6 +1049,264 @@ adminChronicleRouter.patch('/scheduled-sessions/:sessionId', async (req, res, ne
       tableMeta,
     })
     res.json(nextRow ? toNarratorSessionDTO(nextRow) : null)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R39: "Registrar sessão realizada" — encontro presencial passado sem agendamento prévio (não abre sala virtual). */
+adminChronicleRouter.post('/scheduled-sessions/retroactive-presencial', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        title: z.string().trim().min(1).max(200),
+        chronicleName: z.string().trim().min(1).max(120),
+        occurredAt: z.string().trim().min(1),
+        listing: z.enum(['public', 'private']).optional(),
+        tableMeta: sessionTableMetaSchema.optional(),
+        effectiveParticipants: z
+          .array(
+            z.object({
+              participantEmail: z.string().email().optional(),
+              participantId: z.string().max(120).optional(),
+              displayName: z.string().trim().min(1).max(120),
+              characterId: z.string().trim().min(1).max(160),
+              characterName: z.string().trim().min(1).max(160),
+              role: z.enum(['player', 'spectator']).optional(),
+              attended: z.boolean().optional(),
+            }),
+          )
+          .min(1)
+          .max(40),
+      })
+      .parse(req.body ?? {})
+
+    const resolvedEffectiveParticipants = body.effectiveParticipants.map((p) => ({
+      ...p,
+      participantEmail: resolveEffectiveParticipantEmail(req.user!, p),
+    }))
+
+    const created = await createRetroactivePresencialSession({
+      title: body.title,
+      chronicleName: body.chronicleName,
+      occurredAt: body.occurredAt,
+      narratorEmail: req.user!.email,
+      listing: body.listing,
+      tableMeta: body.tableMeta,
+      effectiveParticipants: resolvedEffectiveParticipants,
+    })
+    res.status(201).json(toNarratorSessionDTO(created))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R38: Define participantes efetivos da sessão (suporta presencial sem login do jogador). */
+adminChronicleRouter.put('/scheduled-sessions/:sessionId/effective-participants', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        participants: z
+          .array(
+            z.object({
+              participantEmail: z.string().email().optional(),
+              participantId: z.string().max(120).optional(),
+              displayName: z.string().trim().min(1).max(120),
+              characterId: z.string().trim().min(1).max(160),
+              characterName: z.string().trim().min(1).max(160),
+              role: z.enum(['player', 'spectator']).optional(),
+              attended: z.boolean().optional(),
+              joinedAt: z.string().optional(),
+              leftAt: z.string().nullable().optional(),
+            }),
+          )
+          .max(60),
+      })
+      .parse(req.body ?? {})
+    const resolvedParticipants = body.participants.map((p) => ({
+      ...p,
+      participantEmail: resolveEffectiveParticipantEmail(req.user!, p),
+    }))
+    const updated = await setSessionEffectiveParticipants(req.params.sessionId, req.user!, resolvedParticipants)
+    res.json(toNarratorSessionDTO(updated))
+  } catch (e) {
+    next(e)
+  }
+})
+
+const presencialEntrySchema = z.object({
+  characterId: z.string().trim().min(1).max(160),
+  resources: z
+    .object({
+      hpFinal: z.number().int().min(0).max(9999).nullable().optional(),
+      hpDelta: z.number().int().min(-9999).max(9999).nullable().optional(),
+      bloodFinal: z.number().int().min(0).max(999).nullable().optional(),
+      bloodDelta: z.number().int().min(-999).max(999).nullable().optional(),
+      willFinal: z.number().int().min(0).max(999).nullable().optional(),
+      willDelta: z.number().int().min(-999).max(999).nullable().optional(),
+      manaFinal: z.number().int().min(0).max(999).nullable().optional(),
+      manaDelta: z.number().int().min(-999).max(999).nullable().optional(),
+      dreamEssenceFinal: z.number().int().min(0).max(999).nullable().optional(),
+      dreamEssenceDelta: z.number().int().min(-999).max(999).nullable().optional(),
+      note: z.string().max(400).optional(),
+    })
+    .optional(),
+  conditions: z
+    .array(
+      z.object({
+        action: z.enum(['add', 'remove']),
+        name: z.string().trim().min(1).max(120),
+        effectText: z.string().max(400).optional(),
+        remainingTurns: z.number().int().min(0).max(999).nullable().optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  missions: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        status: z.enum(['progress', 'completed', 'failed']),
+        note: z.string().max(400).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+  xpGain: z.number().int().min(0).max(100_000).optional(),
+  xpOrigin: z.string().max(240).optional(),
+  currencyAdjustments: z
+    .array(
+      z.object({
+        kind: z.enum(['reward', 'narrative_loss']),
+        coin: z.enum(['gold', 'silver', 'copper']),
+        amount: z.number().int().min(1).max(100_000),
+        reason: z.string().trim().min(2).max(240),
+      }),
+    )
+    .max(20)
+    .optional(),
+  inventoryChanges: z
+    .array(
+      z.object({
+        id: z.string().max(120).optional(),
+        action: z.enum(['espolio', 'recompensa', 'consumo', 'perda', 'desgaste', 'equipamento']),
+        itemId: z.string().max(160).nullable().optional(),
+        entityId: z.string().max(160).nullable().optional(),
+        itemName: z.string().trim().min(1).max(180),
+        quantity: z.number().int().min(1).max(999).default(1),
+        origin: z.string().trim().min(1).max(240),
+        justification: z.string().max(240).optional(),
+        alreadyReflectedInFinalResources: z.boolean().optional(),
+        durabilityDelta: z.number().int().min(-100).max(100).optional(),
+        equipState: z.boolean().optional(),
+        pendingCatalogReview: z.boolean().optional(),
+        resolvedCategory: z
+          .enum(['weapon', 'armor', 'elixir', 'food', 'ritual', 'material', 'trinket', 'other'])
+          .optional(),
+        resolvedRarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']).optional(),
+        resolvedWeightKg: z.number().min(0).max(500).optional(),
+        resolvedDefenseBonus: z.number().int().min(-10).max(30).optional(),
+        resolvedDescription: z.string().max(600).optional(),
+      }),
+    )
+    .max(40)
+    .optional(),
+  notes: z.string().max(1000).optional(),
+})
+
+/** R39/R41/R42: Consultar registro pós-sessão presencial (Antes | Ocorrência | Depois + recibos). */
+adminChronicleRouter.get('/sessions/:sessionId/presencial-record', async (req, res, next) => {
+  try {
+    requireSessionManager(req.params.sessionId, req.user!)
+    const data = await getOrInitPresencialRecord(req.params.sessionId)
+    res.json(data)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R39/R41/R42: Salvar rascunho de resultados presenciais (não altera ficha oficial). */
+adminChronicleRouter.put('/sessions/:sessionId/presencial-record', async (req, res, next) => {
+  try {
+    const body = z.object({ entries: z.array(presencialEntrySchema).min(1).max(40) }).parse(req.body ?? {})
+    const data = await saveNarratorPresencialDraft({
+      sessionId: req.params.sessionId,
+      user: req.user!,
+      entries: body.entries,
+    })
+    res.json(data)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R39: Devolver proposta presencial ao jogador para ajuste. */
+adminChronicleRouter.post('/sessions/:sessionId/presencial-record/return', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        reason: z.string().trim().min(2).max(400),
+        characterId: z.string().trim().min(1).max(160).optional(),
+      })
+      .parse(req.body ?? {})
+    const record = await returnPresencialForAdjustment({
+      sessionId: req.params.sessionId,
+      user: req.user!,
+      reason: body.reason,
+      characterId: body.characterId,
+    })
+    res.json({ record })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R44: Confirmar resultados presenciais com verificação de conflito de versão e recibo idempotente. */
+adminChronicleRouter.post('/sessions/:sessionId/presencial-record/confirm', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        recordVersion: z.number().int().min(1).optional(),
+        acknowledgeConflicts: z.boolean().optional(),
+        reason: z.string().max(400).optional(),
+      })
+      .parse(req.body ?? {})
+    const result = await confirmPresencialResults({
+      sessionId: req.params.sessionId,
+      user: req.user!,
+      recordVersion: body.recordVersion,
+      acknowledgeConflicts: body.acknowledgeConflicts,
+      reason: body.reason,
+    })
+    res.json(result)
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** R44: Retificação pós-confirmação vinculada ao recibo original (justificativa obrigatória + somente o delta). */
+adminChronicleRouter.post('/sessions/:sessionId/presencial-record/rectify', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        originalReceiptId: z.string().trim().min(1).max(160),
+        justification: z.string().trim().min(4).max(500),
+        delta: z.object({
+          hpDelta: z.number().int().min(-9999).max(9999).optional(),
+          xpDelta: z.number().int().min(0).max(100_000).optional(),
+          currencyAdjustments: presencialEntrySchema.shape.currencyAdjustments,
+          inventoryChanges: presencialEntrySchema.shape.inventoryChanges,
+        }),
+      })
+      .parse(req.body ?? {})
+    const result = await rectifyPresencialResult({
+      sessionId: req.params.sessionId,
+      user: req.user!,
+      originalReceiptId: body.originalReceiptId,
+      justification: body.justification,
+      delta: body.delta,
+    })
+    res.json(result)
   } catch (e) {
     next(e)
   }
@@ -1048,6 +1379,26 @@ adminChronicleRouter.post('/scheduled-sessions/:sessionId/open', async (req, res
   try {
     const result = await openScheduledSession(req.params.sessionId, req.user!)
     if (!result.ok) {
+      if (result.reason === 'presencial_no_virtual_table') {
+        res.status(409).json(
+          errorPayload(
+            'PRESENCIAL_NO_VIRTUAL_TABLE',
+            'Sessões presenciais não abrem sala virtual ao vivo. Use o registro pós-sessão presencial.',
+            { requestId: req.requestId },
+          ),
+        )
+        return
+      }
+      if (result.reason === 'modality_required') {
+        res.status(409).json(
+          errorPayload(
+            'MODALITY_REQUIRED',
+            'Defina se esta sessão é Online ou Presencial antes de abrir a sala virtual.',
+            { requestId: req.requestId },
+          ),
+        )
+        return
+      }
       const message =
         result.reason === 'forbidden'
           ? 'Sem permissão nesta mesa'
@@ -1465,6 +1816,7 @@ adminChronicleRouter.post('/award-xp', async (req, res, next) => {
       .parse(req.body)
 
     const session = requireSessionManager(body.sessionId, req.user!)
+    assertOnlineVirtualSession(session)
     if (session.status === 'closed') {
       res.status(409).json(
         errorPayload('CONFLICT', 'Não é possível conceder XP em mesa encerrada.', { requestId: req.requestId }),
@@ -1707,6 +2059,8 @@ adminChronicleRouter.get('/backup', requireAdmin, async (req, res, next) => {
       syncRulesIfStale(),
       syncBoardIfStale(),
       syncBackupMetaIfStale(),
+      syncShopIfStale(),
+      syncWorkshopOrdersIfStale(),
       refreshEntitiesFromDatabase(),
     ])
     res.json(campaignSnapshot(req.user!))
@@ -1862,7 +2216,7 @@ adminChronicleRouter.delete('/board/:id', requireAdmin, async (req, res, next) =
 
 adminChronicleRouter.get('/rules', async (req, res, next) => {
   try {
-    await syncRulesIfStale()
+    await syncRulesIfStale({ fresh: true })
     res.json(campaignSnapshot(req.user!).rules)
   } catch (e) {
     next(e)
@@ -1885,6 +2239,7 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
     })
     const body = z
       .object({
+        expectedVersion: z.number().int().min(1).optional(),
         maxLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL),
         subclassLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL),
         secondarySubclassLevel: z.number().int().min(1).max(MAX_CHARACTER_LEVEL).optional(),
@@ -1904,6 +2259,7 @@ adminChronicleRouter.post('/rules', requireAdmin, async (req, res, next) => {
     res.json(
       await proposeRules(
         {
+          expectedVersion: body.expectedVersion,
           maxLevel: body.maxLevel,
           subclassLevel: body.subclassLevel,
           secondarySubclassLevel: body.secondarySubclassLevel,
@@ -2122,6 +2478,7 @@ adminChronicleRouter.delete('/secrets/:id', async (req, res, next) => {
 
 adminChronicleRouter.post('/sessions/:sessionId/advance-turn', async (req, res, next) => {
   try {
+    assertOnlineVirtualSession(requireSessionManager(req.params.sessionId, req.user!))
     const body = z
       .object({
         advanceRound: z.boolean().optional(),
@@ -2243,6 +2600,7 @@ adminChronicleRouter.post('/sessions/:sessionId/close-encounter', async (req, re
 /** Seção 13.3: Narrador rola iniciativa APENAS dos adversários e NPCs combatentes, preservando as rolagens dos jogadores. */
 adminChronicleRouter.post('/sessions/:sessionId/roll-enemies-initiative', async (req, res, next) => {
   try {
+    assertOnlineVirtualSession(requireSessionManager(req.params.sessionId, req.user!))
     await syncRulesIfStale().catch(() => undefined)
     const body = z
       .object({
@@ -2286,7 +2644,7 @@ adminChronicleRouter.post('/sessions/:sessionId/combat-turn-mode', async (req, r
  */
 adminChronicleRouter.post('/sessions/:sessionId/roll-initiative', async (req, res, next) => {
   try {
-    requireSessionManager(req.params.sessionId, req.user!)
+    assertOnlineVirtualSession(requireSessionManager(req.params.sessionId, req.user!))
     await syncRulesIfStale().catch(() => undefined)
     const body = z
       .object({
@@ -2444,6 +2802,7 @@ adminChronicleRouter.post('/sessions/:sessionId/roll-initiative', async (req, re
 adminChronicleRouter.post('/sessions/:sessionId/grant-craft-income', async (req, res, next) => {
   try {
     const session = requireSessionManager(req.params.sessionId, req.user!)
+    assertOnlineVirtualSession(session)
     if (session.status === 'closed') {
       res.status(409).json(
         errorPayload('CONFLICT', 'Não é possível creditar renda de ofício em mesa encerrada.', {
@@ -2583,6 +2942,7 @@ adminChronicleRouter.post('/sessions/:sessionId/grant-craft-income', async (req,
 adminChronicleRouter.post('/sessions/:sessionId/rest', async (req, res, next) => {
   try {
     const session = requireSessionManager(req.params.sessionId, req.user!)
+    assertOnlineVirtualSession(session)
     if (session.status === 'closed') {
       res.status(409).json(
         errorPayload('CONFLICT', 'Não é possível acionar descanso em mesa encerrada.', {
@@ -3053,6 +3413,7 @@ adminChronicleRouter.get('/masters', (req, res) => {
 /** Etapa 4: Combate por Rounds em Fases — Iniciar, Encerrar, Ataque da Ameaça, Janela de Reações. */
 adminChronicleRouter.post('/sessions/:sessionId/combat/start', async (req, res, next) => {
   try {
+    assertOnlineVirtualSession(requireSessionManager(req.params.sessionId, req.user!))
     const body = z
       .object({
         initialPhase: z.enum(['threat_phase', 'players_phase']).optional(),
@@ -3145,6 +3506,7 @@ adminChronicleRouter.post('/sessions/:sessionId/combat/resolve-reaction', async 
 adminChronicleRouter.get('/sessions/:sessionId/npc-care/options', async (req, res, next) => {
   try {
     const session = requireSessionManager(req.params.sessionId, req.user!)
+    assertOnlineVirtualSession(session)
     if (session.status !== 'open') {
       res.status(409).json(errorPayload('CONFLICT', 'O atendimento exige a sessão aberta.', { requestId: req.requestId }))
       return
@@ -3198,6 +3560,7 @@ adminChronicleRouter.get('/sessions/:sessionId/npc-care/options', async (req, re
 adminChronicleRouter.post('/sessions/:sessionId/npc-care', async (req, res, next) => {
   try {
     const session = requireSessionManager(req.params.sessionId, req.user!)
+    assertOnlineVirtualSession(session)
     if (session.status !== 'open') {
       res.status(409).json(errorPayload('CONFLICT', 'O atendimento exige a sessão aberta.', { requestId: req.requestId }))
       return

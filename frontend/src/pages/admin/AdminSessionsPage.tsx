@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { AdminHandoutSummaryEditor } from '../../components/admin/AdminHandoutSummaryEditor'
+import { PresencialResultsModal } from '../../components/admin/PresencialResultsModal'
 import { SessionTableMetaForm } from '../../components/session/SessionTableInfoPanel'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -16,7 +17,7 @@ import {
   syncCampaignFields,
   trimSessionTableMeta,
 } from '../../lib/sessionTableMeta'
-import type { SessionTableMeta } from '../../types/chronicle'
+import type { ScheduledSession, SessionModality, SessionTableMeta } from '../../types/chronicle'
 
 function defaultScheduledLocalValue() {
   const d = new Date()
@@ -53,7 +54,18 @@ export default function AdminSessionsPage() {
   const [tableMeta, setTableMeta] = useState<SessionTableMeta>(initialTableMetaFromStorage)
   const [scheduledLocal, setScheduledLocal] = useState(defaultScheduledLocalValue)
   const [listing, setListing] = useState<'public' | 'private'>('private')
+  const [modalidade, setModalidade] = useState<SessionModality>('online')
   const [pendingDelete, setPendingDelete] = useState<{ id: string; displayName: string } | null>(null)
+  const [presencialModalSession, setPresencialModalSession] = useState<ScheduledSession | null>(null)
+  const [showRetroPanel, setShowRetroPanel] = useState(false)
+  const [retroCampaign, setRetroCampaign] = useState(() => initialTableMetaFromStorage().campaignName)
+  const [retroTitle, setRetroTitle] = useState('')
+  const [retroOccurredLocal, setRetroOccurredLocal] = useState(() => {
+    const d = new Date(Date.now() - 24 * 60 * 60 * 1000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T20:00`
+  })
+  const [retroSelectedIds, setRetroSelectedIds] = useState<string[]>([])
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { push } = useToast()
@@ -76,6 +88,11 @@ export default function AdminSessionsPage() {
     queryKey: adminQueryKeys.handouts,
     queryFn: () => api.adminListHandouts(),
   })
+  const { data: characterReviews = [] } = useQuery({
+    queryKey: ['admin-character-reviews-for-sessions'],
+    queryFn: () => api.adminListCharacterReviews(),
+    enabled: showRetroPanel,
+  })
 
   const createTable = useMutation({
     mutationFn: () => {
@@ -97,6 +114,7 @@ export default function AdminSessionsPage() {
         scheduledAt: parsedDate.toISOString(),
         tableMeta: meta,
         listing,
+        modalidade,
       })
     },
     onSuccess: (created) => {
@@ -108,8 +126,61 @@ export default function AdminSessionsPage() {
       invalidatePlayerPublishedContent(qc)
       setTableMeta(initialTableMetaFromStorage())
       setScheduledLocal(defaultScheduledLocalValue())
-      navigate(`/admin/mesa/${created.id}`)
+      if (created.modalidade === 'presencial') {
+        push('Sessão presencial criada. Ela não abre sala virtual; encerre-a para registrar os resultados pós-sessão.', 'success')
+      } else {
+        navigate(`/admin/mesa/${created.id}`)
+      }
     },
+  })
+
+  const createRetroactivePresencial = useMutation({
+    mutationFn: () => {
+      const campaign = retroCampaign.trim()
+      const title = retroTitle.trim()
+      if (!campaign) throw new Error('Informe o nome da campanha.')
+      if (!title) throw new Error('Informe o título da sessão realizada.')
+      const occurred = new Date(retroOccurredLocal)
+      if (Number.isNaN(occurred.getTime())) throw new Error('Informe uma data válida da sessão realizada.')
+      const chosen = characterReviews.filter((c) => retroSelectedIds.includes(c.characterId) && c.email)
+      if (chosen.length === 0) throw new Error('Selecione ao menos um personagem participante.')
+      return api.adminCreateRetroactivePresencialSession({
+        title,
+        chronicleName: campaign,
+        occurredAt: occurred.toISOString(),
+        effectiveParticipants: chosen.map((c) => ({
+          participantEmail: c.email!,
+          participantId: c.playerId,
+          displayName: c.displayName,
+          characterId: c.characterId,
+          characterName: c.name,
+          role: 'player' as const,
+          attended: true,
+        })),
+      })
+    },
+    onSuccess: (created) => {
+      setShowRetroPanel(false)
+      setRetroTitle('')
+      setRetroSelectedIds([])
+      push('Sessão presencial realizada registrada. Você já pode lançar e confirmar os resultados.', 'success')
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.handouts })
+      invalidatePlayerPublishedContent(qc)
+      setPresencialModalSession(created)
+    },
+    onError: (e: Error) => push(e.message || 'Não foi possível registrar a sessão realizada.', 'error'),
+  })
+
+  const setModalityOn = useMutation({
+    mutationFn: ({ id, next }: { id: string; next: SessionModality }) =>
+      api.adminPatchScheduledSession(id, { modalidade: next }),
+    onSuccess: () => {
+      push('Modalidade da sessão atualizada.', 'success')
+      void qc.invalidateQueries({ queryKey: adminQueryKeys.scheduledSessions })
+      invalidatePlayerPublishedContent(qc)
+    },
+    onError: (e: Error) => push(e.message || 'Não foi possível alterar a modalidade.', 'error'),
   })
 
   const openMesa = useMutation({
@@ -181,7 +252,11 @@ export default function AdminSessionsPage() {
       void qc.invalidateQueries({ queryKey: adminQueryKeys.mesaActivity })
       void qc.invalidateQueries({ queryKey: ['session-board'] })
       invalidatePlayerPublishedContent(qc)
-      navigate(`/admin/mesa/${created.id}`)
+      if (created.modalidade === 'presencial') {
+        push('Sessão presencial remarcada. Ela não abre sala virtual; gerencie a confirmação e o registro pós-sessão aqui.', 'success')
+      } else {
+        navigate(`/admin/mesa/${created.id}`)
+      }
     },
     onError: (e: Error) => push(e.message || 'Não foi possível remarcar a mesa.', 'error'),
   })
@@ -223,9 +298,19 @@ export default function AdminSessionsPage() {
  ref={createSectionRef}
  className={`admin-form-panel ${actionParam === 'new' ? 'ring-1 ring-secondary/50' : ''}`}
  >
+ <div className="flex flex-wrap items-center justify-between gap-2">
  <p className="font-label-sm text-xs text-secondary uppercase">Criar outra mesa</p>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => setShowRetroPanel((v) => !v)}
+ >
+ <span className="material-symbols-outlined text-sm" aria-hidden="true">edit_calendar</span>
+ {showRetroPanel ? 'Fechar registro realizado' : 'Registrar sessão realizada (Presencial)'}
+ </button>
+ </div>
  <SessionTableMetaForm columns="row" value={tableMeta} onChange={setTableMeta} />
- <div className="mt-2 grid gap-2 sm:grid-cols-2">
+ <div className="mt-2 grid gap-2 sm:grid-cols-3">
  <label className="block text-xs uppercase text-on-surface-variant">
  Data e horário
  <input
@@ -235,6 +320,17 @@ export default function AdminSessionsPage() {
  value={scheduledLocal}
  onChange={(e) => setScheduledLocal(e.target.value)}
  />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Modalidade
+ <select
+ className="input-feudal mt-1 normal-case"
+ value={modalidade}
+ onChange={(e) => setModalidade(e.target.value as SessionModality)}
+ >
+ <option value="online">Online — mesa ao vivo virtual</option>
+ <option value="presencial">Presencial — papel + registro pós-sessão</option>
+ </select>
  </label>
  <label className="block text-xs uppercase text-on-surface-variant">
  Acesso
@@ -248,6 +344,11 @@ export default function AdminSessionsPage() {
  </select>
  </label>
  </div>
+ {modalidade === 'presencial' ? (
+ <p className="mt-2 rounded border border-secondary/35 bg-secondary/10 px-3 py-2 text-xs text-secondary">
+ Sessão Presencial: não abre sala virtual nem compras no mercado; após o encontro, encerre a sessão para registrar e confirmar os resultados na ficha oficial.
+ </p>
+ ) : null}
  <div className="pt-2">
  <button
  type="button"
@@ -264,20 +365,127 @@ export default function AdminSessionsPage() {
  ) : null}
  </section>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="mesa-panel flex h-full flex-col p-4 sm:p-5">
+ {showRetroPanel ? (
+ <section className="mesa-panel space-y-3 border-secondary/45 p-4 sm:p-5">
+ <div>
+ <p className="font-label-sm text-xs text-secondary uppercase">Fluxo retroativo presencial</p>
+ <h2 className="font-headline-sm text-base text-on-surface">Registrar sessão realizada</h2>
+ <p className="mt-1 text-xs text-on-surface-variant">
+ Para encontros presenciais que aconteceram sem agendamento prévio. Cria a sessão já encerrada (sem abrir sala virtual) e libera o registro oficial de resultados.
+ </p>
+ </div>
+ <div className="grid gap-2 sm:grid-cols-3">
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Campanha
+ <input
+ className="input-feudal mt-1 normal-case"
+ value={retroCampaign}
+ onChange={(e) => setRetroCampaign(e.target.value)}
+ placeholder="Ex.: Valdombra 1242"
+ />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Título da sessão
+ <input
+ className="input-feudal mt-1 normal-case"
+ value={retroTitle}
+ onChange={(e) => setRetroTitle(e.target.value)}
+ placeholder="Ex.: O Sino da Abadia"
+ />
+ </label>
+ <label className="block text-xs uppercase text-on-surface-variant">
+ Data e hora em que ocorreu
+ <input
+ type="datetime-local"
+ style={{ colorScheme: 'dark' }}
+ className="input-feudal mt-1 normal-case"
+ value={retroOccurredLocal}
+ onChange={(e) => setRetroOccurredLocal(e.target.value)}
+ />
+ </label>
+ </div>
+ <div>
+ <p className="text-xs font-semibold uppercase text-on-surface-variant">
+ Participantes efetivos ({retroSelectedIds.length} selecionado(s))
+ </p>
+ <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+ {characterReviews
+ .filter((c) => !c.deceased && c.email)
+ .map((c) => {
+ const checked = retroSelectedIds.includes(c.characterId)
+ return (
+ <label
+ key={c.characterId}
+ className={`flex cursor-pointer items-center gap-2 rounded border px-2.5 py-2 text-xs ${
+ checked
+ ? 'border-secondary bg-secondary/10 text-on-surface'
+ : 'border-outline-variant/40 text-on-surface-variant'
+ }`}
+ >
+ <input
+ type="checkbox"
+ checked={checked}
+ onChange={() =>
+ setRetroSelectedIds((prev) =>
+ checked ? prev.filter((id) => id !== c.characterId) : [...prev, c.characterId],
+ )
+ }
+ />
+ <span className="truncate">
+ <strong>{c.name}</strong> · {c.displayName} (Nv.{c.level})
+ </span>
+ </label>
+ )
+ })}
+ </div>
+ </div>
+ <div className="flex flex-wrap justify-end gap-2">
+ <button type="button" className="btn-secondary text-xs" onClick={() => setShowRetroPanel(false)}>
+ Cancelar
+ </button>
+ <button
+ type="button"
+ className="btn-primary text-xs"
+ disabled={createRetroactivePresencial.isPending || !retroTitle.trim() || retroSelectedIds.length === 0}
+ onClick={() => createRetroactivePresencial.mutate()}
+ >
+ {createRetroactivePresencial.isPending ? 'Registrando…' : 'Registrar sessão e lançar resultados'}
+ </button>
+ </div>
+ </section>
+ ) : null}
+
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
+ <section className="mesa-panel flex flex-col p-4 sm:p-5">
  <h2 className="font-headline-sm text-base sm:text-lg">Mesas em andamento</h2>
  <ul className="mt-3 space-y-3 text-sm">
- {activeSessions.map((s) => (
+ {activeSessions.map((s) => {
+ const isPresencial = s.modalidade === 'presencial'
+ return (
  <li
  key={s.id}
  className="flex flex-col justify-between rounded border border-outline-variant/40 px-3 py-2.5"
  >
  <div className="flex flex-wrap items-start justify-between gap-2">
  <div>
+ <div className="flex flex-wrap items-center gap-1.5">
  <p className="font-serif text-on-surface">{mesaDisplayName(s)}</p>
+ <span
+ className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+ isPresencial
+ ? 'border-amber-500/45 bg-amber-500/10 text-amber-300'
+ : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+ }`}
+ >
+ {isPresencial ? 'Presencial' : 'Online'}
+ </span>
+ </div>
  <p className="mt-1 text-xs text-on-surface-variant">
- {s.status === 'open'
+ {isPresencial
+ ? s.status === 'open'
+ ? 'Em andamento (presencial)'
+ : 'Agendada (presencial)'
+ : s.status === 'open'
  ? isScheduledTimeReached(s.scheduledAt)
  ? 'Ao vivo'
  : 'Liberada · aguarda horário'
@@ -288,6 +496,27 @@ export default function AdminSessionsPage() {
  {(s.listing ?? 'private') === 'public' ? 'Pública' : 'Privada'} · Código da mesa:{' '}
  <strong className="tracking-widest">{s.accessCode}</strong>
  </p>
+ {s.needsModalityChoice ? (
+ <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded border border-amber-500/40 bg-amber-950/30 px-2 py-1 text-[11px] text-amber-200">
+ <span>Sessão legada: escolha a modalidade antes de iniciar</span>
+ <button
+ type="button"
+ className="underline"
+ disabled={setModalityOn.isPending}
+ onClick={() => setModalityOn.mutate({ id: s.id, next: 'online' })}
+ >
+ Definir Online
+ </button>
+ <button
+ type="button"
+ className="underline"
+ disabled={setModalityOn.isPending}
+ onClick={() => setModalityOn.mutate({ id: s.id, next: 'presencial' })}
+ >
+ Definir Presencial
+ </button>
+ </div>
+ ) : null}
  {(s.startedAt || s.endedAt || s.activeDurationMs) && (
  <p className="mt-1 text-xs text-on-surface-variant">
  {s.startedAt ? `Início ${new Date(s.startedAt).toLocaleString('pt-BR')}` : ''}
@@ -317,16 +546,36 @@ export default function AdminSessionsPage() {
  >
  {(s.listing ?? 'private') === 'public' ? 'Tornar privada' : 'Tornar pública'}
  </button>
- {s.status !== 'open' ? (
+ {!isPresencial && s.status !== 'open' ? (
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={openMesa.isPending}
+ disabled={openMesa.isPending || Boolean(s.needsModalityChoice)}
  onClick={() => openMesa.mutate(s.id)}
  >
  Abrir ao vivo
  </button>
  ) : null}
+ {isPresencial ? (
+ <>
+ <button
+ type="button"
+ className="btn-primary text-xs"
+ disabled={closeMesa.isPending}
+ onClick={() => closeMesa.mutate(s.id)}
+ >
+ Encerrar e liberar resultados
+ </button>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => setPresencialModalSession(s)}
+ >
+ Participantes / Rascunho
+ </button>
+ </>
+ ) : (
+ <>
  {s.status === 'open' ? (
  <button
  type="button"
@@ -340,6 +589,8 @@ export default function AdminSessionsPage() {
  <Link to={`/admin/mesa/${s.id}`} className="btn-secondary text-xs">
  Painel da mesa
  </Link>
+ </>
+ )}
  <button
  type="button"
  className="btn-secondary border-primary/40 text-xs text-primary"
@@ -352,7 +603,8 @@ export default function AdminSessionsPage() {
  </div>
  </div>
  </li>
- ))}
+ )
+ })}
  {activeSessions.length === 0 ? (
  <li>
  <EmptyState
@@ -366,22 +618,49 @@ export default function AdminSessionsPage() {
  </ul>
  </section>
 
- <section className="mesa-panel flex h-full flex-col p-4 sm:p-5">
+ <section className="mesa-panel flex flex-col p-4 sm:p-5">
  <h2 className="font-headline-sm text-base sm:text-lg">Mesas encerradas</h2>
  <ul className="mt-3 space-y-3 text-sm">
- {closedSessions.map((s) => (
+ {closedSessions.map((s) => {
+ const isPresencial = s.modalidade === 'presencial'
+ return (
  <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-outline-variant/40 px-3 py-3">
  <div>
+ <div className="flex flex-wrap items-center gap-1.5">
  <p className="font-serif text-on-surface">{mesaDisplayName(s)}</p>
+ <span
+ className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+ isPresencial
+ ? 'border-amber-500/45 bg-amber-500/10 text-amber-300'
+ : 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+ }`}
+ >
+ {isPresencial ? 'Presencial' : 'Online'}
+ </span>
+ {s.retroactivePresencial ? (
+ <span className="rounded-full border border-secondary/40 px-2 py-0.5 text-[10px] text-secondary uppercase">
+ Realizada
+ </span>
+ ) : null}
+ </div>
  <p className="mt-1 text-xs text-on-surface-variant">
  Encerrada
  {s.endedAt ? ` · ${new Date(s.endedAt).toLocaleString('pt-BR')}` : ''}
  </p>
  </div>
  <div className="flex flex-wrap gap-2">
+ {isPresencial ? (
  <button
  type="button"
  className="btn-primary text-xs"
+ onClick={() => setPresencialModalSession(s)}
+ >
+ Registrar resultados / Recibos
+ </button>
+ ) : null}
+ <button
+ type="button"
+ className={isPresencial ? 'btn-secondary text-xs' : 'btn-primary text-xs'}
  disabled={rescheduleMesa.isPending}
  onClick={() => rescheduleMesa.mutate(s.id)}
  >
@@ -397,7 +676,8 @@ export default function AdminSessionsPage() {
  </button>
  </div>
  </li>
- ))}
+ )
+ })}
  {closedSessions.length === 0 ? (
  <li>
  <EmptyState
@@ -475,7 +755,7 @@ export default function AdminSessionsPage() {
  ) : null}
  </ul>
  </section>
- <ConfirmDialog
+  <ConfirmDialog
  open={Boolean(pendingDelete)}
  title="Excluir mesa"
  description={
@@ -489,6 +769,12 @@ export default function AdminSessionsPage() {
  onConfirm={() => {
  if (pendingDelete) deleteMesa.mutate(pendingDelete.id)
  }}
+ />
+ <PresencialResultsModal
+ open={Boolean(presencialModalSession)}
+ mode="admin"
+ session={presencialModalSession}
+ onClose={() => setPresencialModalSession(null)}
  />
  </div>
  )

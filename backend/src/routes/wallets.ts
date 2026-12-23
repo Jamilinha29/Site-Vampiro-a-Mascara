@@ -126,6 +126,20 @@ walletsRouter.get(
     const ownedInInventory = countOwnedEntityCopies(activeCharacterForDiscount, entityId)
     const consultationOnly = Boolean(entity.consultationOnly || (unitParts.length === 0 && entity.priceText?.trim()))
 
+    const requestedSessionObj = requestedSessionId ? getScheduledSession(requestedSessionId) : null
+    const commerceBlockedReason =
+      requestedSessionObj?.modalidade === 'presencial'
+        ? 'Sessão presencial — vitrine somente para consulta. Compras valem apenas em sessão online aberta.'
+        : requestedSessionObj && requestedSessionObj.status !== 'open'
+          ? 'Sessão encerrada ou ainda não iniciada — vitrine somente para consulta.'
+          : !openSession
+            ? seats.length > 1
+              ? 'Há mais de uma sessão online aberta — selecione a mesa para comprar.'
+              : 'Vitrine em modo consulta. Compras exigem sessão online aberta com seu personagem sentado.'
+            : brief?.restMode
+              ? 'Mesa em modo descanso — feira restrita.'
+              : null
+
     res.json({
       remaining: rem,
       stockInitial: typeof entity.stockTotal === 'number' ? entity.stockTotal : null,
@@ -134,6 +148,7 @@ walletsRouter.get(
       accountPurchasedTotal: getPurchaseCount(user.email, entityId),
       requiredLevel: shopLevelOf(entity),
       consultationOnly,
+      commerceBlockedReason,
       priceText: entity.priceText ?? null,
       openSeatCount: seats.length,
       openSessionId: openSession?.id ?? null,

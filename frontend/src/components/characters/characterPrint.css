@@ -1,34 +1,56 @@
+/* Ficha A4 oficial — Modelo Valdombra 1242 (As Crônicas de Beladona)
+ * Geometria fiel: 210 × 297 mm, área útil horizontal 172 mm (padding 21mm 19mm 18mm),
+ * temas Branca, Bege e Dark preservando medidas exatas e moldura gótica contínua.
+ */
+
 .gothic-sheet {
-  --g-paper: #fbfbf8;
-  --g-ink: #161616;
-  --g-rule: rgba(22, 22, 22, 0.88);
-  --g-muted: #3d3d3d;
-  --g-banner-bg: #161616;
-  --g-banner-fg: #fbfbf8;
-  --g-portrait-bg: #ededeb;
+  --g-paper: #ffffff;
+  --g-ink: #201b1c;
+  --g-wine: #79152d;
+  --g-muted: #564c4a;
+  --g-rule: #b8aba3;
+  --g-rule-strong: #201b1c;
+  --g-band-bg: #201b1c;
+  --g-band-fg: #ffffff;
+  --g-portrait-bg: #f6f3f0;
+  --g-tint: rgba(121, 21, 45, 0.05);
   color: var(--g-ink);
-  font-family: "Noto Serif", "Times New Roman", serif;
-  line-height: 1.2;
+  font-family: "Noto Serif", Georgia, "Times New Roman", serif;
+  font-size: 8.6pt;
+  line-height: 1.18;
+  box-sizing: border-box;
+}
+
+.gothic-sheet *,
+.gothic-sheet *::before,
+.gothic-sheet *::after {
+  box-sizing: border-box;
 }
 
 .gothic-sheet[data-theme='beige'] {
   --g-paper: #f0e2c4;
   --g-ink: #1a140e;
-  --g-rule: rgba(26, 20, 14, 0.82);
+  --g-wine: #79152d;
   --g-muted: #4a3c2a;
-  --g-banner-bg: #1a140e;
-  --g-banner-fg: #f0e2c4;
+  --g-rule: #9a8879;
+  --g-rule-strong: #1a140e;
+  --g-band-bg: #1a140e;
+  --g-band-fg: #f0e2c4;
   --g-portrait-bg: #e3d6b9;
+  --g-tint: rgba(121, 21, 45, 0.07);
 }
 
 .gothic-sheet[data-theme='dark'] {
   --g-paper: #141311;
   --g-ink: #f4f0e6;
-  --g-rule: rgba(244, 240, 230, 0.88);
+  --g-wine: #edb0b5;
   --g-muted: #d5cec0;
-  --g-banner-bg: #f4f0e6;
-  --g-banner-fg: #141311;
+  --g-rule: #92887f;
+  --g-rule-strong: #f4f0e6;
+  --g-band-bg: #f4f0e6;
+  --g-band-fg: #141311;
   --g-portrait-bg: #22211f;
+  --g-tint: rgba(237, 176, 181, 0.08);
 }
 
 .character-print-sheet {
@@ -37,10 +59,17 @@
 
 .gothic-page {
   position: relative;
-  box-sizing: border-box;
+  isolation: isolate;
   width: 210mm;
   height: 297mm;
   min-height: 297mm;
+  margin: 0;
+  padding: 0;
+  background: var(--g-paper);
+  color: var(--g-ink);
+  overflow: hidden;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 .g-page-frame {
@@ -57,253 +86,545 @@
 .g-frame {
   position: relative;
   z-index: 1;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  width: auto;
-  height: 285mm;
-  min-height: 285mm;
-  margin: 6mm;
-  border-style: solid;
-  border-width: 12mm;
-  border-color: transparent;
-  background: var(--g-paper);
-  background-clip: padding-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) 8.5mm;
+  width: 100%;
+  height: 100%;
+  padding: 20.5mm 19mm 17.5mm;
   color: var(--g-ink);
-  padding: 1.5mm 3mm 3mm;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.g-orn {
-  display: block;
-  object-fit: contain;
-  pointer-events: none;
-}
-
-.g-star {
-  width: 5.5mm;
-  height: 5.5mm;
-  flex: 0 0 auto;
-  align-self: center;
-}
-
-.g-divider {
-  width: 74mm;
-  height: 7.5mm;
-  margin: 0.4mm auto 0.2mm;
-}
-
-.g-head {
-  flex: 0 0 auto;
-  text-align: center;
-  margin-bottom: 1mm;
-}
-
-.g-compact-head {
-  flex: 0 0 auto;
-  display: flex;
+/* Cabeçalho superior Valdombra ◆ As Crônicas de Beladona ◆ 1242 */
+.g-topbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 2mm;
-  padding-bottom: 1.2mm;
-  margin-bottom: 1.6mm;
-  border-bottom: 0.8px solid var(--g-ink);
+  padding-bottom: 1.4mm;
+  margin-bottom: 2mm;
+  border-bottom: 0.45mm solid var(--g-rule-strong);
 }
 
-.g-compact-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 1.6mm;
-  font-size: 9pt;
+.g-topbar-left {
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 7.4pt;
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
+  color: var(--g-ink);
+  text-align: left;
 }
 
-.g-compact-star {
-  width: 3.6mm;
-  height: 3.6mm;
-  flex: 0 0 auto;
-}
-
-.g-compact-meta {
-  font-size: 7pt;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--g-muted);
-  text-align: right;
-}
-
-.g-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 1.2mm;
-}
-
-.g-title {
-  display: flex;
+.g-topbar-center {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3mm;
-  margin: 0;
-  font-size: 28pt;
+  gap: 1.6mm;
+  font-family: "Noto Serif", Georgia, serif;
+  font-size: 8.6pt;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  line-height: 1.15;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--g-wine);
+  text-align: center;
 }
 
-.g-title span {
-  font-size: 11pt;
-  letter-spacing: 0;
-  padding: 0 2mm;
+.g-topbar-center .g-diamond {
+  font-size: 6pt;
+  color: var(--g-ink);
 }
 
-.g-sub {
-  margin: 1.5mm 0 0.8mm;
-  font-size: 9pt;
-  letter-spacing: 0.1em;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.g-banner-wrap {
-  display: flex;
-  justify-content: center;
+.g-topbar-right {
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 7.4pt;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--g-ink);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .g-banner {
-  display: inline-block;
-  margin: 0;
-  background: var(--g-banner-bg);
-  color: var(--g-banner-fg);
-  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
-  padding: 1mm 9mm;
-  font-size: 9pt;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  line-height: 1.35;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
+  display: none;
 }
 
+.g-body {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2mm;
+  overflow: hidden;
+}
+
+/* Faixas escuras com losangos laterais */
 .g-band {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 1.8mm 0 0;
-  min-height: 7mm;
-  padding: 1mm 2mm;
-  background: var(--g-ink);
-  color: var(--g-paper);
-  text-align: center;
-  font-size: 8pt;
+  gap: 2.2mm;
+  margin: 0;
+  min-height: 5.4mm;
+  padding: 0.7mm 2.4mm;
+  background: var(--g-band-bg);
+  color: var(--g-band-fg);
+  font-family: "Noto Serif", Georgia, serif;
+  font-size: 8.2pt;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  line-height: 1.4;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  text-align: center;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.g-band i { display: none; }
+.g-band::before,
+.g-band::after {
+  content: "◆";
+  font-size: 5.6pt;
+  opacity: 0.85;
+}
 
-.g-band span { color: var(--g-paper); }
+.g-band span {
+  color: var(--g-band-fg);
+}
 
-.g-top {
+.g-field-label {
+  display: block;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.4pt;
+  font-weight: 700;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  color: var(--g-wine);
+  line-height: 1.15;
+}
+
+.g-field-val {
+  display: block;
+  min-height: 4mm;
+  padding-top: 0.35mm;
+  font-family: "Noto Serif", Georgia, serif;
+  font-size: 8.4pt;
+  font-weight: 600;
+  color: var(--g-ink);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-field-val--sub {
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6pt;
+  font-weight: 400;
+  color: var(--g-muted);
+  margin-left: 1.2mm;
+}
+
+/* Folha 1 — Bloco 1: Retrato (30 × 38 mm) + Identidade */
+.g-top-identity {
   display: grid;
-  grid-template-columns: 34mm 1fr;
-  gap: 2mm;
-  margin-top: 1.6mm;
+  grid-template-columns: 30mm minmax(0, 1fr);
+  gap: 2.8mm;
   align-items: stretch;
 }
 
 .g-portrait {
-  border: 1px solid var(--g-ink);
-  min-height: 42mm;
+  width: 30mm;
+  height: 38mm;
+  border: 0.45mm solid var(--g-rule-strong);
+  padding: 0.9mm;
+  background: var(--g-paper);
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.g-portrait-inner {
+  width: 100%;
+  height: 100%;
+  border: 0.25mm solid var(--g-rule);
+  background: var(--g-portrait-bg);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: var(--g-portrait-bg);
 }
 
 .g-portrait img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  display: block;
 }
 
 .g-portrait span {
-  font-size: 7pt;
-  letter-spacing: 0.16em;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.4pt;
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--g-muted);
 }
 
-.g-id {
+.g-id-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 3mm;
-  align-content: stretch;
-  border: 1px solid var(--g-ink);
-  padding: 0.8mm 1.8mm 1mm;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 1.4mm;
+  min-width: 0;
 }
 
-.g-id > div {
+.g-id-row {
+  display: grid;
+  gap: 2.4mm;
+  align-items: end;
+}
+
+.g-id-row--top {
+  grid-template-columns: minmax(0, 2.2fr) 24mm 36mm;
+}
+
+.g-id-row--mid,
+.g-id-row--bot {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.g-id-cell {
+  border-bottom: 0.3mm solid var(--g-rule);
+  padding-bottom: 0.6mm;
+  min-width: 0;
+}
+
+.g-id-cell--name .g-field-val {
+  font-size: 10.5pt;
+  font-weight: 700;
+}
+
+/* Folha 1 — Bloco 2: Faixa de 5 células vitais */
+.g-vitals-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.6mm;
+}
+
+.g-vital-cell {
+  border: 0.35mm solid var(--g-rule-strong);
+  padding: 1.2mm 1.6mm;
+  background: var(--g-paper);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 11.8mm;
+}
+
+.g-vital-num {
+  margin-top: 0.8mm;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 9.2pt;
+  font-weight: 700;
+  color: var(--g-ink);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.g-vital-denom {
+  font-size: 7.4pt;
+  font-weight: 600;
+  color: var(--g-muted);
+}
+
+/* Folha 1 — Blocos 3 & 4: Atributos (/6) e Aptidões (/5) */
+.g-section-wrap {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.g-id .g-line {
+.g-cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3mm;
+  border: 0.3mm solid var(--g-rule);
+  border-top: 0;
+  padding: 1.4mm 2.2mm 1.6mm;
+}
+
+.g-col-heading {
+  margin: 0 0 0.9mm;
+  padding-bottom: 0.5mm;
+  border-bottom: 0.3mm solid var(--g-wine);
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.7pt;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--g-wine);
+  text-align: center;
+}
+
+.g-stat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 1.2mm;
+  align-items: baseline;
+  min-height: 4.15mm;
+  border-bottom: 0.2mm solid var(--g-rule);
+  font-size: 7.6pt;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-stat-name {
+  min-width: 0;
+  color: var(--g-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g-stat-val {
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 7.2pt;
+  font-weight: 600;
+  color: var(--g-ink);
+  white-space: nowrap;
+}
+
+.g-stat-val .g-stat-max {
+  color: var(--g-muted);
+  font-weight: 400;
+}
+
+/* Folha 1 — Bloco 5: Traços de espécie */
+.g-traits-box {
+  border: 0.3mm solid var(--g-rule);
+  border-top: 0;
+  padding: 1.4mm 2.2mm 1.6mm;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2mm;
+}
+
+.g-traits-row-3 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) 26mm;
+  gap: 2.4mm;
+}
+
+.g-traits-row-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 2.4mm;
+}
+
+.g-inline-field {
+  border-bottom: 0.2mm solid var(--g-rule);
+  padding-bottom: 0.5mm;
+  min-width: 0;
+}
+
+.g-inline-text {
+  margin: 0.25mm 0 0;
+  font-size: 7.5pt;
+  line-height: 1.24;
+  color: var(--g-ink);
+  min-height: 3.4mm;
+  overflow-wrap: anywhere;
+}
+
+/* Folha 1 — Bloco 6: Habilidades Iniciais (2 blocos) */
+.g-init-skills {
+  border: 0.3mm solid var(--g-rule);
+  border-top: 0;
+  padding: 1.4mm 2.2mm 1.6mm;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.6mm;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.g-init-skill-card {
+  border: 0.25mm solid var(--g-rule);
+  padding: 1.3mm 1.8mm;
+  display: flex;
+  flex-direction: column;
+  gap: 1mm;
+  min-width: 0;
+}
+
+.g-init-skill-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.8mm;
+}
+
+.g-init-skill-effect {
+  margin: 0;
+  font-size: 7.3pt;
+  line-height: 1.26;
+  color: var(--g-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Folha 2 — Evolução de habilidades */
+.g-evo-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 30mm;
+  align-items: end;
+  gap: 2.4mm;
+  padding-bottom: 1.2mm;
+  border-bottom: 0.35mm solid var(--g-rule-strong);
+}
+
+.g-evo-title {
+  margin: 0;
+  font-family: "Cormorant Garamond", "Noto Serif", Georgia, serif;
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.02;
+  color: var(--g-ink);
+}
+
+.g-evo-hint {
+  margin: 0.4mm 0 0;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.2pt;
+  color: var(--g-muted);
+}
+
+.g-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 7.2pt;
+  line-height: 1.22;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-table th,
+.g-table td {
+  border: 0.25mm solid var(--g-rule);
+  padding: 0.75mm 1.2mm;
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.g-table th {
+  background: var(--g-band-bg);
+  color: var(--g-band-fg);
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.3pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0.9mm 1.1mm;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-table tr {
+  break-inside: avoid-page;
+}
+
+.g-table--evo td {
+  height: 6.2mm;
+}
+
+.g-table--evo .g-evo-lvl {
+  width: 11mm;
+  text-align: center;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-weight: 700;
+  color: var(--g-wine);
+  background: var(--g-tint);
+}
+
+.g-table--evo .g-evo-test {
+  width: 34mm;
+}
+
+.g-table--evo .g-evo-cost {
+  width: 28mm;
+}
+
+.g-table-blank td {
+  height: 5.5mm;
+}
+
+/* Folha 2 — Faixa intermediária em 3 colunas (Antecedentes | Vínculos+Virtudes | Ofícios+Especialidades) */
+.g-mid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.2mm;
+  align-items: stretch;
+}
+
+.g-box {
+  border: 0.3mm solid var(--g-rule);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  break-inside: avoid-page;
+}
+
+.g-box > h3 {
+  margin: 0;
+  padding: 0.85mm 1.8mm;
+  background: var(--g-band-bg);
+  color: var(--g-band-fg);
+  font-family: "Noto Serif", Georgia, serif;
+  font-size: 7.2pt;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.g-box-body {
+  padding: 1.2mm 1.8mm 1.4mm;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85mm;
   flex: 1 1 auto;
 }
 
-.g-id .g-lab {
-  flex-basis: 23mm;
-  width: 23mm;
-  min-width: 21mm;
-  max-width: 25mm;
+.g-subhead {
+  margin: 1.1mm 0 0.4mm;
+  padding-top: 0.7mm;
+  border-top: 0.3mm solid var(--g-wine);
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.4pt;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--g-wine);
 }
 
-.g-panel {
+/* Folha 2 — Parte inferior em 2 colunas (Inventário e Moedas | História e Dívidas) */
+.g-bottom-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 2.5mm;
-  border: 1px solid var(--g-ink);
-  border-top: 0;
-  padding: 1.2mm 1.8mm 1.4mm;
-}
-
-.g-abilities {
-  flex: 0 0 auto;
-}
-
-.g-abilities .g-ab {
-  flex: 0 0 auto;
-  min-height: 4.4mm;
-}
-
-.g-span { grid-column: 1 / -1; }
-
-.g-line {
-  display: flex;
-  align-items: baseline;
-  gap: 1.2mm;
-  margin: 0;
-  min-height: 3.9mm;
-  border-bottom: 0.6px solid var(--g-rule);
-  font-size: 7.2pt;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 2.4mm;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .g-coins {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2mm;
-  margin: 0.8mm 0 1.2mm;
+  gap: 1.8mm;
+  margin-bottom: 1.2mm;
 }
 
 .g-coin {
@@ -311,579 +632,123 @@
   align-items: baseline;
   gap: 1mm;
   min-width: 0;
-  min-height: 5mm;
-  font-size: 7pt;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.7pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--g-wine);
 }
 
 .g-coin span {
   flex: 1;
   min-width: 0;
-  min-height: 4mm;
-  border-bottom: 0.6px solid var(--g-rule);
-}
-
-.g-lab {
-  flex: 0 0 auto;
-  min-width: 21mm;
-  max-width: 28mm;
-  overflow-wrap: break-word;
-  word-break: normal;
-  line-height: 1.35;
-  font-size: 6.2pt;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--g-muted);
-}
-
-.g-val {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  word-break: normal;
-  line-height: 1.35;
-  font-size: 8pt;
-}
-
-.g-split {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 2mm;
-}
-
-.g-attr-col h3,
-.g-col-title {
-  margin: 0 0 0.8mm;
-  min-height: 5mm;
-  padding-bottom: 1mm;
-  border-bottom: 0.6px solid var(--g-ink);
-  text-align: center;
-  font-size: 7.5pt;
-  letter-spacing: 0.14em;
-  line-height: 1.35;
-  text-transform: uppercase;
-}
-
-.g-box {
-  border: 1px solid var(--g-ink);
-  border-radius: 1.5mm;
-  padding: 0 1.8mm 1.6mm;
-  min-width: 0;
-  break-inside: avoid;
-}
-
-.g-block {
-  break-inside: avoid;
-}
-
-.g-card-cell {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  break-inside: avoid;
-  border: 0.6px solid var(--g-rule);
-  border-radius: 1mm;
-  padding: 1.8mm 2mm;
-  overflow-wrap: anywhere;
-}
-
-.g-cell-copy {
-  margin: 1.2mm 0 0;
-  font-size: 7.4pt;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  word-break: normal;
-}
-
-.g-card-cell .g-rule-line {
-  min-height: 0;
-  padding-bottom: 1mm;
-  line-height: 1.4;
-}
-
-.g-card-cell .g-cell-copy:last-child {
-  padding-bottom: 0.4mm;
-}
-
-.g-subblock {
-  margin-top: 1.2mm;
-  padding-top: 1mm;
-  border-top: 0.6px solid var(--g-rule);
-}
-
-.g-box > h3 {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 -1.8mm 1.2mm;
-  min-height: 7mm;
-  padding: 1mm 1.8mm;
-  background: var(--g-ink);
-  color: var(--g-paper);
-  font-size: 8pt;
-  letter-spacing: 0.08em;
-  line-height: 1.35;
-  text-transform: uppercase;
-  font-weight: 700;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-.g-ab {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 1.5mm;
-  min-height: 5.2mm;
-  font-size: 7.4pt;
-}
-
-.g-ab-name {
-  display: block;
-  min-width: 0;
-  overflow-wrap: break-word;
-  word-break: normal;
-  line-height: 1.4;
-}
-
-.g-ab-name small {
-  margin-left: 1mm;
-  font-size: 6pt;
-  color: var(--g-muted);
-}
-
-.g-dots,
-.g-track {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.65mm;
-  flex: 0 0 auto;
-}
-
-.g-dot,
-.g-sq {
-  box-sizing: border-box;
-  width: 2.35mm;
-  height: 2.35mm;
-  min-width: 2.35mm;
-  min-height: 2.35mm;
-  flex: 0 0 2.35mm;
-  border: 0.7px solid var(--g-ink);
-  display: block;
-}
-
-.g-dot { border-radius: 50%; }
-.g-drop {
-  width: 2.1mm;
-  height: 2.65mm;
-  border: 0.7px solid var(--g-ink);
-  border-radius: 50% 50% 50% 50% / 35% 35% 65% 65%;
-  display: inline-block;
-}
-
-.g-dot.on,
-.g-sq.on,
-.g-drop.on {
-  background: var(--g-ink);
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-.g-track em,
-.g-count {
-  font-style: normal;
-  font-size: 6.5pt;
-  line-height: 1.35;
-  margin-left: 0.8mm;
-}
-
-.g-vitals {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2mm;
-  margin: 1.6mm 0 0;
-  font-size: 7.5pt;
-}
-
-.g-vitals > div {
-  border: 1px solid var(--g-ink);
-  padding: 1.2mm 1.8mm;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2mm;
-}
-
-.g-vitals strong {
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  margin-right: 1.5mm;
-}
-
-.g-bottom {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(40mm, 1fr));
-  gap: 2mm;
-  margin-top: 1.4mm;
-}
-
-.g-bottom article {
-  border: 1px solid var(--g-ink);
-  border-radius: 1.5mm;
-  padding: 0 1.4mm 1.4mm;
-  text-align: center;
-  overflow: visible;
-}
-
-.g-pair .g-write-lines {
-  flex: 1 1 auto;
-  justify-content: space-between;
-}
-
-.g-pair .g-write-line {
-  flex: 1 1 auto;
-}
-
-.g-bottom h3 {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 -1.4mm 1.2mm;
-  min-height: 6.5mm;
-  padding: 1mm;
-  background: var(--g-ink);
-  color: var(--g-paper);
-  font-size: 6.5pt;
-  letter-spacing: 0.12em;
-  line-height: 1.35;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-.g-bottom p,
-.g-hint {
-  margin: 0.8mm 0 0;
-  font-size: 6pt;
-  color: var(--g-muted);
-}
-
-.g-virtue {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1mm;
-  font-size: 6.6pt;
-  text-align: left;
-  min-height: 3.8mm;
-  line-height: 1.32;
-  overflow-wrap: break-word;
-}
-
-.g-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.5mm 2.5mm;
-  justify-content: flex-start;
-  font-size: 7pt;
-  margin: 0.6mm 0;
-}
-
-.g-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 1mm;
-}
-
-.g-check i {
-  width: 2.6mm;
-  height: 2.6mm;
-  border: 0.7px solid var(--g-ink);
-  display: inline-block;
-}
-
-.g-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1mm 3mm;
-  margin-top: 1.6mm;
-  padding-top: 1mm;
-  border-top: 0.6px solid var(--g-rule);
-  font-size: 6.6pt;
-}
-
-.g-foot span {
-  display: inline-flex;
-  gap: 1mm;
-  align-items: baseline;
-}
-
-.g-foot b {
+  min-height: 4.2mm;
+  border-bottom: 0.3mm solid var(--g-rule-strong);
+  color: var(--g-ink);
   font-weight: 600;
-}
-
-
-.g-stamp {
-  margin: 0;
-  font-size: 6pt;
-  letter-spacing: 0.04em;
-  color: var(--g-muted);
-}
-
-.g-sheet-2 {
-  justify-content: flex-start;
-  gap: 1.6mm;
-}
-
-.g-pair {
-  flex: 0 0 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1.6mm;
-  align-items: stretch;
-}
-
-.g-pair.g-tall {
-  flex: 0 0 auto;
-}
-
-.g-from-next {
-  flex: 0 0 auto;
-  min-height: 0;
-}
-
-.g-pair .g-box {
-  display: flex;
-  flex-direction: column;
-  height: auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.g-pair .g-line {
-  min-height: 3.5mm;
+  text-align: center;
 }
 
 .g-write-lines {
   display: flex;
   flex-direction: column;
-  margin-top: 1mm;
+  gap: 0.4mm;
 }
 
 .g-write-line {
-  flex: 0 0 auto;
-  min-height: 6mm;
-  border-bottom: 0.6px solid var(--g-rule);
+  min-height: 4.6mm;
+  border-bottom: 0.25mm solid var(--g-rule);
 }
 
-.g-table tr.g-table-blank td {
-  height: 6mm;
-  padding: 0.8mm 1mm;
-}
-
-.g-crest-footer {
-  flex: 0 0 auto;
-  margin-top: auto;
-  padding-top: 1mm;
+/* Continuações (Folha 3+) */
+.g-cont-stack {
   display: flex;
+  flex-direction: column;
+  gap: 2.2mm;
+}
+
+.g-entry {
+  border: 0.25mm solid var(--g-rule);
+  padding: 1.5mm 2mm;
+  break-inside: avoid-page;
+}
+
+.g-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.5mm;
+  padding-bottom: 0.7mm;
+  margin-bottom: 0.7mm;
+  border-bottom: 0.2mm solid var(--g-rule);
+  font-size: 8pt;
+}
+
+.g-entry-copy {
+  margin: 0.5mm 0 0;
+  font-size: 7.4pt;
+  line-height: 1.32;
+  color: var(--g-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Rodapé com título à esquerda + carimbo de emissão separado, brasão ao centro, FOLHA XX / YY à direita */
+.g-crest-footer {
+  position: static;
+  align-self: end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  gap: 3mm;
-  position: relative;
-}
-
-.g-crest-img {
-  width: 8mm;
-  height: 8mm;
-  object-fit: contain;
-  display: block;
-}
-
-.g-page-meta {
-  position: absolute;
-  right: 0;
-  bottom: 0.6mm;
-  font-size: 6pt;
+  gap: 2mm;
+  padding-top: 0.8mm;
+  border-top: 0.25mm solid var(--g-rule);
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.4pt;
+  font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--g-muted);
 }
 
+.g-footer-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3mm;
+  min-width: 0;
+  text-align: left;
+}
+
+.g-footer-title {
+  color: var(--g-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .g-page-stamp {
-  position: absolute;
-  left: 0;
-  bottom: 0.6mm;
-  font-size: 5.8pt;
-  letter-spacing: 0.04em;
+  font-size: 5.5pt;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-transform: none;
   color: var(--g-muted);
 }
 
-.g-lines {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+.g-crest-img {
+  width: 6.4mm;
+  height: 6.4mm;
+  object-fit: contain;
+  display: block;
 }
 
-.g-box .g-lines {
-  margin-right: -1.4mm;
-  margin-left: -1.4mm;
+.g-page-meta {
+  justify-self: end;
+  text-align: right;
+  color: var(--g-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.g-lines .g-rule-line,
-.g-lines .g-line,
-.g-lines .g-ab,
-.g-inv-row {
-  flex: 1 1 0;
-  align-self: stretch;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.g-lines .g-rule-line,
-.g-lines .g-line,
-.g-inv-row {
-  min-height: 7.2mm;
-}
-
-.g-lines .g-ab {
-  min-height: 5.4mm;
-  padding: 0 1.6mm 0 1.4mm;
-}
-
-.g-lines .g-rule-line,
-.g-lines .g-line {
-  padding: 0 1.4mm;
-}
-
-.g-inv-head,
-.g-inv-row {
-  display: grid;
-  grid-template-columns: 1.45fr 0.4fr 1.7fr;
-  align-items: stretch;
-}
-
-.g-inv-head {
-  flex: 0 0 auto;
-  min-height: 5.5mm;
-  border-bottom: 0.7px solid var(--g-ink);
-  font-size: 6.5pt;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  text-align: center;
-}
-
-.g-inv-row {
-  border-bottom: 0.65px solid var(--g-rule);
-}
-
-.g-inv-head span,
-.g-inv-row span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  border-right: 0.6px solid var(--g-ink);
-  padding: 0 1mm;
-}
-
-.g-inv-head span:last-child,
-.g-inv-row span:last-child {
-  border-right: 0;
-}
-
-.g-lab-block {
-  flex: 0 0 auto;
-  width: auto;
-  margin: 0.4mm 0 0;
-}
-
-.g-grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2mm;
-}
-
-.g-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 2mm;
-  min-width: 0;
-}
-
-.g-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 7.4pt;
-  line-height: 1.35;
-}
-
-.g-table th,
-.g-table td {
-  border: 0.6px solid var(--g-ink);
-  padding: 1mm 1.2mm;
-  vertical-align: top;
-  text-align: left;
-  line-height: 1.4;
-  min-height: 4mm;
-}
-
-.g-table tr {
-  break-inside: avoid;
-}
-
-.g-table th {
-  font-size: 6.4pt;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-weight: 700;
-  text-align: center;
-}
-
-.g-rule-line {
-  min-height: 7.2mm;
-  margin: 0;
-  border-bottom: 0.7px solid var(--g-rule);
-  font-size: 7.4pt;
-  line-height: 1.4;
-}
-
-.g-rule-line > p {
-  margin: 0;
-}
-
-.g-rule-line > p + p {
-  margin-top: 0.8mm;
-}
-
-.g-rule-write {
-  min-height: 6.6mm;
-}
-
-.g-page-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: 3mm;
-  margin-top: 1.5mm;
-  font-size: 7pt;
-}
-
-.g-page-foot span {
-  display: inline-flex;
-  gap: 1.2mm;
-  align-items: baseline;
-  flex: 1;
-}
-
-.g-page-foot em {
-  font-style: normal;
-  flex: 1;
-  border-bottom: 0.6px solid var(--g-rule);
-  min-height: 3.5mm;
-}
-
-body.sheet-theme-white { --g-paper: #fbfbf8; }
+body.sheet-theme-white { --g-paper: #ffffff; }
 body.sheet-theme-beige { --g-paper: #f0e2c4; }
 body.sheet-theme-dark { --g-paper: #141311; }
 
@@ -916,8 +781,8 @@ body.sheet-theme-dark { --g-paper: #141311; }
   body:has(.character-print-sheet) #root,
   body:has(.character-print-sheet) #conteudo-principal,
   body:has(.character-print-sheet) main {
-    background: var(--g-paper, #fbfbf8) !important;
-    color: var(--g-ink, #161616) !important;
+    background: var(--g-paper, #ffffff) !important;
+    color: var(--g-ink, #201b1c) !important;
     padding: 0 !important;
     margin: 0 !important;
     max-width: none !important;
@@ -950,13 +815,5 @@ body.sheet-theme-dark { --g-paper: #141311; }
   .gothic-page:last-child {
     break-after: auto;
     page-break-after: auto;
-  }
-
-  .g-frame {
-    box-sizing: border-box;
-    width: auto;
-    height: 285mm;
-    min-height: 285mm;
-    margin: 6mm;
   }
 }

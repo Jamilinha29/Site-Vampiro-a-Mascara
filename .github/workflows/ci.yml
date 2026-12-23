@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - name: Segredos e dados locais fora do Git
         run: npm run verify:git
+      - name: Validar empacotamento limpo (allowlist R01)
+        run: npm run pack:clean -- --dry-run
       - name: npm audit (produção, sem --force)
         run: npm audit --omit=dev --audit-level=high
 

@@ -20,7 +20,6 @@ import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { FileDropzone } from '../../components/ui/FileDropzone'
-import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { AdminWorkshopRecipesPanel } from '../../components/admin/AdminWorkshopRecipesPanel'
 import { AdminClanWeaponsPanel } from '../../components/admin/AdminClanWeaponsPanel'
 
@@ -57,6 +56,14 @@ const KINDS: readonly KindDef[] = [
 
 const KIND_BY_ID = new Map<string, KindDef>(KINDS.map((item) => [item.id, item]))
 
+const KIND_GROUPS: ReadonlyArray<{ title: string; ids: readonly string[] }> = [
+  { title: 'Origens', ids: ['race', 'vampire_clan', 'bloodline', 'mortal_order'] },
+  { title: 'Personagem', ids: ['attribute', 'aptitude', 'ability', 'ready_skill', 'subclass', 'craft'] },
+  { title: 'Regras', ids: ['resource', 'condition', 'xp_rule'] },
+  { title: 'Mundo', ids: ['faith', 'npc', 'myth', 'monster_type', 'grimoire'] },
+  { title: 'Produção', ids: ['equipment_type', 'material'] },
+]
+
 const STATUS_LABELS: Record<string, string> = {
   approved: 'Aprovado e ativo',
   specialty: 'Especialidade',
@@ -76,6 +83,7 @@ type Draft = ParsedReferenceDraft
 
 type WorkbookServerSummary = {
   syncMode: ReferenceSyncMode
+  previewToken?: string
   added: number
   completed?: number
   updated: number
@@ -211,7 +219,7 @@ export default function AdminReferencePage() {
     rejections: Array<{ sheet: string; line: number; message: string }>
     serverSummary?: WorkbookServerSummary
   } | null>(null)
-  const [syncRemoveMissing, setSyncRemoveMissing] = useState(false)
+  const [importSyncMode, setImportSyncMode] = useState<ReferenceSyncMode>('merge')
   const [refreshingPreview, setRefreshingPreview] = useState(false)
   const [readingFile, setReadingFile] = useState(false)
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
@@ -298,15 +306,17 @@ export default function AdminReferencePage() {
       api.adminSaveReference(
         kind,
         rows.map((r) => draftToReferencePayload(meta.extra, r, undefined, kind)),
-        'complement',
+        importSyncMode,
       ),
     onSuccess: async (result) => {
       setPreview(null)
       setPreviewRejections([])
-      const compCount = result.completed ?? result.updated
+      const changedCount = importSyncMode === 'complement' ? (result.completed ?? result.updated) : result.updated
+      const changedSingular = importSyncMode === 'complement' ? 'completado' : 'atualizado'
+      const changedPlural = importSyncMode === 'complement' ? 'completados' : 'atualizados'
       const parts = [
         `${result.added} ${result.added === 1 ? 'novo' : 'novos'}`,
-        `${compCount} ${compCount === 1 ? 'completado' : 'completados'}`,
+        `${changedCount} ${changedCount === 1 ? changedSingular : changedPlural}`,
         `${result.skipped} ${result.skipped === 1 ? 'já existente mantido' : 'já existentes mantidos'}`,
       ]
       if (result.removed) parts.push(`${result.removed} removidos`)
@@ -318,10 +328,19 @@ export default function AdminReferencePage() {
   })
 
   const saveWorkbook = useMutation({
-    mutationFn: ({ sheets, syncMode }: { sheets: Record<string, Draft[]>; syncMode: ReferenceSyncMode }) =>
+    mutationFn: ({
+      sheets,
+      syncMode,
+      previewToken,
+    }: {
+      sheets: Record<string, Draft[]>
+      syncMode: ReferenceSyncMode
+      previewToken?: string
+    }) =>
       api.adminImportWorkbook({
         preview: false,
         syncMode,
+        ...(previewToken ? { previewToken } : {}),
         sheets: formatWorkbookPayload(sheets),
       }),
     onSuccess: async (result) => {
@@ -329,9 +348,11 @@ export default function AdminReferencePage() {
       setSelectedFileName(null)
       setImportError(null)
       setShowRemovedList(false)
-      const compCount = result.completed ?? result.updated
+      const isComplementMode = result.syncMode === 'complement'
+      const changedCount = isComplementMode ? (result.completed ?? result.updated) : result.updated
+      const changedLabel = isComplementMode ? 'completados' : 'atualizados'
       setMessage(
-        `Planilha sincronizada — ${result.added} novos · ${compCount} completados · ${result.skipped} já existentes mantidos${
+        `Planilha sincronizada — ${result.added} novos · ${changedCount} ${changedLabel} · ${result.skipped} já existentes mantidos${
           result.removed ? ` · ${result.removed} removidos` : ''
         }${result.rejected ? ` · ${result.rejected} rejeições` : ''}`,
       )
@@ -474,6 +495,7 @@ export default function AdminReferencePage() {
     if (!serverPreview) return undefined
     return {
       syncMode: serverPreview.syncMode,
+      previewToken: serverPreview.previewToken,
       added: serverPreview.added,
       completed: serverPreview.completed,
       updated: serverPreview.updated,
@@ -485,16 +507,13 @@ export default function AdminReferencePage() {
     }
   }
 
-  async function toggleSyncRemoveMissing(nextChecked: boolean) {
-    setSyncRemoveMissing(nextChecked)
+  async function changeImportSyncMode(nextMode: ReferenceSyncMode) {
+    setImportSyncMode(nextMode)
     setShowRemovedList(false)
     if (!workbookPreview) return
     setRefreshingPreview(true)
     try {
-      const summary = await requestWorkbookServerPreview(
-        workbookPreview.sheets,
-        nextChecked ? 'sync' : 'complement',
-      )
+      const summary = await requestWorkbookServerPreview(workbookPreview.sheets, nextMode)
       setWorkbookPreview((prev) => (prev ? { ...prev, serverSummary: summary } : null))
     } finally {
       setRefreshingPreview(false)
@@ -539,8 +558,7 @@ export default function AdminReferencePage() {
           setMessage(msg)
           return
         }
-        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'complement'
-        const serverSummary = await requestWorkbookServerPreview(parsed.sheets, initialMode)
+        const serverSummary = await requestWorkbookServerPreview(parsed.sheets, importSyncMode)
         setWorkbookPreview({
           sheets: parsed.sheets,
           rejections: parsed.rejections,
@@ -557,8 +575,7 @@ export default function AdminReferencePage() {
       const multi = extractCompendiumFromGrid(grid)
       if (Object.keys(multi.sheets).length > 1) {
         const total = Object.values(multi.sheets).reduce((acc, arr) => acc + arr.length, 0)
-        const initialMode: ReferenceSyncMode = syncRemoveMissing ? 'sync' : 'complement'
-        const serverSummary = await requestWorkbookServerPreview(multi.sheets, initialMode)
+        const serverSummary = await requestWorkbookServerPreview(multi.sheets, importSyncMode)
         setWorkbookPreview({
           sheets: multi.sheets,
           rejections: multi.rejections,
@@ -599,7 +616,7 @@ export default function AdminReferencePage() {
             <span aria-hidden="true">›</span>
             <span className="font-medium text-accent-gold">{meta.label}</span>
           </div>
-          <h1 className="mt-1 font-headline-lg text-2xl text-text-primary">Catálogos</h1>
+          <h1 className="mt-1 font-headline-lg text-2xl text-text-primary">Compêndio · Catálogos</h1>
           <p className="mt-1 text-sm text-text-secondary">
             {KINDS.length} catálogos. A aba da planilha é a origem; o tipo alimenta a tela; a entidade da campanha guarda publicação, estoque e a cena. Sincronize com prévia antes de gravar.
           </p>
@@ -726,64 +743,76 @@ export default function AdminReferencePage() {
           <p className="px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
             Catálogos — {KINDS.length}
           </p>
-          <nav className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
-            {KINDS.map((item) => {
-              const active = item.id === kind
-              const cachedRows = qc.getQueryData<ReferenceEntry[]>(['admin-reference', item.id])
-              const itemCount = active ? saved.length : cachedRows?.length
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-label={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition ${
-                    active
-                      ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.48)]'
-                      : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary'
-                  }`}
-                  onClick={() => {
-                    setKind(item.id)
-                    setPreview(null)
-                    setPreviewRejections([])
-                    setWorkbookPreview(null)
-                    setShowRemovedList(false)
-                    setDraft(emptyDraft())
-                    setMessage(null)
-                    setSavedQuery('')
-                    setGroupFilter('')
-                    setStatusFilter('')
-                    setEditingSavedId(null)
-                  }}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={`material-symbols-outlined text-base shrink-0 ${active ? 'text-white' : 'text-text-muted'}`}
-                      aria-hidden="true"
-                    >
-                      {item.icon}
-                    </span>
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {itemCount != null ? (
-                    <span
-                      aria-hidden="true"
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-numeric-stat text-[10px] font-semibold ${
-                        active ? 'bg-white/20 text-white' : 'bg-bg-inset text-text-muted'
-                      }`}
-                    >
-                      {itemCount}
-                    </span>
-                  ) : null}
-                </button>
-              )
-            })}
+          <nav className="space-y-3">
+            {KIND_GROUPS.map((group) => (
+              <div key={group.title} className="space-y-1">
+                <p className="px-2 pt-1 text-[10px] font-semibold tracking-[0.14em] text-accent-gold uppercase">
+                  {group.title}
+                </p>
+                <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
+                  {group.ids
+                    .map((id) => KIND_BY_ID.get(id))
+                    .filter((item): item is KindDef => Boolean(item))
+                    .map((item) => {
+                      const active = item.id === kind
+                      const cachedRows = qc.getQueryData<ReferenceEntry[]>(['admin-reference', item.id])
+                      const itemCount = active ? saved.length : cachedRows?.length
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-label={item.label}
+                          aria-current={active ? 'page' : undefined}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition ${
+                            active
+                              ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.48)]'
+                              : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary'
+                          }`}
+                          onClick={() => {
+                            setKind(item.id)
+                            setPreview(null)
+                            setPreviewRejections([])
+                            setWorkbookPreview(null)
+                            setShowRemovedList(false)
+                            setDraft(emptyDraft())
+                            setMessage(null)
+                            setSavedQuery('')
+                            setGroupFilter('')
+                            setStatusFilter('')
+                            setEditingSavedId(null)
+                          }}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`material-symbols-outlined text-base shrink-0 ${active ? 'text-white' : 'text-text-muted'}`}
+                              aria-hidden="true"
+                            >
+                              {item.icon}
+                            </span>
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {itemCount != null ? (
+                            <span
+                              aria-hidden="true"
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 font-numeric-stat text-[10px] font-semibold ${
+                                active ? 'bg-white/20 text-white' : 'bg-bg-inset text-text-muted'
+                              }`}
+                            >
+                              {itemCount}
+                            </span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                </div>
+              </div>
+            ))}
           </nav>
         </aside>
 
         <div className="min-w-0 space-y-5">
-          <div className="grid auto-rows-fr gap-4 xl:grid-cols-2 xl:items-stretch">
-            <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
+          <div className="mesa-paineis-independentes grid gap-4 xl:grid-cols-2">
+            <section className="mesa-panel flex flex-col space-y-3 p-4">
               <h2 className="font-serif text-lg text-on-surface">Novo item</h2>
               <div className="grid flex-1 gap-3 md:grid-cols-2">
                 {meta.extra === 'class' ? (
@@ -940,7 +969,7 @@ export default function AdminReferencePage() {
               </div>
             </section>
 
-            <section className="mesa-panel flex h-full flex-col space-y-3 p-4">
+            <section className="mesa-panel flex flex-col space-y-3 p-4">
               <h2 className="font-serif text-lg text-on-surface">Importar catálogo</h2>
               <FileDropzone
                 icon="table_view"
@@ -949,7 +978,7 @@ export default function AdminReferencePage() {
                     ? 'Lendo planilha Excel ou CSV…'
                     : 'Arraste a planilha Excel ou CSV aqui, ou clique para escolher'
                 }
-                hint="Modo Complementar padrão — cria os novos e completa apenas campos vazios sem apagar imagens ou textos salvos"
+                hint="Padrão inteligente — sem duplicar nomes: entra o que é novo, atualiza o que mudou (ex.: descrição) e mantém intacto o que não mudou"
                 fileName={selectedFileName}
                 disabled={readingFile || saveWorkbook.isPending}
                 accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -991,19 +1020,43 @@ export default function AdminReferencePage() {
                       ) : null}
                     </div>
 
-                    <ToggleSwitch
-                      checked={syncRemoveMissing}
-                      disabled={refreshingPreview || saveWorkbook.isPending}
-                      onChange={(checked) => void toggleSyncRemoveMissing(checked)}
-                      label="Remover itens ausentes desta planilha"
-                      description="Desmarcado por padrão: preserva itens antigos, completa campos vazios e mantém imagens salvas."
-                    />
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                        Como aplicar alterações desta planilha
+                      </span>
+                      <select
+                        aria-label="Modo de importação da planilha"
+                        className="input-feudal w-full text-xs"
+                        value={importSyncMode}
+                        disabled={refreshingPreview || saveWorkbook.isPending}
+                        onChange={(e) => void changeImportSyncMode(e.target.value as ReferenceSyncMode)}
+                      >
+                        <option value="merge">
+                          Atualizar novos e alterados (padrão — sem duplicar nem apagar antigos)
+                        </option>
+                        <option value="complement">
+                          Somente preencher campos vazios (não sobrescreve descrições existentes)
+                        </option>
+                        <option value="sync">
+                          Sincronizar tudo e remover itens antigos ausentes desta planilha
+                        </option>
+                      </select>
+                      <span className="block text-[11px] text-text-muted">
+                        {importSyncMode === 'merge'
+                          ? 'Itens idênticos não são tocados; itens com mesmo nome e dados/descrição atualizados recebem a versão mais nova sem duplicar e preservando imagens e campos vazios.'
+                          : importSyncMode === 'complement'
+                            ? 'Cria apenas itens novos e preenche somente lacunas vazias, preservando todos os textos já cadastrados.'
+                            : 'Atualiza novos e alterados e retira da oferta itens antigos ausentes nesta planilha (revise a lista abaixo antes de confirmar).'}
+                      </span>
+                    </label>
 
                     {workbookPreview.serverSummary ? (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="badge-success">{workbookPreview.serverSummary.added} novos</span>
                         <span className="badge-gold">
-                          {workbookPreview.serverSummary.completed ?? workbookPreview.serverSummary.updated} completados
+                          {importSyncMode === 'complement'
+                            ? `${workbookPreview.serverSummary.completed ?? workbookPreview.serverSummary.updated} completados`
+                            : `${workbookPreview.serverSummary.updated} atualizados`}
                         </span>
                         <span className="badge-neutral">
                           {workbookPreview.serverSummary.skipped} já existentes mantidos
@@ -1020,7 +1073,12 @@ export default function AdminReferencePage() {
                     <ul className="max-h-40 space-y-1 overflow-y-auto border-t border-border-subtle pt-2">
                       {Object.entries(workbookPreview.sheets).map(([k, rows]) => {
                         const report = workbookPreview.serverSummary?.sheets[k]
-                        const comp = report ? (report.completed ?? report.updated) : 0
+                        const comp = report
+                          ? importSyncMode === 'complement'
+                            ? (report.completed ?? report.updated)
+                            : report.updated
+                          : 0
+                        const compLabel = importSyncMode === 'complement' ? 'completados' : 'atualizados'
                         return (
                           <li key={k} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                             <span className="font-medium text-text-primary">
@@ -1029,7 +1087,7 @@ export default function AdminReferencePage() {
                             <span className="text-text-muted">
                               {rows.length} linhas
                               {report
-                                ? ` · ${report.added} novos · ${comp} completados · ${report.skipped} mantidos${
+                                ? ` · ${report.added} novos · ${comp} ${compLabel} · ${report.skipped} mantidos${
                                     report.removed > 0 ? ` · ${report.removed} removidos` : ''
                                   }`
                                 : ''}
@@ -1092,15 +1150,18 @@ export default function AdminReferencePage() {
                       onClick={() =>
                         saveWorkbook.mutate({
                           sheets: workbookPreview.sheets,
-                          syncMode: syncRemoveMissing ? 'sync' : 'complement',
+                          syncMode: importSyncMode,
+                          previewToken: workbookPreview.serverSummary?.previewToken,
                         })
                       }
                     >
                       {saveWorkbook.isPending
                         ? 'Sincronizando abas…'
-                        : syncRemoveMissing
+                        : importSyncMode === 'sync'
                           ? 'Confirmar sincronização e remover ausentes'
-                          : 'Confirmar entrada complementar'}
+                          : importSyncMode === 'complement'
+                            ? 'Confirmar entrada complementar'
+                            : 'Confirmar novos e atualizações'}
                     </button>
                     <button
                       type="button"
@@ -1174,7 +1235,7 @@ export default function AdminReferencePage() {
             {list.isLoading ? <p className="mt-3 text-sm text-on-surface-variant">Carregando…</p> : null}
             {meta.extra === 'faith' ? (
               <div className="mt-4 space-y-4">
-                <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+                <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
                   <FaithColumn
                     title="Luz"
                     hint="Estas religiões e catedrais aparecem no Caminho Iluminado — Branca."

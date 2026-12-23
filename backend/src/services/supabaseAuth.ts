@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { RequestUser } from '../middlewares/optionalUser.js'
+import { BadGatewayError } from './errors.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
 import { appOrigin } from './passwordRecovery.js'
 import { ensureProfile, getProfile, syncProfilesIfStale } from './profileStore.js'
@@ -53,14 +54,49 @@ export async function signOutSupabaseToken(
   }
 }
 
-export async function deleteSupabaseAuthUser(userId: string) {
+type DeleteAuthHook = (userId: string) => Promise<{ error?: { message?: string; status?: number } | null }>
+let testDeleteAuthHook: DeleteAuthHook | null = null
+
+export function setDeleteAuthUserForTests(hook: DeleteAuthHook | null) {
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('setDeleteAuthUserForTests só pode ser usado em testes.')
+  }
+  testDeleteAuthHook = hook
+}
+
+export async function deleteSupabaseAuthUser(userId: string): Promise<{ deleted: boolean; skipped?: boolean }> {
+  if (testDeleteAuthHook) {
+    const res = await testDeleteAuthHook(userId)
+    if (res?.error) {
+      const msg = res.error.message || 'Falha ao remover identidade no provedor de autenticação.'
+      if (res.error.status === 404 || /not found|user not found/i.test(msg)) {
+        return { deleted: true }
+      }
+      throw new BadGatewayError(`Falha ao remover identidade no provedor de autenticação: ${msg}`)
+    }
+    return { deleted: true }
+  }
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-  if (!uuidRegex.test(userId)) return
+  if (!uuidRegex.test(userId)) return { deleted: false, skipped: true }
   const admin = getSupabaseAdmin()
-  if (!admin) return
-  await admin.auth.admin.deleteUser(userId).catch((err) => {
-    console.warn('[auth] falha ao remover usuário no Supabase Auth:', err instanceof Error ? err.message : err)
-  })
+  if (!admin) return { deleted: false, skipped: true }
+  let res: { error?: { message?: string; status?: number } | null }
+  try {
+    res = await admin.auth.admin.deleteUser(userId)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn('[auth] falha ao remover usuário no Supabase Auth:', msg)
+    throw new BadGatewayError(`Falha ao remover usuário no provedor de autenticação: ${msg}`, err)
+  }
+  if (res?.error) {
+    const msg = res.error.message || 'erro desconhecido'
+    if (res.error.status === 404 || /not found|user not found/i.test(msg)) {
+      return { deleted: true }
+    }
+    console.warn('[auth] erro retornado ao remover usuário no Supabase Auth:', msg)
+    throw new BadGatewayError(`Provedor de autenticação recusou a exclusão da conta: ${msg}`, res.error)
+  }
+  return { deleted: true }
 }
 
 export function getSupabaseAnonClient(): SupabaseClient | null {

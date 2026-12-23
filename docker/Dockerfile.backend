@@ -6,5 +6,6 @@ RUN npm ci --workspace=backend
 
 FROM base AS backend
 COPY backend backend
+COPY ["frontend/public/Impressão_A4", "frontend/public/Impressão_A4"]
 EXPOSE 4000
 CMD ["npm", "run", "dev", "-w", "backend"]

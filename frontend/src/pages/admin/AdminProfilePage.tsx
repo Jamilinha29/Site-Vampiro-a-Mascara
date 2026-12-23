@@ -23,7 +23,20 @@ export default function AdminProfilePage() {
  const { push } = useToast()
  const [validatingStorage, setValidatingStorage] = useState(false)
  const [restorePointName, setRestorePointName] = useState('')
- const [pendingRestoreTarget, setPendingRestoreTarget] = useState<{ id: string; name: string } | null>(null)
+ const [pendingRestoreTarget, setPendingRestoreTarget] = useState<{
+ id: string
+ name: string
+ economicCoherent?: boolean
+ coverage?: { included: readonly string[]; excluded: readonly string[] }
+ counts?: {
+ profiles: number
+ characters: number
+ sessions: number
+ wallets: number
+ shopSoldUnits?: number
+ workshopOrders?: number
+ }
+ } | null>(null)
  const [migrationSummary, setMigrationSummary] = useState<{
   totalScanned: number
   updated: number
@@ -172,25 +185,26 @@ export default function AdminProfilePage() {
  </div>
  </section>
 
- <section className="card-surface flex flex-wrap items-center justify-between gap-3 p-4">
-  <div className="min-w-0 flex-1 space-y-0.5">
+ <section className="card-surface flex flex-col items-stretch justify-between gap-3 p-4 sm:flex-row sm:items-center">
+  <div className="min-w-0 flex-1 space-y-1">
    <h2 className="font-label-sm text-xs text-secondary uppercase">
     Migração Automática de Fichas Antigas (Valdombra 1242)
    </h2>
-   <p className="text-xs text-on-surface-variant">
+   <p className="text-xs leading-relaxed text-on-surface-variant">
     Atualiza em lote todas as fichas antigas da campanha — incluindo fichas aprovadas, em rascunho e fichas que voltaram para revisão — preservando todos os dados salvos.
    </p>
    {migrationSummary ? (
     <p className="pt-1 text-xs font-medium text-on-surface">
      Resultado: {migrationSummary.updated} fichas atualizadas com sucesso
-     {migrationSummary.draftsUpdated > 0 ? ` — ${migrationSummary.draftsUpdated} em rascunho ou revisão` : ''},{' '}
-     {migrationSummary.alreadyUpToDate} já atualizadas, {migrationSummary.errors} erros.
+     {migrationSummary.draftsUpdated > 0 ? ` (${migrationSummary.draftsUpdated} em rascunho ou revisão)` : ''} ·{' '}
+     {migrationSummary.alreadyUpToDate} já atualizadas · {migrationSummary.errors}{' '}
+     {migrationSummary.errors === 1 ? 'erro' : 'erros'}.
     </p>
    ) : null}
   </div>
   <button
    type="button"
-   className="btn-secondary shrink-0 text-xs"
+   className="btn-secondary w-full text-center text-xs sm:w-auto sm:shrink-0"
    disabled={migrateLegacyMutation.isPending}
    onClick={() => migrateLegacyMutation.mutate()}
   >
@@ -233,7 +247,7 @@ export default function AdminProfilePage() {
  </div>
 
  <form
- className="flex flex-wrap items-end gap-2"
+ className="inline-form-row sm:items-end"
  onSubmit={(e) => {
  e.preventDefault()
  const name = restorePointName.trim()
@@ -252,7 +266,7 @@ export default function AdminProfilePage() {
  </label>
  <button
  type="submit"
- className="btn-primary text-xs"
+ className="btn-primary shrink-0 whitespace-nowrap text-xs sm:self-end"
  disabled={restorePointName.trim().length < 2 || createRestorePointMutation.isPending}
  >
  <span className="material-symbols-outlined text-sm" aria-hidden="true">history</span>
@@ -284,14 +298,33 @@ export default function AdminProfilePage() {
  </td>
  <td className="px-3 py-2 text-on-surface-variant">
  {rp.counts.characters} fichas · {rp.counts.sessions} mesas · {rp.counts.wallets} carteiras
+ {typeof rp.counts.workshopOrders === 'number' ? ` · ${rp.counts.workshopOrders} pedidos` : ''}
+ {rp.economicCoherent === false ? (
+ <span className="ml-1.5 inline-block rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
+ Legado incompleto
+ </span>
+ ) : null}
  </td>
  <td className="px-3 py-2 text-right">
  <div className="inline-flex items-center gap-1.5">
  <button
  type="button"
  className="btn-primary px-2.5 py-1 text-[11px]"
- disabled={applyRestorePointMutation.isPending}
- onClick={() => setPendingRestoreTarget({ id: rp.id, name: rp.name })}
+ disabled={applyRestorePointMutation.isPending || rp.economicCoherent === false}
+ title={
+ rp.economicCoherent === false
+ ? 'Ponto legado sem estoque da loja e pedidos da oficina — bloqueado para evitar divergência econômica.'
+ : 'Restaurar ponto completo da campanha'
+ }
+ onClick={() =>
+ setPendingRestoreTarget({
+ id: rp.id,
+ name: rp.name,
+ economicCoherent: rp.economicCoherent,
+ coverage: rp.coverage,
+ counts: rp.counts,
+ })
+ }
  >
  Restaurar
  </button>
@@ -328,8 +361,8 @@ export default function AdminProfilePage() {
  ))}
  </div>
 
- <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="card-surface flex h-full flex-col p-5">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
+ <section className="card-surface flex flex-col p-5">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Domínio narrativo</h2>
  <dl className="mt-3 space-y-3 text-sm">
  <div>
@@ -347,7 +380,7 @@ export default function AdminProfilePage() {
  </dl>
  </section>
 
- <section className="card-surface flex h-full flex-col p-5">
+ <section className="card-surface flex flex-col p-5">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Juramento</h2>
  {prefs.bio?.trim() ? (
  <p className="mt-3 whitespace-pre-wrap font-serif text-sm leading-relaxed text-on-surface-variant">{prefs.bio}</p>
@@ -359,7 +392,7 @@ export default function AdminProfilePage() {
  </section>
  </div>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-3 lg:items-stretch">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-3">
  <AdminCharacterReviews />
  <AdminNoticesPanel />
  <AdminAchievementsPanel />
@@ -369,7 +402,15 @@ export default function AdminProfilePage() {
  title="Restaurar ponto da campanha"
  description={
  pendingRestoreTarget
- ? `Restaurar "${pendingRestoreTarget.name}" substituirá perfis, mesas, regras e carteiras atuais pelo estado salvo. Deseja continuar?`
+ ? `Restaurar "${pendingRestoreTarget.name}" substitui o estado atual pelos conjuntos salvos: ${(
+ pendingRestoreTarget.coverage?.included ?? [
+ 'Perfis, fichas, inventários, mesas, materiais, carteiras, estoque da loja, pedidos da oficina, regras e quadro',
+ ]
+ ).join('; ')}. Não entram nesta restauração (exigem backup de desastre separado): ${(
+ pendingRestoreTarget.coverage?.excluded ?? [
+ 'Arquivos binários no Storage e identidades do Supabase Auth',
+ ]
+ ).join('; ')}. Deseja continuar?`
  : ''
  }
  confirmLabel="Confirmar restauração"

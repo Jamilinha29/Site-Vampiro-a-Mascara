@@ -195,11 +195,38 @@ contentRouter.get('/scheduled-sessions', (req, res) => {
 
 function denySession(
   res: import('express').Response,
-  reason: 'not_found' | 'forbidden' | 'presence_required' | 'before_schedule' | 'not_open',
+  reason:
+    | 'not_found'
+    | 'forbidden'
+    | 'presence_required'
+    | 'before_schedule'
+    | 'not_open'
+    | 'presencial_no_virtual_table'
+    | 'modality_required',
   requestId?: string,
 ) {
   if (reason === 'not_found') {
     res.status(404).json(errorPayload('NOT_FOUND', 'Mesa não encontrada', { requestId }))
+    return
+  }
+  if (reason === 'presencial_no_virtual_table') {
+    res.status(409).json(
+      errorPayload(
+        'PRESENCIAL_NO_VIRTUAL_TABLE',
+        'Sessões presenciais não possuem mesa virtual ao vivo. Acompanhe pelo registro presencial.',
+        { requestId },
+      ),
+    )
+    return
+  }
+  if (reason === 'modality_required') {
+    res.status(409).json(
+      errorPayload(
+        'MODALITY_REQUIRED',
+        'A narradora precisa definir se esta sessão é Online ou Presencial antes de abrir a sala virtual.',
+        { requestId },
+      ),
+    )
     return
   }
   if (reason === 'presence_required') {
@@ -222,6 +249,10 @@ function denySession(
 contentRouter.get('/sessions/:sessionId/events', (req, res) => {
   const isManager = canManageMesa(req.params.sessionId, req.user!).ok
   const access = sessionLiveAccess(req.params.sessionId, req.user!)
+  if (!access.ok && (access.reason === 'presencial_no_virtual_table' || access.reason === 'modality_required')) {
+    denySession(res, access.reason, req.requestId)
+    return
+  }
   if (!isManager && !access.ok) {
     denySession(res, access.reason, req.requestId)
     return

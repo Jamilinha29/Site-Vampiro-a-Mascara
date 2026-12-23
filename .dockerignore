@@ -1,10 +1,12 @@
 node_modules
 dist
 **/dist
+**/dist-ssr
 *.tsbuildinfo
 coverage
 .git
 .vercel
+release
 .vscode
 .idea
 .DS_Store
@@ -30,8 +32,13 @@ backend/data
 backups
 uploads
 *.log
+npm-debug.log*
 *.dump
 *.sql.gz
+backup*.sql
+dump*.sql
+**/backup*.sql
+**/dump*.sql
 *.enc
 *.bak
 *.db

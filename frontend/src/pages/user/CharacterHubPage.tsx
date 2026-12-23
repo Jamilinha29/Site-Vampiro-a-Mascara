@@ -8,7 +8,10 @@ import {
   CharacterPrintSheet,
   type SheetPrintTheme,
 } from '../../components/characters/CharacterPrintSheet'
-import { exportCharacterSheetPdf } from '../../components/characters/downloadCharacterSheet'
+import {
+  exportCharacterSheetPdf,
+  formatSheetEmissionStamp,
+} from '../../components/characters/downloadCharacterSheet'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { CharacterInventoryPanel } from '../../components/characters/CharacterInventoryPanel'
 import { CreatedSkillsPanel } from '../../components/characters/CreatedSkillsPanel'
@@ -111,13 +114,16 @@ export default function CharacterHubPage() {
   async function handleSheetPdfExport() {
     if (!character || downloadingSheet) return
     setDownloadingSheet(true)
-    setPrintStamp(new Date().toLocaleString('pt-BR'))
+    const freshStamp = formatSheetEmissionStamp(compendium.rules.defaultTimeZone)
+    setPrintStamp(freshStamp)
     try {
       setPrintOpen(false)
       await exportCharacterSheetPdf(sheetContainerRef.current, {
         characterId: character.id,
         characterName: character.name,
         theme: printTheme,
+        stamp: freshStamp,
+        timeZone: compendium.rules.defaultTimeZone,
       })
     } catch (err) {
       push(err instanceof Error ? err.message : 'Não foi possível gerar o PDF da ficha.', 'error')

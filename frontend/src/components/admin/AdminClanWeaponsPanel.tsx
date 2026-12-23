@@ -41,8 +41,11 @@ export function AdminClanWeaponsPanel() {
   const saveLinksMutation = useMutation({
     mutationFn: (nextLinks: ClanWeaponLink[]) => {
       const r = rulesQuery.data
-      if (!r) throw new Error('Regras da campanha ainda não carregadas.')
+      if (!r || rulesQuery.isError || rulesQuery.isLoading) {
+        throw new Error('Regras da campanha ainda não carregadas.')
+      }
       return api.adminSaveRules({
+        expectedVersion: r.version,
         maxLevel: r.maxLevel,
         subclassLevel: r.subclassLevel,
         secondarySubclassLevel: r.secondarySubclassLevel,
@@ -116,6 +119,14 @@ export function AdminClanWeaponsPanel() {
           <p className="mt-1 text-xs text-text-secondary">
             As associações aprovadas de clãs, ordens e facções entregam uma arma sem custo e sem equipá-la. Use a lista para ativar ou desativar cada vínculo.
           </p>
+          {rulesQuery.isError ? (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded border border-error/50 bg-error/10 px-3 py-2 text-xs text-error">
+              <span>Não foi possível carregar as regras da campanha para editar armas representativas.</span>
+              <button type="button" className="btn-secondary text-xs" onClick={() => void rulesQuery.refetch()}>
+                Tentar novamente
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

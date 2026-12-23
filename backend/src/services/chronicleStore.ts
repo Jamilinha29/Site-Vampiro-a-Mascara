@@ -524,6 +524,24 @@ export type SessionTableMeta = {
   sessionOrdinal?: number
 }
 
+export type SessionModality = 'online' | 'presencial'
+
+export type EffectiveParticipantRecord = {
+  id: string
+  campaignId: string
+  sessionId: string
+  participantId: string
+  participantEmail: string
+  displayName: string
+  characterId: string
+  characterName: string
+  role: 'player' | 'spectator'
+  attended: boolean
+  joinedAt?: string
+  leftAt?: string | null
+  recordedBy?: string
+}
+
 export type ScheduledSession = {
   id: string
   title: string
@@ -538,6 +556,14 @@ export type ScheduledSession = {
   accessCodeRotatedAt?: string
   unlockedUsers?: string[]
   listing?: 'public' | 'private'
+  /** R37: Modalidade independente da visibilidade (Online | Presencial). */
+  modalidade?: SessionModality
+  /** R37: Sessão legada ainda ativa que exige escolha explícita de modalidade pela responsável. */
+  needsModalityChoice?: boolean
+  /** R39: Sessão presencial retroativa criada já encerrada sem abrir mesa virtual. */
+  retroactivePresencial?: boolean
+  /** R38: Participação efetiva por (campanha, sessão, participante, ficha), separada da confirmação de presença. */
+  effectiveParticipants?: EffectiveParticipantRecord[]
   status: 'scheduled' | 'open' | 'closed'
   startedAt?: string
   endedAt?: string
@@ -569,6 +595,9 @@ export type PublicSessionDTO = {
   chronicleName?: string
   tableMeta?: SessionTableMeta
   listing: 'public' | 'private'
+  modalidade: SessionModality
+  needsModalityChoice?: boolean
+  retroactivePresencial?: boolean
   status: 'scheduled' | 'open' | 'closed'
   startedAt?: string
   endedAt?: string
@@ -576,6 +605,7 @@ export type PublicSessionDTO = {
   narratorName: string
   seatedCount: number
   presenceCount: number
+  effectiveParticipantCount?: number
   createdAt: string
 }
 
@@ -671,6 +701,9 @@ export function toPublicSessionDTO(row: ScheduledSession): PublicSessionDTO {
     chronicleName: s.chronicleName,
     tableMeta: s.tableMeta,
     listing: s.listing ?? 'private',
+    modalidade: s.modalidade ?? 'online',
+    needsModalityChoice: Boolean(s.needsModalityChoice || (s.status !== 'closed' && !s.modalidade)),
+    retroactivePresencial: Boolean(s.retroactivePresencial),
     status: s.status,
     startedAt: s.startedAt,
     endedAt: s.endedAt,
@@ -678,13 +711,14 @@ export function toPublicSessionDTO(row: ScheduledSession): PublicSessionDTO {
     narratorName: narrator?.displayName ?? 'Narrador',
     seatedCount: activeSeats.length,
     presenceCount: (s.presence ?? []).length,
+    effectiveParticipantCount: (s.effectiveParticipants ?? []).filter((p) => p.attended && p.role === 'player').length,
     createdAt: s.createdAt,
   }
 }
 
 export type PlayerLiveAccessResult =
   | { allowed: true }
-  | { allowed: false; reason: 'closed' | 'not_open' | 'presence_required' | 'before_schedule' }
+  | { allowed: false; reason: 'closed' | 'not_open' | 'presence_required' | 'before_schedule' | 'presencial_no_virtual_table' | 'modality_required' }
 
 export function isScheduledTimeReached(
   session: Pick<ScheduledSession, 'scheduledAt'>,
@@ -733,6 +767,8 @@ export function evaluatePlayerLiveAccess(
   email?: string,
   nowMs = Date.now(),
 ): PlayerLiveAccessResult {
+  if (session.modalidade === 'presencial') return { allowed: false, reason: 'presencial_no_virtual_table' }
+  if (session.needsModalityChoice && session.status !== 'closed') return { allowed: false, reason: 'modality_required' }
   if (session.status === 'closed') return { allowed: false, reason: 'closed' }
   if (!hasConfirmedSessionPresence(session, email)) return { allowed: false, reason: 'presence_required' }
   if (!isScheduledTimeReached(session, nowMs)) return { allowed: false, reason: 'before_schedule' }
@@ -1540,7 +1576,8 @@ export function sharesAnyManagedSession(narratorEmail: string, playerEmail: stri
     if (!manages) return false
     const inSeats = (s.seats ?? []).some((seat) => sameEmail(seat.email, pKey))
     const inPresence = (s.presence ?? []).some((p) => sameEmail(p.email, pKey))
-    return inSeats || inPresence
+    const inEffective = (s.effectiveParticipants ?? []).some((p) => sameEmail(p.participantEmail, pKey))
+    return inSeats || inPresence || inEffective
   })
 }
 
@@ -1584,6 +1621,7 @@ export type LiveMesaSummaryDTO = {
   chronicleName?: string
   scheduledAt: string
   listing: 'public' | 'private'
+  modalidade: SessionModality
   status: 'scheduled' | 'open' | 'closed'
   narratorName: string
   isOwner: boolean
@@ -1600,7 +1638,7 @@ export type LiveMesaSummaryDTO = {
 export function listLiveMesasForNarrator(user: { email: string; role: string }): LiveMesaSummaryDTO[] {
   const viewer = user.email.trim().toLowerCase()
   return listScheduledSessions()
-    .filter((s) => s.status === 'open')
+    .filter((s) => s.status === 'open' && s.modalidade !== 'presencial' && !s.needsModalityChoice)
     .flatMap((s): LiveMesaSummaryDTO[] => {
       const narrator = s.narratorEmail ? getProfile(s.narratorEmail) : null
       const activeSeats = (s.seats ?? []).filter((seat) => !seat.leftAt)
@@ -1629,6 +1667,7 @@ export function listLiveMesasForNarrator(user: { email: string; role: string }):
           chronicleName: s.chronicleName,
           scheduledAt: s.scheduledAt,
           listing: s.listing ?? 'private',
+          modalidade: s.modalidade ?? 'online',
           status: s.status,
           narratorName: narrator?.displayName ?? 'Narrador',
           isOwner,
@@ -1726,6 +1765,7 @@ export async function createScheduledSession(input: {
   narratorEmail?: string
   tableMeta?: SessionTableMeta
   listing?: 'public' | 'private'
+  modalidade?: SessionModality
   allowCoNarrator?: boolean
   validateFutureAndConflict?: boolean
 }) {
@@ -1753,6 +1793,7 @@ export async function createScheduledSession(input: {
     }
   }
   const resolvedTimeZone = input.timeZone?.trim() || readRules().defaultTimeZone || DEFAULT_TIME_ZONE
+  const modalidade: SessionModality = input.modalidade === 'presencial' ? 'presencial' : 'online'
   const created = await runSessionMutation(async () => {
     const id = randomUUID()
     const chronicleName = input.chronicleName?.trim()
@@ -1771,6 +1812,9 @@ export async function createScheduledSession(input: {
       accessCode: generateAccessCode(),
       accessCodeRotatedAt: now(),
       listing: input.listing === 'public' ? 'public' : 'private',
+      modalidade,
+      needsModalityChoice: false,
+      effectiveParticipants: [],
       status: 'scheduled',
       activeDurationMs: 0,
       presence: [],
@@ -1786,6 +1830,134 @@ export async function createScheduledSession(input: {
   return created
 }
 
+/**
+ * R39: "Registrar sessão realizada" — cria uma sessão presencial passada já encerrada,
+ * sem abrir mesa virtual, vinculando campanha, data passada, responsável e participantes efetivos.
+ */
+export async function createRetroactivePresencialSession(input: {
+  title: string
+  chronicleName: string
+  occurredAt: string
+  narratorEmail: string
+  listing?: 'public' | 'private'
+  tableMeta?: SessionTableMeta
+  effectiveParticipants: Array<{
+    participantEmail: string
+    participantId?: string
+    displayName: string
+    characterId: string
+    characterName: string
+    role?: 'player' | 'spectator'
+    attended?: boolean
+  }>
+}) {
+  const occurredMs = Date.parse(input.occurredAt)
+  if (!Number.isFinite(occurredMs)) {
+    throw new ValidationError('Data da sessão presencial realizada inválida.')
+  }
+  if (occurredMs > Date.now() + 60_000) {
+    throw new ValidationError('Use uma data passada para registrar uma sessão presencial já realizada.')
+  }
+  if (!input.chronicleName?.trim()) {
+    throw new ValidationError('Informe a campanha da sessão presencial realizada.')
+  }
+  if (!input.effectiveParticipants || input.effectiveParticipants.length === 0) {
+    throw new ValidationError('Informe ao menos um participante efetivo com sua ficha.')
+  }
+  const resolvedTimeZone = readRules().defaultTimeZone || DEFAULT_TIME_ZONE
+  const created = await runSessionMutation(async () => {
+    const id = randomUUID()
+    const campaignId = input.chronicleName.trim()
+    const tableMeta = normalizeTableMeta(input.tableMeta, campaignId, input.title)
+    const displayTitle = tableMeta?.sessionLabel || input.title.trim()
+    const stamp = now()
+    const effective: EffectiveParticipantRecord[] = input.effectiveParticipants.map((p) => ({
+      id: randomUUID(),
+      campaignId,
+      sessionId: id,
+      participantId: p.participantId?.trim() || p.participantEmail.trim().toLowerCase(),
+      participantEmail: p.participantEmail.trim().toLowerCase(),
+      displayName: p.displayName.trim(),
+      characterId: p.characterId.trim(),
+      characterName: p.characterName.trim(),
+      role: p.role === 'spectator' ? 'spectator' : 'player',
+      attended: p.attended !== false,
+      joinedAt: input.occurredAt,
+      leftAt: input.occurredAt,
+      recordedBy: input.narratorEmail,
+    }))
+    const row: ScheduledSession = {
+      id,
+      title: displayTitle,
+      scheduledAt: input.occurredAt,
+      timeZone: resolvedTimeZone,
+      chronicleName: campaignId,
+      narratorEmail: input.narratorEmail,
+      allowCoNarrator: false,
+      coNarratorEmails: [],
+      tableMeta,
+      accessCode: generateAccessCode(),
+      accessCodeRotatedAt: stamp,
+      listing: input.listing === 'public' ? 'public' : 'private',
+      modalidade: 'presencial',
+      needsModalityChoice: false,
+      retroactivePresencial: true,
+      effectiveParticipants: effective,
+      status: 'closed',
+      startedAt: input.occurredAt,
+      endedAt: input.occurredAt,
+      activeDurationMs: 0,
+      presence: [],
+      seats: [],
+      unlockedUsers: [],
+      createdAt: stamp,
+    }
+    scheduledSessions.set(id, row)
+    await commitSessions()
+    return row
+  })
+  await ensureHandoutForScheduledSession(created.id)
+  return created
+}
+
+/** R38: Registrar ou atualizar participantes efetivos de uma sessão (suporta presencial sem login). */
+export async function setSessionEffectiveParticipants(
+  sessionId: string,
+  user: { email: string; role: string },
+  participants: Array<{
+    participantEmail: string
+    participantId?: string
+    displayName: string
+    characterId: string
+    characterName: string
+    role?: 'player' | 'spectator'
+    attended?: boolean
+    joinedAt?: string
+    leftAt?: string | null
+  }>,
+): Promise<ScheduledSession> {
+  const session = requireSessionManager(sessionId, user)
+  const campaignId = session.chronicleName || session.tableMeta?.campaignName || 'beladona'
+  const normalized: EffectiveParticipantRecord[] = participants.map((p) => ({
+    id: randomUUID(),
+    campaignId,
+    sessionId: session.id,
+    participantId: p.participantId?.trim() || p.participantEmail.trim().toLowerCase(),
+    participantEmail: p.participantEmail.trim().toLowerCase(),
+    displayName: p.displayName.trim(),
+    characterId: p.characterId.trim(),
+    characterName: p.characterName.trim(),
+    role: p.role === 'spectator' ? 'spectator' : 'player',
+    attended: p.attended !== false,
+    joinedAt: p.joinedAt ?? session.startedAt ?? session.scheduledAt,
+    leftAt: p.leftAt ?? null,
+    recordedBy: user.email,
+  }))
+  const updated = await updateScheduledSession(session.id, { effectiveParticipants: normalized })
+  if (!updated) throw new NotFoundError('Sessão não encontrada.')
+  return updated
+}
+
 export async function updateScheduledSession(
   id: string,
   patch: Partial<Omit<ScheduledSession, 'id' | 'createdAt' | 'accessCode'>> & { accessCode?: string },
@@ -1793,11 +1965,17 @@ export async function updateScheduledSession(
   return runSessionMutation(async () => {
     const row = scheduledSessions.get(id)
     if (!row) return null
+    // R37: travar mudança de modalidade após início da mesa (exceto definição explícita em sessão legada sem modalidade)
+    if (patch.modalidade !== undefined && row.modalidade && patch.modalidade !== row.modalidade && row.status !== 'scheduled') {
+      throw new ConflictError('A modalidade da sessão (Online ou Presencial) fica travada após o início da partida.')
+    }
+    const nextNeedsChoice =
+      patch.modalidade !== undefined ? false : patch.needsModalityChoice !== undefined ? patch.needsModalityChoice : row.needsModalityChoice
     let tableMeta = patch.tableMeta !== undefined ? patch.tableMeta : row.tableMeta
     if (tableMeta) {
       tableMeta = normalizeTableMeta(tableMeta, patch.chronicleName ?? row.chronicleName, patch.title ?? row.title) ?? tableMeta
     }
-    const next = { ...row, ...patch, tableMeta }
+    const next = { ...row, ...patch, needsModalityChoice: nextNeedsChoice, tableMeta }
     scheduledSessions.set(id, next)
     await commitSessions()
     return next
@@ -1858,6 +2036,8 @@ export async function openScheduledSession(sessionId: string, user: { email: str
   const row = getScheduledSession(sessionId)
   if (!row) return { ok: false as const, reason: 'not_found' as const }
   if (row.status === 'closed') return { ok: false as const, reason: 'closed' as const }
+  if (row.modalidade === 'presencial') return { ok: false as const, reason: 'presencial_no_virtual_table' as const }
+  if (row.needsModalityChoice) return { ok: false as const, reason: 'modality_required' as const }
   if (row.status === 'open') return { ok: true as const, session: row }
   const stamp = now()
   const next = await updateScheduledSession(sessionId, {
@@ -1885,17 +2065,19 @@ export async function rescheduleSameTable(sessionId: string, user: { email: stri
     narratorEmail: row.narratorEmail ?? user.email,
     tableMeta: row.tableMeta,
     listing: row.listing,
+    modalidade: row.modalidade ?? 'online',
   })
   const previous = findHandoutByScheduledSession(sessionId)
   const fresh = findHandoutByScheduledSession(created.id)
   if (previous && fresh) {
+    // R44: reagendar sessão NUNCA replica ganhos nem recompensas da sessão anterior
     await updateHandout(fresh.id, {
       participants: previous.participants.map((participant) => ({
         ...participant,
-        rewards: participant.rewards.map((reward) => ({ ...reward })),
+        rewards: [],
       })),
       missions: previous.missions.map((mission) => ({ ...mission })),
-      monstersSlain: previous.monstersSlain.map((monster) => ({ ...monster })),
+      monstersSlain: [],
       narrativeSummary: '',
     })
   }
@@ -2026,6 +2208,12 @@ export async function joinSessionWithCode(
     const raw = scheduledSessions.get(sessionId)
     if (!raw) return { ok: false as const, reason: 'not_found' as const }
     const row = ensureSessionDefaults(raw)
+    if (row.modalidade === 'presencial') {
+      return { ok: false as const, reason: 'presencial_no_virtual_table' as const }
+    }
+    if (row.needsModalityChoice && row.status !== 'closed') {
+      return { ok: false as const, reason: 'modality_required' as const }
+    }
     if (row.status === 'closed') {
       return { ok: false as const, reason: 'not_open' as const }
     }
@@ -2325,13 +2513,15 @@ export function sessionAccess(sessionId: string, user: { email: string; role?: s
   const role = user.role ?? getProfile(user.email)?.role ?? 'player'
   if (role === 'admin') return { ok: true as const, session }
   const seated = (session.seats ?? []).some((seat) => !seat.leftAt && sameEmail(seat.email, user.email))
+  const effective = (session.effectiveParticipants ?? []).some((p) => sameEmail(p.participantEmail, user.email))
+  const participant = seated || effective
   if (role === 'narrator') {
-    if (canManageSessionObj(session, { email: user.email, role }) || seated) {
+    if (canManageSessionObj(session, { email: user.email, role }) || participant) {
       return { ok: true as const, session }
     }
     return { ok: false as const, reason: 'forbidden' as const }
   }
-  if (!seated) return { ok: false as const, reason: 'forbidden' as const }
+  if (!participant) return { ok: false as const, reason: 'forbidden' as const }
   return { ok: true as const, session }
 }
 
@@ -2339,6 +2529,12 @@ export function sessionLiveAccess(sessionId: string, user: { email: string; role
   const access = sessionAccess(sessionId, user)
   if (!access.ok) return access
   const session = access.session
+  if (session.modalidade === 'presencial') {
+    return { ok: false as const, reason: 'presencial_no_virtual_table' as const }
+  }
+  if (session.needsModalityChoice && session.status !== 'closed') {
+    return { ok: false as const, reason: 'modality_required' as const }
+  }
   const role = user.role ?? getProfile(user.email)?.role ?? 'player'
   if (role === 'admin' || canManageSessionObj(session, { email: user.email, role })) {
     return { ok: true as const, session }
@@ -2374,6 +2570,7 @@ export function findActiveTableForCharacter(
   for (const raw of scheduledSessions.values()) {
     const row = ensureSessionDefaults(raw)
     if (row.status !== 'open' && row.status !== 'scheduled') continue
+    if (row.modalidade === 'presencial' || row.needsModalityChoice) continue
     const seat = (row.seats ?? []).find(
       (s) => !s.leftAt && sameEmail(s.email, email) && s.characterId === characterId,
     )
@@ -2406,6 +2603,16 @@ export function requireSeatedOpenSessionForAction(params: {
     if (!found) {
       throw new NotFoundError('Sessão da mesa não encontrada.')
     }
+    if (found.modalidade === 'presencial') {
+      throw new ForbiddenError(
+        'Sessões presenciais não permitem alterações diretas pela mesa virtual nem compras. Registre os resultados no fechamento presencial.',
+      )
+    }
+    if (found.needsModalityChoice) {
+      throw new ConflictError(
+        'Defina primeiro se esta sessão ativa é Online ou Presencial antes de executar operações na ficha.',
+      )
+    }
     if (found.status !== 'open') {
       throw new ConflictError('Esta ação só pode ser executada com a mesa da sessão aberta.')
     }
@@ -2414,6 +2621,7 @@ export function requireSeatedOpenSessionForAction(params: {
     for (const raw of scheduledSessions.values()) {
       const row = ensureSessionDefaults(raw)
       if (row.status !== 'open') continue
+      if (row.modalidade === 'presencial' || row.needsModalityChoice) continue
       const seat = (row.seats ?? []).find(
         (s) => !s.leftAt && sameEmail(s.email, email) && s.characterId === params.characterId,
       )
@@ -2424,7 +2632,7 @@ export function requireSeatedOpenSessionForAction(params: {
     }
     if (!matchedSession) {
       throw new ForbiddenError(
-        'Esta ação só é liberada dentro de uma mesa aberta com este personagem sentado.',
+        'Esta ação só é liberada dentro de uma sessão online aberta com este personagem sentado.',
       )
     }
   }
@@ -5227,6 +5435,7 @@ export function listPublishedSessionsForPlayers(
       }
       if ((s.presence ?? []).some((p) => p.email.toLowerCase() === viewer)) return true
       if ((s.unlockedUsers ?? []).some((e) => sameEmail(e, viewer))) return true
+      if ((s.effectiveParticipants ?? []).some((p) => sameEmail(p.participantEmail, viewer))) return true
       return false
     })
     .map((s) => toParticipantSessionDTO(s, viewerEmail))
@@ -5264,11 +5473,23 @@ export async function purgeUserFromSessions(email: string) {
       const nextPresence = (session.presence ?? []).filter((p) => p.email.trim().toLowerCase() !== key)
       const nextUnlocked = (session.unlockedUsers ?? []).filter((e) => e.trim().toLowerCase() !== key)
       const nextCo = (session.coNarratorEmails ?? []).filter((e) => e.trim().toLowerCase() !== key)
+      let effectiveChanged = false
+      const nextEffective = (session.effectiveParticipants ?? []).map((p) => {
+        if (p.participantEmail.trim().toLowerCase() !== key) return p
+        effectiveChanged = true
+        return {
+          ...p,
+          participantEmail: 'anonimizado',
+          participantId: 'anonimizado',
+          displayName: 'Jogador removido',
+        }
+      })
       if (
         nextSeats.length !== (session.seats ?? []).length ||
         nextPresence.length !== (session.presence ?? []).length ||
         nextUnlocked.length !== (session.unlockedUsers ?? []).length ||
-        nextCo.length !== (session.coNarratorEmails ?? []).length
+        nextCo.length !== (session.coNarratorEmails ?? []).length ||
+        effectiveChanged
       ) {
         scheduledSessions.set(id, {
           ...session,
@@ -5276,6 +5497,7 @@ export async function purgeUserFromSessions(email: string) {
           presence: nextPresence,
           unlockedUsers: nextUnlocked,
           coNarratorEmails: nextCo,
+          ...(session.effectiveParticipants ? { effectiveParticipants: nextEffective } : {}),
         })
         changed = true
       }

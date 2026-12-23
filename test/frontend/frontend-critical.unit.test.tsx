@@ -1458,7 +1458,7 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     expect(screen.getByText('Atributos')).toBeInTheDocument()
     expect(screen.getByText('Aptidões')).toBeInTheDocument()
     expect(screen.getByText('Consagração')).toBeInTheDocument()
-    expect(screen.getByText('Salvo automaticamente')).toBeInTheDocument()
+    expect(screen.getByText(/Rascunho salvo (na conta|nesta aba)/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Salvar Rascunho/i })).toBeNull()
     expect(screen.queryByText(/Linhagem & Clã/i)).toBeNull()
     cleanup()
@@ -1746,7 +1746,8 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     )
 
     expect(await screen.findByText(/Privacidade e dados pessoais — LGPD/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Exportar meus dados/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Baixar dados completos \(LGPD\)/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Baixar resumo \(TXT\)/i })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Excluir minha conta' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir minha conta' }))

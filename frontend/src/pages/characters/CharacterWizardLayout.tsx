@@ -21,7 +21,13 @@ import {
   getOfficialClassProfile,
   isCaitiffLineageCondition,
 } from '../../lib/valdombraRules'
-import { useCharacterWizardStore, wizardHasFaith, type WizardStepId } from '../../stores/characterWizardStore'
+import {
+  isWizardDraftSessionScoped,
+  useCharacterWizardStore,
+  wizardHasFaith,
+  type WizardStepId,
+} from '../../stores/characterWizardStore'
+import { ApiError } from '../../services/api'
 
 const steps: {
   path: string
@@ -85,6 +91,80 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
   const replaceSessionId = searchParams.get('replaceSessionId')
   const replaceCharacterId = searchParams.get('replaceCharacterId')
   const isPostDeathReplacement = Boolean(replaceSessionId && replaceCharacterId)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+
+  // R25: calcula status real por validação de campos (não por índice da etapa!)
+  const wSpecies = useCharacterWizardStore((s) => s.species)
+  const wClan = useCharacterWizardStore((s) => s.clanName)
+  const wLineageCond = useCharacterWizardStore((s) => s.lineageCondition)
+  const wOtherKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
+  const wOtherType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const wName = useCharacterWizardStore((s) => s.name)
+  const wClass = useCharacterWizardStore((s) => s.characterClass)
+  const wSocial = useCharacterWizardStore((s) => s.socialRank)
+  const wSire = useCharacterWizardStore((s) => s.sire)
+  const wCraftFams = useCharacterWizardStore((s) => s.craftFamilies)
+  const wCraftSpecs = useCharacterWizardStore((s) => s.craftSpecializations)
+  const wArchetype = useCharacterWizardStore((s) => s.archetype)
+  const wDemeanor = useCharacterWizardStore((s) => s.demeanor)
+  const wAttrs = useCharacterWizardStore((s) => s.attributes)
+  const wAbilities = useCharacterWizardStore((s) => s.abilities)
+  const wToken = useCharacterWizardStore((s) => s.draftRollToken)
+  const wHpOk = useCharacterWizardStore((s) => s.hpRolledLocked && (s.hpRoll ?? s.hpValue ?? 0) >= 1)
+  const wManaOk = useCharacterWizardStore((s) => s.manaRolledLocked && (s.manaRoll ?? s.manaValue ?? 0) >= 1)
+  const wCaOk = useCharacterWizardStore((s) => s.caRolledLocked && (s.caBaseRoll ?? s.caValue ?? 0) >= 1)
+  const resetWizard = useCharacterWizardStore((s) => s.reset)
+
+  const otherLbl = OTHER_SPECIES_OPTIONS.find((o) => o.id === wOtherKind)?.label ?? wOtherKind ?? undefined
+  const resolvedSp =
+    wSpecies === 'vampiro'
+      ? 'Vampiro'
+      : wSpecies === 'mortal'
+        ? 'Mortal'
+        : otherLbl
+          ? `Outras espécies · ${otherLbl}${wOtherType ? ` · ${wOtherType}` : ''}`
+          : 'Outras espécies'
+  const wRes = resolveResourceProfile(resolvedSp, wClass)
+  const totalAttrPts = ATTRIBUTE_KEYS.reduce((sum, key) => sum + (wAttrs[key] ?? 0), 0)
+  const totalAptPts = countTotalAbilityPoints(wAbilities)
+
+  const stepStatusMap: Record<WizardStepId, 'complete' | 'invalid' | 'pending'> = {
+    lineage: !wSpecies
+      ? 'pending'
+      : (wSpecies === 'vampiro' && !wClan?.trim() && !isCaitiffLineageCondition(wLineageCond)) ||
+          (wSpecies === 'mortal' && !wClan?.trim()) ||
+          (wSpecies === 'outros' && !wOtherKind)
+        ? 'invalid'
+        : 'complete',
+    identity:
+      wName.trim() &&
+      Boolean(wClass) &&
+      !(wSocial === 'Nobre' && !wSire.trim()) &&
+      !(wCraftFams.length >= 2 && wCraftSpecs.length < 2)
+        ? 'complete'
+        : wName.trim() || wClass || wSocial
+          ? 'invalid'
+          : 'pending',
+    archetype: wArchetype || wDemeanor ? 'complete' : 'pending',
+    attributes:
+      totalAttrPts > INITIAL_ATTRIBUTE_POINTS
+        ? 'invalid'
+        : Boolean(wToken) && wHpOk && wCaOk && (!wRes.showMana || wManaOk)
+          ? 'complete'
+          : totalAttrPts > 0 || Boolean(wToken)
+            ? 'invalid'
+            : 'pending',
+    powers: totalAptPts > INITIAL_APTITUDE_POINTS ? 'invalid' : totalAptPts > 0 ? 'complete' : 'pending',
+    review: 'pending',
+  }
+  const allPreReviewValid =
+    stepStatusMap.lineage === 'complete' &&
+    stepStatusMap.identity === 'complete' &&
+    stepStatusMap.attributes === 'complete' &&
+    stepStatusMap.powers !== 'invalid'
+  if (allPreReviewValid) stepStatusMap.review = 'complete'
+
+  const sessionScoped = isWizardDraftSessionScoped()
 
   return (
     <div className="min-w-0 space-y-5">
@@ -100,10 +180,44 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
           <span
             className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-bg-inset px-3 py-1.5 text-[11px] font-medium text-text-muted"
             role="status"
+            title={
+              sessionScoped
+                ? 'Como "Lembrar sessão" não está marcado, o rascunho fica apenas nesta aba e some ao fechá-la.'
+                : 'Rascunho isolado para sua conta neste navegador.'
+            }
           >
             <span className="material-symbols-outlined text-sm text-success" aria-hidden="true">cloud_done</span>
-            Salvo automaticamente
+            {sessionScoped ? 'Rascunho salvo nesta aba' : 'Rascunho salvo na conta'}
           </span>
+          {confirmDiscard ? (
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                className="btn-ghost-danger px-3 py-1.5 text-xs"
+                onClick={() => {
+                  resetWizard()
+                  setConfirmDiscard(false)
+                }}
+              >
+                Confirmar descarte
+              </button>
+              <button
+                type="button"
+                className="btn-secondary px-2.5 py-1.5 text-xs"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Manter
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary px-3 py-2 text-xs"
+              onClick={() => setConfirmDiscard(true)}
+            >
+              Descartar rascunho
+            </button>
+          )}
           <Link to="/user/characters" className="btn-secondary px-4 py-2 text-xs">
             Cancelar
           </Link>
@@ -124,28 +238,35 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
       <ol className="grid auto-rows-fr gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {steps.map((step, i) => {
           const active = i === idx
-          const done = i < idx
+          const status = stepStatusMap[step.stepId]
+          const done = !active && status === 'complete'
+          const invalid = !active && i < idx && status !== 'complete' && step.stepId !== 'archetype' && step.stepId !== 'powers'
           return (
             <li key={step.path} className="h-full">
               <Link
                 to={`${step.path}${querySuffix}`}
                 aria-current={active ? 'step' : undefined}
+                data-step-status={active ? 'active' : invalid ? 'invalid' : status}
                 className={`flex h-full flex-col justify-between rounded-lg border px-3 py-2.5 transition ${
                   active
                     ? 'border-accent-primary-hover bg-accent-primary text-white shadow-[0_8px_18px_-12px_rgba(158,42,43,0.85)]'
                     : done
                       ? 'border-success/35 bg-success/10 text-text-primary hover:border-success/55 hover:bg-success/15'
-                      : 'border-border-subtle bg-bg-inset text-text-muted hover:border-border-strong hover:bg-surface-elevated hover:text-text-secondary'
+                      : invalid || status === 'invalid'
+                        ? 'border-warning/45 bg-warning/10 text-text-primary hover:border-warning/70'
+                        : 'border-border-subtle bg-bg-inset text-text-muted hover:border-border-strong hover:bg-surface-elevated hover:text-text-secondary'
                 }`}
               >
                 <span
                   className={`flex items-center justify-between gap-1 text-[10px] font-semibold tracking-wider uppercase ${
-                    active ? 'text-white/90' : done ? 'text-success' : 'text-text-muted'
+                    active ? 'text-white/90' : done ? 'text-success' : invalid || status === 'invalid' ? 'text-warning' : 'text-text-muted'
                   }`}
                 >
                   <span>{step.short}</span>
                   {done ? (
                     <span className="material-symbols-outlined text-sm text-success" aria-hidden="true">check_circle</span>
+                  ) : invalid || status === 'invalid' ? (
+                    <span className="material-symbols-outlined text-sm text-warning" aria-hidden="true">error</span>
                   ) : active ? (
                     <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
                   ) : null}
@@ -197,6 +318,8 @@ function WizardNav({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const createdIdRef = useRef<string | null>(null)
+  const opAttemptRef = useRef<{ sig: string; id: string } | null>(null)
+  const clearExpiredRollsPreservingDraft = useCharacterWizardStore((s) => s.clearExpiredRollsPreservingDraft)
 
   const speciesLabels: Record<string, string> = {
     vampiro: 'Vampiros',
@@ -239,40 +362,41 @@ function WizardNav({
   const totalAttributePoints = ATTRIBUTE_KEYS.reduce((sum, key) => sum + (attributes[key] ?? 0), 0)
   const totalAptitudePoints = countTotalAbilityPoints(abilities)
 
-  const missing: string[] = []
-  if (!species) missing.push('escolha a espécie na etapa 01')
+  const missingItems: Array<{ label: string; to: string }> = []
+  if (!species) missingItems.push({ label: 'escolha a espécie na etapa 01', to: `/user/characters/new/lineage${querySuffix}` })
   else if (
     species === 'vampiro' &&
     !clanName?.trim() &&
     !isCaitiffLineageCondition(lineageCondition)
   ) {
-    missing.push('escolha o clã ou marque Caitiff na etapa 01')
+    missingItems.push({ label: 'escolha o clã ou marque Caitiff na etapa 01', to: `/user/characters/new/lineage${querySuffix}` })
   } else if (species === 'mortal' && !clanName?.trim()) {
-    missing.push('escolha a ordem mortal na etapa 01')
+    missingItems.push({ label: 'escolha a ordem mortal na etapa 01', to: `/user/characters/new/lineage${querySuffix}` })
   } else if (species === 'outros' && !otherSpeciesKind) {
-    missing.push('escolha a raça jogável na etapa 01')
+    missingItems.push({ label: 'escolha a raça jogável na etapa 01', to: `/user/characters/new/lineage${querySuffix}` })
   }
-  if (!name.trim()) missing.push('informe o nome na etapa 02')
-  if (socialRank === 'Nobre' && !sire.trim()) missing.push('informe o senhor na etapa 02')
+  if (!name.trim()) missingItems.push({ label: 'informe o nome na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
+  if (socialRank === 'Nobre' && !sire.trim()) missingItems.push({ label: 'informe o senhor na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
   if (craftFamilies.length >= 2 && craftSpecializations.length < 2) {
-    missing.push('selecione 1 especialização para cada um dos 2 ofícios na etapa 02')
+    missingItems.push({ label: 'selecione 1 especialização para cada um dos 2 ofícios na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
   }
   if (totalAttributePoints > INITIAL_ATTRIBUTE_POINTS) {
-    missing.push(`reduza os atributos para até ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`)
+    missingItems.push({ label: `reduza os atributos para até ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`, to: `/user/characters/new/attributes${querySuffix}` })
   }
   if (totalAptitudePoints > INITIAL_APTITUDE_POINTS) {
-    missing.push(`reduza as aptidões para até ${INITIAL_APTITUDE_POINTS} pontos na etapa 05`)
+    missingItems.push({ label: `reduza as aptidões para até ${INITIAL_APTITUDE_POINTS} pontos na etapa 05`, to: `/user/characters/new/powers${querySuffix}` })
   }
   if (!draftRollToken || !hpRolledLocked || hpValue == null || hpValue < 1) {
-    missing.push('execute a rolagem de HP na etapa 04')
+    missingItems.push({ label: 'execute a rolagem de HP na etapa 04', to: `/user/characters/new/attributes${querySuffix}` })
   }
   if (resources.showMana && (!draftRollToken || !manaRolledLocked || manaValue == null || manaValue < 1)) {
-    missing.push(`execute a rolagem de ${resources.manaLabel} na etapa 04`)
+    missingItems.push({ label: `execute a rolagem de ${resources.manaLabel} na etapa 04`, to: `/user/characters/new/attributes${querySuffix}` })
   }
-  if (!characterClass) missing.push('escolha a classe na etapa 02')
+  if (!characterClass) missingItems.push({ label: 'escolha a classe na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
   else if (!draftRollToken || !caRolledLocked || caValue == null || caValue < 1) {
-    missing.push('execute a rolagem de CA Base na etapa 04')
+    missingItems.push({ label: 'execute a rolagem de CA Base na etapa 04', to: `/user/characters/new/attributes${querySuffix}` })
   }
+  const missing = missingItems.map((m) => m.label)
 
   const displayedError = missing.length === 0 ? null : error
 
@@ -393,11 +517,27 @@ function WizardNav({
 
       const startLevel = compendium.rules.allowLevelZero !== false ? (state.startLevel ?? 0) : 1
       const startingXp = compendium.rules.startingXp ?? STARTING_CHARACTER_XP
+      const attemptSig = JSON.stringify([
+        name.trim(),
+        speciesFinal,
+        state.clanName,
+        state.characterClass,
+        startLevel,
+        state.draftRollToken,
+        sanitizedSkills.map((s) => s.name),
+      ])
+      if (!opAttemptRef.current || opAttemptRef.current.sig !== attemptSig) {
+        opAttemptRef.current = {
+          sig: attemptSig,
+          id: `create-char-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now()}`,
+        }
+      }
 
       const createdId =
         createdIdRef.current ??
         (
           await api.createCharacter({
+            operationId: opAttemptRef.current.id,
             name: name.trim(),
             species: speciesFinal,
             clan:
@@ -450,9 +590,17 @@ function WizardNav({
         navigate(`/user/characters/${createdId}`)
       }
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'Não foi possível criar o personagem.'
-      setError(message)
-      push(message, 'error')
+      if (e instanceof ApiError && (e.status === 410 || e.code === 'ROLL_TOKEN_EXPIRED')) {
+        clearExpiredRollsPreservingDraft()
+        const msg =
+          'Suas rolagens vitais expiraram, mas seus textos e escolhas foram preservados. Volte à Etapa 04 para revalidar apenas as rolagens.'
+        setError(msg)
+        push(msg, 'error')
+      } else {
+        const message = e instanceof Error ? e.message : 'Não foi possível criar o personagem.'
+        setError(message)
+        push(message, 'error')
+      }
     } finally {
       setPending(false)
     }
@@ -488,8 +636,18 @@ function WizardNav({
       {current?.stepId === 'review' && (displayedError || error) ? (
         <p className="border-t border-border-subtle pt-2 text-right text-sm text-danger">{displayedError ?? error}</p>
       ) : null}
-      {current?.stepId === 'review' && !displayedError && !error && missing.length ? (
-        <p className="border-t border-border-subtle pt-2 text-right text-xs text-text-muted">Para criar: {missing.join('; ')}.</p>
+      {current?.stepId === 'review' && !displayedError && !error && missingItems.length ? (
+        <div className="border-t border-border-subtle pt-2 text-right text-xs text-text-muted">
+          <span>Pendências para criar: </span>
+          {missingItems.map((item, idxItem) => (
+            <span key={item.label}>
+              {idxItem > 0 ? ' · ' : ''}
+              <Link to={item.to} className="text-secondary underline hover:text-on-surface">
+                {item.label}
+              </Link>
+            </span>
+          ))}
+        </div>
       ) : null}
     </div>
   )

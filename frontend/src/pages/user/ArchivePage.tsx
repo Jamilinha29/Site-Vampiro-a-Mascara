@@ -141,6 +141,11 @@ export default function ArchivePage() {
  setLocalTab(next)
  setPage(1)
  setSelectedId(null)
+ // Ao entrar em Regras & Compêndio ou Bestiário, ignora/limpa raridade incompatível (evita "Proibido" travar 0 resultados)
+ if ((next === 'compendium' || next === 'bestiary') && rarity !== 'all') {
+ userEditedFilters.current = true
+ setRarity('all')
+ }
  if (sectionParam) {
  const params = new URLSearchParams(searchParams)
  params.delete('section')
@@ -172,17 +177,24 @@ export default function ArchivePage() {
  queryFn: () => api.getMeProfile(),
  })
 
- const primary =
- profile?.characters.find((c) => c.id === targetCharId) ??
- profile?.characters.find((c) => c.isPrimary) ??
- profile?.characters[0] ??
- null
+ const livingChars = (profile?.characters ?? []).filter((c) => !c.deceased)
+ // Sem fallback silencioso para o primeiro personagem quando a conta possui múltiplas fichas!
+ const selectedLinkCharacter =
+ livingChars.find((c) => c.id === targetCharId) ??
+ (livingChars.length === 1 ? livingChars[0] : null)
+ const effectiveRarity = tab === 'compendium' || tab === 'bestiary' ? 'all' : rarity
 
  const linkToSheet = useMutation({
  mutationFn: async (item: ChronicleEntity) => {
- if (!primary) throw new Error('Crie um personagem antes de vincular à ficha.')
- const currentSkills = primary.createdSkills ?? []
- const currentInv = primary.inventory ?? []
+ if (!selectedLinkCharacter) {
+ throw new Error(
+ livingChars.length > 1
+ ? 'Escolha explicitamente em qual personagem deseja vincular antes de confirmar.'
+ : 'Crie um personagem antes de vincular à ficha.',
+ )
+ }
+ const currentSkills = selectedLinkCharacter.createdSkills ?? []
+ const currentInv = selectedLinkCharacter.inventory ?? []
  const alreadySkill =
  item.classification === 'grimoire' &&
  currentSkills.some((s) => s.name.trim().toLowerCase() === item.name.trim().toLowerCase())
@@ -190,9 +202,9 @@ export default function ArchivePage() {
  item.classification !== 'grimoire' &&
  currentInv.some((i) => i.id === item.id || i.name.trim().toLowerCase() === item.name.trim().toLowerCase())
  if (alreadySkill || alreadyItem) {
- return { mode: 'already' as const, name: item.name, character: primary }
+ return { mode: 'already' as const, name: item.name, character: selectedLinkCharacter }
  }
- const linked = await api.linkArchiveEntityToCharacter(primary.id, item.id)
+ const linked = await api.linkArchiveEntityToCharacter(selectedLinkCharacter.id, item.id)
  return {
  mode: linked.skill ? ('skill' as const) : ('inventory' as const),
  name: item.name,
@@ -201,7 +213,7 @@ export default function ArchivePage() {
  },
  onSuccess: (res) => {
  if (res.mode === 'already') {
- push(`“${res.name}” já está vinculado à ficha de ${primary?.name}.`, 'info')
+ push(`“${res.name}” já está vinculado à ficha de ${res.character.name}.`, 'info')
  return
  }
  qc.setQueryData<import('../../types/profile').UserProfile>(playerQueryKeys.profile, (prev) =>
@@ -255,9 +267,13 @@ export default function ArchivePage() {
  return { all, rituals: ritualOnly, charms, others }
  }, [chronicles, relics, rituals])
 
+ // Contagem coerente com as 7 sub-abas do Compêndio (sem dupla contagem de especialidades filhas)
+ const topLevelAbilities = compendium.abilities.filter((row) => !row.parentKey)
  const compendiumTotal =
  compendium.attributes.length +
- compendium.abilities.length +
+ (compendium.aptitudes?.length ?? 0) +
+ topLevelAbilities.length +
+ (compendium.readySkills?.length ?? 0) +
  compendium.crafts.length +
  compendium.resources.length +
  compendium.conditions.length
@@ -290,16 +306,13 @@ export default function ArchivePage() {
  ? pools.charms
  : pools.others
 
- const q = query.trim().toLowerCase()
+ const q = foldLookup(query.trim())
  const rarityRank = { proibido: 0, ancestral: 1, raro: 2, incomum: 3, comum: 4 } as const
  let list = pool.filter((item) => {
- if (rarity !== 'all' && (item.rarity ?? 'comum') !== rarity) return false
+ if (effectiveRarity !== 'all' && (item.rarity ?? 'comum') !== effectiveRarity) return false
  if (!q) return true
- return (
- item.name.toLowerCase().includes(q) ||
- item.description.toLowerCase().includes(q) ||
- (item.magicType ?? '').toLowerCase().includes(q) ||
- (item.relicAmuletType ?? '').toLowerCase().includes(q)
+ return [item.name, item.description, item.magicType ?? '', item.relicAmuletType ?? ''].some((part) =>
+ foldLookup(part).includes(q),
  )
  })
  list = [...list].sort((a, b) => {
@@ -310,7 +323,7 @@ export default function ArchivePage() {
  return b.updatedAt.localeCompare(a.updatedAt)
  })
  return list
- }, [tab, pools, savedItems, query, rarity, sort])
+ }, [tab, pools, savedItems, query, effectiveRarity, sort])
 
  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
  const safePage = Math.min(page, pageCount)
@@ -327,7 +340,13 @@ export default function ArchivePage() {
  </p>
  </header>
 
- <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_12rem_10.5rem] sm:items-center">
+ <div
+ className={`grid grid-cols-1 gap-2.5 sm:items-center ${
+ tab === 'compendium' || tab === 'bestiary'
+ ? 'sm:grid-cols-[minmax(0,1fr)_auto]'
+ : 'sm:grid-cols-[minmax(0,1fr)_12rem_10.5rem]'
+ }`}
+ >
  <div className="relative min-w-0">
  <span className="material-symbols-outlined pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base text-on-surface-variant" aria-hidden="true">
  search
@@ -335,7 +354,11 @@ export default function ArchivePage() {
  <input
  aria-label="Buscar no glossário"
  className="input-feudal input-feudal--icon w-full"
- placeholder="Buscar tomo, relíquia, ritual…"
+ placeholder={
+ tab === 'compendium'
+ ? 'Buscar atributo, aptidão, habilidade, ofício ou condição…'
+ : 'Buscar tomo, relíquia, ritual…'
+ }
  value={query}
  onChange={(e) => {
  userEditedFilters.current = true
@@ -345,6 +368,8 @@ export default function ArchivePage() {
  }}
  />
  </div>
+ {tab !== 'compendium' && tab !== 'bestiary' ? (
+ <>
  <select
  aria-label="Filtrar por raridade"
  className="input-feudal w-full"
@@ -377,14 +402,27 @@ export default function ArchivePage() {
  <option value="name">Nome A–Z</option>
  <option value="rarity">Por raridade</option>
  </select>
+ </>
+ ) : query.trim() ? (
+ <button
+ type="button"
+ className="btn-secondary shrink-0 text-xs"
+ onClick={() => {
+ userEditedFilters.current = true
+ setQuery('')
+ }}
+ >
+ Limpar busca
+ </button>
+ ) : null}
  </div>
 
- <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
+ <div className="flex flex-wrap items-center gap-1.5 pb-1">
  {TABS.map((t) => (
  <button
  key={t.id}
  type="button"
- className={`tab-feudal min-h-9 shrink-0 whitespace-nowrap px-3.5 py-1.5 text-[11px] tracking-wider uppercase ${
+ className={`tab-feudal min-h-9 shrink-0 px-3.5 py-1.5 text-[11px] tracking-wider uppercase ${
  tab === t.id ? 'tab-feudal--active' : ''
  }`}
  onClick={() => selectTab(t.id)}
@@ -425,7 +463,7 @@ export default function ArchivePage() {
  </button>
  ))}
  </div>
- <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+ <div className="mesa-paineis-independentes grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
  {(() => {
  const source =
  compendiumKind === 'abilities'
@@ -446,9 +484,47 @@ export default function ArchivePage() {
  const shown = matched.slice(0, compendiumVisible)
  return (
  <>
- <p className="sm:col-span-2 lg:col-span-3 text-xs text-on-surface-variant">
- {shown.length} de {matched.length} no filtro atual
+ <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant">
+ <p>
+ {shown.length} de {matched.length} no filtro atual · {source.length} autorizado(s) nesta categoria
+ {compendiumKind === 'abilities'
+ ? ' (habilidades independentes; especialidades vinculadas ficam em Aptidões e modelos prontos em Habilidades prontas)'
+ : ''}
  </p>
+ </div>
+ {matched.length === 0 ? (
+ <div className="sm:col-span-2 lg:col-span-3">
+ <EmptyState
+ compact
+ icon="search_off"
+ title={
+ source.length === 0
+ ? 'Nenhum verbete independente publicado nesta subseção'
+ : `Nenhum resultado para “${query.trim()}”`
+ }
+ description={
+ source.length === 0
+ ? 'Esta subseção do Compêndio reúne apenas habilidades independentes. Consulte Aptidões para especialidades vinculadas ou Habilidades prontas para modelos prontos.'
+ : 'Limpe a busca ou explore outra subseção do Compêndio.'
+ }
+ action={
+ query.trim() ? (
+ <button type="button" className="btn-secondary text-xs" onClick={() => setQuery('')}>
+ Limpar busca
+ </button>
+ ) : (
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => setCompendiumKind('readySkills')}
+ >
+ Ver Habilidades prontas ({compendium.readySkills?.length ?? 0})
+ </button>
+ )
+ }
+ />
+ </div>
+ ) : null}
  {shown.map((entry) => {
  const parentFold = foldLookup(entry.parentKey)
  const parentLabel =
@@ -541,8 +617,32 @@ export default function ArchivePage() {
  <div className={selected ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3'}>
  <EmptyState
  icon="auto_stories"
- title="Nenhum registro nesta categoria"
- description="Ajuste a busca, troque a aba ou aguarde novas publicações do narrador."
+ title={
+ query.trim() || effectiveRarity !== 'all'
+ ? 'Nenhum registro com os filtros ativos'
+ : 'Nenhum registro nesta categoria'
+ }
+ description={
+ query.trim() || effectiveRarity !== 'all'
+ ? `Filtro atual: ${query.trim() ? `busca “${query.trim()}”` : ''}${query.trim() && effectiveRarity !== 'all' ? ' · ' : ''}${effectiveRarity !== 'all' ? `raridade ${effectiveRarity}` : ''}.`
+ : 'Ajuste a busca, troque a aba ou aguarde novas publicações do narrador.'
+ }
+ action={
+ query.trim() || effectiveRarity !== 'all' ? (
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => {
+ userEditedFilters.current = true
+ setQuery('')
+ setRarity('all')
+ setPage(1)
+ }}
+ >
+ Limpar filtros
+ </button>
+ ) : undefined
+ }
  />
  </div>
  ) : null}
@@ -630,28 +730,34 @@ export default function ArchivePage() {
  </p>
  </div>
 
- {(profile?.characters.length ?? 0) > 1 ? (
- <label className="block text-[10px] uppercase text-white/60">
- Vincular em qual personagem
+ {livingChars.length > 1 ? (
+ <label className="block text-[10px] uppercase text-on-surface-variant">
+ Vincular em qual personagem (escolha obrigatória)
  <select
+ aria-label="Selecionar personagem para vincular"
  className="input-feudal mt-1 w-full text-xs normal-case"
- value={primary?.id ?? ''}
+ value={targetCharId}
  onChange={(e) => setTargetCharId(e.target.value)}
  >
- {(profile?.characters ?? []).map((ch) => (
+ <option value="">Selecione o personagem…</option>
+ {livingChars.map((ch) => (
  <option key={ch.id} value={ch.id}>
  {ch.name} (Nv {ch.level})
  </option>
  ))}
  </select>
  </label>
+ ) : livingChars.length === 1 ? (
+ <p className="text-[11px] text-on-surface-variant">
+ Destino do vínculo: <strong className="text-on-surface">{livingChars[0].name}</strong> (Nv {livingChars[0].level})
+ </p>
  ) : null}
 
  <div className="flex flex-col gap-2 sm:flex-row">
  <button
  type="button"
  className="btn-primary flex-1"
- disabled={!primary || linkToSheet.isPending}
+ disabled={!selectedLinkCharacter || linkToSheet.isPending}
  onClick={() => linkToSheet.mutate(selected)}
  >
  <span className="material-symbols-outlined text-sm" aria-hidden="true">menu_book</span>

@@ -4,7 +4,6 @@ import { parseXlsxWorkbook, workbookToEntityCandidates } from '../../lib/spreads
 import { parseSpreadsheetFile } from '../../lib/spreadsheetParser'
 import { useToast } from '../ui/useToast'
 import { FileDropzone } from '../ui/FileDropzone'
-import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
 
@@ -41,7 +40,7 @@ const TARGET_FIELDS = [
 
 type Preview = {
   preview: true
-  mode?: 'complement' | 'sync' | 'skip'
+  mode?: 'complement' | 'update' | 'sync' | 'skip'
   create: number
   completed?: number
   kept?: number
@@ -61,7 +60,7 @@ export function AdminEntityImportPanel() {
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({})
   const [defaultKind, setDefaultKind] = useState<'npc' | 'monster' | 'equipment' | 'consumable' | 'archive'>('equipment')
   const [fromWorkbook, setFromWorkbook] = useState(false)
-  const [removeMissing, setRemoveMissing] = useState(false)
+  const [importMode, setImportMode] = useState<'update' | 'complement' | 'sync'>('update')
   const [preview, setPreview] = useState<Preview | null>(null)
 
   async function handleFileLoad(file: File) {
@@ -120,16 +119,17 @@ export function AdminEntityImportPanel() {
       return api.adminImportEntities(prepared, {
         ...(fromWorkbook ? {} : { fieldMap }),
         preview: previewOnly,
-        mode: removeMissing ? 'sync' : 'complement',
+        mode: importMode,
       })
     },
     onSuccess: (result, previewOnly) => {
+      const changedLabel = importMode === 'complement' ? 'completados' : 'atualizados'
       if (previewOnly && 'preview' in result && result.preview) {
         setPreview(result as Preview)
         const comp = result.completed ?? 0
         const kept = result.kept ?? result.duplicate
         push(
-          `Prévia: ${result.create} novos · ${comp} completados · ${kept} já existentes mantidos`,
+          `Prévia: ${result.create} novos · ${comp} ${changedLabel} · ${kept} já existentes mantidos`,
           'success',
         )
         return
@@ -139,7 +139,7 @@ export function AdminEntityImportPanel() {
       const completed = commit?.completed ?? 0
       const kept = commit?.kept ?? commit?.skipped ?? 0
       push(
-        `Importação concluída: ${imported} novos · ${completed} completados · ${kept} já existentes mantidos.`,
+        `Importação concluída: ${imported} novos · ${completed} ${changedLabel} · ${kept} já existentes mantidos.`,
         'success',
       )
       void qc.invalidateQueries({ queryKey: ['admin-entities'] })
@@ -185,7 +185,7 @@ export function AdminEntityImportPanel() {
         icon="table_view"
         ariaLabel="Selecionar planilha Excel ou CSV"
         label={fileName ? `Planilha carregada: ${fileName} — ${rows.length} linhas` : 'Carregar planilha .xlsx ou .csv'}
-        hint="Modo Complementar padrão — prévia visual antes de confirmar"
+        hint="Padrão inteligente — entra o que é novo, atualiza o que mudou e mantém intacto o que não mudou"
         accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onFilesSelected={(files) => {
           const file = files[0]
@@ -193,16 +193,30 @@ export function AdminEntityImportPanel() {
         }}
       />
 
-      <ToggleSwitch
-        checked={removeMissing}
-        disabled={importMutation.isPending}
-        onChange={(checked) => {
-          setRemoveMissing(checked)
-          setPreview(null)
-        }}
-        label="Remover itens ausentes desta planilha"
-        description="Desmarcado por padrão: cria novos itens e completa campos vazios sem apagar imagens salvas."
-      />
+      <label className="block space-y-1 text-xs text-on-surface-variant">
+        <span>Modo de importação</span>
+        <select
+          aria-label="Modo de importação de rascunhos"
+          className="input-feudal w-full text-xs normal-case"
+          value={importMode}
+          disabled={importMutation.isPending}
+          onChange={(e) => {
+            setImportMode(e.target.value as 'update' | 'complement' | 'sync')
+            setPreview(null)
+          }}
+        >
+          <option value="update">Atualizar novos e alterados (padrão — sem duplicar nem apagar antigos)</option>
+          <option value="complement">Somente preencher campos vazios (não sobrescreve descrições existentes)</option>
+          <option value="sync">Sincronizar e remover itens ausentes desta planilha</option>
+        </select>
+        <span className="block text-[11px] text-on-surface-variant/85">
+          {importMode === 'update'
+            ? 'Preserva imagens enviadas, estoque e itens idênticos; atualiza apenas registros com descrição ou dados alterados na nova planilha.'
+            : importMode === 'complement'
+              ? 'Cria itens novos e preenche somente campos vazios sem alterar textos já salvos.'
+              : 'Atualiza novos e alterados e retira itens ausentes desta planilha.'}
+        </span>
+      </label>
 
       {columns.length > 0 && !fromWorkbook ? (
         <div className="space-y-2 rounded border border-outline-variant/35 bg-surface-container-low/40 p-3">
@@ -235,7 +249,8 @@ export function AdminEntityImportPanel() {
       {preview ? (
         <div className="rounded border border-white/10 p-3 text-sm" role="status">
           <p>
-            Prévia: {preview.create} novos · {preview.completed ?? 0} completados ·{' '}
+            Prévia: {preview.create} novos · {preview.completed ?? 0}{' '}
+            {importMode === 'complement' ? 'completados' : 'atualizados'} ·{' '}
             {preview.kept ?? preview.duplicate} já existentes mantidos
             {preview.removed ? ` · ${preview.removed} removidos` : ''}
             {preview.rejected ? ` · ${preview.rejected} rejeitados` : ''}

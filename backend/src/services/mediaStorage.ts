@@ -232,11 +232,30 @@ export function profileOwnerPrefix(ownerEmail: string) {
   return `u-${hash}`
 }
 
+type DeleteMediaHook = (url: string) => Promise<void>
+let testDeleteMediaHook: DeleteMediaHook | null = null
+
+export function setDeleteStoredMediaForTests(hook: DeleteMediaHook | null) {
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('setDeleteStoredMediaForTests só pode ser usado em testes.')
+  }
+  testDeleteMediaHook = hook
+}
+
 export async function deleteStoredMedia(
   url?: string | null,
-  options?: { allowedBuckets?: readonly string[]; ownerEmail?: string; allowLegacyPath?: boolean },
+  options?: { allowedBuckets?: readonly string[]; ownerEmail?: string; allowLegacyPath?: boolean; strict?: boolean },
 ): Promise<void> {
   if (!url) return
+  if (testDeleteMediaHook) {
+    try {
+      await testDeleteMediaHook(url)
+    } catch (err) {
+      if (options?.strict) throw err
+      console.warn('[storage] remove hook falhou:', err instanceof Error ? err.message : err)
+    }
+    return
+  }
   const ref = parseManagedStorageRef(url)
   if (!ref) return
   if (options?.allowedBuckets && !options.allowedBuckets.includes(ref.bucket)) return
@@ -254,9 +273,16 @@ export async function deleteStoredMedia(
     const { error } = await sb.storage.from(ref.bucket).remove([ref.path])
     if (error) {
       console.warn(`[storage] remove ${ref.bucket}/${ref.path}:`, error.message)
+      if (options?.strict && !/not found|no such/i.test(error.message)) {
+        throw new PersistenceError(`Falha ao remover mídia ${ref.bucket}/${ref.path}: ${error.message}`, error)
+      }
     }
   } catch (err) {
+    if (err instanceof PersistenceError) throw err
     console.warn(`[storage] remove ${ref.bucket}/${ref.path}:`, err instanceof Error ? err.message : err)
+    if (options?.strict) {
+      throw new PersistenceError(`Falha de rede ao remover mídia ${ref.bucket}/${ref.path}.`, err)
+    }
   }
 }
 

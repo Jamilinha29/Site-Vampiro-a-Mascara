@@ -213,11 +213,11 @@ export function MesaSceneThreatsPanel({ sessionId, live, threats }: Props) {
  </div>
  ) : null}
  {live ? (
- <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-outline-variant/30 pt-3">
+ <div className="mt-3 inline-form-row border-t border-outline-variant/30 pt-3 sm:items-end">
  <label className="text-[10px] uppercase text-on-surface-variant">
  Δ HP · ex.: -5, -140
  <input
- className="input-feudal mt-1 w-24 py-1 pl-2 text-sm"
+ className="input-feudal mt-1 w-full py-1 pl-2 text-sm sm:w-24"
  value={hpDeltaByThreat[t.id] ?? '-5'}
  onChange={(e) => setHpDeltaByThreat((prev) => ({ ...prev, [t.id]: e.target.value }))}
  />
@@ -225,14 +225,14 @@ export function MesaSceneThreatsPanel({ sessionId, live, threats }: Props) {
  <label className="text-[10px] uppercase text-on-surface-variant">
  Δ Mana
  <input
- className="input-feudal mt-1 w-20 py-1 pl-2 text-sm"
+ className="input-feudal mt-1 w-full py-1 pl-2 text-sm sm:w-20"
  value={manaDeltaByThreat[t.id] ?? '0'}
  onChange={(e) => setManaDeltaByThreat((prev) => ({ ...prev, [t.id]: e.target.value }))}
  />
  </label>
  <button
  type="button"
- className="btn-secondary text-xs"
+ className="btn-secondary shrink-0 whitespace-nowrap text-xs sm:self-end"
  disabled={applyDelta.isPending}
  onClick={() => applyDelta.mutate(t.id)}
  >

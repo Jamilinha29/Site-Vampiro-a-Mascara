@@ -42,8 +42,15 @@ type Props = {
 }
 
 export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
-  const [overrideMode, setOverrideMode] = useState<{ base: Mode; mode: Mode } | null>(null)
-  const mode = overrideMode && overrideMode.base === initialMode ? overrideMode.mode : initialMode
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const mode: Mode =
+    location.pathname.includes('/register')
+      ? 'register'
+      : location.pathname.includes('/login')
+        ? 'login'
+        : initialMode
   usePageMeta({
     title:
       mode === 'register'
@@ -51,12 +58,17 @@ export default function AuthPortalPage({ mode: initialMode = 'login' }: Props) {
         : 'Entrar na crônica · As Crônicas de Beladona',
     description: 'Acesse sua conta ou crie seu registro em As Crônicas de Beladona.',
   })
- const setMode = (next: Mode) => setOverrideMode({ base: initialMode, mode: next })
- const location = useLocation()
- const [searchParams] = useSearchParams()
+  // R27: Trocar aba atualiza a URL real (/auth/login <-> /auth/register) preservando redirect/state
+  const setMode = (next: Mode) => {
+    const targetPath = next === 'register' ? '/auth/register' : '/auth/login'
+    const qs = searchParams.toString()
+    const targetUrl = qs ? `${targetPath}?${qs}` : targetPath
+    if (location.pathname !== targetPath) {
+      navigate(targetUrl, { state: location.state })
+    }
+  }
  const requestedFrom =
  (location.state as { from?: unknown } | null)?.from ?? searchParams.get('next') ?? undefined
- const navigate = useNavigate()
  const setSession = useAuthStore((s) => s.setSession)
  const { push } = useToast()
 

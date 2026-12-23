@@ -5,15 +5,29 @@ import { ViewportPageShell } from '../../components/layout/ViewportPageShell'
 import { FALLBACK_COMPENDIUM } from '../../hooks/useCompendium'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { api, type CompendiumPayload } from '../../services/api'
+import { INITIAL_ATTRIBUTE_POINTS, MAX_INITIAL_ATTRIBUTE } from '../../lib/characterOptions'
+import {
+  MAX_CHARACTER_LEVEL,
+  SECOND_SUBCLASS_CHOICE_LEVEL,
+  SUBCLASS_CHOICE_LEVEL,
+} from '../../lib/characterProgression'
+import {
+  INITIAL_APTITUDE_POINTS,
+  MAX_APTITUDE_DOTS,
+  MAX_CRAFT_FAMILIES,
+  MAX_SPECIALIZATIONS,
+  MAX_SPECIALIZATIONS_PER_ORIGIN,
+} from '../../lib/valdombraRules'
 
 function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
   icon: string
   title: string
   items: ReadonlyArray<{ id: string; content: ReactNode }>
 }> {
-  const maxLevel = rules.maxLevel ?? 10
-  const subclassLevel = rules.subclassLevel ?? 5
-  const secondarySubclassLevel = rules.secondarySubclassLevel ?? 7
+  const minLevel = rules.allowLevelZero ? 0 : 1
+  const maxLevel = rules.maxLevel ?? MAX_CHARACTER_LEVEL
+  const subclassLevel = rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL
+  const secondarySubclassLevel = rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL
 
   return [
     {
@@ -62,7 +76,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'wizard',
           content: (
             <>
-              Forje personagens em <strong>6 etapas guiadas</strong> — Linhagem, Identidade, Arquétipo, Atributos, Habilidades e Consagração — escolhendo entre <strong>Vampiros</strong> com Sangue, <strong>Mortais e Caçadores</strong> ou <strong>Outras espécies</strong> como Feéricos com Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza.
+              Forje personagens em <strong>6 etapas guiadas</strong> — Linhagem, Identidade, Arquétipo, Atributos, <strong>Aptidões</strong> e Consagração — escolhendo entre <strong>Vampiros</strong> com Sangue, <strong>Mortais e Caçadores</strong> ou <strong>Outras espécies</strong> como Feéricos com Glamour, Essência dos Sonhos e virtudes Nobreza, Coragem e Esperteza.
             </>
           ),
         },
@@ -70,7 +84,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'attrs',
           content: (
             <>
-              Na criação, distribua até <strong>6 pontos livres entre os 9 atributos</strong> — até 5 pontos em cada atributo — confira as virtudes automáticas e distribua <strong>6 pontos iniciais em perícias e aptidões</strong>, além de 1 Especialidade, 1 Ofício, 1 idioma adicional e 1 alcunha opcional.
+              Na criação, distribua até <strong>{INITIAL_ATTRIBUTE_POINTS} pontos livres entre os 9 atributos</strong> — até {MAX_INITIAL_ATTRIBUTE} pontos em cada atributo — confira as virtudes automáticas e distribua <strong>{INITIAL_APTITUDE_POINTS} pontos iniciais em aptidões</strong> (até {MAX_APTITUDE_DOTS} por aptidão), além de até <strong>{MAX_CRAFT_FAMILIES} famílias de ofício</strong>, até <strong>{MAX_SPECIALIZATIONS} especializações</strong> (máximo de {MAX_SPECIALIZATIONS_PER_ORIGIN} por ofício de origem), 1 idioma adicional e 1 alcunha opcional.
             </>
           ),
         },
@@ -94,7 +108,7 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'evo',
           content: (
             <>
-              A evolução vai do <strong>nível 0 ao {maxLevel}</strong>, liberando a <strong>Subclasse I no nível {subclassLevel}</strong> e a <strong>Subclasse II no nível {secondarySubclassLevel}</strong>. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.
+              A evolução vai do <strong>nível {minLevel} ao {maxLevel}</strong>, liberando a <strong>Subclasse I no nível {subclassLevel}</strong> e a <strong>Subclasse II no nível {secondarySubclassLevel}</strong>. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.
             </>
           ),
         },
@@ -284,28 +298,34 @@ export default function CodexHelpPage() {
   const codexSections = useMemo(() => buildCodexSections(rules), [rules])
 
   const quickHighlights = useMemo(
-    () => [
-      {
-        label: 'Progressão',
-        value: `Nível 0 ao ${rules.maxLevel ?? 10}`,
-        detail: `Subclasse I no nível ${rules.subclassLevel ?? 5} · Subclasse II no ${rules.secondarySubclassLevel ?? 7}`,
-      },
-      {
-        label: 'Atributos iniciais',
-        value: '6 pontos livres',
-        detail: 'Distribuídos entre os 9 atributos (máx. 6 por atributo)',
-      },
-      {
-        label: 'Equipamento e carga',
-        value: '6 slots · 28 kg',
-        detail: 'Cabeça, Tronco, Mãos, Pés, Anéis e Acessório',
-      },
-      {
-        label: 'Mesa ao vivo',
-        value: '4 travas de entrada',
-        detail: 'Sessão ativa, presença, horário atingido e sala aberta',
-      },
-    ],
+    () => {
+      const minLevel = rules.allowLevelZero ? 0 : 1
+      const maxLevel = rules.maxLevel ?? MAX_CHARACTER_LEVEL
+      const subclassLevel = rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL
+      const secondarySubclassLevel = rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL
+      return [
+        {
+          label: 'Progressão',
+          value: `Nível ${minLevel} ao ${maxLevel}`,
+          detail: `Subclasse I no nível ${subclassLevel} · Subclasse II no ${secondarySubclassLevel}`,
+        },
+        {
+          label: 'Atributos iniciais',
+          value: `${INITIAL_ATTRIBUTE_POINTS} pontos livres`,
+          detail: `Distribuídos entre os 9 atributos (máx. ${MAX_INITIAL_ATTRIBUTE} por atributo)`,
+        },
+        {
+          label: 'Equipamento e carga',
+          value: '6 slots · 28 kg',
+          detail: 'Cabeça, Tronco, Mãos, Pés, Anéis e Acessório',
+        },
+        {
+          label: 'Mesa ao vivo',
+          value: '4 travas de entrada',
+          detail: 'Sessão ativa, presença, horário atingido e sala aberta',
+        },
+      ]
+    },
     [rules],
   )
 

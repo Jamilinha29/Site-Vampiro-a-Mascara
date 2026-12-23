@@ -554,7 +554,11 @@ export function migrateLegacyCharacter(ch: LegacyProfileCharacterInput): Profile
     next.needsRuleReview = true
     next.ruleReviewNote = next.ruleReviewNote || reasons.join(' ')
     if (next.level > MAX_CHARACTER_LEVEL) {
-      next.xp = { current: next.xp?.current ?? 0, toNext: 0 }
+      next.xp = {
+        current: next.xp?.current ?? 0,
+        toNext: 0,
+        ...(typeof next.xp?.total === 'number' ? { total: next.xp.total } : {}),
+      }
     }
   } else if (next.level >= MIN_CHARACTER_LEVEL && next.level <= MAX_CHARACTER_LEVEL) {
     const expectedToNext = xpRequiredToAdvance(next.level)
@@ -562,6 +566,7 @@ export function migrateLegacyCharacter(ch: LegacyProfileCharacterInput): Profile
       next.xp = {
         current: next.level >= MAX_CHARACTER_LEVEL ? 0 : Math.max(0, next.xp?.current ?? 0),
         toNext: expectedToNext,
+        ...(typeof next.xp?.total === 'number' ? { total: next.xp.total } : {}),
       }
     }
   }
@@ -662,7 +667,7 @@ export async function hydrateProfiles() {
     loadDocument<UserProfile[]>(PROFILES_DOC),
     loadDocument<CharacterRevisionRecord[]>(REVISIONS_DOC),
   ])
-  if (doc && documentWeight(doc.body) > 0) {
+  if (doc && Array.isArray(doc.body)) {
     profiles.clear()
     for (const profile of doc.body) {
       if (profile?.email) {
@@ -683,7 +688,7 @@ export async function hydrateProfiles() {
       }
     }
   }
-  if (revDoc && documentWeight(revDoc.body) > 0) {
+  if (revDoc && Array.isArray(revDoc.body)) {
     revisionsByChar.clear()
     for (const rev of revDoc.body) {
       if (!rev?.characterId || !rev?.profileEmail) continue
@@ -996,6 +1001,53 @@ export async function updateProfileAccount(
       }
       p.handle = normalized
     }
+    await commitProfiles([p])
+    return p
+  })
+}
+
+/** R17: grava conta e preferências em uma única transação atômica após validação completa. */
+export async function updateProfileSettingsAtomic(
+  email: string,
+  patch: {
+    displayName?: string
+    handle?: string
+    preferences?: Partial<UserProfile['preferences']>
+  },
+) {
+  return runProfileMutation(async () => {
+    const p = getProfile(email)
+    if (!p) return null
+    let nextDisplayName = p.displayName
+    if (patch.displayName !== undefined) {
+      const trimmed = patch.displayName.trim()
+      if (trimmed.length < 2 || trimmed.length > 80) {
+        throw new ValidationError('O nome de exibição precisa ter entre 2 e 80 caracteres.')
+      }
+      nextDisplayName = trimmed
+    }
+    let nextHandle = p.handle
+    if (patch.handle !== undefined) {
+      const normalized = normalizeHandleInput(patch.handle)
+      const meKey = p.email.trim().toLowerCase()
+      const taken = [...profiles.values()].some(
+        (other) => other.email.trim().toLowerCase() !== meKey && other.handle.toLowerCase() === normalized,
+      )
+      if (taken) {
+        throw new ConflictError('Este @usuário já está em uso por outra conta.')
+      }
+      nextHandle = normalized
+    }
+    const nextPrefs: UserProfile['preferences'] = {
+      ...p.preferences,
+      ...(patch.preferences ?? {}),
+    }
+    if (nextPrefs.bio && nextPrefs.bio.length > 500) {
+      throw new ValidationError('A biografia pode ter no máximo 500 caracteres.')
+    }
+    p.displayName = nextDisplayName
+    p.handle = nextHandle
+    p.preferences = nextPrefs
     await commitProfiles([p])
     return p
   })
@@ -1737,7 +1789,14 @@ export async function upsertCharacter(
     const levelCap = Math.min(MAX_CHARACTER_LEVEL, rules.maxLevel ?? MAX_CHARACTER_LEVEL)
     const rawLevel = Number.isFinite(character.level) ? Math.floor(character.level) : 1
     let level = Math.min(levelCap, Math.max(MIN_CHARACTER_LEVEL, rawLevel))
-    let xpCurrent = Math.max(0, Math.floor(character.xp?.current ?? rules.startingXp ?? STARTING_CHARACTER_XP))
+    const rawStartingXp = Math.max(0, Math.floor(character.xp?.current ?? rules.startingXp ?? STARTING_CHARACTER_XP))
+    const xpTotal = Math.max(
+      rawStartingXp,
+      typeof character.xp?.total === 'number' && Number.isFinite(character.xp.total)
+        ? Math.floor(character.xp.total)
+        : rawStartingXp,
+    )
+    let xpCurrent = rawStartingXp
     let toNext = xpRequiredToAdvance(level)
     while (level < levelCap && toNext > 0 && xpCurrent >= toNext) {
       xpCurrent -= toNext
@@ -1831,7 +1890,7 @@ export async function upsertCharacter(
       mana: character.mana,
       will: character.will,
       dreamEssence: character.dreamEssence ?? (isFae ? { current: 10, max: 10 } : undefined),
-      xp: { current: xpCurrent, toNext },
+      xp: { current: xpCurrent, toNext, total: xpTotal },
       subclass: character.subclass ?? null,
       secondarySubclass: character.secondarySubclass ?? null,
       subclasses: character.subclasses ?? {
@@ -1863,6 +1922,9 @@ export async function upsertCharacter(
       wallet: character.wallet,
       walletLedger: character.walletLedger,
       initialToolGranted: character.initialToolGranted,
+      startingBronzeGranted: character.startingBronzeGranted,
+      clanWeaponGrantedKey: character.clanWeaponGrantedKey,
+      predecessorCharacterId: character.predecessorCharacterId,
       pendingMigrationChoices: character.pendingMigrationChoices,
       sheetRevision: nextRev,
     }
@@ -2411,7 +2473,7 @@ export async function restoreCharacterVitalsSnapshot(params: {
   characterId: string
   snapshot: {
     level?: number
-    xp?: { current: number; toNext: number }
+    xp?: { current: number; toNext: number; total?: number }
     hp?: { current: number; max: number }
     mana?: { current: number; max: number }
     blood?: { current: number; max: number }
@@ -4106,6 +4168,44 @@ export async function recordRegistrationConsent(
     await commitProfiles([p])
     return p
   })
+}
+
+export function collectProfileMediaUrls(email: string): string[] {
+  const existing = getProfile(email)
+  if (!existing) return []
+  const urls: string[] = []
+  if (existing.avatarUrl) urls.push(existing.avatarUrl)
+  if (existing.bannerUrl) urls.push(existing.bannerUrl)
+  for (const ch of existing.characters) {
+    if (ch.portraitUrl) urls.push(ch.portraitUrl)
+  }
+  return [...new Set(urls)]
+}
+
+export async function purgeProfileRevisions(email: string): Promise<void> {
+  const normalizedPrefix = `${email.trim().toLowerCase()}::`
+  let revisionsChanged = false
+  for (const rKey of [...revisionsByChar.keys()]) {
+    if (rKey.startsWith(normalizedPrefix)) {
+      revisionsByChar.delete(rKey)
+      revisionsChanged = true
+    }
+  }
+  if (revisionsChanged) {
+    const allRevs = [...revisionsByChar.values()].flat().slice(0, 600)
+    await commitDocument(REVISIONS_DOC, allRevs)
+  }
+  const sb = getSupabaseAdmin()
+  if (
+    sb &&
+    Date.now() >= revisionsTableUnavailableUntil &&
+    (process.env.NODE_ENV !== 'test' || process.env.BELADONA_TEST_USE_ENV === 'true')
+  ) {
+    const { error } = await sb.from('RevisoesPersonagem').delete().eq('profile_email', email.trim().toLowerCase())
+    if (error && !/RevisoesPersonagem|schema cache|does not exist/i.test(error.message) && error.code !== 'PGRST205') {
+      throw new ConflictError(`Falha ao remover revisões do personagem: ${error.message}`)
+    }
+  }
 }
 
 export async function deleteProfileRecord(email: string): Promise<{

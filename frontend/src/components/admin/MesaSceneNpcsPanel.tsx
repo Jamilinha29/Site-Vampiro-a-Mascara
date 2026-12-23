@@ -99,7 +99,7 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
       <h3 className="font-label-sm text-xs text-secondary uppercase">NPCs em cena</h3>
 
       {live ? (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="inline-form-row sm:items-end">
           <label className="min-w-0 flex-1 text-xs uppercase text-on-surface-variant">
             Acervo de NPCs
             <select
@@ -119,7 +119,7 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
           </label>
           <button
             type="button"
-            className="btn-secondary shrink-0 text-xs"
+            className="btn-secondary shrink-0 whitespace-nowrap text-xs sm:self-end"
             disabled={!pickId || addNpc.isPending}
             onClick={() => addNpc.mutate()}
           >

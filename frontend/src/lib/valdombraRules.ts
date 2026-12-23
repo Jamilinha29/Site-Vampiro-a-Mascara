@@ -3674,7 +3674,7 @@ export function getSpeciesTraitsForCharacter(
   input?: string | SpeciesTraitContextInput | null,
 ): readonly SpeciesTraitTierEntry[] {
   const ctx: SpeciesTraitContextInput =
-    typeof input === 'string' || input == null ? { species: input ?? undefined } : input
+    typeof input === 'string' ? { species: input } : (input ?? { species: undefined })
   const raceKey = resolveSpeciesTraitRaceKey(ctx.species)
   const baseCatalog = SPECIES_TRAIT_CATALOG[raceKey]
   const usesMagic =

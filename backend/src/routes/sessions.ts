@@ -69,6 +69,8 @@ sessionsRouter.post('/join-by-code', requireUser, async (req, res, next) => {
       scheduledAt: session.scheduledAt,
       status: session.status,
       listing: session.listing ?? 'private',
+      modalidade: session.modalidade ?? 'online',
+      needsModalityChoice: Boolean(session.needsModalityChoice || !session.modalidade),
       hasConfirmedPresence,
       hasUnlockedCode: true,
       scheduledTimeReached,

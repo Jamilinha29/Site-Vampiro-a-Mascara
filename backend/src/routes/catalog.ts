@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { errorPayload } from '../services/errors.js'
 import {
   MAX_CHARACTER_LEVEL,
-  MIN_CHARACTER_LEVEL,
   SECOND_SUBCLASS_CHOICE_LEVEL,
   STARTING_CHARACTER_XP,
   SUBCLASS_CHOICE_LEVEL,
@@ -57,10 +56,10 @@ export const catalogRouter = Router()
 
 catalogRouter.get('/progression', async (_req, res, next) => {
   try {
-    await syncRulesIfStale()
+    await syncRulesIfStale({ fresh: true })
     const rules = readRules()
     res.json({
-      minLevel: rules.allowLevelZero ? 0 : MIN_CHARACTER_LEVEL,
+      minLevel: rules.allowLevelZero ? 0 : 1,
       maxLevel: rules.maxLevel ?? MAX_CHARACTER_LEVEL,
       subclassLevel: rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL,
       secondarySubclassLevel: rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL,

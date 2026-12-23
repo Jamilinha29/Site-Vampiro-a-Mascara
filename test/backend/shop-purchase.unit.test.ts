@@ -48,7 +48,13 @@ import {
   restoreSingleProfile,
   upsertCharacter,
 } from '../../backend/src/services/profileStore.js'
-import { buyAtTable } from '../../backend/src/services/shopPurchase.js'
+import {
+  buyAtTable,
+  listPendingRefunds,
+  resetPendingRefundsForTests,
+  retryPendingRefund,
+  type PendingRefundRecord,
+} from '../../backend/src/services/shopPurchase.js'
 import {
   consumeOwnedItem,
   getPurchaseCount,
@@ -69,6 +75,7 @@ describe('compra na mesa', () => {
     resetEntitiesForTests()
     resetCourtForTests()
     resetShopForTests()
+    resetPendingRefundsForTests()
   })
   it('cobra uma vez, entrega no personagem sentado e devolve a mesma resposta se a chave se repete', async () => {
     const character = await upsertCharacter(email, {
@@ -288,5 +295,103 @@ describe('compra na mesa', () => {
     expect(inv.find((i) => i.name === 'Elmo do Guardião')).toMatchObject({ category: 'armor', slot: 'head' })
     expect(inv.find((i) => i.name === 'Anel de Rubi')).toMatchObject({ category: 'trinket', slot: 'rings' })
     expect(inv.find((i) => i.name === 'Espada Longa')).toMatchObject({ category: 'weapon', slot: 'hands' })
+  })
+
+  it('R07: registra pending-refunds durável quando compra falha pós-débito e estorno imediato falha, e reconcilia via retryPendingRefund', async () => {
+    const character = await upsertCharacter(email, {
+      name: 'Comprador Estorno Pendente',
+      species: 'Vampiro',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 10, max: 10 },
+    })
+    const session = await createScheduledSession({
+      title: 'Mesa Estorno Pendente',
+      scheduledAt: '2026-11-18T22:00:00.000Z',
+    })
+    await updateScheduledSession(session.id, {
+      status: 'open',
+      seats: [
+        {
+          email,
+          displayName: 'Comprador Estorno Pendente',
+          characterId: character.id,
+          characterName: character.name,
+          joinedAt: '2026-11-18T22:00:00.000Z',
+        },
+      ],
+    })
+    await creditCoins(email, 'silver', 10, 'Saldo inicial R07', { characterId: character.id })
+    expect(getCourtWallet(email, character.id).silver).toBe(10)
+
+    const savedDocs = new Map<string, { revision: number; body: unknown }>()
+    let failShopSave = true
+    let failNextCourtRefundSave = false
+
+    setRemoteDocumentBackendForTests({
+      load: async (id) => {
+        const stored = savedDocs.get(id)
+        return stored ? { updatedAt: '2026-12-22T00:00:00.000Z', revision: stored.revision, body: structuredClone(stored.body) } : null
+      },
+      loadRevision: async (id) => savedDocs.get(id)?.revision ?? 0,
+      save: async (id, envelope) => {
+        if (id === 'shop' && failShopSave) {
+          failNextCourtRefundSave = true
+          throw new Error('Falha simulada de persistência ao baixar estoque')
+        }
+        if (id === 'court' && failNextCourtRefundSave) {
+          failNextCourtRefundSave = false
+          throw new Error('Falha simulada ao estornar moedas na carteira')
+        }
+        const nextRev = (savedDocs.get(id)?.revision ?? 0) + 1
+        savedDocs.set(id, { revision: nextRev, body: structuredClone(envelope.body) })
+        return { ...envelope, revision: nextRev }
+      },
+    })
+
+    const res = await buyAtTable({
+      email,
+      entityId: item.id,
+      quantity: 1,
+      sessionId: session.id,
+      characterId: character.id,
+      operationId: 'op-r07-pending-refund',
+    })
+
+    expect(res.status).toBe(500)
+    expect('error' in res.body && res.body.error.code).toBe('REFUND_PENDING')
+    const details = 'error' in res.body ? res.body.error.details : undefined
+    expect(details?.refundPending).toBe(true)
+    const pendingRefundId = String(details?.pendingRefundId ?? '')
+    expect(pendingRefundId).toBeTruthy()
+
+    // Estorno pendente está em memória E foi persistido duravelmente no documento 'pending-refunds'
+    const pendingList = listPendingRefunds()
+    expect(pendingList).toHaveLength(1)
+    expect(pendingList[0]).toMatchObject({
+      id: pendingRefundId,
+      email,
+      characterId: character.id,
+      sessionId: session.id,
+      entityId: item.id,
+      itemName: item.name,
+      status: 'pending',
+      parts: [{ coin: 'silver', amount: 2 }],
+    })
+    const persistedDoc = savedDocs.get('pending-refunds')?.body as PendingRefundRecord[] | undefined
+    expect(Array.isArray(persistedDoc)).toBe(true)
+    expect(persistedDoc?.some((r) => r.id === pendingRefundId && r.status === 'pending')).toBe(true)
+    // Saldo foi debitado (10 -> 8) antes da falha de estoque + falha do estorno imediato
+    expect(getCourtWallet(email, character.id).silver).toBe(8)
+
+    // Após recuperação do banco, retryPendingRefund credita as moedas de volta e marca como reconciliado
+    failShopSave = false
+    const reconciled = await retryPendingRefund(pendingRefundId, 'admin@ci.local')
+    expect(reconciled.ok).toBe(true)
+    expect(reconciled.record?.status).toBe('reconciled')
+    expect(reconciled.record?.parts).toEqual([])
+    expect(getCourtWallet(email, character.id).silver).toBe(10)
+    const persistedAfter = savedDocs.get('pending-refunds')?.body as PendingRefundRecord[] | undefined
+    expect(persistedAfter?.find((r) => r.id === pendingRefundId)?.status).toBe('reconciled')
   })
 })

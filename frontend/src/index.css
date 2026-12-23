@@ -1135,6 +1135,47 @@
   }
 }
 
+@media screen {
+  /* Evita vazios artificiais abaixo de painéis de alturas desiguais durante a rolagem */
+  .mesa-paineis-independentes {
+    grid-auto-rows: auto;
+    align-items: start;
+    align-content: start;
+  }
+
+  .mesa-paineis-independentes > * {
+    min-inline-size: 0;
+    block-size: auto;
+    min-block-size: 0;
+  }
+
+  .mesa-paineis-independentes > .mesa-panel {
+    overflow-wrap: anywhere;
+  }
+
+  /* Linha horizontal única para formulários e barras de ação lado a lado no desktop */
+  .inline-form-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  @media (min-width: 640px) {
+    .inline-form-row {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .inline-form-row {
+      flex-wrap: nowrap;
+      align-items: center;
+    }
+  }
+}
+
 .print-only {
   display: none;
 }
@@ -1152,9 +1193,12 @@
     display: block !important;
   }
 
-  .gothic-sheet .g-compact-head,
-  .gothic-sheet .g-crest-footer {
+  .gothic-sheet .g-compact-head {
     display: flex !important;
+  }
+
+  .gothic-sheet .g-crest-footer {
+    display: grid !important;
   }
 
   main {

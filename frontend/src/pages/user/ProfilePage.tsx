@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RadarChart } from '../../components/profile/RadarChart'
@@ -20,12 +20,15 @@ function formatMemberSince(iso: string) {
 
 export default function ProfilePage() {
   const { userId: routeUserId } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const session = useAuthStore((s) => s.session)
   const { push } = useToast()
   const isOwnProfile =
     !routeUserId ||
     routeUserId === session?.userId ||
     routeUserId === session?.email
+  const isVisitorPreview = isOwnProfile && searchParams.get('preview') === 'visitor'
+  const [visitorRelation, setVisitorRelation] = useState<'stranger' | 'court'>('stranger')
   const { data: profile, isLoading, isError } = useQuery({
     queryKey: playerQueryKeys.profile,
     queryFn: () => api.getMeProfile(),
@@ -150,6 +153,116 @@ export default function ProfilePage() {
 
   const hasBalanceData = balanceProfile?.hasData === true
 
+  if (isVisitorPreview) {
+    const visibility = profile.preferences.visibility ?? 'private'
+    const canSeeProfile =
+      visibility === 'open' || (visibility === 'court' && visitorRelation === 'court')
+    const primaryChar = profile.characters.find((c) => c.isPrimary) ?? profile.characters[0] ?? null
+
+    return (
+      <div className="space-y-4 pb-4">
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-secondary/45 bg-secondary/10 px-4 py-3 text-xs"
+        >
+          <div>
+            <p className="font-semibold uppercase text-secondary">Prévia como visitante</p>
+            <p className="mt-0.5 text-on-surface-variant">
+              Visibilidade atual:{' '}
+              <strong className="text-on-surface">
+                {visibility === 'private' ? 'Privado' : visibility === 'court' ? 'Corte' : 'Aberto'}
+              </strong>
+              . E-mail de acesso e dados internos nunca são exibidos a visitantes.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={`tab-feudal px-2.5 py-1 text-[11px] ${visitorRelation === 'stranger' ? 'tab-feudal--active' : ''}`}
+              onClick={() => setVisitorRelation('stranger')}
+            >
+              Visitante externo
+            </button>
+            <button
+              type="button"
+              className={`tab-feudal px-2.5 py-1 text-[11px] ${visitorRelation === 'court' ? 'tab-feudal--active' : ''}`}
+              onClick={() => setVisitorRelation('court')}
+            >
+              Membro da corte / amigo
+            </button>
+            <button
+              type="button"
+              className="btn-secondary text-xs"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams)
+                next.delete('preview')
+                setSearchParams(next, { replace: true })
+              }}
+            >
+              Voltar ao meu perfil
+            </button>
+          </div>
+        </div>
+
+        {canSeeProfile ? (
+          <section className="overflow-hidden rounded-lg border border-outline-variant/50 bg-surface-container shadow-lg">
+            <div className="relative h-28 sm:h-32">
+              {profile.bannerUrl ? (
+                <img src={profile.bannerUrl} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <div className="h-full bg-gradient-to-br from-[#1a0f14] via-surface-container-high to-[#0f1218]" />
+              )}
+            </div>
+            <div className="flex flex-col gap-4 px-4 pb-5 sm:flex-row sm:items-start sm:px-5">
+              <div className="-mt-12 relative flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border-4 border-primary/80 bg-surface-container-high shadow-xl">
+                {profile.avatarUrl ? (
+                  <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="material-symbols-outlined text-4xl text-outline-variant" aria-hidden="true">person</span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 pt-1">
+                <h1 className="font-headline-lg text-2xl text-on-surface">{profile.displayName}</h1>
+                <p className="text-xs text-secondary">
+                  {profile.handle}
+                  {profile.publicId ? ` · ID ${profile.publicId}` : ''}
+                  {profile.preferences.courtTitle ? ` · ${profile.preferences.courtTitle}` : ''}
+                </p>
+                {profile.preferences.bio?.trim() ? (
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-on-surface-variant">{profile.preferences.bio}</p>
+                ) : null}
+                {primaryChar ? (
+                  <div className="mt-3 inline-block rounded border border-outline-variant/40 bg-surface-container-lowest/50 px-3 py-2 text-xs">
+                    <span className="text-secondary uppercase">Personagem principal:</span>{' '}
+                    <strong className="text-on-surface">{primaryChar.name}</strong> · {primaryChar.species}
+                    {primaryChar.clan ? ` · ${primaryChar.clan}` : ''} · Nv {primaryChar.level}
+                  </div>
+                ) : null}
+              </div>
+              <Link to="/user/settings" className="btn-secondary text-xs">
+                Ajustar privacidade
+              </Link>
+            </div>
+          </section>
+        ) : (
+          <div className="card-surface space-y-3 p-8 text-center">
+            <h1 className="font-headline-md text-xl text-on-surface">Perfil reservado</h1>
+            <p className="text-sm text-on-surface-variant">
+              {visibility === 'private'
+                ? 'Com a visibilidade Privado, visitantes recebem acesso restrito e não visualizam dados da sua conta.'
+                : 'Com a visibilidade Corte, visitantes externos fora das suas alianças e mesas não visualizam seu perfil.'}
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <Link to="/user/settings" className="btn-secondary text-xs">
+                Ajustar privacidade
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-4 pb-4">
       <section className="overflow-hidden rounded-lg border border-outline-variant/50 bg-surface-container shadow-lg">
@@ -229,8 +342,8 @@ export default function ProfilePage() {
         ))}
       </div>
 
-      <div className="grid gap-3.5 lg:grid-cols-2 lg:items-stretch">
-        <section className="card-surface flex h-full flex-col p-4">
+      <div className="mesa-paineis-independentes grid gap-3.5 lg:grid-cols-2">
+        <section className="card-surface flex flex-col p-4">
           <h2 className="font-label-sm text-xs text-secondary uppercase">Dados pessoais e feudais</h2>
           <dl className="mt-3 grid gap-2.5 text-sm sm:grid-cols-2">
             <div>
@@ -252,7 +365,7 @@ export default function ProfilePage() {
           </dl>
         </section>
 
-        <section className="card-surface flex h-full flex-col p-4">
+        <section className="card-surface flex flex-col p-4">
           <h2 className="font-label-sm text-xs text-secondary uppercase">Biografia</h2>
           {profile.preferences.bio?.trim() ? (
             <p className="mt-2.5 whitespace-pre-wrap font-serif text-sm leading-relaxed text-on-surface-variant">
@@ -266,8 +379,8 @@ export default function ProfilePage() {
         </section>
       </div>
 
-      <div className="grid gap-3.5 lg:grid-cols-2 lg:items-stretch">
-        <section className="card-surface flex h-full flex-col p-4">
+      <div className="mesa-paineis-independentes grid gap-3.5 lg:grid-cols-2">
+        <section className="card-surface flex flex-col p-4">
           <h2 className="font-label-sm text-xs text-secondary uppercase">Estatísticas da linhagem</h2>
           <ul className="mt-3 space-y-2 text-sm">
             {[
@@ -290,7 +403,7 @@ export default function ProfilePage() {
           </ul>
         </section>
 
-        <section className="card-surface flex h-full flex-col p-4">
+        <section className="card-surface flex flex-col p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-label-sm text-xs text-secondary uppercase">Perfil de jogo</h2>
             {profile.characters.length > 0 ? (

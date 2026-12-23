@@ -23,12 +23,12 @@ export default function AdminRewardsPage() {
  </p>
  </header>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-12 lg:items-stretch">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-12">
  <div className="lg:col-span-7">
  <AdminAchievementsPanel />
  </div>
 
- <section className="admin-form-panel flex h-full flex-col lg:col-span-5">
+ <section className="admin-form-panel flex flex-col lg:col-span-5">
  <p className="font-label-sm text-xs text-secondary uppercase">Mesas ativas para XP e espólios</p>
  {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando mesas…</p> : null}
  {!isLoading && activeMesas.length === 0 ? (
@@ -41,26 +41,43 @@ export default function AdminRewardsPage() {
  Agendar sessão
  </Link>
  }
- className="mt-3 flex-1"
+ className="mt-3"
  />
  ) : (
  <ul className="mt-3 space-y-2.5 text-sm">
- {activeMesas.map((s) => (
+ {activeMesas.map((s) => {
+ const isPresencial = s.modalidade === 'presencial'
+ return (
  <li
  key={s.id}
  className="flex flex-wrap items-center justify-between gap-2 rounded border border-outline-variant/40 bg-surface-container-lowest/40 px-3 py-2.5"
  >
  <div className="min-w-0">
+ <div className="flex flex-wrap items-center gap-1.5">
  <p className="truncate font-serif text-on-surface">{mesaDisplayName(s)}</p>
+ {isPresencial ? (
+ <span className="rounded-full border border-amber-500/45 bg-amber-950/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+ Presencial
+ </span>
+ ) : null}
+ </div>
  <p className="text-xs text-on-surface-variant">
- {formatScheduledDateTime(s.scheduledAt)} · {s.status === 'open' ? 'Ao vivo' : 'Agendada'}
+ {formatScheduledDateTime(s.scheduledAt)} ·{' '}
+ {isPresencial ? 'Presencial' : s.status === 'open' ? 'Ao vivo' : 'Agendada'}
  </p>
  </div>
+ {isPresencial ? (
+ <Link to="/admin/sessions" className="btn-secondary shrink-0 text-xs">
+ Gerenciar em Sessões
+ </Link>
+ ) : (
  <Link to={`/admin/mesa/${s.id}`} className="btn-primary shrink-0 text-xs">
  Abrir mesa
  </Link>
+ )}
  </li>
- ))}
+ )
+ })}
  </ul>
  )}
  </section>

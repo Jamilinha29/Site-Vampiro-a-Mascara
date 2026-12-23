@@ -208,6 +208,72 @@ describe('reference catalog file snapshot', () => {
     expect(listEffectiveReference('craft')).toHaveLength(3)
   })
 
+  it('syncMode=merge updates changed description/metadata without duplicating, leaves unchanged untouched, preserves empty cells and keeps absent items', async () => {
+    const unchangedItem = await upsertReference({
+      kind: 'equipment_type',
+      name: 'Adaga de Aço',
+      description: 'Lâmina curta equilibrada.',
+      groupName: 'Armas leves',
+      metadata: { rarity: 'comum', priceText: '12 Bronze' },
+    })
+    const changedItem = await upsertReference({
+      kind: 'equipment_type',
+      name: 'Espada Longa',
+      description: 'Descrição antiga da planilha anterior.',
+      groupName: 'Armas marciais',
+      metadata: { rarity: 'comum', priceText: '40 Bronze', imageNote: 'mantido-quando-vazio' },
+    })
+    const oldAbsent = await upsertReference({
+      kind: 'equipment_type',
+      name: 'Relíquia Antiga',
+      description: 'Item que não está na planilha nova mas deve continuar salvo.',
+      groupName: 'Especiais',
+    })
+
+    const res = await mergeReferenceKind(
+      'equipment_type',
+      [
+        // 1) Idêntico -> mantido sem mexer
+        {
+          name: 'Adaga de Aço',
+          description: 'Lâmina curta equilibrada.',
+          groupName: 'Armas leves',
+          metadata: { rarity: 'comum', priceText: '12 Bronze' },
+        },
+        // 2) Mesmo nome com descrição nova e preço alterado, mas imageNote vazio -> atualiza descrição/preço e preserva imageNote sem duplicar
+        {
+          name: 'Espada Longa',
+          description: 'Descrição revisada e mais nova da planilha v7.',
+          groupName: 'Armas marciais',
+          metadata: { rarity: 'incomum', priceText: '55 Bronze', imageNote: '' },
+        },
+        // 3) Novo item -> entra
+        {
+          name: 'Alabarda Real',
+          description: 'Arma de haste longa da guarda.',
+          groupName: 'Armas pesadas',
+          metadata: { rarity: 'raro' },
+        },
+      ],
+      'merge',
+    )
+
+    expect(res.added).toBe(1)
+    expect(res.updated).toBe(1)
+    expect(res.skipped).toBe(1)
+    expect(res.removed).toBe(0)
+
+    const all = listReference('equipment_type')
+    expect(all).toHaveLength(4) // 3 originais + 1 novo (ZERO duplicação!)
+    expect(all.find((e) => e.id === unchangedItem.id)?.updatedAt).toBe(unchangedItem.updatedAt)
+    expect(all.find((e) => e.id === changedItem.id)).toMatchObject({
+      name: 'Espada Longa',
+      description: 'Descrição revisada e mais nova da planilha v7.',
+      metadata: { rarity: 'incomum', priceText: '55 Bronze', imageNote: 'mantido-quando-vazio' },
+    })
+    expect(all.some((e) => e.id === oldAbsent.id)).toBe(true)
+  })
+
   it('maps all 18 v13 sheet names via kindFromSheet', () => {
     const cases: Array<[string, string]> = [
       ['Religiões', 'faith'],

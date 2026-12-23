@@ -14,6 +14,21 @@ export function resolvePrintSpeciesBanner(character: ProfileCharacterSummary): s
   return explicit.toLocaleUpperCase('pt-BR')
 }
 
+export function formatSheetEmissionStamp(timeZone?: string | null, date = new Date()): string {
+  try {
+    return date.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    })
+  } catch {
+    return date.toLocaleString('pt-BR')
+  }
+}
+
 function slugifySheetName(name: string): string {
   return (
     name
@@ -22,6 +37,14 @@ function slugifySheetName(name: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'personagem'
+  )
+}
+
+function isLocalSheetOrnamentPath(src: string): boolean {
+  const trimmed = src.trim()
+  return (
+    trimmed.startsWith('/Impressão_A4/') ||
+    trimmed.startsWith('/Impress%C3%A3o_A4/')
   )
 }
 
@@ -133,9 +156,40 @@ export async function waitForPrintAssets(
   }
 }
 
+/**
+ * R29: Garante que todas as páginas clonadas exibam o carimbo de emissão logo na 1ª exportação,
+ * sem depender de re-render assíncrono do React state antes do clique.
+ */
+function ensureEmissionStampInClone(cloned: HTMLElement, stamp: string): void {
+  const text = `Emitida em ${stamp}`
+  const footers = Array.from(cloned.querySelectorAll('.g-crest-footer'))
+  for (const footer of footers) {
+    const existing = footer.querySelector('.g-page-stamp')
+    if (existing) {
+      existing.textContent = text
+      continue
+    }
+    const leftGroup = footer.querySelector('.g-footer-left')
+    const span = document.createElement('span')
+    span.className = 'g-page-stamp'
+    span.textContent = text
+    if (leftGroup) {
+      leftGroup.appendChild(span)
+    } else {
+      footer.prepend(span)
+    }
+  }
+}
+
 export async function exportCharacterSheetPdf(
   sheetContainer: HTMLElement | null,
-  options: { characterId: string; characterName: string; theme: SheetPrintTheme },
+  options: {
+    characterId: string
+    characterName: string
+    theme: SheetPrintTheme
+    stamp?: string | null
+    timeZone?: string | null
+  },
 ): Promise<string> {
   if (!sheetContainer) {
     throw new Error('Modelo da ficha não encontrado na tela.')
@@ -151,24 +205,54 @@ export async function exportCharacterSheetPdf(
   cloned.dataset.characterId = options.characterId
   cloned.dataset.theme = options.theme
 
+  // R29: Sempre grava o carimbo de emissão na primeira exportação
+  const effectiveStamp = (options.stamp ?? '').trim() || formatSheetEmissionStamp(options.timeZone)
+  ensureEmissionStampInClone(cloned, effectiveStamp)
+
+  // R16: NÃO embute base64 repetido dos ornamentos locais (`/Impressão_A4/*.png`) no corpo HTTP!
+  // O backend resolve e deduplica esses ornamentos direto do disco com cache em memória.
+  // Apenas imagens externas/retrato do personagem são convertidas uma única vez quando necessário.
+  const fetchedCache = new Map<string, string>()
   await Promise.all(
     Array.from(cloned.querySelectorAll('img')).map(async (image) => {
-      const source = image.getAttribute('src') ?? ''
+      const source = (image.getAttribute('src') ?? '').trim()
       if (!source) throw new Error('Uma imagem da ficha está sem endereço.')
-      const dataUrl = await fetchAsDataUrl(source)
-      if (!dataUrl) {
-        throw new Error(`Não foi possível preparar a imagem "${image.alt || 'da ficha'}" para o PDF.`)
+      if (isLocalSheetOrnamentPath(source)) {
+        // Mantém caminho leve (/Impressão_A4/...) para o servidor resolver em memória
+        return
       }
-      if (dataUrl.length > 2_500_000) {
-        throw new Error('Uma imagem da ficha é grande demais para ser incluída no PDF.')
+      if (source.startsWith('data:')) {
+        if (source.length > 1_500_000) {
+          throw new Error('O retrato da ficha excede o limite de tamanho permitido para PDF.')
+        }
+        return
+      }
+      let dataUrl = fetchedCache.get(source) ?? null
+      if (!dataUrl) {
+        dataUrl = await fetchAsDataUrl(source)
+        if (!dataUrl) {
+          throw new Error(`Não foi possível preparar a imagem "${image.alt || 'da ficha'}" para o PDF.`)
+        }
+        if (dataUrl.length > 1_500_000) {
+          throw new Error('O retrato da ficha é grande demais para ser incluído no PDF.')
+        }
+        fetchedCache.set(source, dataUrl)
       }
       image.setAttribute('src', dataUrl)
     }),
   )
 
+  const markup = cloned.outerHTML
+  const payloadBytes = new Blob([markup, characterPrintCss]).size
+  if (payloadBytes > 2_300_000) {
+    throw new Error(
+      'O conteúdo da ficha excedeu o limite técnico de envio para PDF. Reduza o tamanho do retrato e tente novamente.',
+    )
+  }
+
   const blob = await api.downloadCharacterSheetPdf(options.characterId, {
     theme: options.theme,
-    markup: cloned.outerHTML,
+    markup,
     css: characterPrintCss,
   })
   if (blob.size === 0) {
@@ -188,13 +272,15 @@ export async function exportCharacterSheetPdf(
 
 export async function downloadCharacterSheetFile(
   sheetContainer: HTMLElement | null,
-  options: { characterName: string; theme: SheetPrintTheme },
+  options: { characterName: string; theme: SheetPrintTheme; stamp?: string | null; timeZone?: string | null },
 ): Promise<string> {
   if (!sheetContainer) {
     throw new Error('Modelo da ficha não encontrado na tela.')
   }
   const sheetRoot = (sheetContainer.querySelector('.gothic-sheet') as HTMLElement | null) ?? sheetContainer
   const cloned = sheetRoot.cloneNode(true) as HTMLElement
+  const effectiveStamp = (options.stamp ?? '').trim() || formatSheetEmissionStamp(options.timeZone)
+  ensureEmissionStampInClone(cloned, effectiveStamp)
 
   const ornamentMap = new Map<string, string>()
   await Promise.all(

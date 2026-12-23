@@ -56,11 +56,11 @@ export function MesaCoinGrant({ sessionId, participant, live }: Props) {
  return (
  <div className="mt-4 border-t border-outline-variant/30 pt-3">
  <p className="text-xs uppercase text-on-surface-variant">Moedas para este jogador</p>
- <div className="mt-2 flex flex-wrap items-end gap-2">
+ <div className="mt-2 inline-form-row sm:items-end">
  <label className="text-xs uppercase text-on-surface-variant">
  Tipo
  <select
- className="input-feudal mt-1 block py-1 pl-2 text-sm normal-case"
+ className="input-feudal mt-1 block w-full py-1 pl-2 text-sm normal-case sm:w-auto sm:min-w-[6.5rem]"
  value={coin}
  onChange={(e) => setCoin(e.target.value as CoinCode)}
  >
@@ -76,14 +76,14 @@ export function MesaCoinGrant({ sessionId, participant, live }: Props) {
  <input
  type="number"
  min={1}
- className="input-feudal mt-1 block w-24 py-1 pl-2 text-sm normal-case"
+ className="input-feudal mt-1 block w-full py-1 pl-2 text-sm normal-case sm:w-24"
  value={amount}
  onChange={(e) => setAmount(Number(e.target.value) || 1)}
  />
  </label>
  <button
  type="button"
- className="btn-primary text-xs"
+ className="btn-primary shrink-0 whitespace-nowrap text-xs sm:self-end"
  disabled={!participant || !live || grant.isPending}
  onClick={() => grant.mutate()}
  >

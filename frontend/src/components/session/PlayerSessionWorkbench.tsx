@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { StatBar } from '../domain/StatBar'
@@ -91,9 +91,27 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
     session?.mySeat ??
     session?.seats?.find((s) => auth?.email && s.email?.toLowerCase() === auth.email.toLowerCase() && !s.leftAt)
   const isSpectator = seat?.mode === 'spectator'
-  const isLive = Boolean(session && (isStaff ? session.status === 'open' : gate?.canEnterLive))
-  const canPollLive = Boolean(session && (isStaff || (gate?.canEnterLive && seat)))
-  useSessionRealtime(sessionId, canPollLive)
+  const isPresencial = session?.modalidade === 'presencial'
+  const isLive = Boolean(session && !isPresencial && (isStaff ? session.status === 'open' : gate?.canEnterLive))
+  const canPollLive = Boolean(session && !isPresencial && (isStaff || (gate?.canEnterLive && seat)))
+  const realtime = useSessionRealtime(sessionId, canPollLive)
+  const turnBarRef = useRef<HTMLElement | null>(null)
+  const [turnBarReserve, setTurnBarReserve] = useState(92)
+
+  // Reserva única dinâmica sincronizada via ResizeObserver com a altura real da barra fixa de turno
+  useEffect(() => {
+    const el = turnBarRef.current
+    if (!el) return
+    const updateHeight = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height)
+      if (h > 0) setTurnBarReserve(h + 16)
+    }
+    updateHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateHeight)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const { data: profile } = useQuery({
     queryKey: playerQueryKeys.profile,
@@ -597,23 +615,29 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
       /mana|cura|hp|poção|pocao|elixir|alimento/i.test(`${i.name} ${i.statsLabel ?? ''}`),
   )
 
-  if (!loadingScheduled && !isStaff && (!session || !gate?.canEnterLive || !seat)) {
+  if (!loadingScheduled && (isPresencial || (!isStaff && (!session || !gate?.canEnterLive || !seat)))) {
     const lockedReason = !session
       ? 'Esta mesa não está disponível na sua conta. Confirme sua participação na Central de Sessões.'
-      : session.status === 'closed'
-        ? 'Esta mesa já foi encerrada pelo narrador.'
-        : !gate?.confirmed
-          ? 'Mesas agendadas só abrem ao vivo para quem confirmou participação antes de entrar.'
-          : !gate?.timeReached
-            ? `Sua participação está confirmada! Esta mesa só abre ao vivo no horário marcado: ${formatScheduledDateTime(session.scheduledAt)}.`
-            : session.status !== 'open'
-              ? 'Sua participação está confirmada. Aguardando o narrador abrir a mesa ao vivo.'
-              : 'Escolha um personagem na Central de Sessões para sentar à mesa ao vivo.'
+      : isPresencial || gate?.reason === 'presencial_no_virtual_table'
+        ? 'Sessões presenciais são jogadas fora do aplicativo e não abrem mesa virtual ao vivo. Acompanhe a convocação e o registro pós-sessão pela Central de Sessões.'
+        : gate?.reason === 'modality_required'
+          ? 'A modalidade desta sessão ainda precisa ser definida pelo narrador antes da abertura ao vivo.'
+          : session.status === 'closed'
+            ? 'Esta mesa já foi encerrada pelo narrador.'
+            : !gate?.confirmed
+              ? 'Mesas agendadas só abrem ao vivo para quem confirmou participação antes de entrar.'
+              : !gate?.timeReached
+                ? `Sua participação está confirmada! Esta mesa só abre ao vivo no horário marcado: ${formatScheduledDateTime(session.scheduledAt)}.`
+                : session.status !== 'open'
+                  ? 'Sua participação está confirmada. Aguardando o narrador abrir a mesa ao vivo.'
+                  : 'Escolha um personagem na Central de Sessões para sentar à mesa ao vivo.'
 
     return (
       <div className="card-surface mx-auto max-w-xl space-y-4 p-6 text-center sm:p-8">
         <p className="font-label-sm text-xs tracking-[0.2em] text-secondary uppercase">{chronicle}</p>
-        <h1 className="font-headline-lg text-2xl text-on-surface">Mesa ao vivo bloqueada</h1>
+        <h1 className="font-headline-lg text-2xl text-on-surface">
+          {isPresencial ? 'Sessão presencial — sem mesa virtual' : 'Mesa ao vivo bloqueada'}
+        </h1>
         <p className="text-sm leading-relaxed text-on-surface-variant">{lockedReason}</p>
         {session ? (
           <p className="text-xs text-secondary">
@@ -621,7 +645,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           </p>
         ) : null}
         <div className="flex flex-wrap justify-center gap-2 pt-2">
-          {session && !gate?.confirmed && (session.listing ?? 'private') === 'public' && session.status !== 'closed' ? (
+          {!isPresencial && session && !gate?.confirmed && (session.listing ?? 'private') === 'public' && session.status !== 'closed' ? (
             <button
               type="button"
               className="btn-primary text-xs"
@@ -630,6 +654,11 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             >
               {confirmPresence.isPending ? 'Confirmando…' : 'Confirmar participação'}
             </button>
+          ) : null}
+          {isStaff && isPresencial ? (
+            <Link to="/admin/sessions" className="btn-primary text-xs">
+              Gerenciar em Sessões ADM
+            </Link>
           ) : null}
           <Link to="/user/sessions" className="btn-secondary text-xs">
             Voltar para Central de Sessões
@@ -640,7 +669,16 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
   }
 
   return (
-    <div className="space-y-4 pb-36 md:pb-28">
+    <div className="space-y-4" style={{ paddingBottom: `${turnBarReserve}px` }}>
+      {realtime.status === 'reconnecting' ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-amber-500/45 bg-amber-950/40 px-4 py-2 text-xs text-amber-200"
+        >
+          Reconectando sincronização em tempo real da mesa… Os dados continuam atualizando automaticamente.
+        </div>
+      ) : null}
       <header className="mesa-panel overflow-hidden">
         <div className="px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -744,8 +782,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         disabled={!isLive || !seat || dead || isSpectator}
       />
 
-      <div className="grid auto-rows-fr gap-4 lg:grid-cols-3 lg:items-stretch" data-mobile-section="atributos">
-        <SessionPanel title="Ficha na sessão" icon="person" className="h-full">
+      <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-3" data-mobile-section="atributos">
+        <SessionPanel title="Ficha na sessão" icon="person">
           {character ? (
             <div className={`space-y-3 ${dead || isSpectator ? 'opacity-75' : ''}`}>
               {dead && isLive && seat && !isSpectator ? (
@@ -949,20 +987,20 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
               {!dead && !isSpectator ? (
                 <div className="space-y-2 rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-3">
                   <p className="text-xs font-semibold tracking-wider text-secondary uppercase">Combate</p>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <label className="text-xs uppercase text-on-surface-variant">
+                  <div className="inline-form-row">
+                    <label className="flex items-center gap-2 text-xs uppercase text-on-surface-variant whitespace-nowrap">
                       Dano recebido
                       <input
                         type="number"
                         min={1}
-                        className="input-feudal mt-1 w-20"
+                        className="input-feudal w-20"
                         value={damageInput}
                         onChange={(e) => setDamageInput(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
                       />
                     </label>
                     <button
                       type="button"
-                      className="btn-primary text-xs"
+                      className="btn-primary shrink-0 whitespace-nowrap text-xs"
                       disabled={vitalsBusy || !canActInCombat}
                       onClick={() => void applyDamage(damageInput)}
                     >
@@ -1043,11 +1081,12 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 onRolled={() => void qc.invalidateQueries({ queryKey: ['session-live-state', sessionId] })}
               />
 
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-secondary text-xs" onClick={() => setDrawerTab('sheet')}>
+              <div className="inline-form-row">
+                <button type="button" className="btn-secondary shrink-0 whitespace-nowrap text-xs" onClick={() => setDrawerTab('sheet')}>
                   Abrir ficha completa
                 </button>
                 <select
+                  aria-label="Selecionar personagem para trocar na mesa"
                   className="input-feudal min-w-[9rem] flex-1 text-xs normal-case"
                   value={replaceId}
                   onChange={(e) => setReplaceId(e.target.value)}
@@ -1064,7 +1103,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 </select>
                 <button
                   type="button"
-                  className="btn-secondary text-xs"
+                  className="btn-secondary shrink-0 whitespace-nowrap text-xs"
                   disabled={dead || isSpectator || !isLive || !seat || !replaceId || replaceChar.isPending}
                   onClick={() => replaceChar.mutate(replaceId)}
                 >
@@ -1082,8 +1121,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           )}
         </SessionPanel>
 
-        <div data-mobile-section="magia_oficio" className="h-full">
-          <SessionPanel title="Habilidades" icon="auto_awesome" className="h-full">
+        <div data-mobile-section="magia_oficio">
+          <SessionPanel title="Habilidades" icon="auto_awesome">
             {character && !dead && !isSpectator ? (
               <div className="space-y-4">
                 <CreatedSkillsPanel
@@ -1136,8 +1175,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           </SessionPanel>
         </div>
 
-        <div data-mobile-section="combate" className="h-full">
-          <SessionPanel title="Iniciativa" icon="format_list_numbered" className="h-full">
+        <div data-mobile-section="combate">
+          <SessionPanel title="Iniciativa" icon="format_list_numbered">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-on-surface-variant">
                 Rodada {currentRound} · {initiativeMode === 'uniform' ? 'Regra Única' : 'Por Classe'}
@@ -1228,8 +1267,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
-        <SessionPanel title="Teatro da mente" icon="theater_comedy" className="h-full">
+      <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
+        <SessionPanel title="Teatro da mente" icon="theater_comedy">
           <p className="mb-2 text-[11px] text-on-surface-variant">
             Narração compartilhada da cena publicada pelo narrador; não é um mapa de combate.
           </p>
@@ -1286,8 +1325,8 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
           ) : null}
         </SessionPanel>
 
-        <div className="grid h-full gap-4 lg:grid-rows-[minmax(0,1fr)_auto]">
-          <SessionPanel title="Crônica" icon="menu_book" className="h-full">
+        <div className="space-y-4">
+          <SessionPanel title="Crônica" icon="menu_book">
             {liveBrief?.missions && liveBrief.missions.length > 0 ? (
               <div className="mb-3 rounded border border-outline-variant/30 bg-surface-container-lowest/40 p-2.5">
                 <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">Objetivos do ato</p>
@@ -1370,40 +1409,58 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
             ) : (
               <p className="mt-3 text-sm text-on-surface-variant">Use uma habilidade criada para registrar na sessão.</p>
             )}
-            <label className="mt-auto block pt-3 text-xs uppercase text-on-surface-variant">
-              Declarar ação ao narrador
-              <textarea
-                className="input-feudal mt-1 min-h-16 normal-case"
-                value={declareText}
-                onChange={(e) => setDeclareText(e.target.value)}
-                placeholder="Descreva o que seu personagem faz…"
-              />
-            </label>
-            <div className="mt-2">
-              <button
-                type="button"
-                className="btn-secondary text-xs"
-                disabled={!declareText.trim() || !isLive || !seat || dead || isSpectator || actionBusy}
-                onClick={() => {
-                  const text = declareText.trim()
-                  if (!text || actionBusy) return
-                  setActionBusy(true)
-                  void recordAction('declaration', `Declaração: ${text}`)
-                    .then((ok) => {
-                      if (ok) {
-                        setDeclareText('')
-                        push('Declaração registrada na sessão.', 'success')
-                      }
-                    })
-                    .finally(() => setActionBusy(false))
-                }}
-              >
-                {actionBusy ? 'Enviando…' : 'Enviar declaração'}
-              </button>
+            <div className="mt-3 space-y-1.5 border-t border-outline-variant/25 pt-3">
+              <label htmlFor="player-declare-action" className="block text-xs uppercase text-on-surface-variant">
+                Declarar ação ao narrador
+              </label>
+              <div className="inline-form-row">
+                <input
+                  id="player-declare-action"
+                  className="input-feudal flex-1 normal-case"
+                  value={declareText}
+                  onChange={(e) => setDeclareText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && declareText.trim() && isLive && seat && !dead && !isSpectator && !actionBusy) {
+                      e.preventDefault()
+                      const text = declareText.trim()
+                      setActionBusy(true)
+                      void recordAction('declaration', `Declaração: ${text}`)
+                        .then((ok) => {
+                          if (ok) {
+                            setDeclareText('')
+                            push('Declaração registrada na sessão.', 'success')
+                          }
+                        })
+                        .finally(() => setActionBusy(false))
+                    }
+                  }}
+                  placeholder="Descreva o que seu personagem faz…"
+                />
+                <button
+                  type="button"
+                  className="btn-secondary shrink-0 whitespace-nowrap text-xs"
+                  disabled={!declareText.trim() || !isLive || !seat || dead || isSpectator || actionBusy}
+                  onClick={() => {
+                    const text = declareText.trim()
+                    if (!text || actionBusy) return
+                    setActionBusy(true)
+                    void recordAction('declaration', `Declaração: ${text}`)
+                      .then((ok) => {
+                        if (ok) {
+                          setDeclareText('')
+                          push('Declaração registrada na sessão.', 'success')
+                        }
+                      })
+                      .finally(() => setActionBusy(false))
+                  }}
+                >
+                  {actionBusy ? 'Enviando…' : 'Enviar declaração'}
+                </button>
+              </div>
             </div>
           </SessionPanel>
 
-          <SessionPanel title="Espólios" icon="shopping_bag" className="h-full">
+          <SessionPanel title="Espólios" icon="shopping_bag">
             {(d5State?.rights ?? []).map((right) => (
               <form
                 key={right.id}
@@ -1421,15 +1478,15 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                     Face {right.face}. {right.resultLabel || right.status}
                   </p>
                 ) : (
-                  <div className="mt-1 flex gap-2">
+                  <div className="mt-1 inline-form-row">
                     <input
                       aria-label={`Face do D5 de ${right.threatName}`}
-                      className="input-feudal w-20 py-1 pl-2 text-xs"
+                      className="input-feudal w-full py-1 pl-2 text-xs sm:w-20"
                       inputMode="numeric"
                       value={d5Faces[right.id] ?? ''}
                       onChange={(e) => setD5Faces((prev) => ({ ...prev, [right.id]: e.target.value.replace(/[^\d]/g, '') }))}
                     />
-                    <button type="submit" className="btn-secondary text-xs" disabled={claimD5.isPending}>
+                    <button type="submit" className="btn-secondary shrink-0 whitespace-nowrap text-xs" disabled={claimD5.isPending}>
                       Confirmar face
                     </button>
                   </div>
@@ -1452,7 +1509,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
       </div>
 
       <div className="grid gap-4">
-        <SessionPanel title="Ameaças em cena" icon="pest_control" className="h-full">
+        <SessionPanel title="Ameaças em cena" icon="pest_control">
           {threats.length === 0 ? (
             <p className="text-sm text-on-surface-variant">Nenhum monstro em cena — o mestre adiciona pela mesa.</p>
           ) : (
@@ -1495,11 +1552,11 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         </SessionPanel>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
-        <SessionPanel title="Diário Descoberto do Grupo" icon="auto_stories" className="h-full">
+      <div className="space-y-4">
+        <SessionPanel title="Diário Descoberto do Grupo" icon="auto_stories">
           <GroupJournalPanel entries={liveBrief?.groupJournal ?? []} />
         </SessionPanel>
-        <SessionPanel title="Tesouro do Grupo" icon="account_balance" className="h-full">
+        <SessionPanel title="Tesouro do Grupo" icon="account_balance">
           <PartyTreasuryPanel
             sessionId={sessionId}
             treasury={liveBrief?.partyTreasury}
@@ -1512,7 +1569,10 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
         </SessionPanel>
       </div>
 
-      <footer className="mesa-panel safe-pb fixed right-0 bottom-0 left-0 z-40 rounded-none border-t border-outline-variant/50 bg-surface/95 py-2.5 backdrop-blur-md lg:left-56 xl:left-60">
+      <footer
+        ref={turnBarRef}
+        className="mesa-panel safe-pb fixed right-0 bottom-0 left-0 z-40 rounded-none border-t border-outline-variant/50 bg-surface/95 py-2.5 backdrop-blur-md lg:left-56 xl:left-60"
+      >
         <nav
           aria-label="Navegação rápida mobile da mesa"
           className="mb-2 grid grid-cols-4 border-b border-outline-variant/35 pb-1.5 md:hidden"
@@ -1851,7 +1911,7 @@ function SessionRollBox({
         </div>
       ) : null}
       <form
-        className="flex flex-wrap gap-2"
+        className="inline-form-row"
         onSubmit={(event) => {
           event.preventDefault()
           if (disabled || rolling) return
@@ -1866,16 +1926,20 @@ function SessionRollBox({
             .finally(() => setRolling(false))
         }}
       >
-        <label className="text-xs uppercase text-on-surface-variant">
-          Fórmula
+        <label className="flex min-w-0 flex-1 items-center gap-2 text-xs uppercase text-on-surface-variant">
+          <span className="shrink-0">Fórmula</span>
           <input
-            className="input-feudal mt-1 w-24"
+            className="input-feudal min-w-[6rem] flex-1 py-1.5 text-xs normal-case"
             value={formula}
             disabled={disabled}
             onChange={(event) => setFormula(event.target.value)}
           />
         </label>
-        <button type="submit" className="btn-secondary self-end text-xs" disabled={disabled || rolling}>
+        <button
+          type="submit"
+          className="btn-secondary shrink-0 whitespace-nowrap text-xs"
+          disabled={disabled || rolling}
+        >
           Rolar
         </button>
       </form>

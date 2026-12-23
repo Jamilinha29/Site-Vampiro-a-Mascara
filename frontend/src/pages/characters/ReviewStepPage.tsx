@@ -286,7 +286,7 @@ export default function ReviewStepPage() {
               {store.name.trim() || 'Personagem sem nome'}
             </h2>
             <span className="badge-gold">
-              Nível {store.startLevel ?? 0}
+              Nível {compendium.rules.allowLevelZero !== false ? (store.startLevel ?? 0) : 1}
             </span>
           </div>
           <p className="mt-1 text-sm text-on-surface-variant">
@@ -423,7 +423,7 @@ export default function ReviewStepPage() {
                 <DotRating value={virtues.courage} min={0} readOnly tone="gold" label={virtueLabels.coragem} />
               </li>
             </ul>
-            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <div className="mt-4 grid grid-cols-1 gap-2 text-center min-[360px]:grid-cols-3">
               <MiniStat label="Humanidade" value={humanity} />
               <MiniStat label="Vontade" value={virtues.courage} />
               <MiniStat label="XP Inicial" value={startingXp} />

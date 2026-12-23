@@ -161,6 +161,38 @@ export function listOperationsFor(
     }))
 }
 
+export function listOperationsPageFor(
+  email: string,
+  viewer: { email: string; role?: string },
+  options?: { limit?: number; offset?: number; all?: boolean },
+) {
+  const own = email.trim().toLowerCase()
+  const isStaff = viewer.role === 'narrator' || viewer.role === 'admin'
+  if (!isStaff && viewer.email.trim().toLowerCase() !== own) {
+    return { items: [], total: 0, offset: 0, limit: 0, hasMore: false, nextOffset: null as number | null }
+  }
+  const ordered = entries
+    .filter((row) => row.email.toLowerCase() === own)
+    .slice()
+    .reverse()
+  const total = ordered.length
+  const offset = Math.max(0, Math.floor(options?.offset ?? 0))
+  const effectiveLimit = options?.all ? Math.max(total, 1) : Math.min(500, Math.max(1, Math.floor(options?.limit ?? 200)))
+  const slice = ordered.slice(offset, offset + effectiveLimit).map((row) => ({
+    ...row,
+    grantedByNarrator: row.actorEmail.trim().toLowerCase() !== row.email.trim().toLowerCase(),
+  }))
+  const nextOffset = offset + slice.length < total ? offset + slice.length : null
+  return {
+    items: slice,
+    total,
+    offset,
+    limit: effectiveLimit,
+    hasMore: nextOffset !== null,
+    nextOffset,
+  }
+}
+
 export function listOperationsForSession(
   sessionId: string,
   options?: { limit?: number; offset?: number },

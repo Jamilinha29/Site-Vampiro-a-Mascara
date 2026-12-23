@@ -1349,7 +1349,7 @@ function MortalSheet(props: Props) {
       <SubclassProgressSection {...props} />
       <AttributesAndAbilities {...props} />
       <CreatedSkillsSection {...props} />
-      <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+      <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
         <PathAndVirtues {...props} />
         <Patrimony {...props} />
       </div>
@@ -1368,7 +1368,7 @@ function VampireSheet(props: Props) {
       <SubclassProgressSection {...props} />
       <AttributesAndAbilities {...props} />
       <CreatedSkillsSection {...props} />
-      <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+      <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
         <PathAndVirtues {...props} />
         <Patrimony {...props} />
       </div>
@@ -1396,7 +1396,7 @@ function OtherSpeciesSheet(props: Props) {
       <SubclassProgressSection {...props} />
       <AttributesAndAbilities {...props} />
       <CreatedSkillsSection {...props} />
-      <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
+      <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
         <PathAndVirtues
           {...props}
           virtueLabels={

@@ -438,7 +438,7 @@ function AdminEntityPanelForm({
   }
 
   return (
-    <section className="admin-form-panel admin-form-panel--compact flex h-full flex-col">
+    <section className="admin-form-panel admin-form-panel--compact flex flex-col">
       <header>
         <h2 className="font-label-sm text-xs text-secondary uppercase">
           {editingId ? `Editar ${title}` : title}
@@ -749,7 +749,7 @@ function AdminEntityPanelForm({
  <label className="block text-xs uppercase text-on-surface-variant">
  Tarifa baixa
  <input className="input-feudal mt-1" inputMode="numeric" value={careBaixaAmount} onChange={(e) => setCareBaixaAmount(e.target.value.replace(/[^\d]/g, ''))} />
- <select className="input-feudal mt-1 normal-case" value={careBaixaCoin} onChange={(e) => setCareBaixaCoin(e.target.value)}>
+ <select aria-label="Moeda da tarifa baixa" className="input-feudal mt-1 normal-case" value={careBaixaCoin} onChange={(e) => setCareBaixaCoin(e.target.value)}>
  <option value="copper">Bronze</option>
  <option value="silver">Prata</option>
  <option value="gold">Ouro</option>
@@ -758,7 +758,7 @@ function AdminEntityPanelForm({
  <label className="block text-xs uppercase text-on-surface-variant">
  Tarifa média
  <input className="input-feudal mt-1" inputMode="numeric" value={careMediaAmount} onChange={(e) => setCareMediaAmount(e.target.value.replace(/[^\d]/g, ''))} />
- <select className="input-feudal mt-1 normal-case" value={careMediaCoin} onChange={(e) => setCareMediaCoin(e.target.value)}>
+ <select aria-label="Moeda da tarifa média" className="input-feudal mt-1 normal-case" value={careMediaCoin} onChange={(e) => setCareMediaCoin(e.target.value)}>
  <option value="copper">Bronze</option>
  <option value="silver">Prata</option>
  <option value="gold">Ouro</option>
@@ -767,7 +767,7 @@ function AdminEntityPanelForm({
  <label className="block text-xs uppercase text-on-surface-variant">
  Tarifa completa
  <input className="input-feudal mt-1" inputMode="numeric" value={careCompletaAmount} onChange={(e) => setCareCompletaAmount(e.target.value.replace(/[^\d]/g, ''))} />
- <select className="input-feudal mt-1 normal-case" value={careCompletaCoin} onChange={(e) => setCareCompletaCoin(e.target.value)}>
+ <select aria-label="Moeda da tarifa completa" className="input-feudal mt-1 normal-case" value={careCompletaCoin} onChange={(e) => setCareCompletaCoin(e.target.value)}>
  <option value="copper">Bronze</option>
  <option value="silver">Prata</option>
  <option value="gold">Ouro</option>
@@ -813,6 +813,7 @@ function AdminEntityPanelForm({
  placeholder="0"
  />
  <select
+ aria-label="Moeda da taxa de serviço da oficina"
  className="input-feudal flex-1 normal-case"
  value={workshopFeeCoin}
  onChange={(e) => setWorkshopFeeCoin(e.target.value)}

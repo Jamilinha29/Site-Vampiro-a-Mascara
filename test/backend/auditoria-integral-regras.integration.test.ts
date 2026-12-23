@@ -389,5 +389,48 @@ describe('Auditoria Integral — Integridade de Fichas, Regras 100/500, Pós-Mor
       .expect(201)
     expect(imp.body.completed).toBeGreaterThanOrEqual(1)
     expect(existingItem.id).toBeTruthy()
+
+    // Modo 'update' (novos + alterados sem duplicar): atualiza descrição/preço alterados preservando imageUrl e mantém idênticos intocados
+    const impUpdate = await request(app)
+      .post('/api/v1/admin/chronicle/entities/import')
+      .set('Authorization', gmToken)
+      .send({
+        mode: 'update',
+        rows: [
+          {
+            kind: 'consumable',
+            shopCategory: 'food',
+            name: 'Caldo de Osso',
+            description: 'Nova descrição revisada na planilha mais recente.',
+            healHp: 4,
+            priceCopper: 25,
+          },
+        ],
+      })
+      .expect(201)
+    expect(impUpdate.body.imported).toBe(0)
+    expect(impUpdate.body.completed).toBe(1)
+
+    // Reenvio idêntico em 'update' não altera nem duplica (mantém 100% intocado)
+    const impIdentical = await request(app)
+      .post('/api/v1/admin/chronicle/entities/import')
+      .set('Authorization', gmToken)
+      .send({
+        mode: 'update',
+        rows: [
+          {
+            kind: 'consumable',
+            shopCategory: 'food',
+            name: 'Caldo de Osso',
+            description: 'Nova descrição revisada na planilha mais recente.',
+            healHp: 4,
+            priceCopper: 25,
+          },
+        ],
+      })
+      .expect(201)
+    expect(impIdentical.body.imported).toBe(0)
+    expect(impIdentical.body.completed).toBe(0)
+    expect(impIdentical.body.kept).toBe(1)
   })
 })

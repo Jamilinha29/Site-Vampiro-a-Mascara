@@ -22,6 +22,7 @@ import {
   listRegisteredPlayers,
   listSearchableAccounts,
   publicPlayerId,
+  restoreSingleProfileInMemory,
   seedCharacterWalletIfUninitializedInMemory,
 } from './profileStore.js'
 import { MAX_CHARACTER_LEVEL } from './progressionRules.js'
@@ -342,44 +343,52 @@ export async function creditCoins(email: string, coin: Coin, amount: number, lab
   const conversionNotices: string[] = []
   const adjustment = /estorno|compens/i.test(label)
   const wallet = await runCourtMutation(async () => {
-    const profile = getProfile(email)
-    const targetCharExists = Boolean(meta?.characterId && profile?.characters.some((c) => c.id === meta.characterId))
-    if (meta?.characterId && targetCharExists) {
-      const charAfter = adjustCharacterWalletCoinInMemory(email, meta.characterId, coin, qty, label)
-      if (charAfter.ok && charAfter.conversionNotice) conversionNotices.push(charAfter.conversionNotice)
-      const unitKey = (coin === 'copper' ? 'bronze' : coin) as 'gold' | 'silver' | 'bronze'
-      const afterVal = charAfter.ok ? charAfter.wallet[unitKey] : 0
-      before = String(Math.max(0, afterVal - qty))
-      after = String(afterVal)
-    } else {
-      const w = ensureWalletForCredit(email)
-      before = String(w[coin])
-      w[coin] += qty
-      if (coin === 'copper' || coin === 'silver' || coin === 'gold') {
-        const bronzeGroups = Math.floor(w.copper / 100)
-        if (bronzeGroups > 0) {
-          w.copper -= bronzeGroups * 100
-          w.silver += bronzeGroups
-          conversionNotices.push(`${bronzeGroups * 100} Bronze convertidos em ${bronzeGroups} Prata`)
+    conversionNotices.length = 0
+    const existingProfile = getProfile(email)
+    const profileBackup = existingProfile ? clone(existingProfile) : null
+    try {
+      const profile = getProfile(email)
+      const targetCharExists = Boolean(meta?.characterId && profile?.characters.some((c) => c.id === meta.characterId))
+      if (meta?.characterId && targetCharExists) {
+        const charAfter = adjustCharacterWalletCoinInMemory(email, meta.characterId, coin, qty, label)
+        if (charAfter.ok && charAfter.conversionNotice) conversionNotices.push(charAfter.conversionNotice)
+        const unitKey = (coin === 'copper' ? 'bronze' : coin) as 'gold' | 'silver' | 'bronze'
+        const afterVal = charAfter.ok ? charAfter.wallet[unitKey] : 0
+        before = String(Math.max(0, afterVal - qty))
+        after = String(afterVal)
+      } else {
+        const w = ensureWalletForCredit(email)
+        before = String(w[coin])
+        w[coin] += qty
+        if (coin === 'copper' || coin === 'silver' || coin === 'gold') {
+          const bronzeGroups = Math.floor(w.copper / 100)
+          if (bronzeGroups > 0) {
+            w.copper -= bronzeGroups * 100
+            w.silver += bronzeGroups
+            conversionNotices.push(`${bronzeGroups * 100} Bronze convertidos em ${bronzeGroups} Prata`)
+          }
+          const silverGroups = Math.floor(w.silver / 500)
+          if (silverGroups > 0) {
+            w.silver -= silverGroups * 500
+            w.gold += silverGroups
+            conversionNotices.push(`${silverGroups * 500} Prata convertidos em ${silverGroups} Ouro`)
+          }
         }
-        const silverGroups = Math.floor(w.silver / 500)
-        if (silverGroups > 0) {
-          w.silver -= silverGroups * 500
-          w.gold += silverGroups
-          conversionNotices.push(`${silverGroups * 500} Prata convertidos em ${silverGroups} Ouro`)
+        after = String(w[coin])
+        const mirroredCharacter = adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)
+        if (mirroredCharacter.ok && mirroredCharacter.conversionNotice) {
+          conversionNotices.push(mirroredCharacter.conversionNotice)
         }
       }
-      after = String(w[coin])
-      const mirroredCharacter = adjustCharacterWalletCoinInMemory(email, undefined, coin, qty, label)
-      if (mirroredCharacter.ok && mirroredCharacter.conversionNotice) {
-        conversionNotices.push(mirroredCharacter.conversionNotice)
-      }
+      const conversionNotice = [...new Set(conversionNotices)].join('. ')
+      pushLedger(email, 'credit', coin, qty, conversionNotice ? `${label} — ${conversionNotice}` : label)
+      await saveCourt()
+      await commitProfileIfExists(email)
+      return getCourtWallet(email, meta?.characterId)
+    } catch (err) {
+      if (profileBackup) restoreSingleProfileInMemory(profileBackup)
+      throw err
     }
-    const conversionNotice = [...new Set(conversionNotices)].join('. ')
-    pushLedger(email, 'credit', coin, qty, conversionNotice ? `${label} — ${conversionNotice}` : label)
-    await saveCourt()
-    await commitProfileIfExists(email)
-    return getCourtWallet(email, meta?.characterId)
   })
   await recordOperation({
     email,
@@ -489,14 +498,21 @@ export async function commitCourtState() {
 export async function debitCoins(email: string, coin: Coin, amount: number, label: string, meta?: CoinMeta) {
   let auditMeta: { before: string; after: string } | null = null
   const result = await runCourtMutation(async () => {
-    const res = applyDebitInMemory(email, coin, amount, label, meta?.characterId)
-    if (!res.ok) return res
-    if (res.changed) {
-      await saveCourt()
-      await commitProfileIfExists(email)
-      auditMeta = { before: res.before ?? '0', after: res.after ?? '0' }
+    const existingProfile = getProfile(email)
+    const profileBackup = existingProfile ? clone(existingProfile) : null
+    try {
+      const res = applyDebitInMemory(email, coin, amount, label, meta?.characterId)
+      if (!res.ok) return res
+      if (res.changed) {
+        await saveCourt()
+        await commitProfileIfExists(email)
+        auditMeta = { before: res.before ?? '0', after: res.after ?? '0' }
+      }
+      return { ok: true as const, wallet: res.wallet }
+    } catch (err) {
+      if (profileBackup) restoreSingleProfileInMemory(profileBackup)
+      throw err
     }
-    return { ok: true as const, wallet: res.wallet }
   })
   if (result.ok && auditMeta) {
     const metaVals = auditMeta as { before: string; after: string }
@@ -1005,22 +1021,33 @@ export async function placeBid(input: {
       mine.replaced = true
       refundBidInMemory(mine, `Lance refeito · ${auction.itemName}`)
     }
-    const paid = applyDebitInMemory(input.email, input.coin, amount, `Lance · ${auction.itemName}`, input.characterId)
-    if (!paid.ok) return paid
-    auction.bids.push({
-      id: randomUUID(),
-      bidderEmail: input.email,
-      characterId: input.characterId ?? null,
-      displayName: input.displayName,
-      amount,
-      coin: input.coin,
-      npc: false,
-      withdrawn: false,
-      refunded: false,
-      at: new Date().toISOString(),
-    })
-    await saveCourt()
-    return { ok: true as const, auction: sanitizeAuction(auction) }
+    const existingProfile = getProfile(input.email)
+    const profileBackup = existingProfile ? clone(existingProfile) : null
+    try {
+      const paid = applyDebitInMemory(input.email, input.coin, amount, `Lance · ${auction.itemName}`, input.characterId)
+      if (!paid.ok) {
+        if (profileBackup) restoreSingleProfileInMemory(profileBackup)
+        return paid
+      }
+      auction.bids.push({
+        id: randomUUID(),
+        bidderEmail: input.email,
+        characterId: input.characterId ?? null,
+        displayName: input.displayName,
+        amount,
+        coin: input.coin,
+        npc: false,
+        withdrawn: false,
+        refunded: false,
+        at: new Date().toISOString(),
+      })
+      await saveCourt()
+      await commitProfileIfExists(input.email)
+      return { ok: true as const, auction: sanitizeAuction(auction) }
+    } catch (err) {
+      if (profileBackup) restoreSingleProfileInMemory(profileBackup)
+      throw err
+    }
   })
 }
 

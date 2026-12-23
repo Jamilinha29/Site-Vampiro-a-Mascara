@@ -365,6 +365,7 @@ export const api = {
       quotedTotalGold?: number
       quotedTotalSilver?: number
       quotedTotalCopper?: number
+      commerceBlockedReason?: string | null
     }>(`/api/v1/wallets/shop-stock/${encodeURIComponent(entityId)}${suffix}`)
   },
   buyShopItem: (body: { entityId: string; characterId?: string; sessionId?: string; quantity?: number; operationId?: string }) =>
@@ -412,12 +413,12 @@ export const api = {
     ),
   adminImportEntities: (
     rows: unknown[],
-    opts?: { fieldMap?: Record<string, string>; preview?: boolean; mode?: 'complement' | 'sync' | 'skip' },
+    opts?: { fieldMap?: Record<string, string>; preview?: boolean; mode?: 'complement' | 'update' | 'sync' | 'skip' },
   ) =>
     request<
       | {
           preview: true
-          mode?: 'complement' | 'sync' | 'skip'
+          mode?: 'complement' | 'update' | 'sync' | 'skip'
           create: number
           completed?: number
           kept?: number
@@ -436,6 +437,7 @@ export const api = {
       ),
     }),
   adminSaveRules: (body: {
+    expectedVersion?: number
     maxLevel: number
     subclassLevel: number
     secondarySubclassLevel?: number
@@ -798,7 +800,20 @@ export const api = {
         name: string
         createdAt: string
         operatorEmail: string
-        counts: { profiles: number; characters: number; sessions: number; wallets: number }
+        schemaVersion?: string
+        economicCoherent?: boolean
+        counts: {
+          profiles: number
+          characters: number
+          sessions: number
+          wallets: number
+          shopSoldUnits?: number
+          workshopOrders?: number
+        }
+        coverage?: {
+          included: readonly string[]
+          excluded: readonly string[]
+        }
       }>
     >('/api/v1/admin/chronicle/restore-points'),
   adminCreateRestorePoint: (name: string) =>
@@ -807,7 +822,20 @@ export const api = {
       name: string
       createdAt: string
       operatorEmail: string
-      counts: { profiles: number; characters: number; sessions: number; wallets: number }
+      schemaVersion?: string
+      economicCoherent?: boolean
+      counts: {
+        profiles: number
+        characters: number
+        sessions: number
+        wallets: number
+        shopSoldUnits?: number
+        workshopOrders?: number
+      }
+      coverage?: {
+        included: readonly string[]
+        excluded: readonly string[]
+      }
     }>('/api/v1/admin/chronicle/restore-points', {
       method: 'POST',
       body: JSON.stringify({ name }),
@@ -820,6 +848,8 @@ export const api = {
       characters: number
       sessions: number
       wallets: number
+      workshopOrders?: number
+      shopRestored?: boolean
     }>(`/api/v1/admin/chronicle/restore-points/${encodeURIComponent(id)}/restore`, {
       method: 'POST',
     }),
@@ -1146,7 +1176,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ scope }),
     }),
-  exportMyData: () => request<Record<string, unknown>>('/api/v1/me/export'),
+  exportMyData: (opts?: { allOperations?: boolean; operationsOffset?: number; operationsLimit?: number }) => {
+    const params = new URLSearchParams()
+    if (opts?.allOperations) params.set('allOperations', '1')
+    if (typeof opts?.operationsOffset === 'number') params.set('operationsOffset', String(opts.operationsOffset))
+    if (typeof opts?.operationsLimit === 'number') params.set('operationsLimit', String(opts.operationsLimit))
+    const qs = params.toString()
+    return request<Record<string, unknown>>(`/api/v1/me/export${qs ? `?${qs}` : ''}`)
+  },
   deleteMyAccount: () =>
     request<{ ok: true; deletedAt: string }>('/api/v1/me/account', {
       method: 'DELETE',
@@ -1225,6 +1262,7 @@ export const api = {
       scheduledAt?: string
       status?: 'scheduled' | 'open' | 'closed'
       listing?: 'public' | 'private'
+      modalidade?: 'online' | 'presencial'
       hasConfirmedPresence?: boolean
       hasUnlockedCode?: boolean
       scheduledTimeReached?: boolean
@@ -1296,11 +1334,13 @@ export const api = {
     }>('/api/v1/admin/reference/seed-compendium', { method: 'POST' }),
   adminImportWorkbook: (body: {
     preview?: boolean
+    previewToken?: string
     syncMode?: ReferenceSyncMode
     sheets: Record<string, Array<Partial<ReferenceEntry>>>
   }) =>
     request<{
       preview: boolean
+      previewToken?: string
       syncMode: ReferenceSyncMode
       added: number
       completed?: number
@@ -1537,6 +1577,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  patchMeSettings: (
+    body: {
+      displayName?: string
+      handle?: string
+    } & Partial<import('../types/profile').UserProfile['preferences']>,
+  ) =>
+    request<import('../types/profile').UserProfile>('/api/v1/me/profile/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   getPublicUserProfile: (userId: string) =>
     request<{
       publicId: string
@@ -1640,6 +1690,29 @@ export const api = {
       caBase: number | null
       usesMana: boolean
     }>('/api/v1/me/characters/creation-roll', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  convertCreationRoll: (body: {
+    draftRollToken: string
+    characterClass: string
+    species: string
+    attributes?: Record<string, number>
+  }) =>
+    request<{
+      draftRollToken: string
+      characterClass: string
+      usesMana: boolean
+      hpDie: string
+      hpRoll: number | null
+      manaDie: string
+      manaRoll: number | null
+      caDie: string | null
+      caBaseRoll: number | null
+      hpMax: number | null
+      manaMax: number | null
+      caBase: number | null
+    }>('/api/v1/me/characters/creation-roll/convert', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -1760,6 +1833,7 @@ export const api = {
     createdSkills?: import('../types/profile').CreatedSkill[]
     replacingSessionId?: string
     replacingCharacterId?: string
+    operationId?: string
   }) =>
     request<import('../types/profile').ProfileCharacterSummary>('/api/v1/me/characters', {
       method: 'POST',
@@ -1945,6 +2019,7 @@ export const api = {
     chronicleName?: string
     tableMeta?: import('../types/chronicle').SessionTableMeta
     listing?: 'public' | 'private'
+    modalidade?: import('../types/chronicle').SessionModality
     allowCoNarrator?: boolean
     operationId?: string
     validateFutureAndConflict?: boolean
@@ -1960,6 +2035,7 @@ export const api = {
       chronicleName: string
       tableMeta: import('../types/chronicle').SessionTableMeta
       listing: 'public' | 'private'
+      modalidade: import('../types/chronicle').SessionModality
       allowCoNarrator: boolean
     }>,
   ) =>
@@ -1967,6 +2043,137 @@ export const api = {
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
+  adminCreateRetroactivePresencialSession: (body: {
+    title: string
+    chronicleName: string
+    occurredAt: string
+    listing?: 'public' | 'private'
+    tableMeta?: import('../types/chronicle').SessionTableMeta
+    effectiveParticipants: Array<{
+      participantEmail: string
+      participantId?: string
+      displayName: string
+      characterId: string
+      characterName: string
+      role?: 'player' | 'spectator'
+      attended?: boolean
+    }>
+  }) =>
+    request<import('../types/chronicle').ScheduledSession>(
+      '/api/v1/admin/chronicle/scheduled-sessions/retroactive-presencial',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminSetEffectiveParticipants: (
+    sessionId: string,
+    participants: Array<{
+      participantEmail?: string
+      participantId?: string
+      displayName: string
+      characterId: string
+      characterName: string
+      role?: 'player' | 'spectator'
+      attended?: boolean
+    }>,
+  ) =>
+    request<import('../types/chronicle').ScheduledSession>(
+      `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/effective-participants`,
+      { method: 'PUT', body: JSON.stringify({ participants }) },
+    ),
+  adminGetPresencialRecord: (sessionId: string) =>
+    request<{
+      record: import('../types/chronicle').PresencialSessionRecord
+      previews: import('../types/chronicle').PresencialEntryPreview[]
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record`),
+  adminSavePresencialDraft: (
+    sessionId: string,
+    entries: Array<{
+      characterId: string
+      resources?: import('../types/chronicle').PresencialResourcePatch
+      conditions?: import('../types/chronicle').PresencialConditionChange[]
+      missions?: import('../types/chronicle').PresencialMissionProgress[]
+      xpGain?: number
+      xpOrigin?: string
+      currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
+      inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+      notes?: string
+    }>,
+  ) =>
+    request<{
+      record: import('../types/chronicle').PresencialSessionRecord
+      previews: import('../types/chronicle').PresencialEntryPreview[]
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record`, {
+      method: 'PUT',
+      body: JSON.stringify({ entries }),
+    }),
+  adminReturnPresencialRecord: (sessionId: string, body: { reason: string; characterId?: string }) =>
+    request<{ record: import('../types/chronicle').PresencialSessionRecord }>(
+      `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/return`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminConfirmPresencialRecord: (
+    sessionId: string,
+    body?: { recordVersion?: number; acknowledgeConflicts?: boolean; reason?: string },
+  ) =>
+    request<{
+      replayed: boolean
+      record: import('../types/chronicle').PresencialSessionRecord
+      receipts: import('../types/chronicle').PresencialReceipt[]
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  adminRectifyPresencialRecord: (
+    sessionId: string,
+    body: {
+      originalReceiptId: string
+      justification: string
+      delta: {
+        hpDelta?: number
+        xpDelta?: number
+        currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
+        inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+      }
+    },
+  ) =>
+    request<{
+      receipt: import('../types/chronicle').PresencialReceipt
+      record: import('../types/chronicle').PresencialSessionRecord
+    }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/rectify`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  playerGetPresencialRecord: (sessionId: string) =>
+    request<{
+      sessionId: string
+      campaignId: string
+      recordVersion: number
+      status: import('../types/chronicle').PresencialRecordStatus
+      returnReason: string | null
+      entries: import('../types/chronicle').PresencialCharacterProposal[]
+      previews: import('../types/chronicle').PresencialEntryPreview[]
+      receipts: import('../types/chronicle').PresencialReceipt[]
+    }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/presencial-record`),
+  playerSubmitPresencialProposal: (
+    sessionId: string,
+    body: {
+      characterId: string
+      resources?: import('../types/chronicle').PresencialResourcePatch
+      conditions?: import('../types/chronicle').PresencialConditionChange[]
+      missions?: import('../types/chronicle').PresencialMissionProgress[]
+      xpGain?: number
+      xpOrigin?: string
+      currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
+      inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+      notes?: string
+    },
+  ) =>
+    request<{
+      record: import('../types/chronicle').PresencialSessionRecord
+      preview: import('../types/chronicle').PresencialEntryPreview
+    }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/presencial-proposal`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   adminGetMesaHandout: (sessionId: string) =>
     request<import('../types/chronicle').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout`,
@@ -2647,6 +2854,7 @@ export type SessionBoardCard = {
   scheduledAt: string
   status: 'scheduled' | 'open' | 'closed'
   listing: 'public' | 'private'
+  modalidade?: 'online' | 'presencial'
   narratorName: string
   seatedNames: string[]
   hasConfirmedPresence?: boolean

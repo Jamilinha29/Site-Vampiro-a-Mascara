@@ -20,7 +20,7 @@ import {
   OFFICIAL_CRAFT_FAMILIES,
   resolveCanonicalCraftFamily,
 } from '../../lib/valdombraRules'
-import { api } from '../../services/api'
+import { api, ApiError } from '../../services/api'
 import {
   useCharacterWizardStore,
   type FaithPathChoice,
@@ -181,6 +181,41 @@ export default function IdentityStepPage() {
     }
   }, [lockedPath, faithPath, setFaithPath])
 
+  const startLevel = store.startLevel
+  const setStartLevel = store.setStartLevel
+  useEffect(() => {
+    if (compendium.rules.allowLevelZero === false && startLevel === 0) {
+      setStartLevel(1)
+    }
+  }, [compendium.rules.allowLevelZero, startLevel, setStartLevel])
+
+  async function handleClassChange(nextClass: string | null) {
+    store.setCharacterClass(nextClass)
+    if (!nextClass || !store.draftRollToken) return
+    const speciesLabel =
+      store.species === 'vampiro'
+        ? 'Vampiro'
+        : store.species === 'mortal'
+          ? 'Mortal'
+          : store.otherSpeciesKind
+            ? `Outras espécies · ${store.otherSpeciesKind}`
+            : 'Mortal'
+    try {
+      const converted = await api.convertCreationRoll({
+        draftRollToken: store.draftRollToken,
+        characterClass: nextClass,
+        species: speciesLabel,
+        attributes: store.attributes,
+      })
+      store.applyServerRollConversion(converted)
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 410 || err.code === 'ROLL_TOKEN_EXPIRED')) {
+        store.clearExpiredRollsPreservingDraft()
+        push('Suas rolagens anteriores expiraram; seus textos foram preservados. Refaça as rolagens vitais na Etapa 04.', 'info')
+      }
+    }
+  }
+
   const { data: cathedrals = [], isLoading: cathedralsLoading } = useQuery({
     queryKey: ['catalog-cathedrals', lockedPath ?? 'none'],
     queryFn: () => api.getCatalogCathedrals(lockedPath ?? undefined),
@@ -323,9 +358,10 @@ export default function IdentityStepPage() {
               Classe
             </span>
             <select
+              id="wizard-class-select"
               className="input-feudal mt-1 normal-case"
               value={store.characterClass ?? ''}
-              onChange={(e) => store.setCharacterClass(e.target.value || null)}
+              onChange={(e) => void handleClassChange(e.target.value || null)}
             >
               <option value="">Selecionar…</option>
               {CHARACTER_CLASS_OPTIONS.map((c) => (

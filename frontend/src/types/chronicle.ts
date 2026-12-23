@@ -345,6 +345,23 @@ export type SessionTableMeta = {
   sessionOrdinal?: number
 }
 
+export type SessionModality = 'online' | 'presencial'
+
+export type EffectiveParticipantRecord = {
+  id: string
+  campaignId: string
+  sessionId: string
+  participantId: string
+  participantEmail?: string
+  displayName: string
+  characterId: string
+  characterName: string
+  role: 'player' | 'spectator'
+  attended: boolean
+  joinedAt?: string | null
+  leftAt?: string | null
+}
+
 export type ScheduledSession = {
   id: string
   title: string
@@ -366,6 +383,14 @@ export type ScheduledSession = {
   accessCode?: string
   accessCodeRotatedAt?: string
   listing?: 'public' | 'private'
+  /** R37: Modalidade de jogo (independente de Acesso pública/privada). */
+  modalidade?: SessionModality
+  /** R37: Sessão legada que exige escolha explícita antes de operar. */
+  needsModalityChoice?: boolean
+  /** R39: Registrada retroativamente como sessão presencial realizada. */
+  retroactivePresencial?: boolean
+  /** R38: Participantes efetivos vinculados à sessão (inclui presencial sem login). */
+  effectiveParticipants?: EffectiveParticipantRecord[]
   status: 'scheduled' | 'open' | 'closed'
   startedAt?: string
   endedAt?: string
@@ -383,6 +408,8 @@ export type LiveMesaSummary = {
   chronicleName?: string
   scheduledAt: string
   listing: 'public' | 'private'
+  modalidade?: SessionModality
+  needsModalityChoice?: boolean
   status: 'scheduled' | 'open' | 'closed'
   narratorName: string
   isOwner: boolean
@@ -569,4 +596,164 @@ export type CreateEntityPayload = {
   narratorScope?: string | null
   creatureStats?: ChronicleEntity['creatureStats']
   passiveTraits?: string[]
+}
+
+export type PresencialRecordStatus = 'draft' | 'submitted' | 'returned' | 'confirmed'
+
+export type PresencialInventoryAction =
+  | 'espolio'
+  | 'recompensa'
+  | 'consumo'
+  | 'perda'
+  | 'desgaste'
+  | 'equipamento'
+
+export type PresencialInventoryChange = {
+  id?: string
+  action: PresencialInventoryAction
+  itemId?: string | null
+  entityId?: string | null
+  itemName: string
+  quantity: number
+  origin: string
+  justification?: string
+  alreadyReflectedInFinalResources?: boolean
+  durabilityDelta?: number
+  equipState?: boolean
+  pendingCatalogReview?: boolean
+  resolvedCategory?: import('./profile').CharacterInventoryItem['category']
+  resolvedRarity?: import('./profile').CharacterInventoryItem['rarity']
+  resolvedWeightKg?: number
+  resolvedDefenseBonus?: number
+  resolvedDescription?: string
+}
+
+export type PresencialConditionChange = {
+  action: 'add' | 'remove'
+  name: string
+  effectText?: string
+  remainingTurns?: number | null
+}
+
+export type PresencialMissionProgress = {
+  title: string
+  status: 'progress' | 'completed' | 'failed'
+  note?: string
+}
+
+export type PresencialCurrencyAdjustment = {
+  kind: 'reward' | 'narrative_loss'
+  coin: 'gold' | 'silver' | 'copper'
+  amount: number
+  reason: string
+}
+
+export type PresencialResourcePatch = {
+  hpFinal?: number | null
+  hpDelta?: number | null
+  bloodFinal?: number | null
+  bloodDelta?: number | null
+  willFinal?: number | null
+  willDelta?: number | null
+  manaFinal?: number | null
+  manaDelta?: number | null
+  dreamEssenceFinal?: number | null
+  dreamEssenceDelta?: number | null
+  note?: string
+}
+
+export type PresencialCharacterSnapshot = {
+  sheetRevision: number
+  walletRevision: string
+  level: number
+  hp: { current: number; max: number }
+  blood?: { current: number; max: number }
+  will?: { current: number; max: number }
+  mana?: { current: number; max: number }
+  dreamEssence?: { current: number; max: number }
+  xp: { current: number; toNext: number; total: number }
+  coins: { gold: number; silver: number; bronze: number }
+  caValue: number | null
+  inventorySummary: Array<{
+    id: string
+    name: string
+    quantity: number
+    equipped: boolean
+    durabilityCurrent?: number
+  }>
+}
+
+export type PresencialCharacterProposal = {
+  characterId: string
+  participantEmail?: string
+  participantId: string
+  participantDisplayName: string
+  characterName: string
+  status: PresencialRecordStatus
+  submittedBy?: string | null
+  submittedAt?: string | null
+  returnReason?: string | null
+  baseSnapshot: PresencialCharacterSnapshot
+  resources: PresencialResourcePatch
+  conditions: PresencialConditionChange[]
+  missions: PresencialMissionProgress[]
+  xpGain: number
+  xpOrigin: string
+  currencyAdjustments: PresencialCurrencyAdjustment[]
+  inventoryChanges: PresencialInventoryChange[]
+  notes?: string
+  updatedAt: string
+}
+
+export type PresencialReceipt = {
+  id: string
+  idempotencyKey: string
+  sessionId: string
+  campaignId: string
+  characterId: string
+  characterName: string
+  participantEmail?: string
+  participantId: string
+  recordVersion: number
+  confirmedAt: string
+  confirmedBy: string
+  reason: string
+  before: PresencialCharacterSnapshot
+  after: PresencialCharacterSnapshot
+  summaryLines: string[]
+  rectificationOfReceiptId?: string | null
+  isRectification?: boolean
+}
+
+export type PresencialSessionRecord = {
+  sessionId: string
+  campaignId: string
+  recordVersion: number
+  status: PresencialRecordStatus
+  returnReason?: string | null
+  entries: PresencialCharacterProposal[]
+  receipts: PresencialReceipt[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type PresencialEntryPreview = {
+  characterId: string
+  characterName: string
+  participantDisplayName: string
+  status: PresencialRecordStatus
+  before: PresencialCharacterSnapshot
+  projected: {
+    hp: { current: number; max: number }
+    blood?: { current: number; max: number }
+    will?: { current: number; max: number }
+    mana?: { current: number; max: number }
+    xpTotal: number
+    xpGain: number
+    coins: { gold: number; silver: number; bronze: number }
+    pendingNovelItems: string[]
+    occurrences: string[]
+  }
+  hasVersionConflict: boolean
+  currentSnapshot: PresencialCharacterSnapshot | null
 }

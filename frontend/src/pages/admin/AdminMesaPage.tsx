@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AdminMesaWorkbench } from '../../components/admin/AdminMesaWorkbench'
+import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
@@ -24,24 +25,18 @@ export default function AdminMesaPage() {
  const [joinModal, setJoinModal] = useState<JoinModalState>(null)
  const [accessCode, setAccessCode] = useState('')
  const [characterId, setCharacterId] = useState('')
-
- useEffect(() => {
- if (!joinModal) return
- const onKey = (e: KeyboardEvent) => {
- if (e.key === 'Escape') setJoinModal(null)
- }
- window.addEventListener('keydown', onKey)
- return () => window.removeEventListener('keydown', onKey)
- }, [joinModal])
+ const joinDialogRef = useRef<HTMLDivElement | null>(null)
+ useAccessibleDialog(Boolean(joinModal), () => setJoinModal(null), joinDialogRef)
 
  const { data: scheduled = [], isLoading: loadingScheduled } = useQuery({
  queryKey: adminQueryKeys.scheduledSessions,
  queryFn: () => api.adminListScheduledSessions(),
  })
- const { data: liveMesas = [], isLoading: loadingLive } = useQuery({
+ const { data: rawLiveMesas = [], isLoading: loadingLive } = useQuery({
  queryKey: ['admin-live-mesas'],
  queryFn: () => api.adminListLiveMesas(),
  })
+ const liveMesas = rawLiveMesas.filter((m) => m.modalidade !== 'presencial')
  const { data: handouts = [] } = useQuery({
  queryKey: adminQueryKeys.handouts,
  queryFn: () => api.adminListHandouts(),
@@ -108,6 +103,26 @@ export default function AdminMesaPage() {
  if (sessionId && !forceSelect) {
  const selected = scheduled.find((s) => s.id === sessionId)
  if (selected) {
+ if (selected.modalidade === 'presencial') {
+ return (
+ <div className="card-surface space-y-3 p-6 text-center">
+ <h1 className="font-headline-md text-lg text-on-surface">
+ {mesaDisplayName(selected)} · Sessão Presencial
+ </h1>
+ <p className="text-sm text-on-surface-variant">
+ Sessões presenciais são jogadas fora do aplicativo e não abrem mesa ao vivo virtual. Gerencie os participantes e o registro pós-sessão pela Central de Sessões.
+ </p>
+ <div className="flex justify-center gap-2">
+ <Link to="/admin/sessions" className="btn-primary text-xs">
+ Abrir em Sessões
+ </Link>
+ <Link to="/admin/mesa?select=1" className="btn-secondary text-xs">
+ Escolher mesa online
+ </Link>
+ </div>
+ </div>
+ )
+ }
  return (
  <AdminMesaWorkbench
  key={selected.id}
@@ -135,10 +150,10 @@ export default function AdminMesaPage() {
  )
  }
 
- // Se existe exatamente 1 mesa confirmada ao vivo que este narrador conduz/co-narra, abre direto sem precisar clicar em "Painel da mesa"
+ // Se existe exatamente 1 mesa confirmada ao vivo ONLINE que este narrador conduz/co-narra, abre direto
  if (!forceSelect && liveMesas.length === 1 && (liveMesas[0].isOwner || liveMesas[0].isCoNarrator)) {
  const onlyLive = scheduled.find((s) => s.id === liveMesas[0].id)
- if (onlyLive) {
+ if (onlyLive && onlyLive.modalidade !== 'presencial') {
  return (
  <AdminMesaWorkbench
  session={onlyLive}
@@ -170,7 +185,7 @@ export default function AdminMesaPage() {
  </Link>
  </header>
 
- <div className="grid gap-3 md:grid-cols-2">
+ <div className="mesa-paineis-independentes grid gap-3 md:grid-cols-2">
  {liveMesas.map((m) => {
  const title = m.chronicleName?.trim() || m.title
  const isPublic = m.listing === 'public'
@@ -279,7 +294,11 @@ export default function AdminMesaPage() {
  aria-label="Participar da mesa"
  onClick={() => setJoinModal(null)}
  >
- <div className="card-surface w-full max-w-md space-y-4 p-6" onClick={(e) => e.stopPropagation()}>
+ <div
+ ref={joinDialogRef}
+ className="card-surface w-full max-w-md space-y-4 p-6"
+ onClick={(e) => e.stopPropagation()}
+ >
  <h2 className="font-headline-sm text-lg text-on-surface">
  {joinModal.mode === 'co-narrator'
  ? 'Entrar como narrador secundário'
@@ -379,8 +398,8 @@ export default function AdminMesaPage() {
  )
  }
 
- // Fallback para mesa agendada hoje (ainda não confirmada ao vivo)
- const todayMesa = findTodayMesaSession(scheduled)
+ // Fallback para mesa agendada hoje ONLINE (sessões presenciais nunca abrem mesa virtual)
+ const todayMesa = findTodayMesaSession(scheduled.filter((s) => s.modalidade !== 'presencial'))
  if (todayMesa) {
  return (
  <AdminMesaWorkbench

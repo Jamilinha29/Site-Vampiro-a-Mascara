@@ -11,12 +11,14 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV CHROMIUM_PATH=/usr/bin/chromium
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium fonts-noto-core ca-certificates \
+  && apt-get install -y --no-install-recommends chromium fonts-noto-core ca-certificates wget \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 COPY backend/package.json backend/
 RUN npm ci --workspace=backend --omit=dev
 COPY --from=build /app/backend/dist backend/dist
+# R16: Ornamentos locais resolvidos em memória por characterSheetPdf.ts (/Impressão_A4/*.png)
+COPY ["frontend/public/Impressão_A4", "frontend/public/Impressão_A4"]
 RUN chown -R node:node /app
 USER node
 EXPOSE 4000

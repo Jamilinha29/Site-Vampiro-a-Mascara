@@ -4,6 +4,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ProfileMediaSettings } from '../../components/profile/ProfileMediaSettings'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
+import {
+ fetchCompletePersonalData,
+ triggerPersonalDataJsonDownload,
+ triggerPersonalDataSummaryTxtDownload,
+} from '../../lib/exportPersonalData'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import type { UserProfile } from '../../types/profile'
@@ -36,36 +41,36 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  const [notifyChronicle, setNotifyChronicle] = useState(profile.preferences.notifyChronicle ?? true)
  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null)
  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+ const [visitorPreviewOpen, setVisitorPreviewOpen] = useState(false)
+ const [visitorRelation, setVisitorRelation] = useState<'stranger' | 'court'>('stranger')
+
+ const bioLength = bio.length
+ const bioTooLong = bioLength > 500
+ const formInvalidReason =
+ displayName.trim().length < 2
+ ? 'O nome de exibição precisa ter ao menos 2 caracteres.'
+ : handle.trim().length < 3
+ ? 'O @usuário precisa ter ao menos 3 caracteres.'
+ : bioTooLong
+ ? `A biografia excedeu o limite de 500 caracteres (${bioLength}/500).`
+ : null
 
  const exportData = useMutation({
- mutationFn: () => api.exportMyData(),
- onSuccess: (data) => {
- const rec = data as Record<string, unknown>
-      const lines = [
-        'RELATÓRIO DE DADOS PESSOAIS LGPD — AS CRÔNICAS DE BELADONA',
-        `Exportado em: ${new Date().toLocaleString('pt-BR')}`,
-        `Titular: ${profile.displayName} — ${profile.handle}`,
-        `E-mail: ${profile.email}`,
-        `Membro desde: ${profile.memberSince}`,
-        `Personagens registrados: ${profile.characters.length}`,
-        '',
-        '--- PERSONAGENS ---',
-        ...profile.characters.map(
-          (c) => `- ${c.name} · ${c.species}${c.clan ? ` · ${c.clan}` : ''} · Nível ${c.level} · HP ${c.hp.current} de ${c.hp.max}`,
-        ),
-        '',
-        `Seções incluídas no registro: ${Object.keys(rec).join(', ')}`,
-      ]
-      const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = 'beladona-meus-dados.txt'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      URL.revokeObjectURL(url)
-      setFeedback({ text: 'Relatório de dados exportado em beladona-meus-dados.txt.', isError: false })
+ mutationFn: async (format: 'complete' | 'summary') => {
+ const payload = await fetchCompletePersonalData()
+ if (format === 'complete') {
+ return { filename: triggerPersonalDataJsonDownload(payload), format }
+ }
+ return { filename: triggerPersonalDataSummaryTxtDownload(payload, profile), format }
+ },
+ onSuccess: ({ filename, format }) => {
+ setFeedback({
+ text:
+ format === 'complete'
+ ? `Pacote integral autorizado exportado em ${filename}.`
+ : `Resumo legível exportado em ${filename}.`,
+ isError: false,
+ })
  },
  onError: (e: Error) => setFeedback({ text: e.message || 'Falha ao exportar dados.', isError: true }),
  })
@@ -85,39 +90,46 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
 
  const saveAccount = useMutation({
  mutationFn: async () => {
- const accountPatch: { displayName?: string; handle?: string } = {}
- if (displayName.trim() !== profile.displayName) {
- accountPatch.displayName = displayName.trim()
+ // R17: valida todo o formulário antes de enviar qualquer alteração e salva em uma única gravação atômica
+ if (formInvalidReason) {
+ throw new Error(formInvalidReason)
  }
- if (handle.trim() !== profile.handle) {
- accountPatch.handle = handle.trim()
- }
- if (accountPatch.displayName !== undefined || accountPatch.handle !== undefined) {
- const updatedAccount = await api.patchMeAccount(accountPatch)
- setDisplayName(updatedAccount.displayName)
- setHandle(updatedAccount.handle)
- if (session && updatedAccount.displayName) {
- updateSession({ displayName: updatedAccount.displayName })
- }
- }
- await api.patchMePreferences({
+ const payload: Parameters<typeof api.patchMeSettings>[0] = {
  fiefOrigin: fiefOrigin.trim() || null,
  narrativePreference: narrativePreference.trim() || null,
  bio: bio.trim() || null,
  visibility,
  notifySessions,
  notifyChronicle,
- })
+ }
+ if (displayName.trim() !== profile.displayName) {
+ payload.displayName = displayName.trim()
+ }
+ if (handle.trim() !== profile.handle) {
+ payload.handle = handle.trim()
+ }
+ const updated = await api.patchMeSettings(payload)
+ setDisplayName(updated.displayName)
+ setHandle(updated.handle)
+ if (session && updated.displayName) {
+ updateSession({ displayName: updated.displayName })
+ }
+ return updated
  },
  onSuccess: async () => {
- setFeedback({ text: 'Preferências salvas.', isError: false })
+ setFeedback({ text: 'Configurações salvas em conjunto.', isError: false })
  void qc.invalidateQueries({ queryKey: ['me-profile'] })
+ void qc.invalidateQueries({ queryKey: ['me-notifications'] })
  },
  onError: (e: Error) => {
  void qc.invalidateQueries({ queryKey: ['me-profile'] })
  setFeedback({ text: e.message, isError: true })
  },
  })
+
+ const visitorCanSeeProfile =
+ visibility === 'open' || (visibility === 'court' && visitorRelation === 'court')
+ const primaryChar = profile.characters.find((c) => c.isPrimary) ?? profile.characters[0] ?? null
 
  return (
  <div className="w-full space-y-4 pb-10">
@@ -128,10 +140,78 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  Aparência, identidade, preferências narrativas e privacidade da conta.
  </p>
  </div>
+ <div className="flex flex-wrap gap-2">
  <Link to="/user/profile" className="btn-secondary text-xs">
- Ver perfil público
+ Meu perfil
  </Link>
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ aria-expanded={visitorPreviewOpen}
+ onClick={() => setVisitorPreviewOpen((v) => !v)}
+ >
+ {visitorPreviewOpen ? 'Fechar prévia de visitante' : 'Prévia de visitante'}
+ </button>
+ </div>
  </header>
+
+ {visitorPreviewOpen ? (
+ <SettingsSection title="Prévia de visitante (sem dados internos ou e-mail)">
+ <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+ <p className="text-xs text-on-surface-variant">
+ Simulação fiel da projeção pública para a visibilidade atual:{' '}
+ <strong className="text-on-surface">
+ {visibility === 'private' ? 'Privado' : visibility === 'court' ? 'Corte' : 'Aberto'}
+ </strong>
+ .
+ </p>
+ <div className="flex flex-wrap items-center gap-1.5">
+ <button
+ type="button"
+ className={`tab-feudal px-2.5 py-1 text-[11px] ${visitorRelation === 'stranger' ? 'tab-feudal--active' : ''}`}
+ onClick={() => setVisitorRelation('stranger')}
+ >
+ Visitante externo
+ </button>
+ <button
+ type="button"
+ className={`tab-feudal px-2.5 py-1 text-[11px] ${visitorRelation === 'court' ? 'tab-feudal--active' : ''}`}
+ onClick={() => setVisitorRelation('court')}
+ >
+ Membro da corte / amigo
+ </button>
+ <Link to="/user/profile?preview=visitor" className="btn-secondary px-2.5 py-1 text-[11px]">
+ Abrir perfil como visitante
+ </Link>
+ </div>
+ </div>
+ {visitorCanSeeProfile ? (
+ <div className="rounded-lg border border-outline-variant/40 bg-bg-inset/60 p-4 text-sm">
+ <p className="font-serif text-base text-on-surface">{displayName.trim() || profile.displayName}</p>
+ <p className="text-xs text-secondary">{handle.trim() || profile.handle}</p>
+ <p className="mt-2 text-xs text-on-surface-variant">
+ {bio.trim() || 'Sem biografia pública informada.'}
+ </p>
+ {primaryChar ? (
+ <p className="mt-2 text-xs text-on-surface-variant">
+ Personagem em destaque: <strong className="text-on-surface">{primaryChar.name}</strong> ·{' '}
+ {primaryChar.species}
+ {primaryChar.clan ? ` · ${primaryChar.clan}` : ''} · Nível {primaryChar.level}
+ </p>
+ ) : null}
+ <p className="mt-2 text-[11px] text-text-muted">
+ E-mail de acesso, configurações privadas e identificadores internos nunca são exibidos a visitantes.
+ </p>
+ </div>
+ ) : (
+ <div className="rounded-lg border border-outline-variant/40 bg-bg-inset/60 p-4 text-xs text-on-surface-variant">
+ {visibility === 'private'
+ ? 'Com o perfil Privado, visitantes recebem acesso restrito (403) e não veem dados da sua conta.'
+ : 'Com a visibilidade Corte, visitantes fora das suas alianças/mesas não veem seu perfil.'}
+ </div>
+ )}
+ </SettingsSection>
+ ) : null}
 
  <SettingsSection title="Foto de perfil e banner">
  <ProfileMediaSettings avatarUrl={profile.avatarUrl} bannerUrl={profile.bannerUrl} />
@@ -171,13 +251,24 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
             </div>
           </label>
  <label className="block text-xs uppercase text-on-surface-variant sm:col-span-2">
- Biografia do jogador
+ <span className="flex items-center justify-between gap-2">
+ <span>Biografia do jogador</span>
+ <span className={`font-mono text-[11px] normal-case ${bioTooLong ? 'font-semibold text-error' : 'text-text-muted'}`}>
+ {bioLength}/500
+ </span>
+ </span>
  <textarea
- className="input-feudal mt-1 min-h-20"
+ className={`input-feudal mt-1 min-h-20 ${bioTooLong ? 'border-error/70' : ''}`}
  value={bio}
  onChange={(e) => setBio(e.target.value)}
  placeholder="Linhas sobre seu estilo de jogo, juramentos ou linhagem…"
+ aria-invalid={bioTooLong}
  />
+ {bioTooLong ? (
+ <span className="mt-1 block text-[11px] normal-case text-error">
+ Reduza a biografia para até 500 caracteres antes de salvar.
+ </span>
+ ) : null}
  </label>
  </div>
  </SettingsSection>
@@ -222,15 +313,17 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <ToggleSwitch
  checked={notifySessions}
  onChange={setNotifySessions}
- label="Lembrar sessões agendadas e códigos da mesa"
+ label="Sino no aplicativo: lembrar sessões agendadas e códigos da mesa"
  />
  <ToggleSwitch
  checked={notifyChronicle}
  onChange={setNotifyChronicle}
- label="Novidades da crônica e handouts publicados"
+ label="Sino no aplicativo: novidades da crônica e handouts publicados"
  />
  </div>
- <p className="mt-2 text-xs text-on-surface-variant">Envios de e-mail dependem da configuração do servidor em produção.</p>
+ <p className="mt-2 text-xs text-on-surface-variant">
+ Estes controles filtram imediatamente os avisos exibidos no sino e a contagem de não lidos. Envios por e-mail dependem da configuração do servidor em produção.
+ </p>
  </SettingsSection>
 
  <SettingsSection title="Conta">
@@ -270,7 +363,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={saveAccount.isPending || displayName.trim().length < 2 || handle.trim().length < 3}
+ disabled={saveAccount.isPending || Boolean(formInvalidReason)}
  onClick={() => saveAccount.mutate()}
  >
  {saveAccount.isPending ? 'Salvando…' : 'Salvar configurações'}
@@ -285,11 +378,19 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  <div className="mt-3 flex flex-wrap gap-2">
  <button
  type="button"
+ className="btn-primary text-xs"
+ disabled={exportData.isPending}
+ onClick={() => exportData.mutate('complete')}
+ >
+ {exportData.isPending ? 'Gerando pacote…' : 'Baixar dados completos (LGPD)'}
+ </button>
+ <button
+ type="button"
  className="btn-secondary text-xs"
  disabled={exportData.isPending}
- onClick={() => exportData.mutate()}
+ onClick={() => exportData.mutate('summary')}
  >
- {exportData.isPending ? 'Gerando relatório…' : 'Exportar meus dados'}
+ {exportData.isPending ? 'Gerando resumo…' : 'Baixar resumo (TXT)'}
  </button>
  <button
  type="button"

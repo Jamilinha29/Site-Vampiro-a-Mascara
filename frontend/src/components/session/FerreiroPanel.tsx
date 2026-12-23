@@ -134,7 +134,7 @@ export function FerreiroPanel({
   const activeTab: FerreiroTab = tab === 'ferraria' && !canAccessOwnForge ? 'comercio' : tab
 
   return (
-    <section className="mesa-panel flex h-full w-full flex-col p-4">
+    <section className="mesa-panel flex w-full flex-col p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-label-sm text-xs text-secondary uppercase">Ferreiro e Leilão</h2>
@@ -174,7 +174,7 @@ export function FerreiroPanel({
 
       {isLoading ? <p className="mt-3 text-sm text-on-surface-variant">O ferreiro abre a banca…</p> : null}
 
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
+      <div className="mt-3 min-h-0">
         {activeTab === 'comercio' ? (
           <ul className="space-y-2">
             {(data?.commerce ?? []).length === 0 ? (
@@ -292,12 +292,12 @@ export function FerreiroPanel({
                     {auction.leading ? ` · maior: ${auction.leading.amount} ${coinLabel[auction.leading.coin]} — ${auction.leading.displayName}` : ''}
                   </p>
                   {auction.status === 'open' ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className="mt-2 inline-form-row">
                       <input
                         aria-label={`Valor do lance para ${auction.itemName}`}
                         type="number"
                         min={1}
-                        className="input-feudal w-20 py-1 pl-2 text-xs normal-case"
+                        className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-20"
                         value={bidAmountByAuction[auction.id] ?? 1}
                         onChange={(e) =>
                           setBidAmountByAuction((prev) => ({ ...prev, [auction.id]: Math.max(1, Number(e.target.value) || 1) }))
@@ -306,7 +306,7 @@ export function FerreiroPanel({
                       />
                       <select
                         aria-label={`Moeda do lance para ${auction.itemName}`}
-                        className="input-feudal py-1 pl-2 text-xs normal-case"
+                        className="input-feudal w-full py-1 pl-2 text-xs normal-case sm:w-auto sm:min-w-[6rem]"
                         value={bidCoinByAuction[auction.id] ?? 'silver'}
                         onChange={(e) =>
                           setBidCoinByAuction((prev) => ({ ...prev, [auction.id]: e.target.value as CoinCode }))
@@ -319,7 +319,7 @@ export function FerreiroPanel({
                       </select>
                       <button
                         type="button"
-                        className="btn-primary"
+                        className="btn-primary shrink-0 whitespace-nowrap"
                         disabled={!isLive || locked || bid.isPending || withdraw.isPending}
                         onClick={() => bid.mutate(auction.id)}
                       >
@@ -327,7 +327,7 @@ export function FerreiroPanel({
                       </button>
                       <button
                         type="button"
-                        className="btn-secondary"
+                        className="btn-secondary shrink-0 whitespace-nowrap"
                         disabled={!isLive || locked || withdraw.isPending || bid.isPending}
                         onClick={() => withdraw.mutate(auction.id)}
                       >

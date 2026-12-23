@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
-import { api, type CampaignRules } from '../../services/api'
+import { api, ApiError, type CampaignRules } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
@@ -51,15 +51,29 @@ const OPTIONAL_GROUPS = [
 
 function CampaignRulesCard({
  rules,
+ isLoading,
+ isError,
+ errorMessage,
+ onRetry,
  canEdit,
  onAffected,
 }: {
  rules?: CampaignRules
+ isLoading: boolean
+ isError: boolean
+ errorMessage?: string
+ onRetry: () => void
  canEdit: boolean
  onAffected: (rows: Array<{ name: string; reason: string }>) => void
 }) {
  const { push } = useToast()
  const queryClient = useQueryClient()
+ const rulesReady = Boolean(rules && typeof rules.version === 'number' && rules.version > 0 && !isLoading && !isError)
+ const [baseVersion, setBaseVersion] = useState<number | null>(rules?.version ?? null)
+ const [conflictState, setConflictState] = useState<{
+ currentVersion: number
+ currentRules: CampaignRules
+ } | null>(null)
  const [maxLevel, setMaxLevel] = useState(rules?.maxLevel ?? 20)
  const [subclassLevel, setSubclassLevel] = useState(rules?.subclassLevel ?? 5)
  const [secondarySubclassLevel, setSecondarySubclassLevel] = useState(rules?.secondarySubclassLevel ?? 10)
@@ -82,17 +96,23 @@ function CampaignRulesCard({
  const [enabledGroups, setEnabledGroups] = useState<string[]>(
  rules?.enabledOptionalGroups ?? ['Social', 'Ferimentos', 'Sobrenatural', 'Cansaço', 'Mentais', 'Benefícios', 'Posição', 'Movimento'],
  )
+ const formEditable = canEdit && rulesReady && baseVersion != null
 
  function toggleGroup(group: string) {
+ if (!formEditable) return
  setEnabledGroups((prev) => (prev.includes(group) ? prev.filter((g) => g !== group) : [...prev, group]))
  }
 
  const saveRules = useMutation({
  mutationFn: (decision: 'keep-existing' | 'mark-review') => {
+ if (!formEditable || baseVersion == null) {
+ throw new Error('As regras da campanha ainda não foram carregadas com versão válida. Tente novamente antes de salvar.')
+ }
  const safeMax = Math.min(20, Math.max(1, Number.isFinite(maxLevel) ? maxLevel : 20))
  const safeSub1 = Math.min(safeMax, Math.max(1, Number.isFinite(subclassLevel) ? subclassLevel : 5))
  const safeSub2 = Math.min(safeMax, Math.max(safeSub1, Number.isFinite(secondarySubclassLevel) ? secondarySubclassLevel : 10))
  return api.adminSaveRules({
+ expectedVersion: baseVersion,
  maxLevel: safeMax,
  subclassLevel: safeSub1,
  secondarySubclassLevel: safeSub2,
@@ -110,6 +130,8 @@ function CampaignRulesCard({
  })
  },
  onSuccess: async (result) => {
+ setConflictState(null)
+ setBaseVersion(result.rules.version)
  onAffected(result.affected)
  await queryClient.invalidateQueries({ queryKey: ['campaign-rules'] })
  await queryClient.invalidateQueries({ queryKey: ['compendium'] })
@@ -118,11 +140,36 @@ function CampaignRulesCard({
  await queryClient.invalidateQueries({ queryKey: playerQueryKeys.profile })
  push('Regra gravada. As fichas existentes não tiveram nível nem XP alterados.', 'success')
  },
- onError: (error: Error) => push(error.message, 'error'),
+ onError: (error: Error) => {
+ if (error instanceof ApiError && error.status === 409 && error.details && typeof error.details === 'object') {
+ const details = error.details as { currentVersion?: number; currentRules?: CampaignRules }
+ if (typeof details.currentVersion === 'number' && details.currentRules) {
+ setConflictState({
+ currentVersion: details.currentVersion,
+ currentRules: details.currentRules,
+ })
+ }
+ }
+ push(error.message, 'error')
+ },
  })
 
+ const conflictDiffs = conflictState
+ ? ([
+ ['Nível máximo', conflictState.currentRules.maxLevel, maxLevel],
+ ['Subclasse I · nível', conflictState.currentRules.subclassLevel, subclassLevel],
+ ['Subclasse II · nível', conflictState.currentRules.secondarySubclassLevel ?? 10, secondarySubclassLevel],
+ ['XP inicial', conflictState.currentRules.startingXp, startingXp],
+ ['Teto de bronze da loja', conflictState.currentRules.shopBudgetCopper, shopBudgetCopper],
+ ['Permitir nível 0', conflictState.currentRules.allowLevelZero ? 'Sim' : 'Não', allowLevelZero ? 'Sim' : 'Não'],
+ ['Regra de iniciativa', conflictState.currentRules.initiativeRule ?? 'by_class', initiativeRule],
+ ['Ordem de turnos', conflictState.currentRules.combatTurnOrderMode ?? 'alternate_1_1', combatTurnOrderMode],
+ ['Fuso horário', conflictState.currentRules.defaultTimeZone ?? 'America/Sao_Paulo', defaultTimeZone],
+ ] as const).filter(([, serverVal, draftVal]) => String(serverVal) !== String(draftVal))
+ : []
+
  return (
- <section className="card-surface flex h-full flex-col space-y-3 p-5">
+ <section className="card-surface flex flex-col space-y-3 p-5">
  <div className="flex items-center justify-between gap-2">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Regras da campanha</h2>
  {!canEdit ? (
@@ -131,9 +178,85 @@ function CampaignRulesCard({
  </span>
  ) : null}
  </div>
+ {isLoading ? (
+ <div
+ role="status"
+ className="rounded border border-outline-variant/40 bg-surface-container-low/50 p-3 text-xs text-on-surface-variant"
+ >
+ Carregando regras da campanha… Os campos permanecem bloqueados até a confirmação da versão atual.
+ </div>
+ ) : null}
+ {isError ? (
+ <div
+ role="alert"
+ className="space-y-2 rounded border border-error/50 bg-error/10 p-3 text-xs text-on-surface"
+ >
+ <p className="font-semibold text-error">
+ Não foi possível carregar as regras da campanha ({errorMessage || 'serviço temporariamente indisponível'}).
+ </p>
+ <p className="text-on-surface-variant">
+ Os campos e botões de gravação foram bloqueados para evitar sobrescrever a campanha com valores padrão.
+ </p>
+ <button type="button" className="btn-secondary text-xs" onClick={onRetry}>
+ Tentar novamente
+ </button>
+ </div>
+ ) : null}
+ {conflictState ? (
+ <div
+ role="alert"
+ className="space-y-2 rounded border border-secondary/50 bg-secondary/10 p-3 text-xs text-on-surface"
+ >
+ <p className="font-semibold text-secondary">
+ Conflito de versão detectado (servidor na versão {conflictState.currentVersion}). Seu rascunho foi preservado.
+ </p>
+ {conflictDiffs.length > 0 ? (
+ <ul className="space-y-1 text-[11px] text-on-surface-variant">
+ {conflictDiffs.map(([label, srv, drf]) => (
+ <li key={label}>
+ <strong className="text-on-surface">{label}:</strong> servidor = {String(srv)} · seu rascunho = {String(drf)}
+ </li>
+ ))}
+ </ul>
+ ) : (
+ <p className="text-[11px] text-on-surface-variant">
+ Os valores numéricos coincidem com a versão {conflictState.currentVersion}, mas a revisão no servidor avançou.
+ </p>
+ )}
+ <div className="flex flex-wrap gap-2 pt-1">
+ <button
+ type="button"
+ className="btn-secondary text-xs"
+ onClick={() => {
+ setConflictState(null)
+ onRetry()
+ }}
+ >
+ Recarregar versão do servidor
+ </button>
+ <button
+ type="button"
+ className="btn-primary text-xs"
+ onClick={() => {
+ setBaseVersion(conflictState.currentVersion)
+ setConflictState(null)
+ push(`Base atualizada para a versão ${conflictState.currentVersion}. Confira os campos e grave novamente.`, 'info')
+ }}
+ >
+ Adotar versão {conflictState.currentVersion} como base e manter rascunho
+ </button>
+ </div>
+ </div>
+ ) : null}
  <p className="text-sm text-on-surface-variant">
- Versão atual: {rules?.version ?? 1}. Nível máximo {rules?.maxLevel ?? 20}. Subclasse I no nível{' '}
- {rules?.subclassLevel ?? 5}. Subclasse II no nível {rules?.secondarySubclassLevel ?? 10}.
+ {rulesReady && rules ? (
+ <>
+ Versão atual: {rules.version}. Nível máximo {rules.maxLevel}. Subclasse I no nível{' '}
+ {rules.subclassLevel}. Subclasse II no nível {rules.secondarySubclassLevel ?? 10}.
+ </>
+ ) : (
+ 'Versão atual indisponível até o carregamento bem-sucedido.'
+ )}
  </p>
  <div className="grid gap-3 sm:grid-cols-2">
  <label className="text-xs text-on-surface-variant">
@@ -143,7 +266,7 @@ function CampaignRulesCard({
  type="number"
  min={1}
  max={20}
- disabled={!canEdit}
+ disabled={!formEditable}
  value={maxLevel}
  onChange={(event) => setMaxLevel(Number(event.target.value))}
  />
@@ -155,7 +278,7 @@ function CampaignRulesCard({
  type="number"
  min={1}
  max={20}
- disabled={!canEdit}
+ disabled={!formEditable}
  value={subclassLevel}
  onChange={(event) => setSubclassLevel(Number(event.target.value))}
  />
@@ -167,7 +290,7 @@ function CampaignRulesCard({
  type="number"
  min={1}
  max={20}
- disabled={!canEdit}
+ disabled={!formEditable}
  value={secondarySubclassLevel}
  onChange={(event) => setSecondarySubclassLevel(Number(event.target.value))}
  />
@@ -179,7 +302,7 @@ function CampaignRulesCard({
  type="number"
  min={0}
  max={10000}
- disabled={!canEdit}
+ disabled={!formEditable}
  value={startingXp}
  onChange={(event) => setStartingXp(Number(event.target.value))}
  />
@@ -188,7 +311,7 @@ function CampaignRulesCard({
  Época ou filtro do catálogo
  <select
  className="input-feudal mt-1 w-full"
- disabled={!canEdit}
+ disabled={!formEditable}
  value={era}
  onChange={(event) => setEra(event.target.value as NonNullable<CampaignRules['era']>)}
  >
@@ -204,7 +327,7 @@ function CampaignRulesCard({
  type="number"
  min={0}
  max={1000000}
- disabled={!canEdit}
+ disabled={!formEditable}
  value={shopBudgetCopper}
  onChange={(event) => setShopBudgetCopper(Number(event.target.value))}
  />
@@ -214,7 +337,7 @@ function CampaignRulesCard({
  <select
  className="input-feudal mt-1 w-full"
  aria-label="Regra de iniciativa"
- disabled={!canEdit}
+ disabled={!formEditable}
  value={initiativeRule}
  onChange={(event) => setInitiativeRule(event.target.value as 'uniform' | 'by_class')}
  >
@@ -227,7 +350,7 @@ function CampaignRulesCard({
  <select
  className="input-feudal mt-1 w-full"
  aria-label="Ordem de turnos em combate"
- disabled={!canEdit}
+ disabled={!formEditable}
  value={combatTurnOrderMode}
  onChange={(event) => setCombatTurnOrderMode(event.target.value as CombatTurnOrderMode)}
  >
@@ -243,7 +366,7 @@ function CampaignRulesCard({
  <select
  className="input-feudal mt-1 w-full"
  aria-label="Fuso horário padrão da campanha"
- disabled={!canEdit}
+ disabled={!formEditable}
  value={defaultTimeZone}
  onChange={(event) => setDefaultTimeZone(event.target.value)}
  >
@@ -258,7 +381,7 @@ function CampaignRulesCard({
 
  <div className="space-y-2 pt-1 text-xs text-on-surface-variant">
  <ToggleSwitch
- disabled={!canEdit}
+ disabled={!formEditable}
  checked={allowLevelZero}
  onChange={setAllowLevelZero}
  label="Permitir opção de criação iniciante no nível 0"
@@ -276,7 +399,7 @@ function CampaignRulesCard({
  <button
  key={group}
  type="button"
- disabled={!canEdit}
+ disabled={!formEditable}
  onClick={() => toggleGroup(group)}
  className={`tab-feudal px-2.5 py-1 text-[11px] ${
  active ? 'tab-feudal--active' : 'bg-bg-inset/80 text-text-secondary'
@@ -294,7 +417,7 @@ function CampaignRulesCard({
  <button
  type="button"
  className="btn-primary text-xs"
- disabled={saveRules.isPending}
+ disabled={!formEditable || saveRules.isPending}
  onClick={() => saveRules.mutate('keep-existing')}
  >
  Guardar e manter as fichas
@@ -302,7 +425,7 @@ function CampaignRulesCard({
  <button
  type="button"
  className="btn-secondary text-xs"
- disabled={saveRules.isPending}
+ disabled={!formEditable || saveRules.isPending}
  onClick={() => saveRules.mutate('mark-review')}
  >
  Guardar e pedir revisão das afetadas
@@ -381,8 +504,8 @@ export default function AdminCampaignPage() {
  </p>
  </header>
 
- <div className="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(360px,1fr))] items-stretch">
- <section className="card-surface flex h-full flex-col space-y-3 p-5">
+ <div className="mesa-paineis-independentes grid grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(360px,1fr))]">
+ <section className="card-surface flex flex-col space-y-3 p-5">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Novo cartão</h2>
  <div className="grid gap-3 sm:grid-cols-2">
  <select aria-label="Tipo de cartão" className="input-feudal" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
@@ -407,7 +530,7 @@ export default function AdminCampaignPage() {
  </div>
  <textarea
  aria-label="Detalhe do cartão"
- className="input-feudal min-h-24 w-full flex-1"
+ className="input-feudal min-h-24 w-full"
  placeholder="Detalhe"
  value={detail}
  onChange={(event) => setDetail(event.target.value)}
@@ -446,10 +569,14 @@ export default function AdminCampaignPage() {
  )}
  </section>
 
- <div className="flex h-full flex-col">
+ <div className="flex flex-col">
  <CampaignRulesCard
- key={rules.data ? `${rules.data.version}:${rules.data.updatedAt}` : 'loading'}
+ key={rules.data ? `${rules.data.version}:${rules.data.updatedAt}` : rules.isError ? 'error' : 'loading'}
  rules={rules.data}
+ isLoading={rules.isLoading || rules.isFetching}
+ isError={rules.isError}
+ errorMessage={rules.error instanceof Error ? rules.error.message : undefined}
+ onRetry={() => void rules.refetch()}
  canEdit={isAdmin}
  onAffected={setAffected}
  />
@@ -464,10 +591,15 @@ export default function AdminCampaignPage() {
  ) : null}
  </div>
 
- <section className="card-surface flex h-full flex-col space-y-3 p-5">
+ <section className="card-surface flex flex-col space-y-3 p-5">
  <h2 className="text-xs uppercase tracking-wide text-secondary">Segredo por mesa</h2>
  <div className="grid gap-3 sm:grid-cols-2">
- <select className="input-feudal" value={sessionId} onChange={(event) => setSessionId(event.target.value)}>
+ <select
+ aria-label="Selecionar mesa do segredo"
+ className="input-feudal"
+ value={sessionId}
+ onChange={(event) => setSessionId(event.target.value)}
+ >
  <option value="">Mesa</option>
  {(sessions.data ?? []).map((session) => (
  <option key={session.id} value={session.id}>

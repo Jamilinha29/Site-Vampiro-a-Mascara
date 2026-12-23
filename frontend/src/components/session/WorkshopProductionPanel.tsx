@@ -175,7 +175,7 @@ export function WorkshopRecipesView({
                 Artesão:
                 <select
                   aria-label="Selecionar NPC artesão"
-                  className="input-feudal py-1 pl-2 text-xs normal-case"
+                  className="input-feudal w-auto py-1 pl-2 text-xs normal-case"
                   value={activeNpc?.id ?? ''}
                   onChange={(e) => setSelectedNpcId(e.target.value)}
                 >

@@ -16,7 +16,7 @@ Cada provedor resolve **um papel**. Não use Render para e-mail nem Resend para 
 **E-mail em duas camadas:**
 
 1. **Supabase Auth** — confirmação de cadastro, reset de senha (se ligados no painel **Authentication**). Não usa Resend.
-2. **Resend** — mensagens **da aplicação Beladona** enviadas pelo backend. Sem `RESEND_API_KEY`, essas rotas não enviam correio (hoje `registrations` ainda responde 501 até o fluxo completo).
+2. **Resend** — mensagens **da aplicação Beladona** enviadas pelo backend. Sem `RESEND_API_KEY`, essas rotas operam de forma degradada sem envio de e-mail transacional.
 
 **Hospedagem da API em duas opções (escolha uma):**
 
@@ -34,7 +34,7 @@ Esta tabela descreve **o que o repositório faz de fato** em cada ambiente — u
 | Ambiente | Front (SPA) | API (Express) | Como a API sobe | Onde ficam as env da API |
 |----------|-------------|---------------|-----------------|---------------------------|
 | **Local** `npm run dev` + `npm run dev:api` | `localhost:5173` (Vite) | `localhost:4000` | `backend/src/index.ts` faz `app.listen` (`RUN_STANDALONE` implícito) | `.env` na **raiz** do repo |
-| **Local** `npm run dev:all` | Idem | Idem | Idem | `.env` na raiz |
+| **Local** `npm run dev:all` | Idem | Idem | Idem (runner zero-dependência `scripts/dev-all.mjs`) | `.env` na raiz |
 | **Docker dev** `npm run docker:dev` | `localhost:5173` | `localhost:4000` | Container `api` → `npm run dev -w backend` (`compose.yaml`) | `compose.yaml` (mínimo); estenda com `.env` se precisar Supabase |
 | **Docker prod** `npm run docker:prod` | `localhost:8080` (nginx) | Interna (`api:4000`, via proxy nginx) | Container `api` (`USER node`) → `node backend/dist/index.js` (`Dockerfile.backend.prod`) | `compose.prod.yaml` → `env_file: .env` |
 | **Produção A** Vercel (raiz do repo) | `https://seu-dominio/` (arquivos em `frontend/dist`) | **Mesmo domínio**, serverless | `api/index.ts` → Express direto (`VERCEL` → sem `listen` em `backend/src/index.ts`) | Vercel → **Environment Variables** (servem build **e** função `api/`) |
@@ -191,7 +191,9 @@ npm run dev:all
 
 ## 2) Migrações — aplicar schema no Supabase
 
-Fonte oficial de schema: **`supabase/migrations/`** — aplicada com `supabase db push` e pelo workflow **Supabase migrate** no push ao `main`.
+Fonte oficial de schema: **`supabase/migrations/`** — aplicada com `supabase db push` e pelo job `supabase-migrate` do workflow **CI & Deploy Pipeline** (`.github/workflows/ci.yml`) no push ao `main`.
+
+> **Migração mais recente (`20261223120000_revision_sync_ratelimit_and_session_modality.sql`):** estritamente aditiva e idempotente — sincroniza `DocumentosCampanha.revision` com `payload->>'revision'` na RPC CAS (`beladona_upsert_campaign_document`, R03), blinda `beladona_check_rate_limit` contra resets concorrentes e adiciona as colunas `modalidade` (`'online' | 'presencial'`) e `retroactive_record` em `SessoesAgendadas` (R37–R38).
 
 ### 2.A) Manual no painel (primeira vez ou emergência)
 
@@ -285,6 +287,7 @@ Adicione para **Production** (e **Preview** se quiser branch de teste):
 | `SUPABASE_URL` | URL do projeto | Igual ao `.env` |
 | `SUPABASE_ANON_KEY` | Anon key | Login JWT |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service role | Só backend serverless |
+| `CREATION_ROLL_SECRET` | Segredo HMAC `>= 32` bytes aleatórios | **Recomendado/obrigatório em serverless** — assina tokens únicos de rolagem na criação de personagem entre instâncias |
 | `CORS_ORIGIN` | `https://seu-projeto.vercel.app` ou domínio custom | Sem barra no final |
 | `ALLOW_DEV_AUTH` | `false` | Produção |
 | `VITE_API_URL` | *(deixe vazio)* | API na mesma origem (`/api/v1/...`) |
@@ -293,6 +296,8 @@ Adicione para **Production** (e **Preview** se quiser branch de teste):
 | `RESEND_FROM` | opcional | Ex.: `Beladona <onboarding@resend.dev>` |
 
 Marque **Sensitive** nas chaves secretas.
+
+> **PDF A4 na Vercel (`api/index.ts`):** em ambiente serverless (`VERCEL=1`), o backend usa `@sparticuz/chromium` automaticamente e resolve os ornamentos `/Impressão_A4/*.png` em memória no servidor (`characterSheetPdf.ts`). Certifique-se de que os PNGs de `frontend/public/Impressão_A4/` estejam acessíveis no bundle da função (`vercel.json` `includeFiles` ou `backend/dist/assets/Impressão_A4`).
 
 ### 3.3) Redeploy
 
@@ -333,7 +338,7 @@ Use **apenas** se escolheu a **opção B** da tabela acima (API fora da Vercel).
 
 1. **Blueprints** → **New Blueprint Instance** → conecte o repo → selecione `infrastructure/render.yaml`.
 2. Ou **New** → **Web Service** → Docker → aponte para `docker/Dockerfile.backend.prod`.
-3. **Environment** → adicione as mesmas vars da API (`SUPABASE_*`, `CORS_ORIGIN`, `RUN_STANDALONE=true`, `ALLOW_DEV_AUTH=false`, `RESEND_*`).
+3. **Environment** → adicione as mesmas vars da API (`SUPABASE_*`, `CREATION_ROLL_SECRET`, `CORS_ORIGIN`, `RUN_STANDALONE=true`, `ALLOW_DEV_AUTH=false`, `RESEND_*`). A imagem `docker/Dockerfile.backend.prod` já inclui Chromium (`CHROMIUM_PATH=/usr/bin/chromium`), fontes Noto e os ornamentos `frontend/public/Impressão_A4` para exportação de fichas A4 em PDF.
 4. Copie a URL pública (ex.: `https://beladona-api.onrender.com`).
 
 **Onde (Vercel):** defina `VITE_API_URL=https://beladona-api.onrender.com` e redeploy do front.
@@ -370,7 +375,7 @@ Projetos **free** do Supabase podem **pausar** após período sem uso (~7 dias s
 2. **Run workflow** → escolha branch `main` → **Run workflow**.
 3. Abra a execução → step **Supabase Free keepalive**:
    - Verde = ping aceito (códigos HTTP 200 ou 401 são considerados OK — significa que o projeto respondeu e **não está pausado**; 404 agora falha o workflow).
-   - Amarelo com mensagem “Defina SUPABASE_URL…” = faltam secrets.
+   - Verde com mensagem `"SUPABASE_URL/SUPABASE_ANON_KEY não configurados — passo ignorado."` = faltam secrets.
 
 ### 5.3) Confirmar no Supabase
 
@@ -507,18 +512,23 @@ Sem `RESEND_API_KEY`, a API simplesmente não envia esses e-mails (não quebra l
 
 | Workflow | Quando | Secrets? | O que faz |
 |----------|--------|----------|-----------|
-| **CI** (`ci.yml`) | Push/PR em `main` | Só p/ `supabase-migrate` | `verify`, `frontend`, `backend`, `docker-test` e `supabase-migrate` |
+| **CI & Deploy Pipeline** (`ci.yml`) | Push/PR em `main` | Só p/ `supabase-migrate` | `verify` (`verify:git`, `pack:clean -- --dry-run`, `npm audit`), `frontend` (+ `verify:bundle`), `backend`, `docker-test` e `supabase-migrate` |
 | **Ops & Keepalive** (`ops.yml`) | Cron 6h | `SUPABASE_*`, `HEALTH_URL`, `READY_URL`, `SITE_URL` opcionais | Saúde + anti-pausa |
-| **Disaster Backup** (`disaster-backup.yml`) | Cron diário | `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `BELADONA_BACKUP_KEY` | Exportação criptografada (`BLD2` scrypt + AES-256-GCM) publicada junto com `latest-manifest.json` como GitHub Actions Artifact (retenção 30 dias) |
+| **Disaster Backup** (`disaster-backup.yml`) | Cron diário | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (ou `SUPABASE_SERVICE_ROLE_KEY`), `BELADONA_BACKUP_KEY` | Exportação criptografada (`BLD2` scrypt + AES-256-GCM) publicada junto com `latest-manifest.json` como GitHub Actions Artifact (retenção 30 dias) |
+| **Auto Update Dependencies** (`auto-update.yml`) | Semanal (seg. 11:00 UTC) | `GITHUB_TOKEN` automático | Atualiza dependências compatíveis nos workspaces e abre PR somente se `lint`, `build:vercel`, `verify:git`, `verify:bundle`, `pack:clean -- --dry-run` e `test:ci` passarem |
 
 **Vercel:** deploy do site/API ao conectar o repo (automático via integração Git da Vercel).
 
-Antes do primeiro deploy, rode localmente o mesmo que o CI:
+Antes do primeiro deploy, rode localmente os mesmos portões de qualidade do CI:
 
 ```powershell
-npm run test:ci
+npm run verify:git
+npm run pack:clean -- --dry-run
 npm run lint
-npm run build
+npm run build:vercel
+npm run verify:bundle
+npm run test:ci
+npm run verify:pdf
 ```
 
 ---
@@ -570,7 +580,7 @@ Variáveis vêm do `.env` na raiz ou do `compose` — mesmas chaves `SUPABASE_*`
 3. **GitHub Secrets:** migrate + keepalive + (opcional) monitor.
 4. **Vercel:** raiz do repo + env vars + redeploy.
 5. **Testes:** `/health`, login, catálogo `/api/v1/catalog/clans`.
-6. **Actions:** **Supabase keepalive** e **Monitor** manual uma vez; confira **CI** verde no `main`.
+6. **Actions:** execute **Ops & Keepalive** e **Disaster Backup** manualmente uma vez; confira **CI & Deploy Pipeline** verde no `main`.
 7. **Resend** (se e-mail): chave + domínio.
 8. **Render:** só se API fora da Vercel.
 
@@ -586,12 +596,15 @@ Variáveis vêm do `.env` na raiz ou do `compose` — mesmas chaves `SUPABASE_*`
 | `frontend/src/services/api.ts` | `VITE_API_URL` + chamadas `/api/v1/...` |
 | `frontend/vite.config.ts` | Proxy `/api` → `:4000` só em **dev** |
 | `infrastructure/render.yaml` | Blueprint API Docker (`RUN_STANDALONE=true`) |
-| `docker/Dockerfile.backend.prod` | API produção Render/Docker (`USER node`, `node backend/dist/index.js`) |
-| `compose.yaml` / `compose.prod.yaml` | API + front em Docker local |
-| `docker/nginx.conf` | SPA estática com proxy `/api/`, `/health` e `/ready` → `api:4000` |
-| `.github/workflows/ci.yml` | Lint, build, testes, Docker test e `supabase-migrate` no `main` |
+| `docker/Dockerfile.backend.prod` | API produção Render/Docker (`USER node`, Chromium em `CHROMIUM_PATH=/usr/bin/chromium`, ornamentos `Impressão_A4`, `node backend/dist/index.js`) |
+| `compose.yaml` / `compose.prod.yaml` / `compose.test.yaml` | API + front + testes em Docker local |
+| `docker/nginx.conf` | SPA estática com proxy `/api/` (compatível com SSE), `/health` e `/ready` → `api:4000` |
+| `.github/workflows/ci.yml` | Lint, build, `verify:git`, `verify:bundle`, `pack:clean -- --dry-run`, testes, Docker test e `supabase-migrate` no `main` |
 | `.github/workflows/ops.yml` | Saúde (`HEALTH_URL`/`READY_URL`/`SITE_URL`) + ping anti-pausa Supabase |
 | `.github/workflows/disaster-backup.yml` | Exportação criptografada (`AES-256-GCM`) e artifact |
+| `.github/workflows/auto-update.yml` | Atualização semanal validada de dependências via PR |
+| `scripts/dev-all.mjs` | Runner local zero-dependência para subir API + Vite (`npm run dev:all`) |
+| `scripts/pack-clean.mjs` | Empacotamento limpo por allowlist explícita (`npm run pack:clean`) |
+| `scripts/verify-a4-pdf-chromium.mjs` | Validação real em Chromium da ficha A4 Valdombra nos 3 temas (`npm run verify:pdf`) |
 | `supabase/migrations/` | SQL versionado (Postgres) |
-| `compose.prod.yaml`, `docker/*` | Docker produção |
 | `.env.example` | Modelo local |

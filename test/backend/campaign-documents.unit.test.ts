@@ -21,11 +21,28 @@ afterEach(() => {
 })
 
 describe('chooseDocument', () => {
-  it('keeps the copy that has records when the other is empty', () => {
-    const local = { updatedAt: '2026-11-18T00:00:00.000Z', revision: 1, body: [{ email: 'a@b.c' }] }
-    const remote = { updatedAt: '2026-11-18T01:00:00.000Z', revision: 2, body: [] }
-    expect(chooseDocument(local, remote)).toBe(local)
+  it('R03: aplica a revisão válida mais nova mesmo quando zera a lista (rev 11 com dados -> rev 12 vazia)', () => {
+    const local = { updatedAt: '2026-11-18T00:00:00.000Z', revision: 11, body: [{ email: 'a@b.c' }] }
+    const remote = { updatedAt: '2026-11-18T01:00:00.000Z', revision: 12, body: [] }
+    expect(chooseDocument(local, remote)).toBe(remote)
     expect(documentWeight(remote.body)).toBe(0)
+  })
+
+  it('R03: revisão monotônica maior vence nos dois sentidos mesmo com array vazio [] ou objeto vazio {}', () => {
+    const localNewerEmpty = { updatedAt: '2026-11-18T00:00:00.000Z', revision: 15, body: [] }
+    const remoteOlderFull = { updatedAt: '2026-11-18T05:00:00.000Z', revision: 14, body: [{ id: 'stale' }] }
+    expect(chooseDocument(localNewerEmpty, remoteOlderFull)).toBe(localNewerEmpty)
+
+    const localObj = { updatedAt: '2026-11-18T00:00:00.000Z', revision: 4, body: { alice: { coins: 10 } } }
+    const remoteEmptyObj = { updatedAt: '2026-11-18T01:00:00.000Z', revision: 5, body: {} }
+    expect(chooseDocument(localObj, remoteEmptyObj)).toBe(remoteEmptyObj)
+    expect(documentWeight(remoteEmptyObj.body)).toBe(0)
+  })
+
+  it('preserva a cópia com registros quando a revisão está empatada e a outra está vazia', () => {
+    const local = { updatedAt: '2026-11-18T00:00:00.000Z', revision: 1, body: [{ email: 'a@b.c' }] }
+    const remote = { updatedAt: '2026-11-18T01:00:00.000Z', revision: 1, body: [] }
+    expect(chooseDocument(local, remote)).toBe(local)
   })
 
   it('keeps the newer copy when both have records', () => {
@@ -124,5 +141,33 @@ describe('chooseDocument', () => {
     expect(sqlNoComments).not.toMatch(/on conflict\s*\(\s*id\s*\)/i)
     expect(sql).toMatch(/errcode\s*=\s*'PT409'/i)
     expect(sql).toMatch(/grant execute on function public\.beladona_upsert_campaign_document/i)
+  })
+
+  it('R03 + R37/R38: migração 20261223120000 protege CAS, rate-limit concorrente com LOOP e colunas modalidade/retroactive_record', () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261223120000_revision_sync_ratelimit_and_session_modality.sql'),
+      'utf8',
+    )
+    const sqlNoComments = sql.replace(/--.*$/gm, '')
+
+    // 1) Upsert CAS com sincronia de revision e sem 42702
+    expect(sql).toMatch(/create or replace function public\.beladona_upsert_campaign_document/i)
+    expect(sql.match(/#variable_conflict use_column/gi)?.length ?? 0).toBeGreaterThanOrEqual(2)
+    expect(sqlNoComments).toMatch(/on conflict do nothing/i)
+    expect(sqlNoComments).not.toMatch(/on conflict\s*\(\s*id\s*\)/i)
+    expect(sql).toMatch(/errcode\s*=\s*'PT409'/i)
+    expect(sql).toMatch(/jsonb_set\(p_payload,\s*'\{revision\}'/i)
+    expect(sql).toMatch(/grant execute on function public\.beladona_upsert_campaign_document\(text,\s*jsonb,\s*bigint\)\s*to service_role/i)
+
+    // 2) Rate-limit resiliente a DELETE concorrente com LOOP + FOR UPDATE
+    expect(sql).toMatch(/create or replace function public\.beladona_check_rate_limit/i)
+    expect(sqlNoComments).toMatch(/\bloop\b[\s\S]*\bfor update\b[\s\S]*\bexit when found\s*;[\s\S]*\bend loop\s*;/i)
+    expect(sql).toMatch(/grant execute on function public\.beladona_check_rate_limit\(text,\s*bigint,\s*integer\)\s*to service_role/i)
+
+    // 3) Colunas aditivas modalidade e retroactive_record em SessoesAgendadas
+    expect(sql).toMatch(/'SessoesAgendadas'/i)
+    expect(sql).toMatch(/add column if not exists modalidade text not null default/i)
+    expect(sql).toMatch(/add column if not exists retroactive_record boolean not null default false/i)
+    expect(sql).toMatch(/modalidade in \(''online'',\s*''presencial''\)/i)
   })
 })

@@ -304,8 +304,8 @@ export default function AdminDownloadsPage() {
  ))}
  </div>
 
- <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 lg:items-stretch">
- <section className="admin-form-panel admin-form-panel--compact flex h-full flex-col">
+ <div className="mesa-paineis-independentes grid gap-4 lg:grid-cols-2">
+ <section className="admin-form-panel admin-form-panel--compact flex flex-col">
  <header className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-label-sm text-xs text-secondary uppercase">
  {editingId ? 'Editar arquivo' : 'Novo arquivo'}
@@ -358,10 +358,10 @@ export default function AdminDownloadsPage() {
  </label>
  ) : null}
 
- <label className="flex flex-1 flex-col text-xs uppercase text-on-surface-variant">
+ <label className="block text-xs uppercase text-on-surface-variant">
  Descrição
  <textarea
- className="input-feudal textarea-compact mt-1 flex-1 normal-case"
+ className="input-feudal textarea-compact mt-1 min-h-24 w-full normal-case"
  value={description}
  onChange={(e) => setDescription(e.target.value)}
  />
@@ -494,7 +494,7 @@ export default function AdminDownloadsPage() {
  </div>
  </section>
 
- <section className="admin-form-panel flex h-full min-h-[22rem] flex-col">
+ <section className="admin-form-panel flex flex-col">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="font-label-sm text-xs text-secondary uppercase">Arquivos cadastrados</h2>
  {category === 'sheets' ? (
