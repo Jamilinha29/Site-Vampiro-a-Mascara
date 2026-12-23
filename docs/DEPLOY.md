@@ -411,13 +411,16 @@ Workflow: `.github/workflows/ops.yml` (a cada **6 horas**).
 
 **Onde:** GitHub → **Settings** → **Secrets and variables** → **Actions**
 
-| Secret | Exemplo de valor |
-|--------|-------------------|
-| `HEALTH_URL` | `https://seu-app.vercel.app/health` |
-| `READY_URL` | `https://seu-app.vercel.app/ready` |
-| `SITE_URL` | `https://seu-app.vercel.app/` |
+O monitor checa `/health` e `/ready` da **mesma API usada pelo frontend** (`VITE_API_URL`, hoje o Render).
+Por padrão usa `https://beladona-api.onrender.com`; para trocar, crie a **variável** (não secret) `API_BASE_URL`
+em **Variables**. Os antigos secrets `HEALTH_URL`/`READY_URL` não são mais lidos e podem ser apagados
+(apontavam para a função serverless da Vercel, cujo `/ready` falha por falta de chave Supabase válida lá).
 
-Se a API estiver só no Render: `HEALTH_URL=https://beladona-api.onrender.com/health` e `SITE_URL` continua sendo a Vercel.
+| Nome | Tipo | Exemplo de valor |
+|------|------|-------------------|
+| `API_BASE_URL` | Variable (opcional) | `https://beladona-api.onrender.com` |
+| `SITE_URL` | Secret | `https://seu-app.vercel.app/` |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | Secret | keepalive do Supabase Free |
 
 ### 6.2) Testar
 

@@ -3,7 +3,11 @@ name: Ops & Keepalive
 permissions:
   contents: read
 
-# Unifica monitoramento de saúde (Vercel) e keepalive do Supabase Free sem excesso de execuções.
+# Unifica monitoramento de saúde da API (Render), do site (Vercel) e keepalive do Supabase Free.
+# A SPA em produção consome a API do Render (VITE_API_URL), então é ela que deve ser monitorada.
+# Para trocar o alvo sem editar este arquivo, defina a *variável* de repositório API_BASE_URL
+# (Settings → Secrets and variables → Actions → Variables). Os antigos secrets HEALTH_URL/READY_URL
+# apontavam para a função serverless da Vercel (não usada pelo frontend) e não são mais lidos.
 on:
   schedule:
     - cron: '0 */6 * * *'
@@ -12,6 +16,9 @@ on:
 concurrency:
   group: beladona-ops
   cancel-in-progress: false
+
+env:
+  API_BASE_URL: ${{ vars.API_BASE_URL || 'https://beladona-api.onrender.com' }}
 
 jobs:
   health-and-keepalive:
@@ -30,31 +37,40 @@ jobs:
           code=$(curl -sS -o /tmp/supabase.txt -w '%{http_code}' --max-time 25 --retry 2 --retry-delay 3 --retry-all-errors \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            "$SUPABASE_URL/rest/v1/")
+            "$SUPABASE_URL/rest/v1/") || code=000
           echo "HTTP $code"
-          test "$code" = "200" -o "$code" = "401" || { cat /tmp/supabase.txt; exit 1; }
+          if [ "$code" != "200" ] && [ "$code" != "401" ]; then
+            cat /tmp/supabase.txt 2>/dev/null || true
+            echo "::error title=Supabase keepalive::Supabase REST respondeu HTTP $code (verifique SUPABASE_URL e se o projeto não foi pausado)."
+            exit 1
+          fi
 
-      - name: API health
+      # Render Free hiberna após ~15 min sem tráfego; a primeira requisição pode levar até ~60s (cold start).
+      - name: API health (acorda o Render)
         if: ${{ !cancelled() }}
-        env:
-          HEALTH_URL: ${{ secrets.HEALTH_URL }}
         run: |
-          if [ -z "$HEALTH_URL" ]; then echo "HEALTH_URL não configurado — passo ignorado."; exit 0; fi
-          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 30 --retry 2 --retry-delay 3 --retry-all-errors "$HEALTH_URL")
+          url="$API_BASE_URL/health"
+          echo "Alvo: $url"
+          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 90 --retry 3 --retry-delay 10 --retry-all-errors "$url") || code=000
           echo "HTTP $code"
-          test "$code" = "200" || { cat /tmp/health.json; exit 1; }
-          grep -q '"ok":true' /tmp/health.json
+          cat /tmp/health.json 2>/dev/null || true; echo
+          if [ "$code" != "200" ] || ! grep -q '"ok":true' /tmp/health.json; then
+            echo "::error title=API health::$url respondeu HTTP $code."
+            exit 1
+          fi
 
-      - name: API ready
+      - name: API ready (Supabase + schema)
         if: ${{ !cancelled() }}
-        env:
-          READY_URL: ${{ secrets.READY_URL }}
         run: |
-          if [ -z "$READY_URL" ]; then echo "READY_URL não configurado — passo ignorado."; exit 0; fi
-          code=$(curl -sS -o /tmp/ready.json -w '%{http_code}' --max-time 30 --retry 2 --retry-delay 5 --retry-all-errors "$READY_URL")
+          url="$API_BASE_URL/ready"
+          echo "Alvo: $url"
+          code=$(curl -sS -o /tmp/ready.json -w '%{http_code}' --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors "$url") || code=000
           echo "HTTP $code"
-          test "$code" = "200" || { cat /tmp/ready.json; exit 1; }
-          grep -q '"ok":true' /tmp/ready.json
+          cat /tmp/ready.json 2>/dev/null || true; echo
+          if [ "$code" != "200" ] || ! grep -q '"ok":true' /tmp/ready.json; then
+            echo "::error title=API ready::$url respondeu HTTP $code. A API não consegue falar com o Supabase (chave SUPABASE_SECRET_KEY/SERVICE_ROLE inválida no provedor dessa URL ou schema ausente)."
+            exit 1
+          fi
 
       - name: Site (SPA)
         if: ${{ !cancelled() }}
@@ -62,6 +78,9 @@ jobs:
           SITE_URL: ${{ secrets.SITE_URL }}
         run: |
           if [ -z "$SITE_URL" ]; then echo "SITE_URL não configurado — passo ignorado."; exit 0; fi
-          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 --retry 2 --retry-delay 3 --retry-all-errors "$SITE_URL")
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 --retry 2 --retry-delay 3 --retry-all-errors "$SITE_URL") || code=000
           echo "HTTP $code"
-          test "$code" = "200"
+          if [ "$code" != "200" ]; then
+            echo "::error title=Site::$SITE_URL respondeu HTTP $code."
+            exit 1
+          fi

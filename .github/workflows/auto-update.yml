@@ -69,6 +69,9 @@ jobs:
           git add package.json frontend/package.json backend/package.json package-lock.json
           git commit -m "chore(deps): atualiza pacotes compatíveis via PR"
           git push origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" \
+          if ! gh pr create --base main --head "$BRANCH" \
             --title "chore(deps): atualização semanal de dependências" \
-            --body "Atualização compatível validada por lint, build, verify:git, verify:bundle, pack:clean (--dry-run) e test:ci. Revise o diff antes de realizar o merge."
+            --body "Atualização compatível validada por lint, build, verify:git, verify:bundle, pack:clean (--dry-run) e test:ci. Revise o diff antes de realizar o merge."; then
+            # Causa comum: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" desativado.
+            echo "::warning title=Auto Update::Não foi possível abrir o PR automaticamente. Ative 'Allow GitHub Actions to create and approve pull requests' em Settings → Actions → General, ou abra manualmente: https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}"
+          fi

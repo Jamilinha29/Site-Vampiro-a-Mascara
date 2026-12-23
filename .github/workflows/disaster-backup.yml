@@ -39,6 +39,22 @@ jobs:
 
       - run: npm ci
 
+      - name: Validar credenciais do Supabase antes do export
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          code=$(curl -sS -o /tmp/probe.json -w '%{http_code}' --max-time 30 --retry 2 --retry-delay 5 --retry-all-errors \
+            -H "apikey: $SUPABASE_SECRET_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+            "$SUPABASE_URL/rest/v1/MetadadosBackup?select=id&limit=1") || code=000
+          echo "HTTP $code"
+          if [ "$code" != "200" ]; then
+            cat /tmp/probe.json 2>/dev/null || true; echo
+            echo "::error title=Backup::Supabase recusou a chave (HTTP $code). Atualize o secret SUPABASE_SECRET_KEY no GitHub com a chave sb_secret_ atual (Supabase → Project Settings → API Keys) e confira SUPABASE_URL."
+            exit 1
+          fi
+
       - name: Export encrypted backup and verify manifest
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
