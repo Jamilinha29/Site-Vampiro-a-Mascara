@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   draftToReferencePayload,
   extractCompendiumFromGrid,
@@ -55,6 +55,16 @@ const KINDS: readonly KindDef[] = [
 ] as const
 
 const KIND_BY_ID = new Map<string, KindDef>(KINDS.map((item) => [item.id, item]))
+
+const UTILITY_ITEMS: ReadonlyArray<{
+  id: 'destinations' | 'clan_weapons' | 'recipes'
+  label: string
+  icon: string
+}> = [
+  { id: 'destinations', label: 'Conferir destinos', icon: 'fact_check' },
+  { id: 'clan_weapons', label: 'Armas de Clã', icon: 'swords' },
+  { id: 'recipes', label: 'Receitas de Ofícios', icon: 'handyman' },
+]
 
 const KIND_GROUPS: ReadonlyArray<{ title: string; ids: readonly string[] }> = [
   { title: 'Origens', ids: ['race', 'vampire_clan', 'bloodline', 'mortal_order'] },
@@ -209,8 +219,10 @@ function summarizeRowMetadata(kind: string, row: ReferenceEntry): string[] {
 
 export default function AdminReferencePage() {
   const qc = useQueryClient()
-  const [viewMode, setViewMode] = useState<'catalog' | 'recipes' | 'clan_weapons'>('catalog')
+  const [viewMode, setViewMode] = useState<'catalog' | 'destinations' | 'clan_weapons' | 'recipes'>('catalog')
   const [kind, setKind] = useState<string>(KINDS[0].id)
+  const [selectionSeq, setSelectionSeq] = useState(0)
+  const contentTopRef = useRef<HTMLDivElement | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft())
   const [preview, setPreview] = useState<Draft[] | null>(null)
   const [previewRejections, setPreviewRejections] = useState<Array<{ line: number; message: string }>>([])
@@ -235,6 +247,73 @@ export default function AdminReferencePage() {
   const [destinationAudit, setDestinationAudit] = useState<DestinationRow[] | null>(null)
   const [auditingDestinations, setAuditingDestinations] = useState(false)
   const meta = KIND_BY_ID.get(kind) ?? KINDS[0]
+  const activeSectionLabel =
+    viewMode === 'destinations'
+      ? 'Conferir destinos'
+      : viewMode === 'clan_weapons'
+        ? 'Armas de Clã'
+        : viewMode === 'recipes'
+          ? 'Receitas de Ofícios'
+          : meta.label
+
+  useEffect(() => {
+    if (selectionSeq === 0) return
+    const el = contentTopRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const viewportHeight = window.innerHeight || 0
+    const outOfTopView = rect.top < 64 || (viewportHeight > 0 && rect.top > viewportHeight * 0.45)
+    if (outOfTopView && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [selectionSeq])
+
+  function runDestinationAudit() {
+    setAuditingDestinations(true)
+    setMessage(null)
+    void Promise.all(
+      KINDS.map(async (item) => {
+        const rows = await api.adminListReference(item.id)
+        return rows.map((row) => ({
+          id: row.id,
+          kind: item.id,
+          name: row.name,
+          itemKey: row.itemKey,
+          status: row.status,
+          updatedAt: row.updatedAt,
+          metadata: row.metadata,
+        }))
+      }),
+    )
+      .then((groups) => setDestinationAudit(groups.flat()))
+      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Falha ao conferir destinos.'))
+      .finally(() => setAuditingDestinations(false))
+  }
+
+  function selectCatalogKind(nextKind: string) {
+    setViewMode('catalog')
+    setKind(nextKind)
+    setPreview(null)
+    setPreviewRejections([])
+    setWorkbookPreview(null)
+    setShowRemovedList(false)
+    setDraft(emptyDraft())
+    setMessage(null)
+    setSavedQuery('')
+    setGroupFilter('')
+    setStatusFilter('')
+    setEditingSavedId(null)
+    setSelectionSeq((seq) => seq + 1)
+  }
+
+  function selectUtilityView(nextView: 'destinations' | 'clan_weapons' | 'recipes') {
+    setViewMode(nextView)
+    setMessage(null)
+    setSelectionSeq((seq) => seq + 1)
+    if (nextView === 'destinations' && !auditingDestinations) {
+      runDestinationAudit()
+    }
+  }
 
   const list = useQuery({
     queryKey: ['admin-reference', kind],
@@ -614,56 +693,13 @@ export default function AdminReferencePage() {
           <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
             <span>Compêndio</span>
             <span aria-hidden="true">›</span>
-            <span className="font-medium text-accent-gold">{meta.label}</span>
+            <span className="font-medium text-accent-gold">{activeSectionLabel}</span>
           </div>
           <h1 className="mt-1 font-headline-lg text-2xl text-text-primary">Compêndio · Catálogos</h1>
           <p className="mt-1 text-sm text-text-secondary">
             {KINDS.length} catálogos. A aba da planilha é a origem; o tipo alimenta a tela; a entidade da campanha guarda publicação, estoque e a cena. Sincronize com prévia antes de gravar.
           </p>
         </div>
-        <button
-          type="button"
-          className={viewMode === 'recipes' ? 'btn-primary shrink-0 text-xs' : 'btn-secondary shrink-0 text-xs'}
-          onClick={() => setViewMode((m) => (m === 'recipes' ? 'catalog' : 'recipes'))}
-        >
-          <span className="material-symbols-outlined text-sm" aria-hidden="true">handyman</span>
-          {viewMode === 'recipes' ? 'Voltar aos Catálogos' : 'Receitas de Ofícios'}
-        </button>
-        <button
-          type="button"
-          className={`shrink-0 text-xs ${viewMode === 'clan_weapons' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setViewMode((cur) => (cur === 'clan_weapons' ? 'catalog' : 'clan_weapons'))}
-        >
-          <span className="material-symbols-outlined text-sm" aria-hidden="true">swords</span>
-          {viewMode === 'clan_weapons' ? 'Voltar aos Catálogos' : 'Armas de Clã'}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary shrink-0 text-xs"
-          disabled={auditingDestinations}
-          onClick={() => {
-            setAuditingDestinations(true)
-            void Promise.all(
-              KINDS.map(async (item) => {
-                const rows = await api.adminListReference(item.id)
-                return rows.map((row) => ({
-                  id: row.id,
-                  kind: item.id,
-                  name: row.name,
-                  itemKey: row.itemKey,
-                  status: row.status,
-                  updatedAt: row.updatedAt,
-                  metadata: row.metadata,
-                }))
-              }),
-            )
-              .then((groups) => setDestinationAudit(groups.flat()))
-              .catch((err: unknown) => setMessage(err instanceof Error ? err.message : 'Falha ao conferir destinos.'))
-              .finally(() => setAuditingDestinations(false))
-          }}
-        >
-          {auditingDestinations ? 'Conferindo…' : 'Conferir destinos'}
-        </button>
         <button
           type="button"
           className="btn-secondary shrink-0 text-xs"
@@ -675,75 +711,59 @@ export default function AdminReferencePage() {
         </button>
       </header>
 
-      {destinationAudit ? (
-        <section className="mesa-panel space-y-3 p-4" aria-label="Conferir destinos">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-serif text-lg text-text-primary">Destinos dos registros já importados</h2>
-            <button type="button" className="btn-secondary text-xs" onClick={() => setDestinationAudit(null)}>
-              Fechar
-            </button>
-          </div>
-          <p className="text-xs text-text-secondary">
-            A contagem restrita fica neste painel. Abrir o cadastro não publica nem duplica o registro.
-            {` Restritos: ${destinationAudit.filter((row) => destinationState(row).state === 'Restrito').length}.`}
-          </p>
-          <div className="max-h-80 overflow-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="text-text-muted">
-                  <th className="py-1 pr-2">Origem</th>
-                  <th className="py-1 pr-2">Chave</th>
-                  <th className="py-1 pr-2">Situação</th>
-                  <th className="py-1 pr-2">Destinos</th>
-                  <th className="py-1">Cadastro</th>
-                </tr>
-              </thead>
-              <tbody>
-                {destinationAudit.slice(0, 80).map((row) => {
-                  const verdict = destinationState(row)
-                  return (
-                    <tr key={`${row.kind}:${row.id ?? row.name}`} className="border-t border-border-subtle">
-                      <td className="py-1 pr-2">{String(row.metadata?.originSheet ?? row.kind)}</td>
-                      <td className="py-1 pr-2">{row.itemKey || row.name}</td>
-                      <td className="py-1 pr-2" title={verdict.reason}>
-                        {verdict.state}
-                      </td>
-                      <td className="py-1 pr-2">{expectedDestinations(row.kind, row.metadata).join(' · ')}</td>
-                      <td className="py-1">
-                        <button
-                          type="button"
-                          className="underline"
-                          onClick={() => {
-                            setKind(row.kind)
-                            setDestinationAudit(null)
-                          }}
-                        >
-                          Abrir
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          {destinationAudit.length > 80 ? (
-            <p className="text-xs text-text-muted">Mostrando 80 de {destinationAudit.length}. A busca do catálogo aberto percorre o restante.</p>
-          ) : null}
-        </section>
-      ) : null}
-
-      {viewMode === 'clan_weapons' ? (
-        <AdminClanWeaponsPanel />
-      ) : viewMode === 'recipes' ? (
-        <AdminWorkshopRecipesPanel />
-      ) : (
       <div className="grid gap-5 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start">
-        <aside className="mesa-panel p-2 lg:sticky lg:top-16" aria-label="Categorias do compêndio">
-          <p className="px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
+        <aside
+          className="mesa-panel flex flex-col p-2 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-hidden"
+          aria-label="Categorias do compêndio"
+        >
+          <p className="shrink-0 px-2.5 pb-1.5 pt-1 font-label-sm text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
             Catálogos — {KINDS.length}
           </p>
-          <nav className="space-y-3">
+          <nav className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+            <div className="space-y-1 border-b border-border-subtle pb-2.5">
+              <p className="px-2 pt-1 text-[10px] font-semibold tracking-[0.14em] text-accent-gold uppercase">
+                Gestão
+              </p>
+              <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
+                {UTILITY_ITEMS.map((item) => {
+                  const active = viewMode === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition ${
+                        active
+                          ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.48)]'
+                          : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary'
+                      }`}
+                      onClick={() => selectUtilityView(item.id)}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`material-symbols-outlined text-base shrink-0 ${active ? 'text-white' : 'text-text-muted'}`}
+                          aria-hidden="true"
+                        >
+                          {item.icon}
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.id === 'destinations' && auditingDestinations ? (
+                        <span
+                          aria-hidden="true"
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                            active ? 'bg-white/20 text-white' : 'bg-bg-inset text-text-muted'
+                          }`}
+                        >
+                          …
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
             {KIND_GROUPS.map((group) => (
               <div key={group.title} className="space-y-1">
                 <p className="px-2 pt-1 text-[10px] font-semibold tracking-[0.14em] text-accent-gold uppercase">
@@ -754,9 +774,9 @@ export default function AdminReferencePage() {
                     .map((id) => KIND_BY_ID.get(id))
                     .filter((item): item is KindDef => Boolean(item))
                     .map((item) => {
-                      const active = item.id === kind
+                      const active = viewMode === 'catalog' && item.id === kind
                       const cachedRows = qc.getQueryData<ReferenceEntry[]>(['admin-reference', item.id])
-                      const itemCount = active ? saved.length : cachedRows?.length
+                      const itemCount = item.id === kind ? saved.length : cachedRows?.length
                       return (
                         <button
                           key={item.id}
@@ -768,19 +788,7 @@ export default function AdminReferencePage() {
                               ? 'border-accent-primary-hover bg-accent-primary font-semibold text-white shadow-[0_2px_10px_-3px_rgba(158,42,43,0.48)]'
                               : 'border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary'
                           }`}
-                          onClick={() => {
-                            setKind(item.id)
-                            setPreview(null)
-                            setPreviewRejections([])
-                            setWorkbookPreview(null)
-                            setShowRemovedList(false)
-                            setDraft(emptyDraft())
-                            setMessage(null)
-                            setSavedQuery('')
-                            setGroupFilter('')
-                            setStatusFilter('')
-                            setEditingSavedId(null)
-                          }}
+                          onClick={() => selectCatalogKind(item.id)}
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <span
@@ -810,7 +818,80 @@ export default function AdminReferencePage() {
           </nav>
         </aside>
 
-        <div className="min-w-0 space-y-5">
+        <div ref={contentTopRef} className="min-w-0 scroll-mt-20 space-y-5">
+          {viewMode !== 'catalog' && message ? <p className="text-sm text-secondary">{message}</p> : null}
+          {viewMode === 'destinations' ? (
+            <section className="mesa-panel space-y-3 p-4" aria-label="Conferir destinos">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-serif text-lg text-text-primary">Destinos dos registros já importados</h2>
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  disabled={auditingDestinations}
+                  onClick={() => runDestinationAudit()}
+                >
+                  {auditingDestinations ? 'Conferindo…' : 'Atualizar'}
+                </button>
+              </div>
+              {auditingDestinations && !destinationAudit ? (
+                <p className="text-sm text-text-secondary">Conferindo destinos dos catálogos…</p>
+              ) : destinationAudit ? (
+                <>
+                  <p className="text-xs text-text-secondary">
+                    A contagem restrita fica neste painel. Abrir o cadastro não publica nem duplica o registro.
+                    {` Restritos: ${destinationAudit.filter((row) => destinationState(row).state === 'Restrito').length}.`}
+                  </p>
+                  <div className="max-h-96 overflow-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="text-text-muted">
+                          <th className="py-1 pr-2">Origem</th>
+                          <th className="py-1 pr-2">Chave</th>
+                          <th className="py-1 pr-2">Situação</th>
+                          <th className="py-1 pr-2">Destinos</th>
+                          <th className="py-1">Cadastro</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {destinationAudit.slice(0, 80).map((row) => {
+                          const verdict = destinationState(row)
+                          return (
+                            <tr key={`${row.kind}:${row.id ?? row.name}`} className="border-t border-border-subtle">
+                              <td className="py-1 pr-2">{String(row.metadata?.originSheet ?? row.kind)}</td>
+                              <td className="py-1 pr-2">{row.itemKey || row.name}</td>
+                              <td className="py-1 pr-2" title={verdict.reason}>
+                                {verdict.state}
+                              </td>
+                              <td className="py-1 pr-2">{expectedDestinations(row.kind, row.metadata).join(' · ')}</td>
+                              <td className="py-1">
+                                <button
+                                  type="button"
+                                  className="underline"
+                                  onClick={() => selectCatalogKind(row.kind)}
+                                >
+                                  Abrir
+                                </button>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {destinationAudit.length > 80 ? (
+                    <p className="text-xs text-text-muted">
+                      Mostrando 80 de {destinationAudit.length}. A busca do catálogo aberto percorre o restante.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
+          ) : viewMode === 'clan_weapons' ? (
+            <AdminClanWeaponsPanel />
+          ) : viewMode === 'recipes' ? (
+            <AdminWorkshopRecipesPanel />
+          ) : (
+            <>
           <div className="mesa-paineis-independentes grid gap-4 xl:grid-cols-2">
             <section className="mesa-panel flex flex-col space-y-3 p-4">
               <h2 className="font-serif text-lg text-on-surface">Novo item</h2>
@@ -1553,9 +1634,10 @@ export default function AdminReferencePage() {
               </div>
             )}
           </section>
+            </>
+          )}
         </div>
       </div>
-      )}
       <ConfirmDialog
         open={Boolean(confirmDeleteRow)}
         title="Excluir item do catálogo?"

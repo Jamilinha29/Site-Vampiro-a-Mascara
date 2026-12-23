@@ -359,17 +359,23 @@ describe('Revisão Integral — Regressões de CSS, Glossário, Telas ADM, Mesa 
     await waitFor(() => expect(linkSpy).toHaveBeenCalledWith(CHAR_SECOND.id, ritualEntity.id))
   })
 
-  it('AdminReferencePage renderiza os 5 grupos visuais preservando todos os 20 catálogos oficiais', async () => {
+  it('AdminReferencePage posiciona Gestão antes de Origens, mantém scroll próprio na sidebar e preserva os 20 catálogos oficiais', async () => {
     vi.spyOn(api, 'adminListReference').mockResolvedValue([])
 
     const { container } = wrap(<AdminReferencePage />)
     const aside = screen.getByLabelText('Categorias do compêndio')
+    const nav = within(aside).getByRole('navigation')
+
+    expect(aside.className).toContain('lg:max-h-[calc(100dvh-5rem)]')
+    expect(nav.className).toContain('overflow-y-auto')
+    expect(nav.className).toContain('overscroll-contain')
 
     expect(within(aside).getByText('Catálogos — 20')).toBeInTheDocument()
-    for (const groupTitle of ['Origens', 'Personagem', 'Regras', 'Mundo', 'Produção']) {
+    for (const groupTitle of ['Gestão', 'Origens', 'Personagem', 'Regras', 'Mundo', 'Produção']) {
       expect(within(aside).getByText(groupTitle)).toBeInTheDocument()
     }
 
+    const utilityLabels = ['Conferir destinos', 'Armas de Clã', 'Receitas de Ofícios']
     const expectedKinds = [
       'Religiões',
       'Caçadores',
@@ -393,11 +399,47 @@ describe('Revisão Integral — Regressões de CSS, Glossário, Telas ADM, Mesa 
       'Regras de XP',
     ]
     const navButtons = within(aside).getAllByRole('button')
-    expect(navButtons).toHaveLength(20)
-    for (const label of expectedKinds) {
+    expect(navButtons).toHaveLength(utilityLabels.length + expectedKinds.length)
+    // Os 3 botões de gestão ficam logo no início da sidebar, antes de Origens (Raças)
+    expect(navButtons.slice(0, 4).map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      'Conferir destinos',
+      'Armas de Clã',
+      'Receitas de Ofícios',
+      'Raças',
+    ])
+    for (const label of [...utilityLabels, ...expectedKinds]) {
       expect(within(aside).getByRole('button', { name: label })).toBeInTheDocument()
     }
     expect(container.querySelector('.mesa-paineis-independentes')).not.toBeNull()
+
+    // Clicar em Conferir destinos mantém a sidebar aberta e puxa o painel de conteúdo para o início
+    const contentPanel = container.querySelector('.scroll-mt-20') as HTMLDivElement | null
+    expect(contentPanel).not.toBeNull()
+    const scrollIntoViewSpy = vi.fn()
+    if (contentPanel) {
+      contentPanel.scrollIntoView = scrollIntoViewSpy
+      vi.spyOn(contentPanel, 'getBoundingClientRect').mockReturnValue({
+        top: -240,
+        bottom: 600,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 840,
+        x: 0,
+        y: -240,
+        toJSON: () => ({}),
+      })
+    }
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Conferir destinos' }))
+    expect(await screen.findByRole('heading', { name: 'Destinos dos registros já importados' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Categorias do compêndio')).toBeInTheDocument()
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+
+    // Voltar para um catálogo restaura "Novo item" e puxa novamente para o topo do conteúdo
+    fireEvent.click(within(aside).getByRole('button', { name: 'Materiais' }))
+    expect(await screen.findByRole('heading', { name: 'Novo item' })).toBeInTheDocument()
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(2)
   })
 
   it('PartyTreasuryPanel renderiza controles de transferência e barra de selados do narrador com .inline-form-row', () => {
