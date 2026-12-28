@@ -118,7 +118,7 @@ function buildCorePagesHtml({ frameUri, crestUri, totalPages }) {
         <div class="g-id-row g-id-row--top">
           <div class="g-id-cell g-id-cell--name"><span class="g-field-label">PERSONAGEM</span><span class="g-field-val">Elvaris Val'Mour</span></div>
           <div class="g-id-cell"><span class="g-field-label">NÍVEL</span><span class="g-field-val">2 <span class="g-vital-denom">/ 20</span></span></div>
-          <div class="g-id-cell"><span class="g-field-label">XP ATUAL / META</span><span class="g-field-val">35 / 100<span class="g-field-val--sub">Total 135</span></span></div>
+          <div class="g-id-cell"><span class="g-field-label">XP ATUAL / META</span><span class="g-field-val g-num-pair g-num-pair--xp"><span class="g-hand-slot g-hand-slot--xp"></span><span class="g-vital-denom">/</span><span class="g-hand-slot g-hand-slot--xp"></span></span></div>
         </div>
         <div class="g-id-row g-id-row--mid">
           <div class="g-id-cell"><span class="g-field-label">ESPÉCIE</span><span class="g-field-val">Vampiro</span></div>
@@ -244,8 +244,8 @@ function buildCorePagesHtml({ frameUri, crestUri, totalPages }) {
     .join('')
 
   const invRows = [
-    '<tr><td>Espada Curta Brujah</td><td style="text-align:center">1</td><td>Equipado · Comum · Durab. 10/10</td></tr>',
-    ...Array.from({ length: 7 }, () => '<tr class="g-table-blank"><td></td><td></td><td></td></tr>'),
+    '<tr><td>Espada Curta Brujah</td><td class="g-col-qty">1</td><td>Equipado · 1 mão · Durab. 10/10</td></tr>',
+    ...Array.from({ length: 11 }, () => '<tr class="g-table-blank"><td></td><td class="g-col-qty"></td><td></td></tr>'),
   ].join('')
 
   const page2Body = `
@@ -288,11 +288,11 @@ function buildCorePagesHtml({ frameUri, crestUri, totalPages }) {
       <div class="g-box">
         <h3>OFÍCIOS &amp; ESPECIALIDADES</h3>
         <div class="g-box-body">
-          <div class="g-inline-field"><span class="g-field-label">OFÍCIO 1</span><p class="g-inline-text">Forja · Nv.1</p></div>
-          <div class="g-inline-field"><span class="g-field-label">OFÍCIO 2</span><p class="g-inline-text"></p></div>
+          <div class="g-inline-field g-inline-field--craft"><span class="g-field-label">OFÍCIO 1</span><span class="g-inline-text g-craft-name">Forja</span><span class="g-craft-lvl"><span class="g-vital-denom">Nv.</span><span>1</span></span></div>
+          <div class="g-inline-field g-inline-field--craft"><span class="g-field-label">OFÍCIO 2</span><span class="g-inline-text g-craft-name"></span><span class="g-craft-lvl"><span class="g-vital-denom">Nv.</span><span class="g-hand-slot g-hand-slot--craft"></span></span></div>
           <p class="g-subhead">ESPECIALIDADES</p>
-          <p class="g-inline-text" style="border-bottom:0.2mm solid var(--g-rule)">Armas Brancas: Espadas Curtas</p>
-          <div class="g-write-lines"><div class="g-write-line"></div><div class="g-write-line"></div></div>
+          <div class="g-spec-item" data-spec-density="compact"><p class="g-inline-text g-spec-head"><strong>Armas Brancas:</strong> Espadas Curtas</p><p class="g-spec-desc">Concede foco adicional em estocadas curtas e guarda ravina.</p></div>
+          <div class="g-write-lines"><div class="g-write-line"></div></div>
         </div>
       </div>
     </section>
@@ -431,7 +431,8 @@ function buildHtmlDocument(theme, css, markup) {
     @page { size: A4 portrait; margin: 0; }
     html, body { box-sizing: border-box; width: 210mm; margin: 0; padding: 0; background: ${bg}; }
     #pdf-root, #pdf-root * { box-sizing: border-box; }
-    #pdf-root { width: 210mm; margin: 0; padding: 0; }
+    #pdf-root { width: 210mm; margin: 0 auto; padding: 0; }
+    #pdf-root .gothic-sheet { width: 210mm; margin: 0 auto; padding: 0; }
     #pdf-root .gothic-page {
       position: relative;
       isolation: isolate;

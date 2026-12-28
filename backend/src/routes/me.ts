@@ -97,7 +97,7 @@ import { listEffectiveReference } from '../services/referenceCatalog.js'
 import { referenceVisibleToPlayer } from '../services/playerCatalogAccess.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
-import { purgeUserNotificationReads } from '../services/notificationStore.js'
+import { createTargetedNotice, purgeUserNotificationReads } from '../services/notificationStore.js'
 import { listOperationsFor, listOperationsPageFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
 import { findActiveRepresentativeWeaponLink } from '../services/rulesState.js'
 import {
@@ -140,6 +140,15 @@ import {
   xpRequiredToAdvance,
 } from '../services/profileStore.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
+import {
+  countVisualLines,
+  LORE_CHARS_PER_LINE,
+  LORE_SUMMARY_CHARS_PER_LINE,
+  MAX_LORE_CHARS,
+  MAX_LORE_LINES,
+  MAX_LORE_SUMMARY_CHARS,
+  MAX_LORE_SUMMARY_LINES,
+} from '../services/loreLimits.js'
 import { readRules } from '../services/rulesState.js'
 import { classFromHouse, evaluateSubclassesForCharacter } from '../services/subclassCatalog.js'
 import { deleteSupabaseAuthUser, invalidateAuthTokenCache } from '../services/supabaseAuth.js'
@@ -162,6 +171,7 @@ meRouter.use((req, _res, next) => {
     req.path.includes('/session-action') ||
     req.path.includes('/craft') ||
     req.path.includes('/remove-condition') ||
+    req.path.endsWith('/submit') ||
     (req.path === '/characters' && req.method === 'POST')
   const tasks: Promise<unknown>[] = [syncProfilesIfStale({ fresh: isWrite })]
   if (needsSessions) tasks.push(syncSessionsIfStale({ fresh: isWrite }))
@@ -378,7 +388,30 @@ const identityPatchSchema = z.object({
   bloodline: z.string().max(120).nullable().optional(),
   specialties: z.record(z.string(), z.array(z.string().max(120)).max(20)).optional(),
   backgroundsNote: z.string().max(2000).nullable().optional(),
-  lore: z.string().max(4000).nullable().optional(),
+  loreSummary: z
+    .string()
+    .max(
+      MAX_LORE_SUMMARY_CHARS,
+      `O resumo da história pode ter no máximo ${MAX_LORE_SUMMARY_CHARS} caracteres.`,
+    )
+    .refine(
+      (v) => countVisualLines(v, LORE_SUMMARY_CHARS_PER_LINE) <= MAX_LORE_SUMMARY_LINES,
+      `O resumo da história deve ter no máximo ${MAX_LORE_SUMMARY_LINES} linhas.`,
+    )
+    .nullable()
+    .optional(),
+  lore: z
+    .string()
+    .max(
+      MAX_LORE_CHARS,
+      `A lore completa pode ter no máximo ${MAX_LORE_CHARS} caracteres (1 folha A4).`,
+    )
+    .refine(
+      (v) => countVisualLines(v, LORE_CHARS_PER_LINE) <= MAX_LORE_LINES,
+      `A lore completa deve ter no máximo ${MAX_LORE_LINES} linhas (1 folha A4).`,
+    )
+    .nullable()
+    .optional(),
 })
 
 const createdSkillSchema = z.object({
@@ -1890,15 +1923,44 @@ meRouter.post('/characters/:characterId/link-archive', async (req, res, next) =>
   }
 })
 
-/** Jogador não concede XP a si mesmo — somente o narrador na mesa. */
+/** Jogador não concede XP a si mesmo — encaminha ficha ao mestre (exclusivo para mesa presencial fora de sessão online aberta). */
 meRouter.post('/characters/:characterId/submit', async (req, res, next) => {
   try {
-    const updated = await submitCharacter(req.user!.email, req.params.characterId)
+    const activeTable = findActiveTableForCharacter(req.user!.email, req.params.characterId)
+    if (activeTable && activeTable.status === 'open') {
+      res.status(409).json(
+        errorPayload(
+          'CONFLICT',
+          `Este personagem está em sessão ao vivo aberta (${activeTable.title}). A ficha já está sendo atualizada ao vivo pela mesa do sistema; a solicitação de atualização presencial só se aplica fora de sessão online.`,
+          { requestId: req.requestId, details: { sessionId: activeTable.sessionId } },
+        ),
+      )
+      return
+    }
+    const body = z
+      .object({
+        note: z.string().max(1000).optional(),
+        pendingUpdateRequest: z.string().max(1000).optional(),
+      })
+      .optional()
+      .parse(req.body && typeof req.body === 'object' ? req.body : undefined)
+    const requestNote = (body?.note ?? body?.pendingUpdateRequest ?? '').trim()
+    const updated = await submitCharacter(req.user!.email, req.params.characterId, requestNote || null)
     if (!updated) {
       res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
       return
     }
-    res.json(updated)
+    await createTargetedNotice({
+      recipientRole: 'narrator',
+      senderEmail: req.user!.email,
+      senderName: req.user!.displayName,
+      title: `Ficha encaminhada: ${updated.name}`,
+      message: requestNote
+        ? `${req.user!.displayName} solicitou atualização presencial em ${updated.name}: ${requestNote.slice(0, 180)}`
+        : `${req.user!.displayName} encaminhou a ficha de ${updated.name} para revisão/atualização presencial do mestre.`,
+      href: '/admin/profile',
+    }).catch(() => undefined)
+    res.json(redactCharacterForPlayer(updated, req.user!.email))
   } catch (e) {
     next(e)
   }
@@ -2128,7 +2190,10 @@ meRouter.delete('/characters/:characterId/conditions/:conditionId', (_req, res) 
 
 meRouter.post('/characters/:characterId/xp', (_req, res) => {
   res.status(403).json(
-    errorPayload('FORBIDDEN', 'Somente o narrador concede XP na mesa da sessão.'),
+    errorPayload(
+      'FORBIDDEN',
+      'Somente o narrador ou administrador concede ou ajusta XP, ao vivo na mesa ou mediante solicitação de atualização da ficha presencial.',
+    ),
   )
 })
 

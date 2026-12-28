@@ -1,6 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { CreatedSkill, CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
-import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
+import {
+  dedupeJoinedParts,
+  formatFactionDisplay,
+  formatSpeciesDisplay,
+  formatSpeciesVariation,
+  resolveResourceProfile,
+} from '../../lib/characterSheetKind'
+import {
+  countVisualLines,
+  LORE_SUMMARY_CHARS_PER_LINE,
+  MAX_LORE_SUMMARY_CHARS,
+  MAX_LORE_SUMMARY_LINES,
+} from '../../lib/loreLimits'
 import { ABILITY_GROUPS, ATTRIBUTE_GROUPS } from '../../stores/characterWizardStore'
 import { readSheetStat, SHEET_VIRTUES } from '../../lib/characterSheetStats'
 import { resolveCharacterClass } from '../../lib/characterOptions'
@@ -17,6 +29,18 @@ import {
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import './characterPrint.css'
 import { resolvePrintSpeciesBanner, type SheetPrintTheme } from './downloadCharacterSheet'
+import {
+  estimateInventoryRowMm,
+  estimatePage2InventoryItemRows,
+  estimateSkillBlockMm,
+  formatInventoryDetails,
+  formatPositiveInt,
+  lookupSpecialtyDescription,
+  PAGE_2_INVENTORY_SLOTS,
+  paginateByHeight,
+  splitLongTextIntoPages,
+  truncateAtWord,
+} from './characterPrintHelpers'
 
 export type { SheetPrintTheme }
 
@@ -40,9 +64,6 @@ const ANTECEDENTS = [
 
 const EVOLUTION_LEVELS = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] as const
 
-/** Altura útil (mm) do corpo de uma folha de continuação (297 - 20.5 - 17.5 - 8.5 header - 8.5 footer - margem de folga) */
-const CONTINUATION_BODY_BUDGET_MM = 224
-const PAGE_2_INVENTORY_SLOTS = 8
 const INITIAL_SKILL_EFFECT_INLINE_LIMIT = 140
 const EVOLUTION_SKILL_TEXT_INLINE_LIMIT = 95
 
@@ -68,91 +89,37 @@ function formatSkillTest(sk: CreatedSkill): string {
   return [sk.die, sk.attribute ? `${sk.attribute} ${mod}` : null].filter(Boolean).join(' + ')
 }
 
-function formatSkillCost(
+function renderSkillCost(
   sk: CreatedSkill,
   resources: ReturnType<typeof resolveResourceProfile>,
-): string {
-  return [
-    resources.showMana && (sk.manaCost ?? 0) > 0 ? `${resources.manaLabel} ${sk.manaCost}` : null,
-    resources.showBlood && (sk.bloodCost ?? 0) > 0 ? `Sangue ${sk.bloodCost}` : null,
-    (sk.maxCharges ?? 0) > 0
-      ? `${sk.resourceName || 'Usos'} ${sk.currentCharges ?? sk.maxCharges}/${sk.maxCharges}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-function formatInventoryDetails(it: CharacterInventoryItem): string {
-  return [
-    it.equipped ? 'Equipado' : null,
-    it.rarity || null,
-    it.durability ? `Durab. ${it.durability.current}/${it.durability.max}` : null,
-    it.statsLabel || null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-/** Estima altura real em milímetros de uma habilidade completa na página de continuação (R15). */
-function estimateSkillBlockMm(sk: CreatedSkill): number {
-  const charsPerLine = 82
-  const descLines = sk.description ? Math.ceil(sk.description.trim().length / charsPerLine) : 0
-  const effectLines = sk.howItWorks ? Math.ceil(sk.howItWorks.trim().length / charsPerLine) : 0
-  // Cabeçalho + bordas/padding (~11mm) + linhas de texto (~3.7mm cada) + gap entre cartões (2.2mm)
-  return 13.5 + (descLines + effectLines) * 3.85
-}
-
-/** Estima altura real em milímetros de uma linha de inventário na tabela de continuação (R15). */
-function estimateInventoryRowMm(it: CharacterInventoryItem): number {
-  const detailText = formatInventoryDetails(it)
-  const nameLines = Math.max(1, Math.ceil((it.name || '').length / 32))
-  const detailLines = Math.max(1, Math.ceil(detailText.length / 46))
-  const lines = Math.max(nameLines, detailLines)
-  return 2.6 + lines * 3.6
-}
-
-/** Agrupa itens respeitando rigorosamente o orçamento de altura em mm por página (R14 & R15). */
-function paginateByHeight<T>(
-  items: readonly T[],
-  estimateItemMm: (item: T) => number,
-  overheadMm: number,
-  budgetMm = CONTINUATION_BODY_BUDGET_MM,
-): T[][] {
-  if (items.length === 0) return []
-  const pages: T[][] = []
-  let current: T[] = []
-  let usedMm = overheadMm
-
-  for (const item of items) {
-    const h = Math.min(budgetMm - overheadMm, Math.max(4, estimateItemMm(item)))
-    if (current.length > 0 && usedMm + h > budgetMm) {
-      pages.push(current)
-      current = [item]
-      usedMm = overheadMm + h
-    } else {
-      current.push(item)
-      usedMm += h
-    }
+): ReactNode {
+  const parts: ReactNode[] = []
+  if (resources.showMana && (sk.manaCost ?? 0) > 0) {
+    parts.push(`${resources.manaLabel} ${sk.manaCost}`)
   }
-  if (current.length > 0) pages.push(current)
-  return pages
-}
-
-function splitLongTextIntoPages(text: string, charsPerPage = 2300): string[] {
-  const clean = text.trim()
-  if (!clean) return []
-  if (clean.length <= charsPerPage) return [clean]
-  const chunks: string[] = []
-  let remaining = clean
-  while (remaining.length > charsPerPage) {
-    let cut = remaining.lastIndexOf(' ', charsPerPage)
-    if (cut < Math.floor(charsPerPage * 0.6)) cut = charsPerPage
-    chunks.push(remaining.slice(0, cut).trim())
-    remaining = remaining.slice(cut).trim()
+  if (resources.showBlood && (sk.bloodCost ?? 0) > 0) {
+    parts.push(`Sangue ${sk.bloodCost}`)
   }
-  if (remaining) chunks.push(remaining)
-  return chunks
+  if ((sk.maxCharges ?? 0) > 0) {
+    const curText = formatPositiveInt(sk.currentCharges)
+    parts.push(
+      <span key="charges" className="g-charge-cost">
+        {sk.resourceName || 'Usos'}{' '}
+        <span className="g-hand-slot g-hand-slot--charge">{curText}</span>/{sk.maxCharges}
+      </span>,
+    )
+  }
+  if (parts.length === 0) return null
+  return (
+    <>
+      {parts.map((part, idx) => (
+        <Fragment key={idx}>
+          {idx > 0 ? ' · ' : null}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  )
 }
 
 type SheetProps = {
@@ -161,6 +128,7 @@ type SheetProps = {
   theme: SheetPrintTheme
   stamp?: string | null
   maxLevel?: number
+  specialtyDescriptions?: Record<string, string>
 }
 
 function SheetPageFrame({
@@ -225,13 +193,13 @@ function StatNumericRow({
   max: number
   blank?: boolean
 }) {
-  const shown = blank || value == null ? '' : String(Math.max(0, Math.floor(value)))
+  const shown = blank ? '' : formatPositiveInt(value)
   return (
     <div className="g-stat">
       <span className="g-stat-name">{label}</span>
       <span className="g-stat-val">
-        {shown}
-        <span className="g-stat-max"> / {max}</span>
+        <span className="g-hand-slot g-hand-slot--stat">{shown}</span>
+        <span className="g-stat-max">/ {max}</span>
       </span>
     </div>
   )
@@ -287,13 +255,20 @@ function buildValdombraPrintPlan({
     longSkillsForContinuation.push(sk)
   }
 
-  // R14: Até 8 itens de inventário cabem diretamente na Folha 2 (uma arma inicial NUNCA empurra para 3ª folha!)
+  // R14: Até 12 itens de inventário cabem diretamente na Folha 2 sem pular página!
   const inventory = character.inventory ?? []
   const page2Inventory = inventory.slice(0, PAGE_2_INVENTORY_SLOTS)
   const overflowInventory = inventory.slice(PAGE_2_INVENTORY_SLOTS)
 
+  const loreSummary = character.identity?.loreSummary?.trim() ?? ''
   const lore = character.identity?.lore?.trim() ?? ''
-  const loreFitsInline = lore.length <= 220
+  const loreFitsInline =
+    lore.length <= MAX_LORE_SUMMARY_CHARS &&
+    countVisualLines(lore, LORE_SUMMARY_CHARS_PER_LINE) <= MAX_LORE_SUMMARY_LINES
+  const needsLoreContinuation =
+    Boolean(lore) &&
+    loreSummary !== lore &&
+    (Boolean(loreSummary) || !loreFitsInline)
 
   const studies = character.studyGrants ?? []
   const publicEffects = (character.effects ?? []).filter((e) => !isConditionHidden(e.visibility))
@@ -312,7 +287,7 @@ function buildValdombraPrintPlan({
               <span>HABILIDADES COMPLETAS{skillPages.length > 1 ? ` · PARTE ${idx + 1}` : ''}</span>
             </h2>
             {chunk.map((sk) => {
-              const cost = formatSkillCost(sk, resources)
+              const costNode = renderSkillCost(sk, resources)
               return (
                 <article key={sk.id} className="g-entry">
                   <div className="g-entry-head">
@@ -322,7 +297,12 @@ function buildValdombraPrintPlan({
                     </strong>
                     <span>
                       {formatSkillTest(sk)}
-                      {cost ? ` · ${cost}` : ''}
+                      {costNode ? (
+                        <>
+                          {' · '}
+                          {costNode}
+                        </>
+                      ) : null}
                     </span>
                   </div>
                   {sk.description ? (
@@ -367,7 +347,7 @@ function buildValdombraPrintPlan({
                 {chunk.map((it) => (
                   <tr key={it.id}>
                     <td>{it.name}</td>
-                    <td style={{ textAlign: 'center' }}>{it.quantity ?? 1}</td>
+                    <td className="g-col-qty">{formatPositiveInt(it.quantity ?? 1)}</td>
                     <td>{formatInventoryDetails(it)}</td>
                   </tr>
                 ))}
@@ -380,7 +360,10 @@ function buildValdombraPrintPlan({
   }
 
   // Continuação de Traços de Espécie detalhados quando há muitos graus desbloqueados/textos longos
-  const unlockedTraits = speciesTraits.filter((t) => character.level >= t.unlockLevel)
+  const unlockedTierSet = new Set<number>(character.unlockedSpeciesTraitTiers ?? [])
+  const unlockedTraits = speciesTraits.filter(
+    (t) => unlockedTierSet.has(t.tier) || character.level >= t.unlockLevel,
+  )
   const detailedTraitTextLen = unlockedTraits.reduce(
     (sum, t) => sum + (t.baseEffect?.length ?? 0) + (t.classSynergyEffect?.length ?? 0),
     0,
@@ -447,7 +430,7 @@ function buildValdombraPrintPlan({
     })
   }
 
-  if (!loreFitsInline && lore) {
+  if (needsLoreContinuation) {
     const loreChunks = splitLongTextIntoPages(lore)
     loreChunks.forEach((chunk, idx) => {
       continuationPages.push({
@@ -477,6 +460,7 @@ function buildValdombraPrintPlan({
     evolutionSkills,
     page2Inventory,
     publicEffects,
+    loreSummary,
     lore,
     loreFitsInline,
     maxLevel,
@@ -485,29 +469,46 @@ function buildValdombraPrintPlan({
   }
 }
 
-export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLevel = 20 }: SheetProps) {
+export function CharacterPrintSheet({
+  character,
+  playerName,
+  theme,
+  stamp,
+  maxLevel = 20,
+  specialtyDescriptions,
+}: SheetProps) {
   const banner = resolvePrintSpeciesBanner(character)
   const plan = buildValdombraPrintPlan({ character, maxLevel })
-  const { resolvedClass, resources, unlockedTraits, initialSkills, evolutionSkills, page2Inventory, publicEffects, lore, loreFitsInline, continuationPages, totalPages } = plan
+  const {
+    resolvedClass,
+    resources,
+    unlockedTraits,
+    initialSkills,
+    evolutionSkills,
+    page2Inventory,
+    publicEffects,
+    loreSummary,
+    lore,
+    loreFitsInline,
+    continuationPages,
+    totalPages,
+  } = plan
   const stats = character.balanceStats ?? {}
   const idn = character.identity
   const chronicleTitle = (idn?.chronicleName?.trim() || 'AS CRÔNICAS DE BELADONA').toLocaleUpperCase('pt-BR')
 
   const caCalc = computeArmorClass(character)
-  const caTotal = character.vitals?.caValue != null ? caCalc.total : null
+  const caTotal = character.vitals?.caValue != null || caCalc.hasBaseRoll ? caCalc.total : null
   const courage = readSheetStat(stats, 'coragem', 0)
   const willMax = Math.max(character.will?.max ?? 5, courage, 5)
   const willCurrent = character.will?.current
   const humanityVal = readSheetStat(stats, 'humanidade', isVampireSpecies(character.species) ? 0 : 10)
 
-  // R13: Nunca confundir saldo atual (xp.current / xp.toNext) com total acumulado (xp.total)
-  const xpCurrent = character.xp?.current
-  const xpToNext = character.xp?.toNext
-  const xpTotal = character.xp?.total
-
-  // Origem consolidada (clã vampírico / ordem mortal / facção ou linhagem)
-  const originLabel =
-    [character.clan, idn?.hunterOrderName, idn?.bloodline].filter((v) => v && v.trim()).join(' · ') || ''
+  // Espécie, variação e origem limpos e deduplicados
+  const speciesDisplay = formatSpeciesDisplay(character.species, idn?.otherSpeciesType)
+  const speciesVariationDisplay = formatSpeciesVariation(character.species, idn)
+  const originLabel = dedupeJoinedParts([character.clan, idn?.hunterOrderName, idn?.bloodline])
+  const factionDisplay = formatFactionDisplay(idn?.house, idn?.socialRank, resolvedClass)
 
   // Recurso principal da 5ª célula vital
   let resourceTitle = 'RECURSO'
@@ -557,12 +558,43 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
       }))
 
   const craftSpecs = idn?.craftSpecializations ?? []
-  const specialtiesLines = Object.entries(idn?.specialties ?? {})
-    .filter(([, list]) => list.length > 0)
-    .map(([k, list]) => `${formatReadableAptitudeLabel(k)}: ${list.join(', ')}`)
+  const specialtyEntries = Object.entries(idn?.specialties ?? {})
+    .flatMap(([aptKey, list]) => {
+      const aptLabel = formatReadableAptitudeLabel(aptKey)
+      return list
+        .map((specName) => specName.trim())
+        .filter(Boolean)
+        .map((specName) => {
+          const rawDesc = lookupSpecialtyDescription(specialtyDescriptions, specName)
+          const summaryDesc = rawDesc
+            ? rawDesc.length > 66
+              ? `${truncateAtWord(rawDesc, 64)}…`
+              : rawDesc
+            : null
+          return {
+            key: `${aptKey}:${specName}`,
+            title: `${aptLabel}: ${specName}`,
+            description: summaryDesc,
+          }
+        })
+    })
+    .slice(0, 5)
 
   const favors = character.churchFavors ?? []
-  const blankInvRowsCount = Math.max(1, PAGE_2_INVENTORY_SLOTS - page2Inventory.length)
+  const usedInvVisualRows = page2Inventory.reduce((sum, it) => sum + estimatePage2InventoryItemRows(it), 0)
+  const blankInvRowsCount = Math.max(0, PAGE_2_INVENTORY_SLOTS - usedInvVisualRows)
+
+  const passadoText = loreSummary
+    ? loreSummary
+    : loreFitsInline
+      ? lore
+      : lore
+        ? `${truncateAtWord(lore, 115)}… (ver cont.)`
+        : ''
+
+  const hpMaxText = formatPositiveInt(character.hp?.max)
+  const willMaxText = formatPositiveInt(willMax)
+  const resourceMaxText = formatPositiveInt(resourceMax)
 
   return (
     <div className="gothic-sheet" data-theme={theme} data-pages={totalPages} data-character-id={character.id}>
@@ -589,24 +621,26 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                 <span className="g-field-label">PERSONAGEM</span>
                 <span className="g-field-val">{character.name}</span>
               </div>
-              <div className="g-id-cell">
+              <div className="g-id-cell g-id-cell--center">
                 <span className="g-field-label">NÍVEL</span>
-                <span className="g-field-val">
-                  {character.level} <span className="g-vital-denom">/ {maxLevel}</span>
+                <span className="g-field-val g-num-pair">
+                  <span className="g-hand-slot g-hand-slot--id">{formatPositiveInt(character.level)}</span>
+                  <span className="g-vital-denom">/ {maxLevel}</span>
                 </span>
               </div>
-              <div className="g-id-cell">
+              <div className="g-id-cell g-id-cell--center">
                 <span className="g-field-label">XP ATUAL / META</span>
-                <span className="g-field-val">
-                  {xpCurrent != null || xpToNext != null ? `${xpCurrent ?? 0} / ${xpToNext ?? 0}` : ''}
-                  {xpTotal != null ? <span className="g-field-val--sub">Total {xpTotal}</span> : null}
+                <span className="g-field-val g-num-pair g-num-pair--xp">
+                  <span className="g-hand-slot g-hand-slot--xp" />
+                  <span className="g-vital-denom">/</span>
+                  <span className="g-hand-slot g-hand-slot--xp" />
                 </span>
               </div>
             </div>
             <div className="g-id-row g-id-row--mid">
               <div className="g-id-cell">
                 <span className="g-field-label">ESPÉCIE</span>
-                <span className="g-field-val">{character.species}</span>
+                <span className="g-field-val">{speciesDisplay}</span>
               </div>
               <div className="g-id-cell">
                 <span className="g-field-label">ORIGEM</span>
@@ -641,36 +675,36 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
           <div className="g-vital-cell">
             <span className="g-field-label">VITALIDADE (HP)</span>
             <div className="g-vital-num">
-              <span>{character.hp?.current ?? ''}</span>
-              <span className="g-vital-denom">/ {character.hp?.max ?? ''}</span>
+              <span className="g-hand-slot g-hand-slot--vital">{formatPositiveInt(character.hp?.current)}</span>
+              <span className="g-vital-denom">{hpMaxText ? `/ ${hpMaxText}` : '/'}</span>
             </div>
           </div>
           <div className="g-vital-cell">
             <span className="g-field-label">DEFESA (CA)</span>
             <div className="g-vital-num">
-              <span>{caTotal ?? ''}</span>
+              <span className="g-hand-slot g-hand-slot--vital">{formatPositiveInt(caTotal)}</span>
               <span className="g-vital-denom">CA</span>
             </div>
           </div>
           <div className="g-vital-cell">
             <span className="g-field-label">FORÇA DE VONTADE</span>
             <div className="g-vital-num">
-              <span>{willCurrent ?? ''}</span>
-              <span className="g-vital-denom">/ {willMax}</span>
+              <span className="g-hand-slot g-hand-slot--vital">{formatPositiveInt(willCurrent)}</span>
+              <span className="g-vital-denom">{willMaxText ? `/ ${willMaxText}` : '/'}</span>
             </div>
           </div>
           <div className="g-vital-cell">
             <span className="g-field-label">HUMANIDADE</span>
             <div className="g-vital-num">
-              <span>{humanityVal}</span>
+              <span className="g-hand-slot g-hand-slot--vital">{formatPositiveInt(humanityVal)}</span>
               <span className="g-vital-denom">/ 10</span>
             </div>
           </div>
           <div className="g-vital-cell">
             <span className="g-field-label">{resourceTitle}</span>
             <div className="g-vital-num">
-              <span>{resourceCurrent ?? ''}</span>
-              <span className="g-vital-denom">{resourceMax != null ? `/ ${resourceMax}` : '/'}</span>
+              <span className="g-hand-slot g-hand-slot--vital">{formatPositiveInt(resourceCurrent)}</span>
+              <span className="g-vital-denom">{resourceMaxText ? `/ ${resourceMaxText}` : '/'}</span>
             </div>
           </div>
         </section>
@@ -740,12 +774,13 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
               </div>
               <div className="g-inline-field">
                 <span className="g-field-label">FORMA ATUAL</span>
-                <p className="g-inline-text">{idn?.vampireStage || idn?.otherSpeciesType || character.species}</p>
+                <p className="g-inline-text">{speciesVariationDisplay}</p>
               </div>
-              <div className="g-inline-field">
+              <div className="g-inline-field g-inline-field--center">
                 <span className="g-field-label">GRAU</span>
-                <p className="g-inline-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {traitTierCount > 0 ? `${traitTierCount} / 4` : ' / 4'}
+                <p className="g-inline-text g-num-pair g-num-pair--center" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <span className="g-hand-slot g-hand-slot--id">{formatPositiveInt(traitTierCount)}</span>
+                  <span className="g-vital-denom">/ 4</span>
                 </p>
               </div>
             </div>
@@ -797,7 +832,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                 : ''
               const truncated =
                 combinedText.length > INITIAL_SKILL_EFFECT_INLINE_LIMIT
-                  ? `${combinedText.slice(0, INITIAL_SKILL_EFFECT_INLINE_LIMIT - 18)}… (ver continuação)`
+                  ? `${truncateAtWord(combinedText, INITIAL_SKILL_EFFECT_INLINE_LIMIT - 20)}… (ver cont.)`
                   : combinedText
               return (
                 <div key={slotIdx} className="g-init-skill-card">
@@ -812,7 +847,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                     </div>
                     <div className="g-inline-field">
                       <span className="g-field-label">CUSTO / USO</span>
-                      <p className="g-inline-text">{sk ? formatSkillCost(sk, resources) : ''}</p>
+                      <p className="g-inline-text">{sk ? renderSkillCost(sk, resources) : null}</p>
                     </div>
                   </div>
                   <div className="g-inline-field" style={{ borderBottom: 0, flex: '1 1 auto' }}>
@@ -856,10 +891,11 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
               <span className="g-field-label">PERSONAGEM</span>
               <span className="g-field-val">{character.name}</span>
             </div>
-            <div className="g-id-cell">
+            <div className="g-id-cell g-id-cell--center">
               <span className="g-field-label">OPORTUNIDADES</span>
-              <span className="g-field-val">
-                {evolutionSkills.length} <span className="g-vital-denom">/ 10</span>
+              <span className="g-field-val g-num-pair g-num-pair--center">
+                <span className="g-hand-slot g-hand-slot--id">{formatPositiveInt(evolutionSkills.length)}</span>
+                <span className="g-vital-denom">/ 10</span>
               </span>
             </div>
           </div>
@@ -881,7 +917,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                   : ''
                 const compactSummary =
                   summary.length > EVOLUTION_SKILL_TEXT_INLINE_LIMIT
-                    ? `${summary.slice(0, EVOLUTION_SKILL_TEXT_INLINE_LIMIT - 16)}… (continuação)`
+                    ? `${truncateAtWord(summary, EVOLUTION_SKILL_TEXT_INLINE_LIMIT - 16)}… (cont.)`
                     : summary
                 return (
                   <tr key={lvl}>
@@ -895,7 +931,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                       ) : null}
                     </td>
                     <td className="g-evo-test">{sk ? formatSkillTest(sk) : ''}</td>
-                    <td className="g-evo-cost">{sk ? formatSkillCost(sk, resources) : ''}</td>
+                    <td className="g-evo-cost">{sk ? renderSkillCost(sk, resources) : null}</td>
                   </tr>
                 )
               })}
@@ -919,7 +955,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
             <div className="g-box-body">
               <div className="g-inline-field">
                 <span className="g-field-label">FACÇÃO</span>
-                <p className="g-inline-text">{idn?.house ?? ''}</p>
+                <p className="g-inline-text">{factionDisplay}</p>
               </div>
               <div className="g-inline-field">
                 <span className="g-field-label">POSIÇÃO</span>
@@ -945,27 +981,40 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
             <div className="g-box-body">
               {[0, 1].map((idx) => {
                 const spec = craftSpecs[idx]
+                const craftName = spec?.craftName?.trim() || (idx === 0 ? idn?.craftName?.trim() || '' : '')
                 const tier = spec ? getSpecialtyMasteryTier(spec.specialtyLevel) : null
+                const craftLevelText = formatPositiveInt(tier?.level ?? spec?.specialtyLevel)
                 return (
                   <div key={idx} className="g-inline-field">
                     <span className="g-field-label">OFÍCIO {idx + 1}</span>
-                    <p className="g-inline-text">
-                      {spec
-                        ? `${spec.craftName} · Nv.${tier?.level ?? 0}`
-                        : idx === 0 && idn?.craftName
-                          ? idn.craftName
-                          : ''}
-                    </p>
+                    <div className="g-craft-row">
+                      <span className="g-craft-name">{craftName}</span>
+                      <span className="g-craft-lvl">
+                        <span className="g-craft-lvl-prefix">Nv.</span>
+                        <span className="g-hand-slot g-hand-slot--craft">{craftLevelText}</span>
+                      </span>
+                    </div>
                   </div>
                 )
               })}
               <p className="g-subhead">ESPECIALIDADES</p>
-              {specialtiesLines.length > 0 ? (
-                specialtiesLines.slice(0, 5).map((line) => (
-                  <p key={line} className="g-inline-text" style={{ borderBottom: '0.2mm solid var(--g-rule)' }}>
-                    {line}
-                  </p>
-                ))
+              {specialtyEntries.length > 0 ? (
+                <div className="g-spec-list">
+                  {specialtyEntries.map((entry) => (
+                    <div key={entry.key} className="g-spec-item">
+                      <p className="g-spec-title">{entry.title}</p>
+                      {entry.description ? (
+                        <p
+                          className={`g-spec-desc ${
+                            specialtyEntries.length >= 3 ? 'g-spec-desc--clamp-1' : 'g-spec-desc--clamp-2'
+                          }`}
+                        >
+                          {entry.description}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <div className="g-write-lines" aria-hidden="true">
                   <div className="g-write-line" />
@@ -983,14 +1032,20 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
             <h3>INVENTÁRIO E MOEDAS</h3>
             <div className="g-box-body">
               <div className="g-coins" aria-label="Espaço para preencher as moedas">
-                {(['Ouro', 'Prata', 'Bronze'] as const).map((coin) => (
-                  <div key={coin} className="g-coin">
-                    <strong>{coin}:</strong>
-                    <span />
+                {(
+                  [
+                    { label: 'Ouro', value: formatPositiveInt(character.wallet?.gold) },
+                    { label: 'Prata', value: formatPositiveInt(character.wallet?.silver) },
+                    { label: 'Bronze', value: formatPositiveInt(character.wallet?.bronze) },
+                  ] as const
+                ).map((coin) => (
+                  <div key={coin.label} className="g-coin">
+                    <strong>{coin.label}:</strong>
+                    <span>{coin.value}</span>
                   </div>
                 ))}
               </div>
-              <table className="g-table">
+              <table className="g-table g-table--inv">
                 <thead>
                   <tr>
                     <th style={{ width: '44%' }}>ITEM</th>
@@ -1002,14 +1057,14 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                   {page2Inventory.map((it) => (
                     <tr key={it.id}>
                       <td>{it.name}</td>
-                      <td style={{ textAlign: 'center' }}>{it.quantity ?? 1}</td>
+                      <td className="g-col-qty">{formatPositiveInt(it.quantity ?? 1)}</td>
                       <td>{formatInventoryDetails(it)}</td>
                     </tr>
                   ))}
                   {Array.from({ length: blankInvRowsCount }, (_, idx) => (
                     <tr key={`blank-inv-${idx}`} className="g-table-blank" aria-hidden="true">
                       <td />
-                      <td />
+                      <td className="g-col-qty" />
                       <td />
                     </tr>
                   ))}
@@ -1020,12 +1075,10 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
 
           <div className="g-box">
             <h3>HISTÓRIA &amp; DÍVIDAS</h3>
-            <div className="g-box-body">
+            <div className="g-box-body g-history-body">
               <div className="g-inline-field">
                 <span className="g-field-label">PASSADO</span>
-                <p className="g-inline-text">
-                  {loreFitsInline ? lore : lore ? `${lore.slice(0, 90)}… (ver continuação)` : ''}
-                </p>
+                <p className="g-passado-text">{passadoText}</p>
               </div>
               <div className="g-inline-field">
                 <span className="g-field-label">OBJETIVO</span>
@@ -1060,7 +1113,7 @@ export function CharacterPrintSheet({ character, playerName, theme, stamp, maxLe
                       <tr key={idx} className={fav ? undefined : 'g-table-blank'}>
                         <td>{fav?.churchName ?? ''}</td>
                         <td>{fav?.objective ?? ''}</td>
-                        <td>{fav ? (fav.status === 'settled' ? 'Quitado' : 'Em aberto') : ''}</td>
+                        <td className="g-col-status">{fav ? (fav.status === 'settled' ? 'Quitado' : 'Em aberto') : ''}</td>
                       </tr>
                     )
                   })}
@@ -1098,6 +1151,7 @@ export function CharacterPrintDialog({
   theme,
   character,
   playerName,
+  specialtyDescriptions,
   onTheme,
   onClose,
   onDownload,
@@ -1107,6 +1161,7 @@ export function CharacterPrintDialog({
   theme: SheetPrintTheme
   character: ProfileCharacterSummary
   playerName?: string
+  specialtyDescriptions?: Record<string, string>
   onTheme: (theme: SheetPrintTheme) => void
   onClose: () => void
   onDownload?: () => void
@@ -1262,10 +1317,15 @@ export function CharacterPrintDialog({
               height: `${Math.round(totalPages * A4_HEIGHT_PX * scale)}px`,
               width: `${Math.round(A4_WIDTH_PX * scale)}px`,
             }}
-            className="mx-auto"
+            className="mx-auto overflow-hidden"
           >
-            <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: '210mm' }}>
-              <CharacterPrintSheet character={character} playerName={playerName} theme={theme} />
+            <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: `${A4_WIDTH_PX}px` }}>
+              <CharacterPrintSheet
+                character={character}
+                playerName={playerName}
+                theme={theme}
+                specialtyDescriptions={specialtyDescriptions}
+              />
             </div>
           </div>
         </div>

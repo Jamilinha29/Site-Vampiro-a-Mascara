@@ -1,5 +1,5 @@
 import characterPrintCss from './characterPrint.css?raw'
-import { resolveSheetKind } from '../../lib/characterSheetKind'
+import { formatSpeciesDisplay, resolveSheetKind } from '../../lib/characterSheetKind'
 import { api } from '../../services/api'
 import type { ProfileCharacterSummary } from '../../types/profile'
 
@@ -9,9 +9,9 @@ export function resolvePrintSpeciesBanner(character: ProfileCharacterSummary): s
   const kind = resolveSheetKind(character.species)
   if (kind === 'vampire') return 'VAMPÍRICO'
   if (kind === 'mortal') return 'MORTAL'
-  const explicit = (character.identity?.otherSpeciesType || character.species || '').trim()
-  if (!explicit || /^outras?\s+ra[çc]as?$/i.test(explicit)) return 'ESPÉCIE'
-  return explicit.toLocaleUpperCase('pt-BR')
+  const clean = formatSpeciesDisplay(character.species, character.identity?.otherSpeciesType)
+  if (!clean) return 'ESPÉCIE'
+  return clean.toLocaleUpperCase('pt-BR')
 }
 
 export function formatSheetEmissionStamp(timeZone?: string | null, date = new Date()): string {
@@ -266,7 +266,7 @@ export async function exportCharacterSheetPdf(
   document.body.appendChild(link)
   link.click()
   link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  window.setTimeout(() => URL.revokeObjectURL?.(url), 1000)
   return filename
 }
 
@@ -363,6 +363,6 @@ html, body {
   document.body.appendChild(link)
   link.click()
   link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  window.setTimeout(() => URL.revokeObjectURL?.(url), 1000)
   return filename
 }

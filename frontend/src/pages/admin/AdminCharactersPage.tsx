@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { CreatureCombatSheetModal } from '../../components/admin/CreatureCombatSheetModal'
 import { StatBar } from '../../components/domain/StatBar'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import { THREAT_LEVELS } from '../../lib/glossaryCatalog'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
@@ -325,7 +326,7 @@ export default function AdminCharactersPage() {
  <div className="min-w-0 flex-1">
  <p className="truncate font-serif text-sm font-semibold text-on-surface">{pc.name}</p>
  <p className="text-[11px] text-on-surface-variant">
- {pc.displayName} · {pc.species || 'Personagem'}{pc.clan ? ` · ${pc.clan}` : ''} · Nv {pc.level}
+ {pc.displayName} · {formatSpeciesDisplay(pc.species) || 'Personagem'}{pc.clan ? ` · ${pc.clan}` : ''} · Nv {pc.level}
  </p>
  {pc.deathDate ? (
  <p className="mt-0.5 text-[11px] text-primary">

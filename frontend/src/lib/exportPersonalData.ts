@@ -1,4 +1,5 @@
 import { api } from '../services/api'
+import { formatSpeciesDisplay } from './characterSheetKind'
 import type { UserProfile } from '../types/profile'
 
 export type PersonalDataExportPayload = Record<string, unknown> & {
@@ -96,7 +97,7 @@ export function triggerPersonalDataSummaryTxtDownload(
     `--- PERSONAGENS (${profile.characters.length}) ---`,
     ...profile.characters.map(
       (c) =>
-        `- ${c.name} · ${c.species}${c.clan ? ` · ${c.clan}` : ''} · Nível ${c.level} · HP ${c.hp.current} de ${c.hp.max} · XP total ${c.xp?.total ?? c.xp?.current ?? 0}`,
+        `- ${c.name} · ${formatSpeciesDisplay(c.species, c.identity?.otherSpeciesType)}${c.clan ? ` · ${c.clan}` : ''} · Nível ${c.level} · HP ${c.hp.current} de ${c.hp.max} · XP total ${c.xp?.total ?? c.xp?.current ?? 0}`,
     ),
     '',
     `--- FILTROS E PREFERÊNCIAS SALVAS ---`,

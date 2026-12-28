@@ -34,6 +34,8 @@ export type SentNotice = {
   message: string
   senderEmail?: string
   senderName?: string
+  recipientEmail?: string | null
+  recipientRole?: 'narrator' | 'admin' | null
   createdAt: string
   href: string | null
 }
@@ -47,8 +49,9 @@ function emailKey(email: string) {
 
 export function listSentNotices() {
   return [...sentNotices]
+    .filter((n) => !n.recipientEmail && !n.recipientRole)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map(({ senderEmail: _senderEmail, ...rest }) => rest)
+    .map(({ senderEmail: _senderEmail, recipientEmail: _r, recipientRole: _rr, ...rest }) => rest)
 }
 
 function sanitizeNoticeHref(raw?: string | null): string {
@@ -93,6 +96,8 @@ export async function createSentNotice(input: {
   href?: string | null
   senderEmail?: string
   senderName?: string
+  recipientEmail?: string | null
+  recipientRole?: 'narrator' | 'admin' | null
 }) {
   return runExclusive('store:notices', async () => {
     await syncNoticesIfStale()
@@ -102,6 +107,8 @@ export async function createSentNotice(input: {
       message: input.message.trim(),
       senderEmail: input.senderEmail,
       senderName: input.senderName,
+      ...(input.recipientEmail ? { recipientEmail: emailKey(input.recipientEmail) } : {}),
+      ...(input.recipientRole ? { recipientRole: input.recipientRole } : {}),
       createdAt: new Date().toISOString(),
       href: sanitizeNoticeHref(input.href),
     }
@@ -109,8 +116,10 @@ export async function createSentNotice(input: {
     sentNotices.unshift(row)
     try {
       await commitDocument('notices', sentNotices)
-      writeJsonFile(NOTICE_FILE, sentNotices)
-      const { senderEmail: _senderEmail, ...publicRow } = row
+      if (process.env.NODE_ENV !== 'test') {
+        writeJsonFile(NOTICE_FILE, sentNotices)
+      }
+      const { senderEmail: _senderEmail, recipientEmail: _r, recipientRole: _rr, ...publicRow } = row
       return publicRow
     } catch (err) {
       sentNotices.splice(0, sentNotices.length, ...backup)
@@ -118,6 +127,8 @@ export async function createSentNotice(input: {
     }
   })
 }
+
+export const createTargetedNotice = createSentNotice
 
 export async function hydrateNotices() {
   const [doc, readsDoc] = await Promise.all([
@@ -148,7 +159,11 @@ function mesaLabel(chronicleName: string | undefined, title: string) {
   return chronicleName?.trim() || title.replace(/^Mesa\s*[—-]\s*/i, '').trim() || title
 }
 
-export function listNotificationsForUser(email: string, timeZone?: string): AppNotification[] {
+export function listNotificationsForUser(
+  email: string,
+  timeZone?: string,
+  viewerRoleOverride?: string,
+): AppNotification[] {
   const key = emailKey(email)
   const read = readByUser.get(key) ?? new Set<string>()
   const prefs = getProfile(email)?.preferences
@@ -208,10 +223,20 @@ export function listNotificationsForUser(email: string, timeZone?: string): AppN
     }
   }
 
-  for (const notice of listSentNotices()) {
+  const viewerProfile = getProfile(email)
+  const viewerRole = viewerRoleOverride ?? viewerProfile?.role ?? 'player'
+  for (const notice of sentNotices) {
+    const isBroadcast = !notice.recipientEmail && !notice.recipientRole
+    const matchesEmail = Boolean(notice.recipientEmail && emailKey(notice.recipientEmail) === key)
+    const matchesRole = Boolean(
+      notice.recipientRole &&
+        (viewerRole === 'admin' || (notice.recipientRole === 'narrator' && viewerRole === 'narrator')) &&
+        (!notice.senderEmail || emailKey(notice.senderEmail) !== key),
+    )
+    if (!isBroadcast && !matchesEmail && !matchesRole) continue
     items.push({
       id: `notice-${notice.id}`,
-      kind: 'news',
+      kind: isBroadcast ? 'news' : 'system',
       title: notice.title,
       message: notice.message,
       createdAt: notice.createdAt,
@@ -224,8 +249,8 @@ export function listNotificationsForUser(email: string, timeZone?: string): AppN
   return items
 }
 
-export function unreadNotificationCount(email: string) {
-  return listNotificationsForUser(email).filter((n) => n.unread).length
+export function unreadNotificationCount(email: string, viewerRoleOverride?: string) {
+  return listNotificationsForUser(email, undefined, viewerRoleOverride).filter((n) => n.unread).length
 }
 
 async function persistReads() {
@@ -258,8 +283,8 @@ export async function markNotificationsRead(email: string, ids: string[]) {
   })
 }
 
-export async function markAllNotificationsRead(email: string) {
-  const all = listNotificationsForUser(email).map((n) => n.id)
+export async function markAllNotificationsRead(email: string, viewerRoleOverride?: string) {
+  const all = listNotificationsForUser(email, undefined, viewerRoleOverride).map((n) => n.id)
   await markNotificationsRead(email, all)
 }
 

@@ -8,6 +8,8 @@ import {
   CharacterPrintSheet,
   type SheetPrintTheme,
 } from '../../components/characters/CharacterPrintSheet'
+import { buildSpecialtyDescriptionsMap } from '../../components/characters/characterPrintHelpers'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import {
   exportCharacterSheetPdf,
   formatSheetEmissionStamp,
@@ -83,8 +85,12 @@ export default function CharacterHubPage() {
   const [deleting, setDeleting] = useState(false)
   const [inventoryBusy, setInventoryBusy] = useState(false)
   const [submitBusy, setSubmitBusy] = useState(false)
+  const [forwardOpen, setForwardOpen] = useState(false)
+  const [forwardNote, setForwardNote] = useState('')
   const editDialogRef = useRef<HTMLDivElement | null>(null)
+  const forwardDialogRef = useRef<HTMLDivElement | null>(null)
   useAccessibleDialog(editOpen && !deleteOpen, () => setEditOpen(false), editDialogRef)
+  useAccessibleDialog(forwardOpen, () => setForwardOpen(false), forwardDialogRef)
 
   useEffect(() => {
     const clearPrintMode = () => {
@@ -147,6 +153,7 @@ export default function CharacterHubPage() {
   })
 
   const { compendium } = useCompendium()
+  const specialtyDescriptions = buildSpecialtyDescriptionsMap(compendium.abilities)
   const sub1Level = compendium.rules.subclassLevel ?? SUBCLASS_CHOICE_LEVEL
   const sub2Level = compendium.rules.secondarySubclassLevel ?? SECOND_SUBCLASS_CHOICE_LEVEL
 
@@ -317,6 +324,7 @@ export default function CharacterHubPage() {
           playerName={displayName}
           theme={printTheme}
           stamp={printStamp}
+          specialtyDescriptions={specialtyDescriptions}
         />
       </div>
       <div className="character-screen space-y-5 pb-8">
@@ -389,6 +397,19 @@ export default function CharacterHubPage() {
               {character.reviewNote ? (
                 <p className="mt-1 text-sm text-secondary">Mestre: {character.reviewNote}</p>
               ) : null}
+              {character.approval === 'submitted' ? (
+                <p className="mt-1 rounded border border-secondary/35 bg-secondary/10 px-2.5 py-1 text-xs text-secondary">
+                  <strong>Aguardando atualização presencial pelo mestre</strong>
+                  {character.pendingUpdateRequest ? ` — ${character.pendingUpdateRequest}` : ''}
+                </p>
+              ) : null}
+              {character.isActiveInTable ? (
+                <p className="mt-1 rounded border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+                  Em sessão ao vivo aberta
+                  {character.activeTable?.title ? ` (${character.activeTable.title})` : ''} — a ficha já está sendo
+                  atualizada ao vivo pela mesa do sistema.
+                </p>
+              ) : null}
               {character.effects?.length ? (
                 <ul className="mt-2 flex flex-wrap gap-1.5 text-xs text-on-surface">
                   {character.effects
@@ -448,7 +469,7 @@ export default function CharacterHubPage() {
                 </ul>
               ) : null}
               <p className="mt-1 text-sm text-on-surface-variant">
-                {character.species}
+                {formatSpeciesDisplay(character.species, character.identity?.otherSpeciesType)}
                 {character.clan ? ` · ${character.clan}` : ''}
                 {character.identity?.craftSpecializations && character.identity.craftSpecializations.length > 0
                   ? ` · ${character.identity.craftSpecializations.map((s) => `${s.craftName} — ${s.oficioOrigemId}`).join(' · ')}`
@@ -462,7 +483,7 @@ export default function CharacterHubPage() {
               <CharacterResourceBars character={character} />
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-stretch gap-2 sm:w-44 sm:flex-col">
+            <div className="flex shrink-0 flex-wrap items-stretch gap-2 sm:w-48 sm:flex-col">
               <button type="button" className="btn-secondary justify-center text-xs" onClick={openEdit}>
                 <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">edit</span>
                 Editar dados
@@ -470,30 +491,34 @@ export default function CharacterHubPage() {
               <button
                 type="button"
                 className="btn-secondary justify-center text-xs"
-                disabled={submitBusy || character.approval === 'submitted' || character.approval === 'approved'}
+                disabled={
+                  submitBusy ||
+                  Boolean(character.deceased) ||
+                  Boolean(character.isActiveInTable) ||
+                  character.approval === 'submitted'
+                }
+                title={
+                  character.isActiveInTable
+                    ? 'Personagem em sessão ao vivo aberta — a ficha já é atualizada ao vivo pela mesa do sistema.'
+                    : character.approval === 'approved'
+                      ? 'Solicitar atualização presencial pelo mestre (sincronizar mudanças da ficha impressa fora de sessão online)'
+                      : undefined
+                }
                 onClick={() => {
-                  if (submitBusy) return
-                  setSubmitBusy(true)
-                  void api
-                    .submitCharacter(character.id)
-                    .then((updated) => {
-                      mergeCharacterIntoProfileCache(qc, updated)
-                      push('Ficha enviada ao mestre.', 'success')
-                      void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
-                      void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
-                    })
-                    .catch((err: Error) => push(err.message || 'Não foi possível enviar a ficha.', 'error'))
-                    .finally(() => setSubmitBusy(false))
+                  setForwardNote(character.pendingUpdateRequest ?? '')
+                  setForwardOpen(true)
                 }}
               >
                 <span className="material-symbols-outlined text-sm text-accent-gold" aria-hidden="true">send</span>
                 {submitBusy
                   ? 'Enviando…'
-                  : character.approval === 'approved'
-                    ? 'Ficha aprovada'
+                  : character.isActiveInTable
+                    ? 'Em mesa ao vivo'
                     : character.approval === 'submitted'
-                      ? 'Aguardando mestre'
-                      : 'Enviar ao mestre'}
+                      ? 'Aguardando atualização presencial'
+                      : character.approval === 'approved'
+                        ? 'Solicitar atualização (mesa presencial)'
+                        : 'Enviar ao mestre'}
               </button>
               <button
                 type="button"
@@ -749,11 +774,83 @@ export default function CharacterHubPage() {
           }}
           onConfirm={() => void confirmDelete()}
         />
+        {forwardOpen ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="forward-sheet-title"
+            onClick={() => !submitBusy && setForwardOpen(false)}
+          >
+            <div
+              ref={forwardDialogRef}
+              className="card-surface w-full max-w-md space-y-4 p-6"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div>
+                <h2 id="forward-sheet-title" className="font-headline-sm text-lg text-on-surface">
+                  Solicitar atualização (mesa presencial)
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
+                  Uso exclusivo para sincronizar o que mudou na ficha impressa fora do sistema em sessão presencial
+                  (XP, vitais, atributos, aptidões, ofícios, habilidades, itens, moedas ou favores). Os dados oficiais
+                  só mudam quando o mestre aplicar.
+                </p>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs uppercase text-on-surface-variant">
+                  Resumo da sessão presencial (opcional)
+                </span>
+                <textarea
+                  className="input-feudal min-h-24 w-full text-xs normal-case"
+                  maxLength={1000}
+                  value={forwardNote}
+                  onChange={(e) => setForwardNote(e.target.value)}
+                  placeholder="Ex.: Ganhamos 40 XP, 2 moedas de prata, 1 poção de cura e evoluí Escriba para Nv. 1…"
+                />
+              </label>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  disabled={submitBusy}
+                  onClick={() => setForwardOpen(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary text-xs"
+                  disabled={submitBusy}
+                  onClick={() => {
+                    if (submitBusy) return
+                    setSubmitBusy(true)
+                    void api
+                      .submitCharacter(character.id, { note: forwardNote.trim() || undefined })
+                      .then((updated) => {
+                        mergeCharacterIntoProfileCache(qc, updated)
+                        setForwardOpen(false)
+                        push('Ficha encaminhada ao mestre.', 'success')
+                        void qc.invalidateQueries({ queryKey: playerQueryKeys.profile })
+                        void qc.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
+                      })
+                      .catch((err: Error) => push(err.message || 'Não foi possível encaminhar a ficha.', 'error'))
+                      .finally(() => setSubmitBusy(false))
+                  }}
+                >
+                  {submitBusy ? 'Enviando…' : 'Encaminhar ao mestre'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         <CharacterPrintDialog
           open={printOpen}
           theme={printTheme}
           character={character}
           playerName={displayName}
+          specialtyDescriptions={specialtyDescriptions}
           downloading={downloadingSheet}
           onTheme={setPrintTheme}
           onClose={() => setPrintOpen(false)}
@@ -785,7 +882,7 @@ function CharacterHistoryPanel({ character }: { character: ProfileCharacterSumma
       </div>
       {entries.length === 0 ? (
         <div className="rounded border border-outline-variant/35 bg-surface-container-lowest/40 p-4 text-sm text-on-surface-variant">
-          Nenhum evento registrado ainda além da ficha atual — {character.species} · Nível {character.level}. Os próximos
+          Nenhum evento registrado ainda além da ficha atual — {formatSpeciesDisplay(character.species, character.identity?.otherSpeciesType)} · Nível {character.level}. Os próximos
           atos encerrados, concessões de XP, relíquias vinculadas e condições aparecerão aqui automaticamente.
         </div>
       ) : (

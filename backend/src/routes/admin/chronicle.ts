@@ -50,6 +50,7 @@ import {
   endThreatPhaseInCombat,
   ensureHandoutForScheduledSession,
   executeThreatAttackInCombat,
+  findActiveTableForCharacter,
   getEntity,
   getHandout,
   hydrateEntitiesFromDatabase,
@@ -97,9 +98,10 @@ import {
   updateSceneNpcRole,
   updateScheduledSession,
 } from '../../services/chronicleStore.js'
-import { COIN_LABEL, areFriends, creditCoins, debitCoins, syncCourtIfStale } from '../../services/courtStore.js'
+import { COIN_LABEL, areFriends, creditCoins, debitCoins, getCourtWallet, syncCourtIfStale } from '../../services/courtStore.js'
 import { adjustPartyTreasury, transferTreasuryOrPlayer } from '../../services/partyTreasury.js'
-import { AppError, errorPayload, ValidationError } from '../../services/errors.js'
+import { AppError, ConflictError, errorPayload, ValidationError } from '../../services/errors.js'
+import { createTargetedNotice } from '../../services/notificationStore.js'
 import { runIdempotent } from '../../services/idempotencyStore.js'
 import {
   CATALOG_BUCKET,
@@ -137,11 +139,22 @@ import {
 import {
   HUNTER_FALLBACK_ATTRIBUTE_KEYS,
   HUNTER_STUDY_SOURCE_TYPES,
+  OFFICIAL_APTITUDE_KEYS,
   OFFICIAL_ATTRIBUTE_KEYS,
+  normalizeCraftCompetenceKey,
   type HunterFallbackAttributeKey,
   type HunterStudySourceType,
   type OfficialAttributeKey,
 } from '../../services/valdombraRules.js'
+import {
+  LORE_CHARS_PER_LINE,
+  LORE_SUMMARY_CHARS_PER_LINE,
+  MAX_LORE_CHARS,
+  MAX_LORE_LINES,
+  MAX_LORE_SUMMARY_CHARS,
+  MAX_LORE_SUMMARY_LINES,
+  countVisualLines,
+} from '../../services/loreLimits.js'
 import { listOperationsForSession, recordOperation, syncOperationsIfStale } from '../../services/operationLog.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../../services/rateLimitStore.js'
 import {
@@ -151,8 +164,10 @@ import {
   appendCharacterHistoryEvent,
   applyCharacterRest,
   applyCharacterXp,
+  applyMasterDirectSheetUpdate,
   ensureProfileCharactersMigrated,
   findCharacterOwnerBySeat,
+  getCharacter,
   getProfile,
   grantClanWeaponToCharacter,
   listCharacterRevisions,
@@ -183,9 +198,11 @@ import {
 import { listEffectiveReference, listReference } from '../../services/referenceCatalog.js'
 import { listSessionCareNpcs, performNpcCare, quoteNpcCare, type CareType } from '../../services/npcCare.js'
 import { findActiveRepresentativeWeaponLink, readRules } from '../../services/rulesState.js'
+import { xpRequiredToAdvance } from '../../services/progressionRules.js'
 import { forgetRollsForSession } from '../../services/sessionRolls.js'
 import { publishGlobalShopEvent, publishSessionEvent } from '../../services/sessionRealtime.js'
 import {
+  canAdvanceSpecialtyLevel,
   compareInitiativeEntries,
   computeInitiativeSpec,
   craftIncomeTierForFamily,
@@ -1953,35 +1970,622 @@ adminChronicleRouter.get('/character-reviews', (req, res) => {
     .flatMap((profile) =>
       profile.characters
         .filter((character) => character.approval || character.needsRuleReview || character.deceased)
-        .map((character) => ({
-          ...(isAdmin ? { email: profile.email } : {}),
-          playerId: publicPlayerId(profile.email),
-          displayName: profile.displayName,
-          characterId: character.id,
-          name: character.name,
-          species: character.species,
-          portraitUrl: character.portraitUrl ?? null,
-          level: character.level,
-          clan: character.clan ?? null,
-          subclass: character.subclass ?? null,
-          secondarySubclass: character.secondarySubclass ?? null,
-          needsRuleReview: Boolean(character.needsRuleReview),
-          ruleReviewNote: character.ruleReviewNote ?? null,
-          sheetRevision: character.sheetRevision ?? 1,
-          approval: character.approval,
-          reviewNote: character.reviewNote ?? null,
-          deceased: Boolean(character.deceased),
-          deathSessionId: character.deathSessionId ?? null,
-          deathDate: character.deathDate ?? null,
-          successorCharacterName: character.successorCharacterName ?? null,
-          inheritanceSummary: character.inheritanceSummary ?? null,
-        })),
+        .map((character) => {
+          const activeTable = findActiveTableForCharacter(profile.email, character.id)
+          const isActiveInTable = Boolean(activeTable && activeTable.status === 'open')
+          return {
+            ...(isAdmin ? { email: profile.email } : {}),
+            playerId: publicPlayerId(profile.email),
+            displayName: profile.displayName,
+            characterId: character.id,
+            name: character.name,
+            species: character.species,
+            portraitUrl: character.portraitUrl ?? null,
+            level: character.level,
+            clan: character.clan ?? null,
+            characterClass: character.characterClass ?? null,
+            subclass: character.subclass ?? null,
+            secondarySubclass: character.secondarySubclass ?? null,
+            xp: character.xp ?? { current: 0, toNext: 25, total: 0 },
+            hp: character.hp,
+            vitals: character.vitals ?? null,
+            mana: character.mana ?? null,
+            blood: character.blood ?? null,
+            will: character.will ?? null,
+            dreamEssence: character.dreamEssence ?? null,
+            balanceStats: character.balanceStats ?? {},
+            specialties: character.identity?.specialties ?? {},
+            createdSkills: character.createdSkills ?? [],
+            inventory: character.inventory ?? [],
+            craftSpecializations: character.identity?.craftSpecializations ?? [],
+            craftName: character.identity?.craftName ?? null,
+            effects: character.effects ?? [],
+            identity: character.identity ?? null,
+            unlockedSpeciesTraitTiers: character.unlockedSpeciesTraitTiers ?? [],
+            churchFavors: character.churchFavors ?? [],
+            wallet: getCourtWallet(profile.email, character.id),
+            isActiveInTable,
+            activeTableTitle: isActiveInTable ? activeTable!.title : null,
+            activeTableSessionId: isActiveInTable ? activeTable!.sessionId : null,
+            needsRuleReview: Boolean(character.needsRuleReview),
+            ruleReviewNote: character.ruleReviewNote ?? null,
+            sheetRevision: character.sheetRevision ?? 0,
+            approval: character.approval,
+            reviewNote: character.reviewNote ?? null,
+            pendingUpdateRequest: character.pendingUpdateRequest ?? null,
+            deceased: Boolean(character.deceased),
+            deathSessionId: character.deathSessionId ?? null,
+            deathDate: character.deathDate ?? null,
+            successorCharacterName: character.successorCharacterName ?? null,
+            inheritanceSummary: character.inheritanceSummary ?? null,
+          }
+        }),
     )
   rows.sort((a, b) => {
     const rank = (status: string | undefined) => (status === 'submitted' ? 0 : status === 'changes' ? 1 : 2)
     return rank(a.approval) - rank(b.approval) || a.displayName.localeCompare(b.displayName)
   })
   res.json(rows)
+})
+
+const masterDirectSheetUpdateSchema = z.object({
+  operationId: z.string().trim().min(4).max(160).optional(),
+  expectedRevision: z.number().int().min(0).optional(),
+  xpGain: z.number().int().min(1).max(100_000).optional(),
+  level: z.number().int().min(0).max(20).optional(),
+  subclass: z.string().trim().max(120).nullable().optional(),
+  secondarySubclass: z.string().trim().max(120).nullable().optional(),
+  attributes: z
+    .partialRecord(
+      z.enum(OFFICIAL_ATTRIBUTE_KEYS as [OfficialAttributeKey, ...OfficialAttributeKey[]]),
+      z.number().int().min(0).max(6),
+    )
+    .optional(),
+  aptitudes: z.record(z.string().trim().min(1).max(80), z.number().int().min(0).max(5)).optional(),
+  specialties: z.record(z.string().trim().min(1).max(80), z.array(z.string().trim().max(120)).max(20)).optional(),
+  virtues: z
+    .partialRecord(
+      z.enum(['consciencia', 'autocontrole', 'coragem', 'nobreza', 'esperteza']),
+      z.number().int().min(0).max(5),
+    )
+    .optional(),
+  humanity: z.number().int().min(0).max(10).optional(),
+  backgrounds: z
+    .partialRecord(
+      z.enum(['recursos', 'refugio', 'dominio', 'aliados', 'contatos', 'influencia', 'reputacao', 'mentor', 'criados']),
+      z.number().int().min(0).max(5),
+    )
+    .optional(),
+  craftEvolutions: z
+    .array(
+      z.object({
+        craftKey: z.string().trim().min(1).max(120).optional(),
+        craftName: z.string().trim().max(160).optional(),
+        targetLevel: z.number().int().min(0).max(5).optional(),
+        knowledgeDelta: z.number().int().min(0).max(100).optional(),
+        unlockRecipeKey: z.string().trim().max(160).optional(),
+        unlockRecipeName: z.string().trim().max(160).optional(),
+        mentorName: z.string().trim().max(120).optional(),
+      }),
+    )
+    .max(10)
+    .optional(),
+  skillAdditions: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        die: z.string().trim().min(1).max(40).default('1d6'),
+        attribute: z.string().trim().min(1).max(80).default('Destreza'),
+        attributeMod: z.number().int().min(-10).max(10).default(0),
+        howItWorks: z.string().max(2000).default(''),
+        description: z.string().max(2000).optional(),
+        resourceName: z.string().trim().max(80).nullable().optional(),
+        maxCharges: z.number().int().min(0).max(20).optional(),
+        currentCharges: z.number().int().min(0).max(20).optional(),
+        manaCost: z.number().int().min(0).max(100).optional(),
+        bloodCost: z.number().int().min(0).max(10).optional(),
+        origin: z.enum(['player', 'item', 'gm']).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+  skillUpdates: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(160),
+        name: z.string().trim().min(1).max(120).optional(),
+        die: z.string().trim().min(1).max(40).optional(),
+        attribute: z.string().trim().min(1).max(80).optional(),
+        attributeMod: z.number().int().min(-10).max(10).optional(),
+        howItWorks: z.string().max(2000).optional(),
+        description: z.string().max(2000).optional(),
+        resourceName: z.string().trim().max(80).nullable().optional(),
+        maxCharges: z.number().int().min(0).max(20).optional(),
+        currentCharges: z.number().int().min(0).max(20).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  skillRemovals: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
+  inventoryAdditions: z
+    .array(
+      z.object({
+        entityId: z.string().trim().max(160).optional(),
+        name: z.string().trim().min(1).max(180),
+        description: z.string().max(1000).optional(),
+        category: z.enum(['weapon', 'armor', 'elixir', 'food', 'ritual', 'material', 'trinket', 'other']).optional(),
+        rarity: z.enum(['comum', 'incomum', 'raro', 'ancestral', 'proibido']).optional(),
+        weightKg: z.number().min(0).max(500).optional(),
+        quantity: z.number().int().min(1).max(999).optional(),
+        statsLabel: z.string().max(240).optional(),
+        equipped: z.boolean().optional(),
+        durabilityCurrent: z.number().int().min(0).max(500).optional(),
+        durabilityMax: z.number().int().min(1).max(500).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  inventoryUpdates: z
+    .array(
+      z.object({
+        itemId: z.string().trim().min(1).max(160),
+        equipped: z.boolean().optional(),
+        quantity: z.number().int().min(1).max(999).optional(),
+        durabilityCurrent: z.number().int().min(0).max(500).optional(),
+        durabilityMax: z.number().int().min(1).max(500).optional(),
+        status: z.enum(['ok', 'broken', 'cooldown', 'drop']).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  inventoryRemovals: z
+    .array(
+      z.object({
+        itemId: z.string().trim().min(1).max(160),
+        quantity: z.number().int().min(1).max(999).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  currencyAdjustments: z
+    .array(
+      z.object({
+        coin: z.enum(['gold', 'silver', 'copper']),
+        action: z.enum(['credit', 'debit']),
+        amount: z.number().int().min(1).max(1_000_000),
+        reason: z.string().trim().max(240).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+  vitals: z
+    .object({
+      hpCurrent: z.number().int().min(0).max(9999).optional(),
+      hpMax: z.number().int().min(1).max(9999).optional(),
+      caValue: z.number().int().min(0).max(99).optional(),
+      manaCurrent: z.number().int().min(0).max(9999).optional(),
+      manaMax: z.number().int().min(0).max(9999).optional(),
+      bloodCurrent: z.number().int().min(0).max(999).optional(),
+      bloodMax: z.number().int().min(0).max(999).optional(),
+      willCurrent: z.number().int().min(0).max(999).optional(),
+      willMax: z.number().int().min(0).max(999).optional(),
+      dreamEssenceCurrent: z.number().int().min(0).max(999).optional(),
+      dreamEssenceMax: z.number().int().min(0).max(999).optional(),
+    })
+    .optional(),
+  conditions: z
+    .array(
+      z.object({
+        action: z.enum(['add', 'remove']),
+        name: z.string().trim().min(1).max(120),
+        conditionId: z.string().trim().max(160).optional(),
+        effectText: z.string().max(500).optional(),
+        remainingTurns: z.number().int().min(1).max(999).nullable().optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+  identityUpdates: z
+    .object({
+      faith: z.string().max(160).nullable().optional(),
+      socialRank: z.string().max(120).nullable().optional(),
+      house: z.string().max(160).nullable().optional(),
+      sire: z.string().max(160).nullable().optional(),
+      residence: z.string().max(160).nullable().optional(),
+      ambition: z.string().max(240).nullable().optional(),
+      secretWeakness: z.string().max(240).nullable().optional(),
+      sireRelation: z.string().max(240).nullable().optional(),
+      loreSummary: z
+        .string()
+        .max(
+          MAX_LORE_SUMMARY_CHARS,
+          `O resumo da história pode ter no máximo ${MAX_LORE_SUMMARY_CHARS} caracteres.`,
+        )
+        .refine(
+          (v) => countVisualLines(v, LORE_SUMMARY_CHARS_PER_LINE) <= MAX_LORE_SUMMARY_LINES,
+          `O resumo da história deve ter no máximo ${MAX_LORE_SUMMARY_LINES} linhas.`,
+        )
+        .nullable()
+        .optional(),
+      lore: z
+        .string()
+        .max(
+          MAX_LORE_CHARS,
+          `A lore completa pode ter no máximo ${MAX_LORE_CHARS} caracteres (1 folha A4).`,
+        )
+        .refine(
+          (v) => countVisualLines(v, LORE_CHARS_PER_LINE) <= MAX_LORE_LINES,
+          `A lore completa deve ter no máximo ${MAX_LORE_LINES} linhas (1 folha A4).`,
+        )
+        .nullable()
+        .optional(),
+      backgroundsNote: z.string().max(2000).nullable().optional(),
+    })
+    .optional(),
+  unlockedSpeciesTraitTiers: z.array(z.number().int().min(1).max(4)).max(4).optional(),
+  favorAdditions: z
+    .array(
+      z.object({
+        churchName: z.string().trim().min(1).max(160),
+        objective: z.string().trim().min(1).max(400),
+        difficulty: z.string().trim().max(80).optional(),
+        levelBand: z.string().trim().max(60).optional(),
+      }),
+    )
+    .max(15)
+    .optional(),
+  favorUpdates: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(160),
+        status: z.enum(['open', 'settled']),
+      }),
+    )
+    .max(20)
+    .optional(),
+  favorRemovals: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
+  note: z.string().trim().max(500).optional(),
+})
+
+/** Bloco 5: Atualização oficial direta da ficha pelo mestre sem exigir sessionId (mesa presencial). */
+adminChronicleRouter.post('/characters/:email/:characterId/apply-sheet-update', async (req, res, next) => {
+  try {
+    const targetEmail = resolvePlayerEmailParam(req.params.email)
+    if (!canInspectPlayer(req.user!, targetEmail)) {
+      res.status(403).json(
+        errorPayload('FORBIDDEN', 'Você só pode atualizar personagens de jogadores da sua mesa ou corte.', {
+          requestId: req.requestId,
+        }),
+      )
+      return
+    }
+    const body = masterDirectSheetUpdateSchema.parse(req.body ?? {})
+    if (body.xpGain !== undefined && body.xpGain > 0 && body.level !== undefined) {
+      throw new ValidationError(
+        'Informe xpGain ou ajuste direto de nível em uma mesma atualização, não ambos simultaneamente.',
+      )
+    }
+    if (body.aptitudes && Object.keys(body.aptitudes).length > 0) {
+      const allowedAptitudes = new Set<string>(OFFICIAL_APTITUDE_KEYS as readonly string[])
+      for (const ref of listEffectiveReference('aptitude', { includeProposed: true })) {
+        if (ref.itemKey) allowedAptitudes.add(ref.itemKey)
+      }
+      for (const ref of listEffectiveReference('ability', { includeProposed: true })) {
+        if (ref.itemKey) allowedAptitudes.add(ref.itemKey)
+      }
+      for (const rawKey of Object.keys(body.aptitudes)) {
+        const normalized = normalizeCraftCompetenceKey(rawKey)
+        if (!allowedAptitudes.has(rawKey) && !allowedAptitudes.has(normalized)) {
+          throw new ValidationError(`Aptidão inválida: ${rawKey}.`)
+        }
+      }
+    }
+    const headerOpId = req.header('idempotency-key')?.trim()
+    const resolvedOpId = body.operationId?.trim() || (headerOpId && headerOpId.length >= 4 ? headerOpId : undefined)
+    const { operationId: _ignoredOpId, ...canonicalPayload } = body
+
+    const op = await runIdempotent({
+      actorEmail: req.user!.email,
+      operationId: resolvedOpId,
+      kind: 'master_sheet_update',
+      requestPayload: {
+        email: targetEmail.trim().toLowerCase(),
+        characterId: req.params.characterId,
+        ...canonicalPayload,
+      },
+      execute: async () => {
+        await syncCourtIfStale({ fresh: true }).catch(() => undefined)
+        const initialChar = getCharacter(targetEmail, req.params.characterId)
+        if (!initialChar) {
+          return {
+            status: 404,
+            body: errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }),
+          }
+        }
+        if (initialChar.deceased) {
+          throw new ConflictError('Personagem falecido está em modo de leitura e não pode ser alterado.')
+        }
+        const activeTable = findActiveTableForCharacter(targetEmail, req.params.characterId)
+        if (activeTable && activeTable.status === 'open') {
+          throw new ConflictError(
+            `Este personagem está sentado em uma sessão ao vivo aberta (${activeTable.title}). Use os comandos ao vivo da mesa para atualizar a ficha durante a sessão online.`,
+            { sessionId: activeTable.sessionId },
+          )
+        }
+        if (
+          body.expectedRevision != null &&
+          (initialChar.sheetRevision ?? 0) !== body.expectedRevision
+        ) {
+          throw new ConflictError('A ficha foi modificada por outra operação. Recarregue e tente novamente.', {
+            revision: initialChar.sheetRevision ?? 0,
+          })
+        }
+
+        // Pré-valida débitos de moeda antes de mutar qualquer campo
+        const adjustments = body.currencyAdjustments ?? []
+        if (adjustments.length > 0) {
+          const curWallet = getCourtWallet(targetEmail, req.params.characterId)
+          const unitVal = { gold: 50_000, silver: 100, copper: 1 } as const
+          let simulatedBronze =
+            curWallet.gold * unitVal.gold + curWallet.silver * unitVal.silver + curWallet.copper * unitVal.copper
+          for (const adj of adjustments) {
+            const delta = Math.floor(adj.amount) * unitVal[adj.coin]
+            if (adj.action === 'credit') {
+              simulatedBronze += delta
+            } else {
+              simulatedBronze -= delta
+              if (simulatedBronze < 0) {
+                throw new ValidationError(
+                  `Saldo insuficiente para debitar ${adj.amount} ${COIN_LABEL[adj.coin]} da carteira do personagem.`,
+                )
+              }
+            }
+          }
+        }
+
+        // Pré-valida evoluções de ofício contra o nível projetado pós-XP/nível (evita mutação parcial)
+        const levelCap = readRules().maxLevel || MAX_CHARACTER_LEVEL
+        let projectedLevel = initialChar.level
+        if (body.xpGain && body.xpGain > 0 && projectedLevel < levelCap) {
+          let rem = Math.max(0, Math.floor(initialChar.xp?.current ?? 0)) + Math.floor(body.xpGain)
+          let need = xpRequiredToAdvance(projectedLevel, levelCap)
+          while (projectedLevel < levelCap && need > 0 && rem >= need) {
+            rem -= need
+            projectedLevel += 1
+            need = projectedLevel >= levelCap ? 0 : xpRequiredToAdvance(projectedLevel, levelCap)
+          }
+        }
+        if (body.level !== undefined) {
+          projectedLevel = Math.max(0, Math.min(levelCap, Math.trunc(body.level)))
+        }
+        if (body.craftEvolutions && body.craftEvolutions.length > 0) {
+          const initialSpecs = initialChar.identity?.craftSpecializations ?? []
+          const hasAnySpec =
+            initialSpecs.length > 0 || Boolean(initialChar.identity?.craftKey || initialChar.identity?.craftName)
+          if (!hasAnySpec) {
+            throw new ValidationError('O personagem não possui nenhuma Especialização de Ofício cadastrada.')
+          }
+          for (const evo of body.craftEvolutions) {
+            if (evo.targetLevel === undefined) continue
+            const matched = evo.craftKey
+              ? initialSpecs.find(
+                  (s) => s.craftKey === evo.craftKey || foldLookup(s.craftName) === foldLookup(evo.craftKey),
+                )
+              : evo.craftName
+                ? initialSpecs.find((s) => foldLookup(s.craftName) === foldLookup(evo.craftName))
+                : initialSpecs[0]
+            let simLv = Math.max(0, Math.min(5, Math.floor(matched?.specialtyLevel ?? 0)))
+            while (simLv < evo.targetLevel) {
+              const check = canAdvanceSpecialtyLevel({
+                currentSpecialtyLevel: simLv,
+                characterLevel: projectedLevel,
+              })
+              if (!check.allowed) {
+                throw new ValidationError(check.reason || 'Requisitos de nível do personagem não atendidos.')
+              }
+              simLv = check.nextLevel
+            }
+          }
+        }
+
+        const extraSummaryLines: string[] = []
+
+        // 1. XP (aplica regra linear +25 XP por nível com subida automática de níveis e recompensas)
+        if (body.xpGain && body.xpGain > 0) {
+          const prevLv = initialChar.level
+          const afterXp = await applyCharacterXp(targetEmail, req.params.characterId, body.xpGain, {
+            actorEmail: req.user!.email,
+            operationId: resolvedOpId ? `${resolvedOpId}:xp` : undefined,
+          })
+          if (afterXp) {
+            extraSummaryLines.push(
+              afterXp.level > prevLv
+                ? `+${body.xpGain} XP (Nível ${prevLv} → ${afterXp.level})`
+                : `+${body.xpGain} XP`,
+            )
+          }
+        }
+
+        // 2. Evoluções de Ofício (reaproveita trainCharacterSpecialtyWithMentor sem exigir sessionId)
+        if (body.craftEvolutions && body.craftEvolutions.length > 0) {
+          for (const evo of body.craftEvolutions) {
+            const currentChar = getCharacter(targetEmail, req.params.characterId)
+            const specs = currentChar?.identity?.craftSpecializations ?? []
+            const matchedSpec = evo.craftKey
+              ? specs.find(
+                  (s) => s.craftKey === evo.craftKey || foldLookup(s.craftName) === foldLookup(evo.craftKey),
+                )
+              : evo.craftName
+                ? specs.find((s) => foldLookup(s.craftName) === foldLookup(evo.craftName))
+                : specs[0]
+            const mentorName = evo.mentorName?.trim() || 'Mestre (Presencial)'
+            const craftKeyArg = matchedSpec?.craftKey ?? evo.craftKey
+            let curLevel = Math.max(0, Math.min(5, Math.floor(matchedSpec?.specialtyLevel ?? 0)))
+
+            if (evo.targetLevel !== undefined && evo.targetLevel > curLevel) {
+              while (curLevel < evo.targetLevel) {
+                const resTrain = await trainCharacterSpecialtyWithMentor({
+                  email: targetEmail,
+                  characterId: req.params.characterId,
+                  craftKey: craftKeyArg,
+                  mentorName,
+                  action: 'level_up',
+                  knowledgeDelta: 1,
+                  actorEmail: req.user!.email,
+                  characterLevelOverride: body.level !== undefined ? projectedLevel : undefined,
+                })
+                curLevel = resTrain.specialization.specialtyLevel ?? curLevel + 1
+                extraSummaryLines.push(resTrain.summary)
+              }
+            }
+            if (evo.knowledgeDelta && evo.knowledgeDelta > 0) {
+              const resKnow = await trainCharacterSpecialtyWithMentor({
+                email: targetEmail,
+                characterId: req.params.characterId,
+                craftKey: craftKeyArg,
+                mentorName,
+                action: 'knowledge',
+                knowledgeDelta: evo.knowledgeDelta,
+                actorEmail: req.user!.email,
+              })
+              extraSummaryLines.push(resKnow.summary)
+            }
+            if (evo.unlockRecipeKey?.trim() || evo.unlockRecipeName?.trim()) {
+              const resRec = await trainCharacterSpecialtyWithMentor({
+                email: targetEmail,
+                characterId: req.params.characterId,
+                craftKey: craftKeyArg,
+                mentorName,
+                action: 'unlock_recipe',
+                recipeKey: evo.unlockRecipeKey?.trim() || evo.unlockRecipeName?.trim(),
+                recipeName: evo.unlockRecipeName?.trim() || evo.unlockRecipeKey?.trim(),
+                actorEmail: req.user!.email,
+              })
+              extraSummaryLines.push(resRec.summary)
+            }
+          }
+        }
+
+        // 3. Moedas (creditCoins / debitCoins gravando ExtratoCarteira sem exigir sessionId)
+        for (const [idxAdj, adj] of adjustments.entries()) {
+          const reasonLabel = adj.reason?.trim()
+            ? `${adj.reason.trim()} (Atualização presencial)`
+            : `Atualização presencial pelo mestre (${adj.action === 'credit' ? '+' : '−'}${adj.amount} ${COIN_LABEL[adj.coin]})`
+          if (adj.action === 'credit') {
+            await creditCoins(targetEmail, adj.coin, adj.amount, reasonLabel, {
+              actorEmail: req.user!.email,
+              characterId: req.params.characterId,
+              operationId: resolvedOpId ? `${resolvedOpId}:coin:${idxAdj}` : undefined,
+            })
+            extraSummaryLines.push(`+${adj.amount} ${COIN_LABEL[adj.coin]}`)
+          } else {
+            const deb = await debitCoins(targetEmail, adj.coin, adj.amount, reasonLabel, {
+              actorEmail: req.user!.email,
+              characterId: req.params.characterId,
+              operationId: resolvedOpId ? `${resolvedOpId}:coin:${idxAdj}` : undefined,
+            })
+            if (!deb.ok) {
+              throw new ValidationError(deb.error || 'Saldo insuficiente para debitar moedas.')
+            }
+            extraSummaryLines.push(`−${adj.amount} ${COIN_LABEL[adj.coin]}`)
+          }
+        }
+
+        // 4. Resolver itens de catálogo nas adições de inventário
+        let resolvedAdditions: Parameters<typeof applyMasterDirectSheetUpdate>[0]['inventoryAdditions']
+        if (body.inventoryAdditions && body.inventoryAdditions.length > 0) {
+          await refreshEntitiesFromDatabase().catch(() => undefined)
+          resolvedAdditions = body.inventoryAdditions.map((add) => {
+            const entity = add.entityId ? getEntity(add.entityId) : null
+            const entityCategory: 'weapon' | 'armor' | 'elixir' | 'food' | 'ritual' | 'material' | 'trinket' | 'other' =
+              entity?.kind === 'consumable'
+                ? entity.consumableKind === 'food'
+                  ? 'food'
+                  : 'elixir'
+                : entity?.shopCategory === 'materials'
+                  ? 'material'
+                  : entity?.equipmentType && /armadura|escudo|elmo|bota/i.test(entity.equipmentType)
+                    ? 'armor'
+                    : entity?.kind === 'equipment'
+                      ? 'weapon'
+                      : 'other'
+            return {
+              sourceEntityId: entity?.id ?? add.entityId,
+              name: add.name.trim() || entity?.name || 'Item',
+              description: add.description ?? entity?.description ?? undefined,
+              category: add.category ?? entityCategory,
+              rarity: add.rarity ?? entity?.rarity ?? 'comum',
+              weightKg: add.weightKg ?? entity?.weightKg ?? 0.5,
+              quantity: add.quantity ?? 1,
+              statsLabel: add.statsLabel ?? entity?.statsText ?? entity?.handsText ?? undefined,
+              equipped: add.equipped,
+              durabilityCurrent: add.durabilityCurrent,
+              durabilityMax: add.durabilityMax,
+            }
+          })
+        }
+
+        // 5. Aplicar ajustes diretos parciais + snapshot em RevisoesPersonagem + AuditoriaOperacoes + aprovação
+        const updatedResult = await applyMasterDirectSheetUpdate({
+          email: targetEmail,
+          characterId: req.params.characterId,
+          actorEmail: req.user!.email,
+          operationId: resolvedOpId,
+          level: body.level,
+          subclass: body.subclass,
+          secondarySubclass: body.secondarySubclass,
+          attributes: body.attributes,
+          aptitudes: body.aptitudes,
+          specialties: body.specialties,
+          virtues: body.virtues,
+          humanity: body.humanity,
+          backgrounds: body.backgrounds,
+          skillAdditions: body.skillAdditions,
+          skillUpdates: body.skillUpdates,
+          skillRemovals: body.skillRemovals,
+          inventoryAdditions: resolvedAdditions,
+          inventoryUpdates: body.inventoryUpdates,
+          inventoryRemovals: body.inventoryRemovals,
+          vitals: body.vitals,
+          conditions: body.conditions,
+          identityUpdates: body.identityUpdates,
+          unlockedSpeciesTraitTiers: body.unlockedSpeciesTraitTiers,
+          favorAdditions: body.favorAdditions,
+          favorUpdates: body.favorUpdates,
+          favorRemovals: body.favorRemovals,
+          extraSummaryLines,
+          note: body.note,
+        })
+
+        // 6. Notificar jogador
+        const notifSummary =
+          updatedResult.summary.length > 0
+            ? updatedResult.summary.join(' · ')
+            : body.note?.trim() || 'Sua ficha foi revisada e atualizada.'
+        await createTargetedNotice({
+          recipientEmail: targetEmail,
+          senderEmail: req.user!.email,
+          senderName: req.user!.displayName,
+          title: `Ficha atualizada: ${updatedResult.character.name}`,
+          message: notifSummary.slice(0, 420),
+          href: `/user/characters/${updatedResult.character.id}?view=ficha`,
+        }).catch(() => undefined)
+
+        return {
+          status: 200,
+          body: {
+            character: updatedResult.character,
+            summary: updatedResult.summary,
+            wallet: getCourtWallet(targetEmail, req.params.characterId),
+          } as unknown as Record<string, unknown>,
+        }
+      },
+    })
+
+    res.status(op.status).json(op.body)
+  } catch (e) {
+    next(e)
+  }
 })
 
 adminChronicleRouter.post('/characters/:email/:characterId/review', async (req, res, next) => {

@@ -60,6 +60,7 @@ function makeCharacter(overrides: Partial<ProfileCharacterSummary> = {}): Profil
 describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Botões dos Painéis', () => {
   afterEach(() => {
     cleanup()
+    useAuthStore.setState({ session: null })
     vi.restoreAllMocks()
   })
 
@@ -91,10 +92,14 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
         <CharacterPrintSheet character={makeCharacter()} playerName="Jogador" theme={theme} />,
       )
       expect(screen.queryByText(/OUTRAS RAÇAS/i)).toBeNull()
-      // R13: XP atual / meta separado de Total
+      // XP ATUAL / META na ficha impressa A4: somente "/" com dois espaços manuais vazios (sem números e sem Total)
       expect(screen.getByText('XP ATUAL / META')).toBeTruthy()
-      expect(container.textContent).toContain('35 / 50')
-      expect(container.textContent).toContain('Total 185')
+      const xpPair = container.querySelector('.g-num-pair--xp')
+      expect(xpPair).toBeTruthy()
+      expect(xpPair?.textContent?.trim()).toBe('/')
+      expect(xpPair?.querySelectorAll('.g-hand-slot--xp')).toHaveLength(2)
+      expect(container.textContent).not.toContain('35 / 50')
+      expect(container.textContent).not.toContain('Total 185')
       expect(container.textContent).toContain('24')
       expect(container.textContent).toContain('/ 30')
       expect(container.textContent).toContain('14')
@@ -120,7 +125,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
   })
 
   it('16 & 16.1: pagina dinamicamente o inventário e não inclui grimórios na ficha imprimível', () => {
-    const fortyFiveItems = Array.from({ length: 45 }, (_, idx) => ({
+    const fiftyItems = Array.from({ length: 50 }, (_, idx) => ({
       id: `inv-${idx + 1}`,
       name: `Relíquia de Teste #${idx + 1}`,
       category: 'equipment' as const,
@@ -130,7 +135,7 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     }))
     const { container } = render(
       <CharacterPrintSheet
-        character={makeCharacter({ inventory: fortyFiveItems })}
+        character={makeCharacter({ inventory: fiftyItems })}
         playerName="Jogador"
         theme="white"
       />,
@@ -138,8 +143,8 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
 
     const pages = container.querySelectorAll('.gothic-page')
     expect(pages.length).toBeGreaterThanOrEqual(4)
-    // 45º item visível e cabeçalho de tabela repetido em páginas de continuação
-    expect(screen.getByText('Relíquia de Teste #45')).toBeTruthy()
+    // 50º item visível e cabeçalho de tabela repetido em páginas de continuação
+    expect(screen.getByText('Relíquia de Teste #50')).toBeTruthy()
     expect(container.querySelectorAll('table.g-table thead').length).toBeGreaterThanOrEqual(3)
     expect(screen.queryByText(/Grimório|Ritual Arcano/)).toBeNull()
     // Rodapé com brasão presente em todas as folhas
@@ -175,79 +180,81 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     const trigger = document.createElement('button')
     trigger.textContent = 'Botão Acionador'
     document.body.appendChild(trigger)
-    trigger.focus()
+    try {
+      trigger.focus()
 
-    const onClose = vi.fn()
-    const fakeSession: ScheduledSession = {
-      id: 'sess-acc-1',
-      title: 'Mesa Teste',
-      scheduledAt: new Date().toISOString(),
-      status: 'open',
-      accessCode: 'ABC123',
-      seats: [],
-      createdAt: new Date().toISOString(),
+      const onClose = vi.fn()
+      const fakeSession: ScheduledSession = {
+        id: 'sess-acc-1',
+        title: 'Mesa Teste',
+        scheduledAt: new Date().toISOString(),
+        status: 'open',
+        accessCode: 'ABC123',
+        seats: [],
+        createdAt: new Date().toISOString(),
+      }
+
+      // 1) CloseEncounterModal
+      const { unmount: unmountEnc } = render(
+        <QueryClientProvider client={qc}>
+          <ToastProvider>
+            <CloseEncounterModal open session={fakeSession} threats={[]} onClose={onClose} />
+          </ToastProvider>
+        </QueryClientProvider>,
+      )
+      const encDialog = screen.getByRole('dialog')
+      expect(encDialog.contains(document.activeElement)).toBe(true)
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+      expect(encDialog.contains(document.activeElement)).toBe(true)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      unmountEnc()
+      expect(document.activeElement).toBe(trigger)
+
+      // 2) CharacterPrintDialog
+      const onClosePrint = vi.fn()
+      const { unmount: unmountPrint } = render(
+        <CharacterPrintDialog
+          open
+          theme="white"
+          character={makeCharacter()}
+          onTheme={vi.fn()}
+          onDownload={vi.fn()}
+          onClose={onClosePrint}
+        />,
+      )
+      const printDialog = screen.getByRole('dialog')
+      expect(printDialog.contains(document.activeElement)).toBe(true)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(onClosePrint).toHaveBeenCalledTimes(1)
+      unmountPrint()
+      expect(document.activeElement).toBe(trigger)
+
+      // 3) SessionInGameDrawers
+      const onCloseDrawer = vi.fn()
+      const { unmount: unmountDrawer } = render(
+        <QueryClientProvider client={qc}>
+          <ToastProvider>
+            <SessionInGameDrawers
+              openTab="sheet"
+              sessionId="sess-acc-1"
+              character={makeCharacter()}
+              onSelectTab={vi.fn()}
+              onClose={onCloseDrawer}
+              onCharacterUpdated={vi.fn()}
+            />
+          </ToastProvider>
+        </QueryClientProvider>,
+      )
+      const drawerDialog = screen.getByRole('dialog')
+      expect(drawerDialog.contains(document.activeElement)).toBe(true)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(onCloseDrawer).toHaveBeenCalledTimes(1)
+      unmountDrawer()
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      trigger.remove()
     }
-
-    // 1) CloseEncounterModal
-    const { unmount: unmountEnc } = render(
-      <QueryClientProvider client={qc}>
-        <ToastProvider>
-          <CloseEncounterModal open session={fakeSession} threats={[]} onClose={onClose} />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
-    const encDialog = screen.getByRole('dialog')
-    expect(encDialog.contains(document.activeElement)).toBe(true)
-    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
-    expect(encDialog.contains(document.activeElement)).toBe(true)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
-    unmountEnc()
-    expect(document.activeElement).toBe(trigger)
-
-    // 2) CharacterPrintDialog
-    const onClosePrint = vi.fn()
-    const { unmount: unmountPrint } = render(
-      <CharacterPrintDialog
-        open
-        theme="white"
-        character={makeCharacter()}
-        onTheme={vi.fn()}
-        onDownload={vi.fn()}
-        onClose={onClosePrint}
-      />,
-    )
-    const printDialog = screen.getByRole('dialog')
-    expect(printDialog.contains(document.activeElement)).toBe(true)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(onClosePrint).toHaveBeenCalledTimes(1)
-    unmountPrint()
-    expect(document.activeElement).toBe(trigger)
-
-    // 3) SessionInGameDrawers
-    const onCloseDrawer = vi.fn()
-    const { unmount: unmountDrawer } = render(
-      <QueryClientProvider client={qc}>
-        <ToastProvider>
-          <SessionInGameDrawers
-            openTab="sheet"
-            sessionId="sess-acc-1"
-            character={makeCharacter()}
-            onSelectTab={vi.fn()}
-            onClose={onCloseDrawer}
-            onCharacterUpdated={vi.fn()}
-          />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
-    const drawerDialog = screen.getByRole('dialog')
-    expect(drawerDialog.contains(document.activeElement)).toBe(true)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(onCloseDrawer).toHaveBeenCalledTimes(1)
-    unmountDrawer()
-    expect(document.activeElement).toBe(trigger)
-
-    trigger.remove()
   })
 
   it('17.2: DashboardPage e AdminDashboardPage eliminam duplicatas de sessão e criação preservando destinos distintos', async () => {

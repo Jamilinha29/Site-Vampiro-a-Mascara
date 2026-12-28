@@ -17,6 +17,10 @@ import {
   resolveCanonicalCraftFamily,
   dieSidesFromNotation,
 } from '../lib/valdombraRules'
+import {
+  enforceLineAndCharLimit,
+  LORE_SUMMARY_LIMIT,
+} from '../lib/loreLimits'
 import type { CraftSpecializationSelection, CreatedSkill } from '../types/profile'
 
 export { ATTRIBUTE_KEYS, INITIAL_ATTRIBUTE_POINTS, initialVirtuesForClass, MAX_INITIAL_ATTRIBUTE }
@@ -68,6 +72,7 @@ type WizardState = {
   startLevel: 0 | 1
   sire: string
   concept: string
+  loreSummary: string
   lore: string
   origin: string
   extraLanguage: string
@@ -135,7 +140,7 @@ type WizardState = {
     patch: Partial<
       Pick<
         WizardState,
-        'name' | 'title' | 'sire' | 'concept' | 'lore' | 'origin' | 'extraLanguage' | 'ambition' | 'secretWeakness' | 'sireRelation'
+        'name' | 'title' | 'sire' | 'concept' | 'loreSummary' | 'lore' | 'origin' | 'extraLanguage' | 'ambition' | 'secretWeakness' | 'sireRelation'
       >
     >,
   ) => void
@@ -317,6 +322,7 @@ const initial = {
   startLevel: 0 as 0 | 1,
   sire: '',
   concept: '',
+  loreSummary: '',
   lore: '',
   origin: '',
   extraLanguage: '',
@@ -692,6 +698,7 @@ export const useCharacterWizardStore = create<WizardState>()(
           craftSpecializations: [],
           virtues: { ...defaultVirtues },
           createdSkills: [],
+          loreSummary: '',
           lore: '',
           hpRoll: null,
           hpValue: null,
@@ -764,6 +771,10 @@ export const useCharacterWizardStore = create<WizardState>()(
           caRolledLocked: Boolean(merged.caRolledLocked && caBaseRoll != null && merged.draftRollToken),
           draftRollToken: merged.draftRollToken ?? null,
           startLevel: merged.startLevel === 1 ? (1 as const) : (0 as const),
+          loreSummary:
+            typeof merged.loreSummary === 'string'
+              ? enforceLineAndCharLimit(merged.loreSummary, LORE_SUMMARY_LIMIT)
+              : '',
           lore: typeof merged.lore === 'string' ? merged.lore.slice(0, 4000) : '',
           craftFamilies,
           craftSpecializations,

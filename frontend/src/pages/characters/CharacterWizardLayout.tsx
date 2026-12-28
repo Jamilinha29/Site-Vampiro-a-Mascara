@@ -14,6 +14,13 @@ import {
 } from '../../lib/characterOptions'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
 import {
+  LORE_FULL_LIMIT,
+  LORE_SUMMARY_LIMIT,
+  MAX_LORE_CHARS,
+  MAX_LORE_LINES,
+  exceedsLineOrCharLimit,
+} from '../../lib/loreLimits'
+import {
   computeCaBaseFromRoll,
   computeMaxHp,
   computeMaxMana,
@@ -105,6 +112,8 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
   const wSire = useCharacterWizardStore((s) => s.sire)
   const wCraftFams = useCharacterWizardStore((s) => s.craftFamilies)
   const wCraftSpecs = useCharacterWizardStore((s) => s.craftSpecializations)
+  const wLoreSummary = useCharacterWizardStore((s) => s.loreSummary)
+  const wLore = useCharacterWizardStore((s) => s.lore)
   const wArchetype = useCharacterWizardStore((s) => s.archetype)
   const wDemeanor = useCharacterWizardStore((s) => s.demeanor)
   const wAttrs = useCharacterWizardStore((s) => s.attributes)
@@ -140,9 +149,15 @@ export function CharacterWizardLayout({ children }: { title?: string; children: 
       wName.trim() &&
       Boolean(wClass) &&
       !(wSocial === 'Nobre' && !wSire.trim()) &&
-      !(wCraftFams.length >= 2 && wCraftSpecs.length < 2)
+      !(wCraftFams.length >= 2 && wCraftSpecs.length < 2) &&
+      !exceedsLineOrCharLimit(wLoreSummary, LORE_SUMMARY_LIMIT) &&
+      !exceedsLineOrCharLimit(wLore, LORE_FULL_LIMIT)
         ? 'complete'
-        : wName.trim() || wClass || wSocial
+        : wName.trim() ||
+            wClass ||
+            wSocial ||
+            exceedsLineOrCharLimit(wLoreSummary, LORE_SUMMARY_LIMIT) ||
+            exceedsLineOrCharLimit(wLore, LORE_FULL_LIMIT)
           ? 'invalid'
           : 'pending',
     archetype: wArchetype || wDemeanor ? 'complete' : 'pending',
@@ -346,6 +361,8 @@ function WizardNav({
   const sire = useCharacterWizardStore((s) => s.sire)
   const otherSpeciesKind = useCharacterWizardStore((s) => s.otherSpeciesKind)
   const otherSpeciesType = useCharacterWizardStore((s) => s.otherSpeciesType)
+  const loreSummary = useCharacterWizardStore((s) => s.loreSummary)
+  const lore = useCharacterWizardStore((s) => s.lore)
 
   const otherLabelForProfile =
     OTHER_SPECIES_OPTIONS.find((o) => o.id === otherSpeciesKind)?.label ?? otherSpeciesKind ?? undefined
@@ -379,6 +396,15 @@ function WizardNav({
   if (socialRank === 'Nobre' && !sire.trim()) missingItems.push({ label: 'informe o senhor na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
   if (craftFamilies.length >= 2 && craftSpecializations.length < 2) {
     missingItems.push({ label: 'selecione 1 especialização para cada um dos 2 ofícios na etapa 02', to: `/user/characters/new/identity${querySuffix}` })
+  }
+  if (
+    exceedsLineOrCharLimit(loreSummary, LORE_SUMMARY_LIMIT) ||
+    exceedsLineOrCharLimit(lore, LORE_FULL_LIMIT)
+  ) {
+    missingItems.push({
+      label: `reduza a história para até ${MAX_LORE_LINES} linhas / ${MAX_LORE_CHARS} caracteres na etapa 02`,
+      to: `/user/characters/new/identity${querySuffix}`,
+    })
   }
   if (totalAttributePoints > INITIAL_ATTRIBUTE_POINTS) {
     missingItems.push({ label: `reduza os atributos para até ${INITIAL_ATTRIBUTE_POINTS} pontos na etapa 04`, to: `/user/characters/new/attributes${querySuffix}` })
@@ -512,7 +538,8 @@ function WizardNav({
             : null,
         bloodline: species === 'vampiro' ? (state.bloodlineName?.slice(0, 120) || null) : null,
         specialties: state.specialties,
-        lore: state.lore.trim().slice(0, 4000) || null,
+        loreSummary: state.loreSummary.trim() || null,
+        lore: state.lore.trim() || null,
       }
 
       const startLevel = compendium.rules.allowLevelZero !== false ? (state.startLevel ?? 0) : 1

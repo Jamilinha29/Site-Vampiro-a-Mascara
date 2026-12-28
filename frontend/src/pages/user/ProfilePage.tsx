@@ -8,6 +8,7 @@ import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { computeCharacterBalanceProfile } from '../../lib/characterBalanceProfile'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import { playerQueryKeys } from '../../lib/queryKeys'
 
 function formatMemberSince(iso: string) {
@@ -120,7 +121,7 @@ export default function ProfilePage() {
                 <div className="mt-3 inline-block rounded border border-outline-variant/40 bg-surface-container-lowest/50 px-3 py-2 text-xs">
                   <span className="text-secondary uppercase">Personagem principal:</span>{' '}
                   <strong className="text-on-surface">{pub.primaryCharacter.name}</strong> ·{' '}
-                  {pub.primaryCharacter.species}
+                  {formatSpeciesDisplay(pub.primaryCharacter.species)}
                   {pub.primaryCharacter.clan ? ` · ${pub.primaryCharacter.clan}` : ''}
                   {pub.primaryCharacter.craftName ? ` · ${pub.primaryCharacter.craftName}` : ''} · Nv{' '}
                   {pub.primaryCharacter.level}
@@ -234,7 +235,7 @@ export default function ProfilePage() {
                 {primaryChar ? (
                   <div className="mt-3 inline-block rounded border border-outline-variant/40 bg-surface-container-lowest/50 px-3 py-2 text-xs">
                     <span className="text-secondary uppercase">Personagem principal:</span>{' '}
-                    <strong className="text-on-surface">{primaryChar.name}</strong> · {primaryChar.species}
+                    <strong className="text-on-surface">{primaryChar.name}</strong> · {formatSpeciesDisplay(primaryChar.species, primaryChar.identity?.otherSpeciesType)}
                     {primaryChar.clan ? ` · ${primaryChar.clan}` : ''} · Nv {primaryChar.level}
                   </div>
                 ) : null}
@@ -481,7 +482,7 @@ export default function ProfilePage() {
                   <div className="min-w-0">
                     <p className="truncate font-serif text-base text-on-surface">{ch.name}</p>
                     <p className="text-xs text-on-surface-variant">
-                      {ch.species}
+                      {formatSpeciesDisplay(ch.species, ch.identity?.otherSpeciesType)}
                       {ch.clan ? ` · ${ch.clan}` : ''} · Nv. {ch.level}
                     </p>
                     <div className="mt-1 flex flex-wrap gap-1.5">

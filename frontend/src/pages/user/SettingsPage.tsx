@@ -9,6 +9,7 @@ import {
  triggerPersonalDataJsonDownload,
  triggerPersonalDataSummaryTxtDownload,
 } from '../../lib/exportPersonalData'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import type { UserProfile } from '../../types/profile'
@@ -195,7 +196,7 @@ function PlayerSettingsForm({ profile }: { profile: UserProfile }) {
  {primaryChar ? (
  <p className="mt-2 text-xs text-on-surface-variant">
  Personagem em destaque: <strong className="text-on-surface">{primaryChar.name}</strong> ·{' '}
- {primaryChar.species}
+ {formatSpeciesDisplay(primaryChar.species, primaryChar.identity?.otherSpeciesType)}
  {primaryChar.clan ? ` · ${primaryChar.clan}` : ''} · Nível {primaryChar.level}
  </p>
  ) : null}

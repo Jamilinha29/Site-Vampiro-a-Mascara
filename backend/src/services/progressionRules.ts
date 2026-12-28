@@ -13,11 +13,10 @@ export const VITALS_PER_LEVEL = 5
 
 /**
  * XP necessário para sair do nível `level` e ir para `level + 1`.
- * Nível 0 -> 1 = 25; níveis 1..19 = Math.trunc(50 * L * (L + 1) / 2); nível 20 = 0 (máximo).
+ * Fórmula linear (+25 XP por nível): 0 -> 1 = 25, 1 -> 2 = 50, ..., 19 -> 20 = 500; nível 20 = 0 (máximo).
  */
-export function xpRequiredToAdvance(level: number): number {
+export function xpRequiredToAdvance(level: number, maxLevel = MAX_CHARACTER_LEVEL): number {
   const safeLevel = Math.trunc(level)
-  if (safeLevel < MIN_CHARACTER_LEVEL || safeLevel >= MAX_CHARACTER_LEVEL) return 0
-  if (safeLevel === 0) return 25
-  return Math.trunc((50 * safeLevel * (safeLevel + 1)) / 2)
+  if (safeLevel < MIN_CHARACTER_LEVEL || safeLevel >= maxLevel) return 0
+  return (safeLevel + 1) * 25
 }

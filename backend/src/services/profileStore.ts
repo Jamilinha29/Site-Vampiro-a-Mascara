@@ -174,6 +174,7 @@ export type CharacterIdentity = {
   bloodline?: string | null
   specialties?: Record<string, string[]>
   backgroundsNote?: string | null
+  loreSummary?: string | null
   lore?: string | null
   patrons: string[]
   chronicleName?: string | null
@@ -311,6 +312,7 @@ export type ProfileCharacter = {
   pendingRewards?: PendingRewards
   approval?: 'draft' | 'submitted' | 'changes' | 'approved'
   reviewNote?: string | null
+  pendingUpdateRequest?: string | null
   /** Marca fichas legadas fora da regra 0–10 sem apagar nível ou subclasse. */
   needsRuleReview?: boolean
   ruleReviewNote?: string | null
@@ -438,6 +440,7 @@ export function defaultIdentity(): CharacterIdentity {
     concept: null,
     residence: null,
     backgroundsNote: null,
+    loreSummary: null,
     lore: null,
     patrons: [],
     chronicleName: null,
@@ -1156,6 +1159,7 @@ export async function patchCharacter(
         | 'bloodline'
         | 'specialties'
         | 'backgroundsNote'
+        | 'loreSummary'
         | 'lore'
       >
     >
@@ -1276,6 +1280,7 @@ export async function patchCharacter(
         'sireRelation',
         'backgroundsNote',
         'extraLanguage',
+        'loreSummary',
         'lore',
       ] as const) {
         const next = ip[key]
@@ -1308,6 +1313,7 @@ export async function patchCharacter(
     delete (rest as Record<string, unknown>).claimedRewardLevels
     delete (rest as Record<string, unknown>).unlockedSpeciesTraitTiers
     delete (rest as Record<string, unknown>).pendingRewards
+    delete (rest as Record<string, unknown>).pendingUpdateRequest
 
     const nextHistory = [...(current.history ?? [])]
     const nextInventory = current.inventory ?? []
@@ -1444,12 +1450,12 @@ export async function applyCharacterXp(
     const previousTotalXp = Math.max(0, Math.floor(ch.xp?.total ?? ch.xp?.current ?? 0))
     const nextTotalXp = Math.max(0, previousTotalXp + Math.floor(amount))
     let current = Math.max(0, (ch.xp?.current ?? 0) + Math.floor(amount))
-    let toNext = ch.xp?.toNext ?? xpRequiredToAdvance(level)
+    let toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level, levelCap)
 
     while (level < levelCap && toNext > 0 && current >= toNext) {
       current -= toNext
       level += 1
-      toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level)
+      toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level, levelCap)
     }
     if (level >= levelCap) {
       // Preserva XP de fichas legadas que já ultrapassavam levelCap; zera excedente somente ao atingir o teto normalmente
@@ -1576,20 +1582,36 @@ export function listProfiles() {
   return [...profiles.values()]
 }
 
-export async function submitCharacter(email: string, characterId: string) {
+export async function submitCharacter(email: string, characterId: string, note?: string | null) {
   return runProfileMutation(async () => {
     const p = getProfile(email)
     const ch = p?.characters.find((item) => item.id === characterId)
     if (!p || !ch) return null
+    if (ch.deceased) {
+      throw new ConflictError('Personagem falecido está em modo de leitura e não pode ser encaminhado.')
+    }
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 1000) : ''
     ch.approval = 'submitted'
     ch.reviewNote = null
+    ch.pendingUpdateRequest = cleanNote || null
     ch.sheetRevision = (ch.sheetRevision ?? 0) + 1
     await commitProfiles([p])
+    await persistRevisionRecord({
+      id: randomUUID(),
+      characterId: ch.id,
+      profileEmail: p.email,
+      revision: ch.sheetRevision,
+      reason: 'submit_for_update',
+      actorEmail: p.email,
+      createdAt: new Date().toISOString(),
+      snapshot: clone(ch),
+    })
     await recordOperationStrict({
       email: p.email,
       actorEmail: p.email,
       kind: 'approval',
       summary: `Ficha enviada: ${ch.name}`,
+      after: cleanNote || undefined,
       characterId: ch.id,
     })
     return ch
@@ -1609,6 +1631,9 @@ export async function reviewCharacter(
     if (!p || !ch) return null
     ch.approval = status
     ch.reviewNote = note.trim() || null
+    if (status === 'approved') {
+      ch.pendingUpdateRequest = null
+    }
     ch.needsRuleReview = false
     ch.ruleReviewNote = null
     ch.sheetRevision = (ch.sheetRevision ?? 0) + 1
@@ -1632,6 +1657,783 @@ export async function reviewCharacter(
       characterId: ch.id,
     })
     return ch
+  })
+}
+
+export type MasterDirectSheetUpdateParams = {
+  email: string
+  characterId: string
+  actorEmail: string
+  operationId?: string
+  level?: number
+  subclass?: string | null
+  secondarySubclass?: string | null
+  attributes?: Record<string, number>
+  aptitudes?: Record<string, number>
+  specialties?: Record<string, string[]>
+  virtues?: Record<string, number>
+  humanity?: number
+  backgrounds?: Record<string, number>
+  skillAdditions?: Array<{
+    name: string
+    die: string
+    attribute: string
+    attributeMod: number
+    howItWorks: string
+    description?: string
+    resourceName?: string | null
+    maxCharges?: number
+    currentCharges?: number
+    manaCost?: number
+    bloodCost?: number
+    origin?: SkillOrigin
+  }>
+  skillUpdates?: Array<{
+    id: string
+    name?: string
+    die?: string
+    attribute?: string
+    attributeMod?: number
+    howItWorks?: string
+    description?: string
+    resourceName?: string | null
+    maxCharges?: number
+    currentCharges?: number
+  }>
+  skillRemovals?: string[]
+  inventoryAdditions?: Array<{
+    id?: string
+    sourceEntityId?: string
+    name: string
+    description?: string
+    category?: CharacterInventoryItem['category']
+    rarity?: CharacterInventoryItem['rarity']
+    weightKg?: number
+    quantity?: number
+    statsLabel?: string
+    equipped?: boolean
+    durabilityCurrent?: number
+    durabilityMax?: number
+  }>
+  inventoryUpdates?: Array<{
+    itemId: string
+    equipped?: boolean
+    quantity?: number
+    durabilityCurrent?: number
+    durabilityMax?: number
+    status?: CharacterInventoryItem['status']
+  }>
+  inventoryRemovals?: Array<{
+    itemId: string
+    quantity?: number
+  }>
+  vitals?: {
+    hpCurrent?: number
+    hpMax?: number
+    caValue?: number
+    manaCurrent?: number
+    manaMax?: number
+    bloodCurrent?: number
+    bloodMax?: number
+    willCurrent?: number
+    willMax?: number
+    dreamEssenceCurrent?: number
+    dreamEssenceMax?: number
+  }
+  conditions?: Array<{
+    action: 'add' | 'remove'
+    name: string
+    conditionId?: string
+    effectText?: string
+    remainingTurns?: number | null
+  }>
+  identityUpdates?: {
+    faith?: string | null
+    socialRank?: string | null
+    house?: string | null
+    sire?: string | null
+    residence?: string | null
+    ambition?: string | null
+    secretWeakness?: string | null
+    sireRelation?: string | null
+    loreSummary?: string | null
+    lore?: string | null
+    backgroundsNote?: string | null
+  }
+  unlockedSpeciesTraitTiers?: number[]
+  favorAdditions?: Array<{
+    churchName: string
+    objective: string
+    difficulty?: string
+    levelBand?: string
+  }>
+  favorUpdates?: Array<{
+    id: string
+    status: 'open' | 'settled'
+  }>
+  favorRemovals?: string[]
+  extraSummaryLines?: string[]
+  note?: string
+}
+
+const MASTER_ATTR_KEY_SET = new Set<string>(OFFICIAL_ATTRIBUTE_KEYS as readonly string[])
+const MASTER_VIRTUE_KEY_SET = new Set<string>(['consciencia', 'autocontrole', 'coragem', 'nobreza', 'esperteza'])
+const MASTER_BACKGROUND_KEY_SET = new Set<string>([
+  'recursos',
+  'refugio',
+  'dominio',
+  'aliados',
+  'contatos',
+  'influencia',
+  'reputacao',
+  'mentor',
+  'criados',
+])
+
+/**
+ * Atualização oficial parcial da ficha pelo mestre fora de sessão (mesa presencial),
+ * preservando campos não modificados, registrando revisão, histórico e auditoria.
+ */
+export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpdateParams): Promise<{
+  character: ProfileCharacter
+  summary: string[]
+}> {
+  return runProfileMutation(async () => {
+    const p = getProfile(params.email)
+    const ch = p?.characters.find((c) => c.id === params.characterId)
+    if (!p || !ch) throw new NotFoundError('Personagem não encontrado.')
+    if (ch.deceased) {
+      throw new ConflictError('Personagem falecido está em modo de leitura e não pode ser alterado.')
+    }
+
+    const summary: string[] = [...(params.extraSummaryLines ?? [])]
+    const stats: Record<string, number> = { ...(ch.balanceStats ?? {}) }
+    const beforeSnapshot = {
+      level: ch.level,
+      hp: { ...ch.hp },
+      inventoryCount: (ch.inventory ?? []).length,
+      revision: ch.sheetRevision ?? 0,
+    }
+
+    // Ajuste direto de nível (quando necessário para sincronizar a ficha presencial)
+    if (params.level !== undefined) {
+      const levelCap = readRules().maxLevel || MAX_CHARACTER_LEVEL
+      const nextLv = Math.max(MIN_CHARACTER_LEVEL, Math.min(levelCap, Math.trunc(Number(params.level))))
+      if (nextLv !== ch.level) {
+        const prevLv = ch.level
+        ch.level = nextLv
+        const nextToNext = nextLv >= levelCap ? 0 : xpRequiredToAdvance(nextLv, levelCap)
+        const curXp = Math.max(0, Math.floor(ch.xp?.current ?? 0))
+        const totalXp = Math.max(0, Math.floor(ch.xp?.total ?? curXp))
+        ch.xp = {
+          current: nextLv >= levelCap ? 0 : nextToNext > 0 ? Math.min(curXp, nextToNext - 1) : 0,
+          toNext: nextToNext,
+          total: totalXp,
+        }
+        const autoTiers = [1, 7, 14, 18]
+          .map((lvReq, idx) => (nextLv >= lvReq ? idx + 1 : 0))
+          .filter((tier) => tier > 0)
+        if (autoTiers.length > 0) {
+          ch.unlockedSpeciesTraitTiers = Array.from(
+            new Set([...(ch.unlockedSpeciesTraitTiers ?? []), ...autoTiers]),
+          ).sort((a, b) => a - b)
+        }
+        summary.push(`Nível: ${prevLv} → ${nextLv}`)
+      }
+    }
+
+    // Subclasses I / II
+    if (params.subclass !== undefined || params.secondarySubclass !== undefined) {
+      const subNotes: string[] = []
+      if (params.subclass !== undefined) {
+        const nextSub = params.subclass?.trim() || null
+        if (nextSub !== (ch.subclass ?? null)) {
+          ch.subclass = nextSub
+          subNotes.push(`Subclasse I: ${nextSub ?? 'removida'}`)
+        }
+      }
+      if (params.secondarySubclass !== undefined) {
+        const nextSub2 = params.secondarySubclass?.trim() || null
+        if (nextSub2 !== (ch.secondarySubclass ?? null)) {
+          ch.secondarySubclass = nextSub2
+          subNotes.push(`Subclasse II: ${nextSub2 ?? 'removida'}`)
+        }
+      }
+      ch.subclasses = {
+        primary: ch.subclass ?? null,
+        secondary: ch.secondarySubclass ?? null,
+      }
+      if (subNotes.length > 0) summary.push(subNotes.join(', '))
+    }
+
+    // Atributos (teto /6)
+    if (params.attributes) {
+      const attrChanges: string[] = []
+      for (const [key, rawVal] of Object.entries(params.attributes)) {
+        if (!MASTER_ATTR_KEY_SET.has(key)) {
+          throw new ValidationError(`Atributo inválido: ${key}.`)
+        }
+        const nextVal = Math.max(0, Math.min(6, Math.trunc(Number(rawVal))))
+        const prevVal = Math.max(0, Math.trunc(Number(stats[key] ?? 0)))
+        if (nextVal !== prevVal) {
+          stats[key] = nextVal
+          attrChanges.push(`${key}: ${prevVal} → ${nextVal}`)
+        }
+      }
+      if (attrChanges.length > 0) summary.push(`Atributos (${attrChanges.join(', ')})`)
+    }
+
+    // Aptidões (teto /5)
+    if (params.aptitudes) {
+      const allowedAptitudes = new Set<string>(OFFICIAL_APTITUDE_KEYS as readonly string[])
+      for (const ref of listEffectiveReference('aptitude', { includeProposed: true })) {
+        if (ref.itemKey) allowedAptitudes.add(ref.itemKey)
+      }
+      for (const ref of listEffectiveReference('ability', { includeProposed: true })) {
+        if (ref.itemKey) allowedAptitudes.add(ref.itemKey)
+      }
+      const aptChanges: string[] = []
+      for (const [rawKey, rawVal] of Object.entries(params.aptitudes)) {
+        const normalized = normalizeCraftCompetenceKey(rawKey)
+        const key = allowedAptitudes.has(rawKey)
+          ? rawKey
+          : allowedAptitudes.has(normalized)
+            ? normalized
+            : null
+        if (!key) {
+          throw new ValidationError(`Aptidão inválida: ${rawKey}.`)
+        }
+        const nextVal = Math.max(0, Math.min(MAX_APTITUDE_DOTS, Math.trunc(Number(rawVal))))
+        const prevVal = Math.max(0, Math.trunc(Number(stats[key] ?? 0)))
+        if (nextVal !== prevVal) {
+          stats[key] = nextVal
+          aptChanges.push(`${key}: ${prevVal} → ${nextVal}`)
+        }
+      }
+      if (aptChanges.length > 0) summary.push(`Aptidões (${aptChanges.join(', ')})`)
+    }
+
+    // Virtudes (teto /5)
+    if (params.virtues) {
+      const virtueChanges: string[] = []
+      for (const [key, rawVal] of Object.entries(params.virtues)) {
+        if (!MASTER_VIRTUE_KEY_SET.has(key)) {
+          throw new ValidationError(`Virtude inválida: ${key}.`)
+        }
+        const nextVal = Math.max(0, Math.min(5, Math.trunc(Number(rawVal))))
+        const prevVal = Math.max(0, Math.trunc(Number(stats[key] ?? 0)))
+        if (nextVal !== prevVal) {
+          stats[key] = nextVal
+          virtueChanges.push(`${key}: ${prevVal} → ${nextVal}`)
+        }
+      }
+      if (virtueChanges.length > 0) summary.push(`Virtudes (${virtueChanges.join(', ')})`)
+    }
+
+    // Humanidade (teto /10)
+    if (params.humanity !== undefined) {
+      const nextHum = Math.max(0, Math.min(10, Math.trunc(Number(params.humanity))))
+      const prevHum = Math.max(0, Math.trunc(Number(stats.humanidade ?? 0)))
+      if (nextHum !== prevHum) {
+        stats.humanidade = nextHum
+        summary.push(`Humanidade: ${prevHum} → ${nextHum}`)
+      }
+    }
+
+    // Antecedentes (teto /5)
+    if (params.backgrounds) {
+      const bgChanges: string[] = []
+      for (const [key, rawVal] of Object.entries(params.backgrounds)) {
+        if (!MASTER_BACKGROUND_KEY_SET.has(key)) {
+          throw new ValidationError(`Antecedente inválido: ${key}.`)
+        }
+        const nextVal = Math.max(0, Math.min(5, Math.trunc(Number(rawVal))))
+        const prevVal = Math.max(0, Math.trunc(Number(stats[key] ?? 0)))
+        if (nextVal !== prevVal) {
+          stats[key] = nextVal
+          bgChanges.push(`${key}: ${prevVal} → ${nextVal}`)
+        }
+      }
+      if (bgChanges.length > 0) summary.push(`Antecedentes (${bgChanges.join(', ')})`)
+    }
+
+    ch.balanceStats = stats
+
+    // Especialidades das aptidões (identity.specialties)
+    if (params.specialties) {
+      const allowedSpecAptitudes = new Set<string>(OFFICIAL_APTITUDE_KEYS as readonly string[])
+      for (const ref of listEffectiveReference('aptitude', { includeProposed: true })) {
+        if (ref.itemKey) allowedSpecAptitudes.add(ref.itemKey)
+      }
+      for (const ref of listEffectiveReference('ability', { includeProposed: true })) {
+        if (ref.itemKey) allowedSpecAptitudes.add(ref.itemKey)
+      }
+      const nextSpecs: Record<string, string[]> = { ...(ch.identity?.specialties ?? {}) }
+      const specNotes: string[] = []
+      for (const [rawKey, rawList] of Object.entries(params.specialties)) {
+        const normalized = normalizeCraftCompetenceKey(rawKey)
+        const key = allowedSpecAptitudes.has(rawKey)
+          ? rawKey
+          : allowedSpecAptitudes.has(normalized)
+            ? normalized
+            : normalized || rawKey.trim()
+        if (!key) continue
+        const cleanList = Array.from(
+          new Set(rawList.map((s) => s.trim()).filter(Boolean)),
+        ).slice(0, 20)
+        const prevJoined = (nextSpecs[key] ?? []).join('|')
+        const nextJoined = cleanList.join('|')
+        if (prevJoined !== nextJoined) {
+          if (cleanList.length === 0) {
+            delete nextSpecs[key]
+            specNotes.push(`${key}: limpo`)
+          } else {
+            nextSpecs[key] = cleanList
+            specNotes.push(`${key}: ${cleanList.join(', ')}`)
+          }
+        }
+      }
+      if (specNotes.length > 0) {
+        ch.identity = { ...defaultIdentity(), ...ch.identity, specialties: nextSpecs }
+        summary.push(`Especialidades (${specNotes.join('; ')})`)
+      }
+    }
+
+    // Habilidades (adições, ajustes de carga/texto e remoções)
+    if (
+      (params.skillRemovals && params.skillRemovals.length > 0) ||
+      (params.skillUpdates && params.skillUpdates.length > 0) ||
+      (params.skillAdditions && params.skillAdditions.length > 0)
+    ) {
+      let nextSkills = [...(ch.createdSkills ?? [])]
+      const skillNotes: string[] = []
+      if (params.skillRemovals?.length) {
+        const rmSet = new Set(params.skillRemovals)
+        for (const sk of nextSkills) {
+          if (rmSet.has(sk.id)) skillNotes.push(`−${sk.name}`)
+        }
+        nextSkills = nextSkills.filter((sk) => !rmSet.has(sk.id))
+      }
+      if (params.skillUpdates?.length) {
+        for (const upd of params.skillUpdates) {
+          const idx = nextSkills.findIndex((s) => s.id === upd.id)
+          if (idx < 0) continue
+          const prev = nextSkills[idx]!
+          const nextMax =
+            upd.maxCharges !== undefined ? Math.max(0, Math.min(20, Math.trunc(upd.maxCharges))) : prev.maxCharges
+          const nextCur =
+            upd.currentCharges !== undefined
+              ? Math.max(0, Math.min(nextMax ?? 20, Math.trunc(upd.currentCharges)))
+              : prev.currentCharges
+          nextSkills[idx] = {
+            ...prev,
+            ...(upd.name !== undefined && upd.name.trim() ? { name: upd.name.trim() } : {}),
+            ...(upd.die !== undefined && upd.die.trim() ? { die: upd.die.trim() } : {}),
+            ...(upd.attribute !== undefined && upd.attribute.trim() ? { attribute: upd.attribute.trim() } : {}),
+            ...(upd.attributeMod !== undefined ? { attributeMod: Math.trunc(upd.attributeMod) } : {}),
+            ...(upd.howItWorks !== undefined ? { howItWorks: upd.howItWorks.trim() } : {}),
+            ...(upd.description !== undefined ? { description: upd.description.trim() || undefined } : {}),
+            ...(upd.resourceName !== undefined ? { resourceName: upd.resourceName?.trim() || null } : {}),
+            ...(nextMax !== undefined ? { maxCharges: nextMax } : {}),
+            ...(nextCur !== undefined ? { currentCharges: nextCur } : {}),
+          }
+          skillNotes.push(`~${nextSkills[idx]!.name}`)
+        }
+      }
+      if (params.skillAdditions?.length) {
+        for (const add of params.skillAdditions) {
+          const cleanName = add.name.trim()
+          if (!cleanName) continue
+          const maxCh = add.maxCharges != null ? Math.max(0, Math.min(20, Math.trunc(add.maxCharges))) : undefined
+          const curCh =
+            add.currentCharges != null
+              ? Math.max(0, Math.min(maxCh ?? 20, Math.trunc(add.currentCharges)))
+              : undefined
+          nextSkills.push({
+            id: randomUUID(),
+            name: cleanName,
+            die: add.die.trim() || '1d6',
+            attribute: add.attribute.trim() || 'Destreza',
+            attributeMod: Math.trunc(add.attributeMod ?? 0),
+            howItWorks: add.howItWorks.trim(),
+            description: add.description?.trim() || undefined,
+            resourceName: add.resourceName?.trim() || null,
+            ...(maxCh !== undefined ? { maxCharges: maxCh } : {}),
+            ...(curCh !== undefined ? { currentCharges: curCh } : {}),
+            ...(add.manaCost != null ? { manaCost: Math.max(0, Math.trunc(add.manaCost)) } : {}),
+            ...(add.bloodCost != null ? { bloodCost: Math.max(0, Math.trunc(add.bloodCost)) } : {}),
+            origin: add.origin ?? 'gm',
+          })
+          skillNotes.push(`+${cleanName}`)
+        }
+      }
+      ch.createdSkills = nextSkills
+      if (skillNotes.length > 0) summary.push(`Habilidades (${skillNotes.join(', ')})`)
+    }
+
+    // Inventário: remoções, atualizações e adições
+    let nextInventory = [...(ch.inventory ?? [])]
+    if (params.inventoryRemovals && params.inventoryRemovals.length > 0) {
+      const removedNames: string[] = []
+      for (const rem of params.inventoryRemovals) {
+        const idx = nextInventory.findIndex((it) => it.id === rem.itemId)
+        if (idx < 0) continue
+        const target = nextInventory[idx]!
+        const curQty = Math.max(1, Math.floor(target.quantity ?? 1))
+        const dropQty = rem.quantity != null ? Math.max(1, Math.floor(rem.quantity)) : curQty
+        if (dropQty >= curQty) {
+          nextInventory.splice(idx, 1)
+          removedNames.push(`${target.name}${curQty > 1 ? ` (×${curQty})` : ''}`)
+        } else {
+          nextInventory[idx] = { ...target, quantity: curQty - dropQty }
+          removedNames.push(`${target.name} (−${dropQty})`)
+        }
+      }
+      if (removedNames.length > 0) summary.push(`Itens removidos: ${removedNames.join(', ')}`)
+    }
+
+    if (params.inventoryUpdates && params.inventoryUpdates.length > 0) {
+      const updatedItemNames: string[] = []
+      for (const upd of params.inventoryUpdates) {
+        const idx = nextInventory.findIndex((it) => it.id === upd.itemId)
+        if (idx < 0) continue
+        const prev = nextInventory[idx]!
+        const nextDurMax =
+          upd.durabilityMax !== undefined
+            ? Math.max(1, Math.trunc(upd.durabilityMax))
+            : prev.durability?.max !== undefined
+              ? prev.durability.max
+              : upd.durabilityCurrent !== undefined
+                ? Math.max(1, Math.trunc(upd.durabilityCurrent))
+                : undefined
+        const nextDurCur =
+          upd.durabilityCurrent !== undefined
+            ? Math.max(0, Math.min(nextDurMax ?? 100, Math.trunc(upd.durabilityCurrent)))
+            : prev.durability?.current !== undefined
+              ? Math.min(nextDurMax ?? prev.durability.current, prev.durability.current)
+              : nextDurMax
+        nextInventory[idx] = {
+          ...prev,
+          ...(upd.equipped !== undefined ? { equipped: upd.equipped } : {}),
+          ...(upd.quantity !== undefined ? { quantity: Math.max(1, Math.trunc(upd.quantity)) } : {}),
+          ...(upd.status !== undefined ? { status: upd.status } : {}),
+          ...(nextDurMax !== undefined && nextDurCur !== undefined
+            ? { durability: { current: nextDurCur, max: nextDurMax } }
+            : {}),
+        }
+        updatedItemNames.push(prev.name)
+      }
+      if (updatedItemNames.length > 0) summary.push(`Itens ajustados: ${updatedItemNames.join(', ')}`)
+    }
+
+    // Inventário: adições
+    if (params.inventoryAdditions && params.inventoryAdditions.length > 0) {
+      const addedNames: string[] = []
+      for (const add of params.inventoryAdditions) {
+        const qty = Math.max(1, Math.floor(add.quantity ?? 1))
+        const category = add.category ?? 'other'
+        const rarity = add.rarity ?? 'comum'
+        const defaultDur = durabilityMaxForRarity(rarity)
+        const durMax =
+          add.durabilityMax != null
+            ? Math.max(1, Math.trunc(add.durabilityMax))
+            : category === 'weapon' || category === 'armor'
+              ? defaultDur
+              : undefined
+        const durCur =
+          durMax !== undefined
+            ? add.durabilityCurrent != null
+              ? Math.max(0, Math.min(durMax, Math.trunc(add.durabilityCurrent)))
+              : durMax
+            : undefined
+        const item: CharacterInventoryItem = {
+          id: add.id || randomUUID(),
+          name: add.name.trim(),
+          description: add.description?.trim() || undefined,
+          category,
+          rarity,
+          weightKg: Math.max(0, Number(add.weightKg ?? 0.5)),
+          equipped: Boolean(add.equipped),
+          status: durCur === 0 ? 'broken' : 'ok',
+          quantity: qty,
+          statsLabel: add.statsLabel?.trim() || undefined,
+          ...(durMax !== undefined && durCur !== undefined
+            ? { durability: { current: durCur, max: durMax } }
+            : {}),
+          ...(add.sourceEntityId ? { sourceEntityId: add.sourceEntityId } : {}),
+        }
+        nextInventory = [item, ...nextInventory]
+        addedNames.push(`${item.name}${qty > 1 ? ` (×${qty})` : ''}`)
+      }
+      if (addedNames.length > 0) summary.push(`Itens adicionados: ${addedNames.join(', ')}`)
+    }
+    ch.inventory = nextInventory
+
+    // Vitais opcionais
+    if (params.vitals) {
+      const v = params.vitals
+      const vitalChanges: string[] = []
+      if (v.hpCurrent !== undefined || v.hpMax !== undefined) {
+        const nextMax = Math.max(1, Math.trunc(v.hpMax ?? ch.hp.max))
+        const nextCur = Math.max(0, Math.min(nextMax, Math.trunc(v.hpCurrent ?? ch.hp.current)))
+        if (nextCur !== ch.hp.current || nextMax !== ch.hp.max) {
+          ch.hp = { current: nextCur, max: nextMax }
+          vitalChanges.push(`HP ${nextCur}/${nextMax}`)
+        }
+      }
+      if (v.caValue !== undefined) {
+        const nextCa = Math.max(0, Math.min(99, Math.trunc(v.caValue)))
+        const prevCa = ch.vitals?.caValue ?? null
+        if (nextCa !== prevCa) {
+          ch.vitals = { ...(ch.vitals ?? {}), caValue: nextCa }
+          vitalChanges.push(`CA ${nextCa}`)
+        }
+      }
+      if (v.manaCurrent !== undefined || v.manaMax !== undefined) {
+        const base = ch.mana ?? { current: 0, max: 0 }
+        const nextMax = Math.max(0, Math.trunc(v.manaMax ?? base.max))
+        const nextCur = Math.max(0, Math.min(nextMax, Math.trunc(v.manaCurrent ?? base.current)))
+        if (nextCur !== base.current || nextMax !== base.max) {
+          ch.mana = { current: nextCur, max: nextMax }
+          vitalChanges.push(`Mana ${nextCur}/${nextMax}`)
+        }
+      }
+      if (v.bloodCurrent !== undefined || v.bloodMax !== undefined) {
+        const base = ch.blood ?? { current: 0, max: 10 }
+        const nextMax = Math.max(0, Math.trunc(v.bloodMax ?? base.max))
+        const nextCur = Math.max(0, Math.min(nextMax, Math.trunc(v.bloodCurrent ?? base.current)))
+        if (nextCur !== base.current || nextMax !== base.max) {
+          ch.blood = { current: nextCur, max: nextMax }
+          vitalChanges.push(`Sangue ${nextCur}/${nextMax}`)
+        }
+      }
+      if (v.willCurrent !== undefined || v.willMax !== undefined) {
+        const base = ch.will ?? { current: 0, max: 5 }
+        const nextMax = Math.max(0, Math.trunc(v.willMax ?? base.max))
+        const nextCur = Math.max(0, Math.min(nextMax, Math.trunc(v.willCurrent ?? base.current)))
+        if (nextCur !== base.current || nextMax !== base.max) {
+          ch.will = { current: nextCur, max: nextMax }
+          vitalChanges.push(`Vontade ${nextCur}/${nextMax}`)
+        }
+      }
+      if (v.dreamEssenceCurrent !== undefined || v.dreamEssenceMax !== undefined) {
+        const base = ch.dreamEssence ?? { current: 0, max: 10 }
+        const nextMax = Math.max(0, Math.trunc(v.dreamEssenceMax ?? base.max))
+        const nextCur = Math.max(0, Math.min(nextMax, Math.trunc(v.dreamEssenceCurrent ?? base.current)))
+        if (nextCur !== base.current || nextMax !== base.max) {
+          ch.dreamEssence = { current: nextCur, max: nextMax }
+          vitalChanges.push(`Essência ${nextCur}/${nextMax}`)
+        }
+      }
+      if (vitalChanges.length > 0) summary.push(`Vitais (${vitalChanges.join(', ')})`)
+    }
+
+    // Condições opcionais
+    if (params.conditions && params.conditions.length > 0) {
+      let effects = [...(ch.effects ?? [])]
+      const condNotes: string[] = []
+      const nowIso = new Date().toISOString()
+      for (const cond of params.conditions) {
+        if (cond.action === 'remove') {
+          const beforeLen = effects.length
+          effects = effects.filter(
+            (ef) =>
+              (cond.conditionId ? ef.id !== cond.conditionId : true) &&
+              foldLookup(ef.name) !== foldLookup(cond.name),
+          )
+          if (effects.length < beforeLen) condNotes.push(`−${cond.name}`)
+        } else {
+          const cleanName = cond.name.trim()
+          if (!cleanName) continue
+          const nextEff: ActiveEffect = {
+            id: randomUUID(),
+            conditionKey: foldLookup(cleanName).replace(/\s+/g, '_'),
+            name: cleanName,
+            source: 'Mestre (Presencial)',
+            effectText: cond.effectText?.trim() || undefined,
+            visibility: 'public',
+            persistent: isPersistentCondition({ name: cleanName }),
+            tickTrigger: 'none',
+            startedAt: nowIso,
+            remainingTurns: cond.remainingTurns ?? null,
+            durationRounds: cond.remainingTurns ?? null,
+            endsAt: null,
+          }
+          effects = [nextEff, ...effects.filter((ef) => foldLookup(ef.name) !== foldLookup(cleanName))]
+          condNotes.push(`+${cleanName}`)
+        }
+      }
+      ch.effects = effects
+      ch.activeConditions = [...effects]
+      if (condNotes.length > 0) summary.push(`Condições (${condNotes.join(', ')})`)
+    }
+
+    // Identidade, Lore e Traços (ajustes excepcionais pelo mestre em mesa presencial)
+    if (params.identityUpdates) {
+      const idBase: CharacterIdentity = { ...defaultIdentity(), ...ch.identity }
+      const idChanges: string[] = []
+      const fields: Array<keyof NonNullable<MasterDirectSheetUpdateParams['identityUpdates']>> = [
+        'faith',
+        'socialRank',
+        'house',
+        'sire',
+        'residence',
+        'ambition',
+        'secretWeakness',
+        'sireRelation',
+        'loreSummary',
+        'lore',
+        'backgroundsNote',
+      ]
+      const labels: Record<string, string> = {
+        faith: 'Religião/Fé',
+        socialRank: 'Posição',
+        house: 'Facção',
+        sire: 'Senhor',
+        residence: 'Residência/Lema',
+        ambition: 'Objetivo',
+        secretWeakness: 'Medo/Fraqueza',
+        sireRelation: 'Segredo/Vínculo',
+        loreSummary: 'Resumo da história',
+        lore: 'Lore',
+        backgroundsNote: 'Notas de antecedentes',
+      }
+      const nextId: CharacterIdentity = { ...idBase }
+      for (const f of fields) {
+        const incoming = params.identityUpdates[f]
+        if (incoming === undefined) continue
+        const cleanVal = incoming === null ? null : incoming.trim() || null
+        if (cleanVal !== (idBase[f] ?? null)) {
+          nextId[f] = cleanVal
+          idChanges.push(labels[f] ?? f)
+        }
+      }
+      if (idChanges.length > 0) {
+        ch.identity = nextId
+        summary.push(`Identidade/Lore (${idChanges.join(', ')})`)
+      }
+    }
+
+    if (params.unlockedSpeciesTraitTiers !== undefined) {
+      const cleanTiers = Array.from(
+        new Set(
+          params.unlockedSpeciesTraitTiers
+            .map((t) => Math.trunc(t))
+            .filter((t) => t >= 1 && t <= 4),
+        ),
+      ).sort((a, b) => a - b)
+      const prevTiers = (ch.unlockedSpeciesTraitTiers ?? []).join(',')
+      if (cleanTiers.join(',') !== prevTiers) {
+        ch.unlockedSpeciesTraitTiers = cleanTiers
+        summary.push(`Traços de Espécie (Graus: ${cleanTiers.length > 0 ? cleanTiers.join(', ') : 'nenhum'})`)
+      }
+    }
+
+    // Dívidas e Favores (churchFavors)
+    if (
+      (params.favorAdditions && params.favorAdditions.length > 0) ||
+      (params.favorUpdates && params.favorUpdates.length > 0) ||
+      (params.favorRemovals && params.favorRemovals.length > 0)
+    ) {
+      let nextFavors = [...(ch.churchFavors ?? [])]
+      const favorNotes: string[] = []
+      if (params.favorRemovals?.length) {
+        const rmSet = new Set(params.favorRemovals)
+        for (const f of nextFavors) {
+          if (rmSet.has(f.id)) favorNotes.push(`−${f.churchName}`)
+        }
+        nextFavors = nextFavors.filter((f) => !rmSet.has(f.id))
+      }
+      if (params.favorUpdates?.length) {
+        for (const upd of params.favorUpdates) {
+          const idx = nextFavors.findIndex((f) => f.id === upd.id)
+          if (idx < 0) continue
+          const prev = nextFavors[idx]!
+          if (prev.status !== upd.status) {
+            nextFavors[idx] = { ...prev, status: upd.status }
+            favorNotes.push(`${prev.churchName}: ${upd.status === 'settled' ? 'quitado' : 'em aberto'}`)
+          }
+        }
+      }
+      if (params.favorAdditions?.length) {
+        const nowIso = new Date().toISOString()
+        for (const add of params.favorAdditions) {
+          const church = add.churchName.trim()
+          const objective = add.objective.trim()
+          if (!church || !objective) continue
+          nextFavors.unshift({
+            id: randomUUID(),
+            sessionId: 'presencial',
+            npcId: 'mestre-presencial',
+            churchName: church,
+            levelBand: add.levelBand?.trim() || `Nv. ${ch.level}`,
+            difficulty: add.difficulty?.trim() || 'Média',
+            objective,
+            status: 'open',
+            createdAt: nowIso,
+          })
+          favorNotes.push(`+${church}`)
+        }
+      }
+      ch.churchFavors = nextFavors.slice(0, 40)
+      if (favorNotes.length > 0) summary.push(`Dívidas/Favores (${favorNotes.join(', ')})`)
+    }
+
+    const cleanNote = params.note?.trim() || null
+    ch.approval = 'approved'
+    ch.pendingUpdateRequest = null
+    ch.reviewNote = cleanNote
+    ch.needsRuleReview = false
+    ch.ruleReviewNote = null
+
+    const summaryText =
+      summary.length > 0
+        ? summary.join(' · ')
+        : cleanNote || 'Ficha revisada e aprovada pelo mestre.'
+    ch.history = [
+      {
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'reward' as const,
+        title: 'Atualização de ficha presencial pelo mestre',
+        detail: cleanNote && summary.length > 0 ? `${summaryText} — Nota: ${cleanNote}` : summaryText,
+      },
+      ...(ch.history ?? []),
+    ].slice(0, 100)
+
+    const nextRevision = (ch.sheetRevision ?? 0) + 1
+    ch.sheetRevision = nextRevision
+    syncDerivedMetrics(p)
+    await commitProfiles([p])
+
+    await persistRevisionRecord({
+      id: randomUUID(),
+      characterId: ch.id,
+      profileEmail: p.email,
+      revision: nextRevision,
+      reason: 'master_sheet_update',
+      actorEmail: params.actorEmail,
+      createdAt: new Date().toISOString(),
+      snapshot: clone(ch),
+    })
+
+    await recordOperationStrict({
+      email: p.email,
+      actorEmail: params.actorEmail,
+      kind: 'adjustment',
+      summary: `Atualização presencial de ${ch.name}: ${summaryText}`.slice(0, 500),
+      before: JSON.stringify(beforeSnapshot),
+      after: JSON.stringify({
+        level: ch.level,
+        hp: ch.hp,
+        inventoryCount: ch.inventory.length,
+        revision: nextRevision,
+      }),
+      characterId: ch.id,
+      operationId: params.operationId,
+    })
+
+    return { character: ch, summary }
   })
 }
 
@@ -1771,6 +2573,7 @@ export async function upsertCharacter(
         | 'bloodline'
         | 'specialties'
         | 'backgroundsNote'
+        | 'loreSummary'
         | 'lore'
       >
     >
@@ -1797,11 +2600,11 @@ export async function upsertCharacter(
         : rawStartingXp,
     )
     let xpCurrent = rawStartingXp
-    let toNext = xpRequiredToAdvance(level)
+    let toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level, levelCap)
     while (level < levelCap && toNext > 0 && xpCurrent >= toNext) {
       xpCurrent -= toNext
       level += 1
-      toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level)
+      toNext = level >= levelCap ? 0 : xpRequiredToAdvance(level, levelCap)
     }
     if (level >= levelCap) toNext = 0
 
@@ -1834,6 +2637,7 @@ export async function upsertCharacter(
         'lineageCondition',
         'bloodline',
         'backgroundsNote',
+        'loreSummary',
         'lore',
       ] as const) {
         const val = character.identityPatch[key]
@@ -1909,11 +2713,29 @@ export async function upsertCharacter(
       vitals: character.vitals ?? null,
       effects: character.effects,
       activeConditions: character.activeConditions,
+      churchFavors:
+        character.churchFavors !== undefined
+          ? character.churchFavors
+          : idx >= 0
+            ? profile.characters[idx].churchFavors
+            : undefined,
       turnEconomy: character.turnEconomy,
       discoveredCodexIds: character.discoveredCodexIds,
       history: initialHistory,
       approval: character.approval,
       reviewNote: character.reviewNote,
+      pendingUpdateRequest:
+        character.pendingUpdateRequest !== undefined
+          ? character.pendingUpdateRequest
+          : idx >= 0
+            ? profile.characters[idx].pendingUpdateRequest
+            : undefined,
+      deceased:
+        character.deceased !== undefined
+          ? character.deceased
+          : idx >= 0
+            ? profile.characters[idx].deceased
+            : undefined,
       needsRuleReview: character.needsRuleReview,
       ruleReviewNote: character.ruleReviewNote,
       schemaVersion: character.schemaVersion,
@@ -2321,6 +3143,7 @@ export async function applyConditionToCharacter(params: {
   durationMinutes?: number | null
   actorEmail: string
   sessionId?: string
+  characterLevelOverride?: number
 }) {
   return runProfileMutation(async () => {
     const profile = getProfile(params.email)
@@ -3325,6 +4148,7 @@ export async function trainCharacterSpecialtyWithMentor(params: {
   recipeName?: string
   actorEmail: string
   sessionId?: string
+  characterLevelOverride?: number
 }) {
   return runProfileMutation(async () => {
     const profile = getProfile(params.email)
@@ -3370,7 +4194,7 @@ export async function trainCharacterSpecialtyWithMentor(params: {
     if (params.action === 'level_up') {
       const check = canAdvanceSpecialtyLevel({
         currentSpecialtyLevel: curTier.level,
-        characterLevel: character.level,
+        characterLevel: params.characterLevelOverride ?? character.level,
       })
       if (!check.allowed) {
         throw new ValidationError(check.reason || 'Requisitos de nível do personagem não atendidos.')
@@ -3433,6 +4257,7 @@ export async function removeConditionFromCharacter(params: {
   effectIdOrKey: string
   actorEmail: string
   sessionId?: string
+  characterLevelOverride?: number
 }) {
   return runProfileMutation(async () => {
     const profile = getProfile(params.email)

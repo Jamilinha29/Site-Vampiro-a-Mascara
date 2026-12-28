@@ -3,6 +3,7 @@ import {
   LEVEL_PROGRESSION_TABLE,
 } from '../../lib/valdombraRules'
 import { resolveCharacterClass } from '../../lib/characterOptions'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'
 
 type Props = {
@@ -20,7 +21,9 @@ export function SpeciesTraitsPanel({ character }: Props) {
     otherSpeciesType: character.identity?.otherSpeciesType ?? null,
   })
   const unlockedSet = new Set<number>(character.unlockedSpeciesTraitTiers ?? [])
-  const raceLabel = traits[0]?.raceLabel ?? character.species
+  const raceLabel =
+    traits[0]?.raceLabel ??
+    (formatSpeciesDisplay(character.species, character.identity?.otherSpeciesType) || character.species)
 
   return (
     <div className="space-y-4">

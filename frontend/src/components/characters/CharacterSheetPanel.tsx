@@ -6,7 +6,18 @@ import { useToast } from '../ui/useToast'
 import { useCompendium } from '../../hooks/useCompendium'
 import { api } from '../../services/api'
 import type { CharacterIdentity, CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
-import { resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
+import { formatSpeciesDisplay, resolveResourceProfile, resolveSheetKind, type SheetKind } from '../../lib/characterSheetKind'
+import {
+  countVisualLines,
+  enforceLineAndCharLimit,
+  exceedsLineOrCharLimit,
+  LORE_FULL_LIMIT,
+  LORE_SUMMARY_LIMIT,
+  MAX_LORE_CHARS,
+  MAX_LORE_LINES,
+  MAX_LORE_SUMMARY_CHARS,
+  MAX_LORE_SUMMARY_LINES,
+} from '../../lib/loreLimits'
 import { SECOND_SUBCLASS_CHOICE_LEVEL, SUBCLASS_CHOICE_LEVEL } from '../../lib/characterProgression'
 import { MAX_CREATION_SPECIALTIES } from '../../stores/characterWizardStore'
 import { ATTRIBUTE_KEYS, IDENTITY_EDIT_LIMIT, resolveCharacterClass, type IdentityFieldKey } from '../../lib/characterOptions'
@@ -59,7 +70,7 @@ const ANTECEDENT_GROUPS = [
 ] as const
 
 type ExtendedIdentityPatch = Partial<Record<IdentityFieldKey, string | null>> &
-  Partial<Pick<CharacterIdentity, 'craftKey' | 'craftName' | 'socialRank' | 'specialties' | 'backgroundsNote' | 'lore'>>
+  Partial<Pick<CharacterIdentity, 'craftKey' | 'craftName' | 'socialRank' | 'specialties' | 'backgroundsNote' | 'loreSummary' | 'lore'>>
 
 type Props = {
   character: ProfileCharacterSummary
@@ -226,7 +237,12 @@ function IdentityGrid({ character, onPatchIdentity, saving }: Props) {
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       <Field label="Nome" value={character.name} />
       <Field label="Crônica" value={idn?.chronicleName || 'Beladona'} />
-      <Field label="Espécie" value={character.species} locked tooltip="Definida na criação" />
+      <Field
+        label="Espécie"
+        value={formatSpeciesDisplay(character.species, idn?.otherSpeciesType) || character.species}
+        locked
+        tooltip="Definida na criação"
+      />
       {resolvedClass ? <Field label="Classe" value={resolvedClass} locked tooltip="Definida na criação" /> : null}
       {clanVal ? <Field label="Linhagem" value={clanVal} locked tooltip="Definida na criação" /> : null}
       {socialRankVal ? <Field label="Condição social" value={socialRankVal} locked tooltip="Definida na criação" /> : null}
@@ -1061,10 +1077,18 @@ function Patrimony(props: Props) {
 
 function LoreSection(props: Props) {
   const { saving } = useSheetStats(props)
+  const currentSummary = props.character.identity?.loreSummary?.trim() ?? ''
   const currentLore = props.character.identity?.lore?.trim() ?? ''
+  const [summaryDraft, setSummaryDraft] = useState(currentSummary)
   const [loreDraft, setLoreDraft] = useState(currentLore)
   const [editingLore, setEditingLore] = useState(false)
-  const [expanded, setExpanded] = useState(currentLore.length > 0)
+  const [expanded, setExpanded] = useState(currentSummary.length > 0 || currentLore.length > 0)
+
+  const summaryLines = countVisualLines(summaryDraft, LORE_SUMMARY_LIMIT.charsPerLine)
+  const loreLines = countVisualLines(loreDraft, LORE_FULL_LIMIT.charsPerLine)
+  const loreChanged = loreDraft.trim() !== currentLore
+  const loreOverLimit = exceedsLineOrCharLimit(loreDraft, LORE_FULL_LIMIT)
+  const cannotSaveOverLimitLore = loreChanged && loreOverLimit
 
   return (
     <section className="mesa-panel flex min-w-0 flex-col overflow-hidden p-4 sm:p-5">
@@ -1076,7 +1100,7 @@ function LoreSection(props: Props) {
       >
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-label-sm text-xs text-secondary uppercase">Lore e História</h3>
-          {!currentLore ? <span className="badge-neutral">Sem registro</span> : null}
+          {!currentSummary && !currentLore ? <span className="badge-neutral">Sem registro</span> : null}
         </div>
         <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
           <span>{expanded ? 'Recolher' : 'Expandir'}</span>
@@ -1089,13 +1113,14 @@ function LoreSection(props: Props) {
         <div className="mt-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] text-on-surface-variant">
-              Origem, passado, cicatrizes narrativas e motivações em Valdombra.
+              Resumo exibido na ficha A4 (até 3 linhas) e história completa em até 1 folha A4.
             </p>
             {props.onPatchIdentity && !editingLore ? (
               <button
                 type="button"
                 className="btn-ghost shrink-0 py-1 text-[11px]"
                 onClick={() => {
+                  setSummaryDraft(props.character.identity?.loreSummary ?? '')
                   setLoreDraft(props.character.identity?.lore ?? '')
                   setEditingLore(true)
                 }}
@@ -1106,40 +1131,118 @@ function LoreSection(props: Props) {
             ) : null}
           </div>
           {editingLore ? (
-            <div className="space-y-2">
-              <textarea
-                className="input-feudal min-h-28 w-full text-xs normal-case"
-                maxLength={4000}
-                value={loreDraft}
-                onChange={(e) => setLoreDraft(e.target.value)}
-                placeholder="Descreva a origem, juramentos e acontecimentos marcantes do personagem…"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-on-surface-variant">
-                  {loreDraft.length} de 4000 caracteres
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-secondary">
+                    Resumo da história (ficha A4)
+                  </span>
+                  <span className="font-mono text-on-surface-variant">
+                    {summaryLines} / {MAX_LORE_SUMMARY_LINES} linhas · {summaryDraft.length} / {MAX_LORE_SUMMARY_CHARS} caracteres
+                  </span>
                 </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={saving}
-                    onClick={async () => {
-                      await props.onPatchIdentity?.({ lore: loreDraft.trim().slice(0, 4000) || null })
-                      setEditingLore(false)
-                    }}
+                <textarea
+                  className="input-feudal min-h-16 w-full text-xs normal-case"
+                  rows={3}
+                  maxLength={MAX_LORE_SUMMARY_CHARS}
+                  value={summaryDraft}
+                  onChange={(e) =>
+                    setSummaryDraft(enforceLineAndCharLimit(e.target.value, LORE_SUMMARY_LIMIT))
+                  }
+                  placeholder="Resumo curto para o campo Passado da Folha 2 (até 3 linhas / 150 caracteres)…"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-secondary">
+                    Lore completa (até 1 folha A4)
+                  </span>
+                  <span
+                    className={`font-mono ${loreOverLimit ? 'font-semibold text-warning' : 'text-on-surface-variant'}`}
                   >
-                    Salvar
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setEditingLore(false)}>
-                    Cancelar
-                  </button>
-                </div>
+                    {loreLines} / {MAX_LORE_LINES} linhas · {loreDraft.length} / {MAX_LORE_CHARS} caracteres
+                  </span>
+                </span>
+                <textarea
+                  className={`input-feudal min-h-28 w-full text-xs normal-case ${loreOverLimit ? 'border-warning/70' : ''}`}
+                  value={loreDraft}
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    if (
+                      loreOverLimit &&
+                      nextVal.length < loreDraft.length &&
+                      countVisualLines(nextVal, LORE_FULL_LIMIT.charsPerLine) <=
+                        Math.max(
+                          LORE_FULL_LIMIT.maxLines,
+                          countVisualLines(loreDraft, LORE_FULL_LIMIT.charsPerLine),
+                        )
+                    ) {
+                      setLoreDraft(nextVal)
+                      return
+                    }
+                    if (loreOverLimit) {
+                      return
+                    }
+                    setLoreDraft(enforceLineAndCharLimit(nextVal, LORE_FULL_LIMIT))
+                  }}
+                  placeholder="Descreva a origem, juramentos e acontecimentos marcantes do personagem…"
+                />
+              </label>
+
+              {loreOverLimit ? (
+                <p role="alert" className="rounded border border-warning/45 bg-warning/10 px-3 py-2 text-[11px] text-warning">
+                  Esta lore legada ultrapassa o limite atual de {MAX_LORE_LINES} linhas / {MAX_LORE_CHARS} caracteres.
+                  O texto original foi preservado; reduza-o abaixo do limite se quiser salvar alterações na lore completa (você ainda pode salvar apenas o resumo).
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button type="button" className="btn-secondary" onClick={() => setEditingLore(false)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={saving || cannotSaveOverLimitLore}
+                  onClick={async () => {
+                    const patch: ExtendedIdentityPatch = {
+                      loreSummary: summaryDraft.trim() || null,
+                    }
+                    if (!loreOverLimit || loreDraft.trim() === '') {
+                      patch.lore = loreDraft.trim() || null
+                    }
+                    await props.onPatchIdentity?.(patch)
+                    setEditingLore(false)
+                  }}
+                >
+                  Salvar
+                </button>
               </div>
             </div>
           ) : (
-            <p className="whitespace-pre-line text-sm leading-relaxed text-on-surface">
-              {currentLore || 'Nenhuma história pessoal registrada ainda.'}
-            </p>
+            <div className="space-y-3">
+              {currentSummary ? (
+                <div className="rounded border border-secondary/30 bg-bg-inset/60 p-3">
+                  <p className="text-[10px] font-semibold tracking-wider text-secondary uppercase">
+                    Resumo da história (ficha A4)
+                  </p>
+                  <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-on-surface">
+                    {currentSummary}
+                  </p>
+                </div>
+              ) : null}
+              <div>
+                {currentSummary && currentLore ? (
+                  <p className="mb-1 text-[10px] font-semibold tracking-wider text-text-muted uppercase">
+                    Lore completa
+                  </p>
+                ) : null}
+                <p className="whitespace-pre-line text-sm leading-relaxed text-on-surface">
+                  {currentLore || (!currentSummary ? 'Nenhuma história pessoal registrada ainda.' : '')}
+                </p>
+              </div>
+            </div>
           )}
         </div>
       ) : null}

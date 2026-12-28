@@ -6,7 +6,7 @@ import {
   MAX_INITIAL_ATTRIBUTE,
   OTHER_SPECIES_OPTIONS,
 } from '../../lib/characterOptions'
-import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import { formatSpeciesDisplay, resolveResourceProfile } from '../../lib/characterSheetKind'
 import { normalizeKeySlug } from '../../lib/spreadsheetImport'
 import {
   computeCaBaseFromRoll,
@@ -165,7 +165,8 @@ export default function ReviewStepPage() {
     { label: 'Idioma adicional', value: store.extraLanguage },
     { label: 'Apelido ou alcunha', value: store.title },
     { label: 'Origem', value: store.origin },
-    { label: 'Lore e história', value: store.lore.trim() || null },
+    { label: 'Resumo da história', value: store.loreSummary.trim() || null },
+    { label: 'Lore completa', value: store.lore.trim() || null },
   ].filter((row) => Boolean(row.value?.trim()))
 
   const classProfile = getOfficialClassProfile(store.characterClass)
@@ -290,10 +291,7 @@ export default function ReviewStepPage() {
             </span>
           </div>
           <p className="mt-1 text-sm text-on-surface-variant">
-            {SPECIES_LABELS[store.species ?? ''] ?? 'Espécie indefinida'}
-            {store.otherSpeciesKind
-              ? ` · ${otherLabel ?? store.otherSpeciesKind}`
-              : ''}
+            {formatSpeciesDisplay(speciesResolved, otherLabel) || SPECIES_LABELS[store.species ?? ''] || 'Espécie indefinida'}
             {store.otherSpeciesType ? ` · ${store.otherSpeciesType}` : ''}
             {store.clanName ? ` · ${store.clanName}` : ''}
             {store.bloodlineName ? ` · ${store.bloodlineName}` : ''}

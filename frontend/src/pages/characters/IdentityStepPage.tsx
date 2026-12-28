@@ -22,6 +22,17 @@ import {
 } from '../../lib/valdombraRules'
 import { api, ApiError } from '../../services/api'
 import {
+  countVisualLines,
+  enforceLineAndCharLimit,
+  exceedsLineOrCharLimit,
+  LORE_FULL_LIMIT,
+  LORE_SUMMARY_LIMIT,
+  MAX_LORE_CHARS,
+  MAX_LORE_LINES,
+  MAX_LORE_SUMMARY_CHARS,
+  MAX_LORE_SUMMARY_LINES,
+} from '../../lib/loreLimits'
+import {
   useCharacterWizardStore,
   type FaithPathChoice,
 } from '../../stores/characterWizardStore'
@@ -464,14 +475,69 @@ export default function IdentityStepPage() {
             placeholder="Além do idioma comum da região de origem"
           />
           <label className="block md:col-span-2">
-            <span className="field-label">Lore e História — até 4000 caracteres</span>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="field-label">Resumo da história — aparece no bloco Passado da ficha A4</span>
+              <span className="font-mono text-[11px] text-on-surface-variant">
+                {countVisualLines(store.loreSummary, LORE_SUMMARY_LIMIT.charsPerLine)} / {MAX_LORE_SUMMARY_LINES}{' '}
+                linhas · {store.loreSummary.length} / {MAX_LORE_SUMMARY_CHARS} caracteres
+              </span>
+            </span>
             <textarea
-              className="input-feudal min-h-24"
-              maxLength={4000}
+              className="input-feudal mt-1 min-h-20 normal-case"
+              rows={3}
+              maxLength={MAX_LORE_SUMMARY_CHARS}
+              value={store.loreSummary}
+              onChange={(e) =>
+                store.setIdentity({
+                  loreSummary: enforceLineAndCharLimit(e.target.value, LORE_SUMMARY_LIMIT),
+                })
+              }
+              placeholder="Resumo curto do passado (até 3 linhas / 150 caracteres) exibido diretamente na Folha 2 da ficha A4…"
+            />
+          </label>
+          <label className="block md:col-span-2">
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="field-label">Lore completa (opcional — máximo 1 folha A4)</span>
+              <span
+                className={`font-mono text-[11px] ${
+                  exceedsLineOrCharLimit(store.lore, LORE_FULL_LIMIT)
+                    ? 'font-semibold text-warning'
+                    : 'text-on-surface-variant'
+                }`}
+              >
+                {countVisualLines(store.lore, LORE_FULL_LIMIT.charsPerLine)} / {MAX_LORE_LINES} linhas ·{' '}
+                {store.lore.length} / {MAX_LORE_CHARS} caracteres
+              </span>
+            </span>
+            <textarea
+              className="input-feudal mt-1 min-h-28 normal-case"
               value={store.lore}
-              onChange={(e) => store.setIdentity({ lore: e.target.value })}
+              onChange={(e) => {
+                const raw = e.target.value
+                const prevWasLegacyOver = exceedsLineOrCharLimit(store.lore, LORE_FULL_LIMIT)
+                if (
+                  prevWasLegacyOver &&
+                  raw.length < store.lore.length &&
+                  countVisualLines(raw, LORE_FULL_LIMIT.charsPerLine) <=
+                    Math.max(
+                      LORE_FULL_LIMIT.maxLines,
+                      countVisualLines(store.lore, LORE_FULL_LIMIT.charsPerLine),
+                    )
+                ) {
+                  store.setIdentity({ lore: raw })
+                  return
+                }
+                store.setIdentity({
+                  lore: enforceLineAndCharLimit(raw, LORE_FULL_LIMIT),
+                })
+              }}
               placeholder="Conte a origem do personagem, acontecimentos marcantes, motivações e laços com Valdombra…"
             />
+            {exceedsLineOrCharLimit(store.lore, LORE_FULL_LIMIT) ? (
+              <span className="mt-1 block text-[11px] text-warning">
+                Este rascunho excede o teto atual de {MAX_LORE_LINES} linhas / {MAX_LORE_CHARS} caracteres. Reduza o texto antes de concluir.
+              </span>
+            ) : null}
           </label>
         </div>
       </Section>

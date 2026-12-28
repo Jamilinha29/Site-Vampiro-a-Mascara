@@ -31,11 +31,11 @@ notificationsRouter.use((_req, _res, next) => {
 })
 
 notificationsRouter.get('/', (req, res) => {
-  res.json(listNotificationsForUser(req.user!.email, requestTimeZone(req)))
+  res.json(listNotificationsForUser(req.user!.email, requestTimeZone(req), req.user!.role))
 })
 
 notificationsRouter.get('/unread-count', (req, res) => {
-  res.json({ count: unreadNotificationCount(req.user!.email) })
+  res.json({ count: unreadNotificationCount(req.user!.email, req.user!.role) })
 })
 
 const markSchema = z.object({
@@ -71,11 +71,11 @@ notificationsRouter.post('/mark-read', async (req, res, next) => {
     const body = markSchema.parse(req.body)
     const email = req.user!.email
     if (body.all) {
-      await markAllNotificationsRead(email)
+      await markAllNotificationsRead(email, req.user!.role)
     } else if (body.ids?.length) {
       await markNotificationsRead(email, body.ids)
     }
-    res.json({ count: unreadNotificationCount(email) })
+    res.json({ count: unreadNotificationCount(email, req.user!.role) })
   } catch (e) {
     next(e)
   }

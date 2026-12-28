@@ -235,7 +235,7 @@ describe('Fase 5A — Bestiário, Grimório, XP, Mercado/Posse, Aptidões/Subcla
     })
     const leveled = await applyCharacterXp(PLAYER_EMAIL, ch.id, 60)
     expect(leveled?.level).toBe(2)
-    expect(leveled?.xp).toEqual({ current: 10, toNext: 150, total: 60 })
+    expect(leveled?.xp).toEqual({ current: 10, toNext: 75, total: 60 })
     expect(getProfile(PLAYER_EMAIL)?.accountMetrics.totalXp).toBe(60)
 
     // Chefe 2 fases com 0 HP na fase 1 não pode ser liquidado antes da Fase 2

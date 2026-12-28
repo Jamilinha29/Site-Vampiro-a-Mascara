@@ -5,7 +5,7 @@ import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { CharacterResourceBars } from '../../components/characters/CharacterResourceBars'
 import { mergeCharacterIntoProfileCache } from '../../components/characters/useCharacterPortraitEditor'
-import { resolveSheetKind } from '../../lib/characterSheetKind'
+import { formatSpeciesDisplay, resolveSheetKind } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
@@ -58,7 +58,7 @@ function CharacterCard({
             {item.name}
           </p>
           <p className="text-xs text-on-surface-variant">
-            {item.species}
+            {formatSpeciesDisplay(item.species, item.identity?.otherSpeciesType)}
             {item.clan ? ` · ${item.clan}` : ''}
           </p>
           {blurb ? <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">{blurb}</p> : null}

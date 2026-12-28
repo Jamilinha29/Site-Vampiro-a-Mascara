@@ -142,6 +142,7 @@ export type CharacterIdentity = {
   bloodline?: string | null
   specialties?: Record<string, string[]>
   backgroundsNote?: string | null
+  loreSummary?: string | null
   lore?: string | null
   otherSpeciesType?: string | null
   patrons: string[]
@@ -313,6 +314,7 @@ export type ProfileCharacterSummary = {
   ruleReviewNote?: string | null
   approval?: 'draft' | 'submitted' | 'changes' | 'approved'
   reviewNote?: string | null
+  pendingUpdateRequest?: string | null
   effects?: CharacterActiveEffect[]
   history?: CharacterHistoryEvent[]
   characterClass?: string | null

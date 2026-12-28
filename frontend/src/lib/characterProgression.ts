@@ -7,15 +7,15 @@ export const VITALS_PER_LEVEL = 5
 
 /**
  * Mesmo cálculo do servidor (`progressionRules.ts`):
+ * Fórmula linear (+25 XP por nível):
  * - Nível 0 -> 1: 25 XP
- * - Níveis 1..19: Math.trunc(50 * nível * (nível + 1) / 2)
+ * - Nível 1 -> 2: 50 XP, ..., Nível 19 -> 20: 500 XP
  * - Nível 20: 0 XP (nível máximo)
  */
 export function xpRequiredToAdvance(level: number, maxLevel = MAX_CHARACTER_LEVEL): number {
   const safeLevel = Math.trunc(level)
   if (safeLevel < MIN_CHARACTER_LEVEL || safeLevel >= maxLevel) return 0
-  if (safeLevel === 0) return 25
-  return Math.trunc((50 * safeLevel * (safeLevel + 1)) / 2)
+  return (safeLevel + 1) * 25
 }
 
 export function needsSubclassChoice(

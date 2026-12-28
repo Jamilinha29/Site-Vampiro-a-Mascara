@@ -16,7 +16,8 @@ import { PartyTreasuryPanel } from './PartyTreasuryPanel'
 import { SessionInGameDrawers, type SessionDrawerTab } from './SessionInGameDrawers'
 import { DEFAULT_CHRONICLE_AMBIENCE, formatAmbienceChip } from '../../lib/chronicleAmbience'
 import { useToast } from '../ui/useToast'
-import { resolveResourceProfile } from '../../lib/characterSheetKind'
+import { formatSpeciesDisplay, resolveResourceProfile } from '../../lib/characterSheetKind'
+import { xpRequiredToAdvance } from '../../lib/characterProgression'
 import { useCompendium } from '../../hooks/useCompendium'
 import { useSessionRealtime } from '../../hooks/useSessionRealtime'
 import { resolveCharacterClass } from '../../lib/characterOptions'
@@ -861,7 +862,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                 <div className="min-w-0 flex-1 space-y-2">
                   <p className="font-serif text-lg text-on-surface">{character.name}</p>
                   <p className="text-xs text-on-surface-variant">
-                    {character.species}
+                    {formatSpeciesDisplay(character.species, character.identity?.otherSpeciesType)}
                     {character.clan ? ` · ${character.clan}` : ''} · Nv {character.level}
                     {character.identity?.craftName ? ` · ${character.identity.craftName}` : ''}
                   </p>
@@ -978,7 +979,7 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                   <StatBar
                     label="Experiência · XP"
                     current={character.xp?.current ?? 0}
-                    max={Math.max(character.xp?.toNext ?? 50, 1)}
+                    max={Math.max(character.xp?.toNext ?? xpRequiredToAdvance(character.level), 1)}
                     variant="xp"
                   />
                 </div>

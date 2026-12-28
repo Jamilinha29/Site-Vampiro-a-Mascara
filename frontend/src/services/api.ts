@@ -1201,8 +1201,38 @@ export const api = {
         portraitUrl?: string | null
         level: number
         clan: string | null
+        characterClass?: string | null
         subclass?: string | null
         secondarySubclass?: string | null
+        xp?: { current: number; toNext: number; total?: number }
+        hp?: { current: number; max: number }
+        vitals?: import('../types/profile').CharacterVitalsMeta | null
+        mana?: { current: number; max: number } | null
+        blood?: { current: number; max: number } | null
+        will?: { current: number; max: number } | null
+        dreamEssence?: { current: number; max: number } | null
+        balanceStats?: Record<string, number>
+        specialties?: Record<string, string[]>
+        createdSkills?: import('../types/profile').CreatedSkill[]
+        inventory?: import('../types/profile').CharacterInventoryItem[]
+        craftSpecializations?: import('../types/profile').CraftSpecializationSelection[]
+        craftName?: string | null
+        effects?: import('../types/profile').CharacterActiveEffect[]
+        identity?: import('../types/profile').CharacterIdentity | null
+        unlockedSpeciesTraitTiers?: number[]
+        churchFavors?: import('../types/profile').ChurchFavor[]
+        wallet?: {
+          gold: number
+          silver: number
+          copper: number
+          bronze?: number
+          bloodCoins?: number
+          sealedContracts?: number
+          faeFavors?: number
+        }
+        isActiveInTable?: boolean
+        activeTableTitle?: string | null
+        activeTableSessionId?: string | null
         needsRuleReview?: boolean
         ruleReviewNote?: string | null
         sheetRevision?: number
@@ -1213,6 +1243,7 @@ export const api = {
         inheritanceSummary?: string | null
         approval?: 'draft' | 'submitted' | 'changes' | 'approved'
         reviewNote: string | null
+        pendingUpdateRequest?: string | null
       }>
     >('/api/v1/admin/chronicle/character-reviews'),
   adminListCharacterRevisions: (email: string, characterId: string) =>
@@ -1247,6 +1278,150 @@ export const api = {
     request<import('../types/profile').ProfileCharacterSummary>(
       `/api/v1/admin/chronicle/characters/${encodeURIComponent(playerRef)}/${encodeURIComponent(characterId)}/review`,
       { method: 'POST', body: JSON.stringify(body) },
+    ),
+  adminApplySheetUpdate: (
+    playerRef: string,
+    characterId: string,
+    body: {
+      operationId?: string
+      expectedRevision?: number
+      xpGain?: number
+      level?: number
+      subclass?: string | null
+      secondarySubclass?: string | null
+      attributes?: Record<string, number>
+      aptitudes?: Record<string, number>
+      specialties?: Record<string, string[]>
+      virtues?: Record<string, number>
+      humanity?: number
+      backgrounds?: Record<string, number>
+      craftEvolutions?: Array<{
+        craftKey?: string
+        craftName?: string
+        targetLevel?: number
+        knowledgeDelta?: number
+        unlockRecipeKey?: string
+        unlockRecipeName?: string
+        mentorName?: string
+      }>
+      skillAdditions?: Array<{
+        name: string
+        die: string
+        attribute: string
+        attributeMod: number
+        howItWorks: string
+        description?: string
+        resourceName?: string | null
+        maxCharges?: number
+        currentCharges?: number
+        manaCost?: number
+        bloodCost?: number
+        origin?: 'player' | 'item' | 'gm'
+      }>
+      skillUpdates?: Array<{
+        id: string
+        name?: string
+        die?: string
+        attribute?: string
+        attributeMod?: number
+        howItWorks?: string
+        description?: string
+        resourceName?: string | null
+        maxCharges?: number
+        currentCharges?: number
+      }>
+      skillRemovals?: string[]
+      inventoryAdditions?: Array<{
+        entityId?: string
+        name: string
+        description?: string
+        category?: import('../types/profile').CharacterInventoryItem['category']
+        rarity?: import('../types/profile').CharacterInventoryItem['rarity']
+        weightKg?: number
+        quantity?: number
+        statsLabel?: string
+        equipped?: boolean
+        durabilityCurrent?: number
+        durabilityMax?: number
+      }>
+      inventoryUpdates?: Array<{
+        itemId: string
+        equipped?: boolean
+        quantity?: number
+        durabilityCurrent?: number
+        durabilityMax?: number
+        status?: import('../types/profile').CharacterInventoryItem['status']
+      }>
+      inventoryRemovals?: Array<{ itemId: string; quantity?: number }>
+      currencyAdjustments?: Array<{
+        coin: 'gold' | 'silver' | 'copper'
+        action: 'credit' | 'debit'
+        amount: number
+        reason?: string
+      }>
+      vitals?: {
+        hpCurrent?: number
+        hpMax?: number
+        caValue?: number
+        manaCurrent?: number
+        manaMax?: number
+        bloodCurrent?: number
+        bloodMax?: number
+        willCurrent?: number
+        willMax?: number
+        dreamEssenceCurrent?: number
+        dreamEssenceMax?: number
+      }
+      conditions?: Array<{
+        action: 'add' | 'remove'
+        name: string
+        conditionId?: string
+        effectText?: string
+        remainingTurns?: number | null
+      }>
+      identityUpdates?: {
+        faith?: string | null
+        socialRank?: string | null
+        house?: string | null
+        sire?: string | null
+        residence?: string | null
+        ambition?: string | null
+        secretWeakness?: string | null
+        sireRelation?: string | null
+        loreSummary?: string | null
+        lore?: string | null
+        backgroundsNote?: string | null
+      }
+      unlockedSpeciesTraitTiers?: number[]
+      favorAdditions?: Array<{
+        churchName: string
+        objective: string
+        difficulty?: string
+        levelBand?: string
+      }>
+      favorUpdates?: Array<{ id: string; status: 'open' | 'settled' }>
+      favorRemovals?: string[]
+      note?: string
+    },
+  ) =>
+    request<{
+      character: import('../types/profile').ProfileCharacterSummary
+      summary: string[]
+      wallet: {
+        gold: number
+        silver: number
+        copper: number
+        bronze?: number
+        bloodCoins?: number
+        sealedContracts?: number
+        faeFavors?: number
+      }
+    }>(
+      `/api/v1/admin/chronicle/characters/${encodeURIComponent(playerRef)}/${encodeURIComponent(characterId)}/apply-sheet-update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }),
+      },
     ),
   adminListNotices: () =>
     request<Array<{ id: string; title: string; message: string; createdAt: string }>>('/api/v1/notifications/sent'),
@@ -1475,10 +1650,14 @@ export const api = {
       'blob',
       45_000,
     ),
-  submitCharacter: (characterId: string) =>
-    request<import('../types/profile').ProfileCharacterSummary>(`/api/v1/me/characters/${encodeURIComponent(characterId)}/submit`, {
-      method: 'POST',
-    }),
+  submitCharacter: (characterId: string, body?: { note?: string }) =>
+    request<import('../types/profile').ProfileCharacterSummary>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/submit`,
+      {
+        method: 'POST',
+        ...(body?.note?.trim() ? { body: JSON.stringify({ note: body.note.trim() }) } : {}),
+      },
+    ),
   performSpeciesAction: (
     characterId: string,
     body: {
@@ -1649,6 +1828,8 @@ export const api = {
         socialRank: string | null
         specialties: Record<string, string[]>
         backgroundsNote: string | null
+        loreSummary: string | null
+        lore: string | null
       }>
       inventory?: import('../types/profile').CharacterInventoryItem[]
       createdSkills?: import('../types/profile').CreatedSkill[]
@@ -1826,6 +2007,7 @@ export const api = {
       lineageCondition: string | null
       bloodline: string | null
       specialties: Record<string, string[]>
+      loreSummary: string | null
       lore: string | null
       backgroundsNote: string | null
       extraLanguage: string | null

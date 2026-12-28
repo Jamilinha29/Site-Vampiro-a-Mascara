@@ -108,7 +108,12 @@ function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
           id: 'evo',
           content: (
             <>
-              A evolução vai do <strong>nível {minLevel} ao {maxLevel}</strong>, liberando a <strong>Subclasse I no nível {subclassLevel}</strong> e a <strong>Subclasse II no nível {secondarySubclassLevel}</strong>. Envie a ficha para revisão do narrador, escolha sua ficha ativa para a mesa e, acima de 10 fichas, fixe até 3 destaques no Início.
+              A evolução vai do <strong>nível {minLevel} ao {maxLevel}</strong> em curva linear de{' '}
+              <strong>+25 XP por nível</strong> (0→1 exige 25 XP, 1→2 exige 50 XP, 2→3 exige 75 XP, até 500 XP no 19→20),
+              liberando a <strong>Subclasse I no nível {subclassLevel}</strong> e a{' '}
+              <strong>Subclasse II no nível {secondarySubclassLevel}</strong>. Encaminhe a ficha ao narrador quando
+              precisar de aprovação ou atualização presencial, escolha sua ficha ativa para a mesa e, acima de 10 fichas,
+              fixe até 3 destaques no Início.
             </>
           ),
         },

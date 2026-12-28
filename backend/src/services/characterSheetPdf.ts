@@ -169,7 +169,8 @@ ${resolved.css}
 @page { size: A4 portrait; margin: 0; }
 html, body { box-sizing: border-box; width: 210mm; margin: 0; padding: 0; background: ${background}; }
 #pdf-root, #pdf-root * { box-sizing: border-box; }
-#pdf-root { width: 210mm; margin: 0; padding: 0; }
+#pdf-root { width: 210mm; margin: 0 auto; padding: 0; }
+#pdf-root .gothic-sheet { width: 210mm; margin: 0 auto; padding: 0; }
 #pdf-root .gothic-page {
   position: relative;
   isolation: isolate;

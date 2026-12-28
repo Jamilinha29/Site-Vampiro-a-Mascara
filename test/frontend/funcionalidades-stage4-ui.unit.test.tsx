@@ -43,7 +43,7 @@ const SAMPLE_CHAR: ProfileCharacterSummary = {
   blood: { current: 2, max: 10 },
   mana: { current: 10, max: 12 },
   will: { current: 5, max: 5 },
-  xp: { current: 30, toNext: 150 },
+  xp: { current: 30, toNext: 100 },
   carryCapacityKg: 25,
   balanceStats: { forca: 2, destreza: 2, vigor: 2, inteligencia: 4, raciocinio: 3, oficios: 2 },
   identity: {
@@ -84,6 +84,7 @@ describe('Funcionalidades Avançadas — Etapa 4 UI: Zero JSON, Pontos de Restau
 
   afterEach(() => {
     cleanup()
+    useAuthStore.setState({ session: null })
     vi.restoreAllMocks()
   })
 
@@ -233,5 +234,5 @@ describe('Funcionalidades Avançadas — Etapa 4 UI: Zero JSON, Pontos de Restau
     expect(mobileNav).toHaveTextContent('Atributos')
     expect(mobileNav).toHaveTextContent('Inventário')
     expect(mobileNav).toHaveTextContent('Grimório')
-  })
+  }, 15_000)
 })

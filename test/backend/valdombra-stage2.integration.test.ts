@@ -175,11 +175,11 @@ describe('Valdombra 1242 — Etapa 2: Fórmulas de Combate, Ofícios e Desconto 
       level: 5,
       isPrimary: false,
       hp: { current: 40, max: 40 },
-      xp: { current: 0, toNext: 100 },
+      xp: { current: 0, toNext: 150 },
       balanceStats: { vigor: 2 },
       vitals: { hpDie: '1d12', hpRoll: 10, locked: true },
     })
-    const leveledSub = await applyCharacterXp(playerEmail, subKnight.id, 750)
+    const leveledSub = await applyCharacterXp(playerEmail, subKnight.id, 150)
     expect(leveledSub?.level).toBe(6)
     expect(leveledSub?.history?.[0]?.detail).toMatch(/1d20 \+ Vigor/)
 

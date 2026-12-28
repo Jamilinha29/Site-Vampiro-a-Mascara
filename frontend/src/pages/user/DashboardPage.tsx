@@ -7,6 +7,7 @@ import { CharacterResourceBars } from '../../components/characters/CharacterReso
 import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
 import { formatNotificationDateTime, formatScheduledDateTime } from '../../lib/mesaSession'
+import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { useAuthStore } from '../../stores/authStore'
 
@@ -187,7 +188,7 @@ export default function DashboardPage() {
                 </div>
                 <h2 className="font-serif text-2xl text-on-surface">{active.name}</h2>
                 <p className="text-sm text-on-surface-variant">
-                  {active.species}
+                  {formatSpeciesDisplay(active.species, activeFull?.identity?.otherSpeciesType)}
                   {active.clan ? ` · ${active.clan}` : ''}
                 </p>
                 {activeFull ? (
@@ -286,7 +287,7 @@ export default function DashboardPage() {
                         ) : null}
                       </div>
                       <p className="text-xs text-primary">
-                        {ch.species}
+                        {formatSpeciesDisplay(ch.species, full?.identity?.otherSpeciesType)}
                         {ch.clan ? ` · ${ch.clan}` : ''}
                       </p>
                       <p className="mt-1 line-clamp-2 text-[11px] text-on-surface-variant">

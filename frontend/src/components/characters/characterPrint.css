@@ -99,7 +99,7 @@
 /* Cabeçalho superior Valdombra ◆ As Crônicas de Beladona ◆ 1242 */
 .g-topbar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 2mm;
   padding-bottom: 1.4mm;
@@ -108,6 +108,7 @@
 }
 
 .g-topbar-left {
+  align-self: center;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-size: 7.4pt;
   font-weight: 700;
@@ -118,6 +119,8 @@
 }
 
 .g-topbar-center {
+  align-self: center;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -137,6 +140,7 @@
 }
 
 .g-topbar-right {
+  align-self: center;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-size: 7.4pt;
   font-weight: 700;
@@ -281,7 +285,7 @@
 .g-id-row {
   display: grid;
   gap: 2.4mm;
-  align-items: end;
+  align-items: stretch;
 }
 
 .g-id-row--top {
@@ -294,14 +298,91 @@
 }
 
 .g-id-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   border-bottom: 0.3mm solid var(--g-rule);
   padding-bottom: 0.6mm;
   min-width: 0;
 }
 
+.g-id-cell--center {
+  align-items: center;
+  text-align: center;
+}
+
+.g-id-cell--center .g-field-label,
+.g-id-cell--center .g-field-val {
+  text-align: center;
+}
+
 .g-id-cell--name .g-field-val {
   font-size: 10.5pt;
   font-weight: 700;
+}
+
+/* Espaços reservados anti-colapso para preenchimento à mão no Chromium PDF */
+.g-hand-slot {
+  display: inline-block;
+  min-width: 4.5mm;
+  text-align: center;
+  vertical-align: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-hand-slot:empty::after {
+  content: "\00a0";
+}
+
+.g-hand-slot--stat {
+  min-width: 4.2mm;
+}
+
+.g-hand-slot--id {
+  min-width: 4.5mm;
+}
+
+.g-hand-slot--xp {
+  min-width: 9mm;
+}
+
+.g-hand-slot--vital {
+  min-width: 5.5mm;
+}
+
+.g-hand-slot--craft {
+  min-width: 6mm;
+  color: var(--g-ink);
+}
+
+.g-hand-slot--charge {
+  min-width: 4.5mm;
+}
+
+.g-num-pair {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.8mm;
+  flex-wrap: wrap;
+}
+
+.g-num-pair--xp {
+  width: 100%;
+  justify-content: center;
+  gap: 1.4mm;
+  flex-wrap: nowrap;
+}
+
+.g-num-pair--center {
+  width: 100%;
+  justify-content: center;
+}
+
+.g-charge-cost {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
 }
 
 /* Folha 1 — Bloco 2: Faixa de 5 células vitais */
@@ -313,16 +394,25 @@
 
 .g-vital-cell {
   border: 0.35mm solid var(--g-rule-strong);
-  padding: 1.2mm 1.6mm;
+  padding: 1.2mm 1.4mm;
   background: var(--g-paper);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.7mm;
   min-height: 11.8mm;
 }
 
+.g-vital-cell .g-field-label {
+  width: 100%;
+  text-align: center;
+}
+
 .g-vital-num {
-  margin-top: 0.8mm;
+  width: 100%;
+  margin-top: 0;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-size: 9.2pt;
   font-weight: 700;
@@ -330,7 +420,8 @@
   font-variant-numeric: tabular-nums;
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: center;
+  gap: 1.5mm;
 }
 
 .g-vital-denom {
@@ -356,6 +447,9 @@
 }
 
 .g-col-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0 0 0.9mm;
   padding-bottom: 0.5mm;
   border-bottom: 0.3mm solid var(--g-wine);
@@ -372,7 +466,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   gap: 1.2mm;
-  align-items: baseline;
+  align-items: center;
   min-height: 4.15mm;
   border-bottom: 0.2mm solid var(--g-rule);
   font-size: 7.6pt;
@@ -389,6 +483,12 @@
 }
 
 .g-stat-val {
+  min-width: 11mm;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.6mm;
+  text-align: right;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-size: 7.2pt;
   font-weight: 600;
@@ -415,6 +515,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) 26mm;
   gap: 2.4mm;
+  align-items: stretch;
 }
 
 .g-traits-row-2 {
@@ -427,6 +528,19 @@
   border-bottom: 0.2mm solid var(--g-rule);
   padding-bottom: 0.5mm;
   min-width: 0;
+}
+
+.g-inline-field--center {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
+.g-inline-field--center .g-field-label,
+.g-inline-field--center .g-inline-text {
+  text-align: center;
 }
 
 .g-inline-text {
@@ -510,8 +624,8 @@
 .g-table th,
 .g-table td {
   border: 0.25mm solid var(--g-rule);
-  padding: 0.75mm 1.2mm;
-  vertical-align: top;
+  padding: 0.65mm 1.2mm;
+  vertical-align: middle;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -525,9 +639,16 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   text-align: center;
+  vertical-align: middle;
   padding: 0.9mm 1.1mm;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
+}
+
+.g-table td.g-col-qty,
+.g-table td.g-col-status {
+  text-align: center;
+  vertical-align: middle;
 }
 
 .g-table tr {
@@ -535,12 +656,13 @@
 }
 
 .g-table--evo td {
-  height: 6.2mm;
+  height: 6.1mm;
 }
 
 .g-table--evo .g-evo-lvl {
   width: 11mm;
   text-align: center;
+  vertical-align: middle;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
   font-weight: 700;
   color: var(--g-wine);
@@ -556,7 +678,20 @@
 }
 
 .g-table-blank td {
-  height: 5.5mm;
+  height: 4.8mm;
+}
+
+.g-table--inv {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.g-table--inv td {
+  padding: 0.55mm 1.1mm;
+}
+
+.g-table--inv .g-table-blank td {
+  height: 4.65mm;
 }
 
 /* Folha 2 — Faixa intermediária em 3 colunas (Antecedentes | Vínculos+Virtudes | Ofícios+Especialidades) */
@@ -572,10 +707,14 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   break-inside: avoid-page;
 }
 
 .g-box > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   padding: 0.85mm 1.8mm;
   background: var(--g-band-bg);
@@ -596,6 +735,112 @@
   flex-direction: column;
   gap: 0.85mm;
   flex: 1 1 auto;
+  min-height: 0;
+}
+
+.g-craft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.4mm;
+  margin-top: 0.25mm;
+  min-height: 3.5mm;
+  font-size: 7.4pt;
+  line-height: 1.18;
+  color: var(--g-ink);
+}
+
+.g-craft-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.g-craft-lvl {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 7pt;
+  font-weight: 600;
+  color: var(--g-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.g-craft-lvl-prefix {
+  color: var(--g-wine);
+  font-weight: 700;
+}
+
+.g-spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7mm;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.g-spec-item {
+  border-bottom: 0.2mm solid var(--g-rule);
+  padding-bottom: 0.55mm;
+}
+
+.g-spec-title {
+  margin: 0;
+  font-size: 7.2pt;
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--g-ink);
+  overflow-wrap: break-word;
+}
+
+.g-spec-desc {
+  margin: 0.2mm 0 0;
+  font-family: "IBM Plex Sans", "Inter", sans-serif;
+  font-size: 6.2pt;
+  line-height: 1.15;
+  color: var(--g-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.g-spec-desc--clamp-1 {
+  -webkit-line-clamp: 1;
+}
+
+.g-spec-desc--clamp-2 {
+  -webkit-line-clamp: 2;
+}
+
+.g-history-body {
+  gap: 0.65mm;
+}
+
+.g-history-body .g-inline-field {
+  padding-bottom: 0.35mm;
+}
+
+.g-history-body .g-inline-text {
+  font-size: 7.3pt;
+  line-height: 1.2;
+  min-height: 3.1mm;
+}
+
+.g-passado-text {
+  margin: 0.25mm 0 0;
+  font-size: 7.3pt;
+  line-height: 1.24;
+  color: var(--g-ink);
+  min-height: 9.8mm;
+  max-height: 10.6mm;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
 }
 
 .g-subhead {
@@ -629,7 +874,7 @@
 
 .g-coin {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 1mm;
   min-width: 0;
   font-family: "IBM Plex Sans", "Inter", sans-serif;
@@ -643,6 +888,9 @@
   flex: 1;
   min-width: 0;
   min-height: 4.2mm;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-bottom: 0.3mm solid var(--g-rule-strong);
   color: var(--g-ink);
   font-weight: 600;
@@ -711,6 +959,7 @@
 }
 
 .g-footer-left {
+  align-self: center;
   display: flex;
   flex-direction: column;
   gap: 0.3mm;
@@ -734,6 +983,8 @@
 }
 
 .g-crest-img {
+  align-self: center;
+  justify-self: center;
   width: 6.4mm;
   height: 6.4mm;
   object-fit: contain;
@@ -741,6 +992,7 @@
 }
 
 .g-page-meta {
+  align-self: center;
   justify-self: end;
   text-align: right;
   color: var(--g-ink);
