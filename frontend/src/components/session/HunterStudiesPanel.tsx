@@ -4,7 +4,7 @@ import { api, type HunterStudyDefinition, type HunterStudyEntry } from '../../se
 import {
   HUNTER_STUDY_SOURCE_LABELS,
   type HunterStudySourceType,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../ui/useToast'
 

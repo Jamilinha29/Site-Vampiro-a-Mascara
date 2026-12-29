@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CurrencyVault } from '../../components/domain/CurrencyVault'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
-import type { ChronicleEntity } from '../../types/chronicle'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import {
   canAffordCoinPrice,
@@ -14,7 +14,7 @@ import {
   subtractCoinsWithChange,
   totalBronzeFromCoins,
   type CoinPricePart,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { useToast } from '../../components/ui/useToast'
 
 const PAGE_SIZE = 6
@@ -260,6 +260,31 @@ export default function ShopPage() {
     stock?.discountCraftName !== undefined
       ? stock.discountCraftName
       : (selectedDiscountLocal?.matchedCraftName ?? null)
+  const effectiveDiscountBreakdown = useMemo(() => {
+    if (effectiveDiscountPercent <= 0) return null
+    const npcName =
+      stock?.discountSourceNpcName !== undefined
+        ? stock.discountSourceNpcName
+        : (selectedDiscountLocal?.sourceNpcName ?? null)
+    const basePct =
+      stock?.discountBasePercent !== undefined && stock.discountBasePercent > 0
+        ? stock.discountBasePercent
+        : (selectedDiscountLocal?.basePercent ?? 0)
+    const affBonus =
+      stock?.discountAffinityBonus !== undefined
+        ? stock.discountAffinityBonus
+        : (selectedDiscountLocal?.affinityBonus ?? 0)
+    const masteryBonus =
+      stock?.discountMasteryBonus !== undefined
+        ? stock.discountMasteryBonus
+        : (selectedDiscountLocal?.masteryBonus ?? 0)
+    if (!npcName && !basePct) return null
+    const parts: string[] = []
+    if (basePct > 0) parts.push(`Base ${basePct}%`)
+    if (affBonus > 0) parts.push(`Afinidade +${affBonus}%`)
+    if (masteryBonus > 0) parts.push(`Maestria +${masteryBonus}%`)
+    return `${parts.join(' · ')}${npcName ? ` (${npcName})` : ''}`
+  }, [effectiveDiscountPercent, stock, selectedDiscountLocal])
 
   const totalPriceCoins = useMemo(() => {
     if (!selected) return { gold: 0, silver: 0, bronze: 0 }
@@ -413,6 +438,11 @@ export default function ShopPage() {
                 category={category}
                 discountPercent={itemDiscount?.discountPercent ?? 0}
                 discountCraftName={itemDiscount?.matchedCraftName ?? null}
+                discountTooltip={
+                  itemDiscount?.sourceNpcName
+                    ? `Desconto ${itemDiscount.matchedCraftName} (${itemDiscount.sourceNpcName}: base ${itemDiscount.basePercent ?? 5}% + afinidade +${itemDiscount.affinityBonus ?? 0}% + maestria +${itemDiscount.masteryBonus ?? 0}%)`
+                    : null
+                }
                 active={selected?.id === item.id}
                 onOpen={() => {
                   setSelectedId(item.id)
@@ -451,6 +481,7 @@ export default function ShopPage() {
               walletCopper={walletCoins.bronze}
               discountPercent={effectiveDiscountPercent}
               discountCraftName={effectiveDiscountCraftName}
+              discountBreakdown={effectiveDiscountBreakdown}
               masteryNotice={selectedMasteryLock}
               effectivePriceGold={totalPriceCoins.gold}
               effectivePriceSilver={totalPriceCoins.silver}
@@ -535,6 +566,7 @@ function ShopCard({
   category,
   discountPercent = 0,
   discountCraftName = null,
+  discountTooltip = null,
   active,
   onOpen,
 }: {
@@ -542,6 +574,7 @@ function ShopCard({
   category: string
   discountPercent?: number
   discountCraftName?: string | null
+  discountTooltip?: string | null
   active: boolean
   onOpen: () => void
 }) {
@@ -591,7 +624,10 @@ function ShopCard({
         </span>
         {discountPercent > 0 ? (
           <span
-            title={discountCraftName ? `Desconto de ofício — ${discountCraftName}` : 'Desconto de ofício'}
+            title={
+              discountTooltip ||
+              (discountCraftName ? `Desconto de ofício — ${discountCraftName}` : 'Desconto de ofício')
+            }
             className="absolute top-2.5 right-2.5 rounded border border-success/60 bg-black/75 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-success uppercase"
           >
             −{discountPercent}% Ofício
@@ -639,6 +675,7 @@ function PurchasePanel({
   walletCopper,
   discountPercent = 0,
   discountCraftName = null,
+  discountBreakdown = null,
   masteryNotice = null,
   effectivePriceGold,
   effectivePriceSilver,
@@ -665,6 +702,7 @@ function PurchasePanel({
   walletCopper: number
   discountPercent?: number
   discountCraftName?: string | null
+  discountBreakdown?: string | null
   masteryNotice?: string | null
   effectivePriceGold: number
   effectivePriceSilver: number
@@ -808,9 +846,15 @@ function PurchasePanel({
               <dd className="text-right font-semibold text-accent-gold">
                 <span>{priceLong(effectiveItemForLabel)}</span>
                 {discountPercent > 0 ? (
-                  <span className="ml-1.5 inline-block rounded border border-success/45 bg-success/10 px-1.5 py-0 text-[10px] font-semibold text-success">
+                  <span
+                    title={discountBreakdown ?? undefined}
+                    className="ml-1.5 inline-block rounded border border-success/45 bg-success/10 px-1.5 py-0 text-[10px] font-semibold text-success"
+                  >
                     −{discountPercent}% {discountCraftName ?? 'Ofício'}
                   </span>
+                ) : null}
+                {discountPercent > 0 && discountBreakdown ? (
+                  <span className="mt-0.5 block text-[10px] font-normal text-text-muted">{discountBreakdown}</span>
                 ) : null}
               </dd>
             </div>

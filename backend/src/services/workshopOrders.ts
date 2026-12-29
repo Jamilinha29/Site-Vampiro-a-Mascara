@@ -12,8 +12,8 @@ import {
   recordSessionAction,
   registerSessionClockListener,
   type ChronicleEntity,
-} from './chronicleStore.js'
-import { creditCoins, debitCoins, getCourtWallet } from './courtStore.js'
+} from './sessionsAndCatalogStore.js'
+import { creditCoins, debitCoins, getCourtWallet } from './alliancesWalletsAndAuctionsStore.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import {
   consumeCharacterReservedMaterials,
@@ -37,7 +37,7 @@ import {
   sumConditionRollModifiers,
   type OfficialAttributeKey,
   type OfficialRarityLabel,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 import {
   getEffectiveWorkshopRecipe,
   getWorkshopConfig,

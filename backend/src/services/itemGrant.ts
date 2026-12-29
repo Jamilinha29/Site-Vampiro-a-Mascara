@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ChronicleEntity } from './chronicleStore.js'
+import type { ChronicleEntity } from './sessionsAndCatalogStore.js'
 import { getCharacter, listCharacters, upsertCharacter, type CharacterInventoryItem } from './profileStore.js'
 
 function resolveInventoryMeta(entity: ChronicleEntity): {

@@ -6,7 +6,7 @@ import { FileDropzone } from '../../components/ui/FileDropzone'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { readDownloadFile } from '../../lib/profileMedia'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
-import type { ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
+import type { ChronicleEntity, CreateEntityPayload } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 
 const CATEGORIES = [

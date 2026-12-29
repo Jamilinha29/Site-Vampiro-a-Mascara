@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { ScheduledSession } from '../../types/chronicle'
+import type { ScheduledSession } from '../../types/sessionsAndCatalog'
 import { adminChartShellClass } from './adminChartShell'
 
 type Props = {

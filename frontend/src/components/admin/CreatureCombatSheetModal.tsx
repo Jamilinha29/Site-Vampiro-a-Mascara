@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import type { ChronicleEntity } from '../../types/chronicle'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 
 function resolveDefenseValue(entity: ChronicleEntity): number {

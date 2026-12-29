@@ -13,7 +13,7 @@ import {
   listEntities,
   resolveCatalogScopeForViewer,
   type ChronicleEntity,
-} from './chronicleStore.js'
+} from './sessionsAndCatalogStore.js'
 import { ValidationError } from './errors.js'
 import { entityHiddenByPublishDecision, scrubForPlayer } from './playerCatalogAccess.js'
 import {
@@ -25,7 +25,7 @@ import {
   type InternalRarityCode,
   type OfficialAttributeKey,
   type OfficialRarityLabel,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 const DOC_ID = 'workshop-recipes'
 

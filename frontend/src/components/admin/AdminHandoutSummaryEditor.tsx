@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { SessionHandout } from '../../types/chronicle'
+import type { SessionHandout } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 

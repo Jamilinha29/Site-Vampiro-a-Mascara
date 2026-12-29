@@ -1,4 +1,4 @@
-import type { ReferenceEntry } from './referenceCatalog.js'
+import type { ReferenceEntry } from './compendiumCatalogStore.js'
 import type {
   ActiveEffect,
   CharacterIdentity,
@@ -36,7 +36,7 @@ import {
   resolvePrimaryCraftFamily,
   sumEquippedDefenseBonus,
   type SubclassDiceOverride,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 export { CURRENT_CHARACTER_SCHEMA_VERSION }
 

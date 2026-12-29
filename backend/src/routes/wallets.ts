@@ -1,6 +1,6 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import { requireUser, type RequestUser } from '../middlewares/optionalUser.js'
+import { requireUser, type RequestUser } from '../middlewares/requireUser.js'
 import {
   entityMatchesCatalogScope,
   getEntity,
@@ -9,14 +9,14 @@ import {
   refreshEntitiesFromDatabase,
   resolveCatalogScopeForViewer,
   syncSessionsIfStale,
-} from '../services/chronicleStore.js'
+} from '../services/sessionsAndCatalogStore.js'
 import {
   entityPriceParts,
   getCourtWallet,
   listCourtLedger,
   shopLevelOf,
   syncCourtIfStale,
-} from '../services/courtStore.js'
+} from '../services/alliancesWalletsAndAuctionsStore.js'
 import { errorPayload } from '../services/errors.js'
 import { getCharacter, listCharacters, syncProfilesIfStale } from '../services/profileStore.js'
 import { buyAtTable, countOwnedEntityCopies, openSeatsFor } from '../services/shopPurchase.js'
@@ -24,7 +24,7 @@ import { getPurchaseCount, remainingStock, syncShopIfStale } from '../services/s
 import {
   computeQuotedTotalPriceParts,
   matchCharacterCraftForShopItem,
-} from '../services/valdombraRules.js'
+} from '../services/rpgRulesEngine.js'
 
 export const walletsRouter = Router()
 
@@ -160,6 +160,13 @@ walletsRouter.get(
       discountPercent: discountMatch?.discountPercent ?? 0,
       discountCraftName: discountMatch?.matchedCraftName ?? null,
       discountFamily: discountMatch ? String(discountMatch.matchedFamily) : null,
+      discountSourceNpcName: discountMatch?.sourceNpcName ?? null,
+      discountSourceMissionTitle: discountMatch?.sourceMissionTitle ?? null,
+      discountBasePercent: discountMatch?.basePercent ?? 0,
+      discountAffinityLevel: discountMatch?.affinityLevel ?? 0,
+      discountAffinityBonus: discountMatch?.affinityBonus ?? 0,
+      discountMasteryLevel: discountMatch?.masteryLevel ?? 0,
+      discountMasteryBonus: discountMatch?.masteryBonus ?? 0,
       discountedPriceGold: unitQuote.finalParts.find((p) => p.coin === 'gold')?.amount ?? 0,
       discountedPriceSilver: unitQuote.finalParts.find((p) => p.coin === 'silver')?.amount ?? 0,
       discountedPriceCopper: unitQuote.finalParts.find((p) => p.coin === 'copper')?.amount ?? 0,

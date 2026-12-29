@@ -14,7 +14,7 @@ import {
   ensureHandoutForScheduledSession,
   type EffectiveParticipantRecord,
   type ScheduledSession,
-} from './chronicleStore.js'
+} from './sessionsAndCatalogStore.js'
 import {
   creditCoins,
   debitCoins,
@@ -22,7 +22,7 @@ import {
   listCourtLedger,
   syncCourtIfStale,
   type Coin,
-} from './courtStore.js'
+} from './alliancesWalletsAndAuctionsStore.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { recordOperation } from './operationLog.js'
 import {
@@ -39,7 +39,7 @@ import {
   type CharacterInventoryItem,
   type ProfileCharacter,
 } from './profileStore.js'
-import { computeArmorClassFromState, foldLookup, totalBronzeFromCoins, COIN_CONVERSION } from './valdombraRules.js'
+import { computeArmorClassFromState, foldLookup, totalBronzeFromCoins, COIN_CONVERSION } from './rpgRulesEngine.js'
 
 export type PresencialRecordStatus = 'draft' | 'submitted' | 'returned' | 'confirmed'
 

@@ -1,5 +1,5 @@
 // Gerado a partir da planilha oficial de As Crônicas de Beladona (398 registros medievais + 28 telas).
-import type { ReferenceEntry } from './referenceCatalog.js'
+import type { ReferenceEntry } from './compendiumCatalogStore.js'
 
 export type CompendiumScreenDef = {
   key: string
@@ -127,7 +127,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Estender as categorias e cadastrar definições e metadados do Excel. Ler a mesma lista nas telas do jogador após publicação.",
     "currentBehavior": "Importa CSV para Fé, Ordens mortais, Tipos de monstro, Tipos de equipamento, Magia, Relíquias e Subclasses.",
     "dataGroups": "Definições de todos os grupos",
-    "codeRef": "pages/admin/AdminReferencePage.tsx:5,49,315. backend/src/services/referenceCatalog.ts:6."
+    "codeRef": "pages/admin/AdminCompendiumPage.tsx. backend/src/services/compendiumCatalogStore.ts."
   },
   {
     "key": "T14",
@@ -136,7 +136,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Oferecer consulta de descrições aprovadas por categoria ou link ao Códice. A informação pública pode ser lida sem exibir valores da ficha.",
     "currentBehavior": "Mostra registros publicados de grimórios, amuletos, relíquias, monstros e NPCs no fluxo de consulta.",
     "dataGroups": "Consulta de regras e verbetes",
-    "codeRef": "pages/user/ArchivePage.tsx. components/content/PlayerBestiaryExplorer.tsx."
+    "codeRef": "pages/user/GlossaryAndBestiaryPage.tsx. components/content/PlayerBestiaryExplorer.tsx."
   },
   {
     "key": "T15",
@@ -145,7 +145,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Usar para textos de referência e vínculos entre recursos e entidades publicados. O cadastro mecânico fica em Catálogos (T13).",
     "currentBehavior": "Editor de entidades da crônica. O importador dessa tela recebe JSON.",
     "dataGroups": "Materiais, rituais e textos de consulta",
-    "codeRef": "pages/admin/AdminCatalogPage.tsx. components/admin/AdminGlossaryEditor.tsx. components/admin/AdminEntityImportPanel.tsx:104."
+    "codeRef": "pages/admin/AdminGlossaryAndBestiaryPage.tsx. components/admin/AdminGlossaryEditor.tsx. components/admin/AdminCatalogSpreadsheetImport.tsx."
   },
   {
     "key": "T16",
@@ -154,7 +154,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Ativar por versão os grupos, filtros de época, reservas e efeitos aprovados para a campanha.",
     "currentBehavior": "A página controla regras da campanha e segredos por mesa.",
     "dataGroups": "Época, elegibilidade e versionamento",
-    "codeRef": "pages/admin/AdminCampaignPage.tsx:14,60,273. backend/src/services/rulesState.ts."
+    "codeRef": "pages/admin/AdminCampaignPage.tsx. backend/src/services/campaignRulesConfig.ts."
   },
   {
     "key": "T17",
@@ -163,7 +163,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Incluir um seletor de ofício para NPC e opções de catálogo conforme uso. Tratar os seis atributos do bestiário pelo mapeamento próprio.",
     "currentBehavior": "Formulário com saúde, Mana, defesa, habilidades de texto e estado Vivo/Morto. A ficha de criatura usa atributos próprios.",
     "dataGroups": "Atributos do NPC, habilidades, ofício, reservas e condições",
-    "codeRef": "pages/admin/AdminCharactersNewPage.tsx. components/admin/GlossaryMonsterSheetFields.tsx. types/chronicle.ts:32,61."
+    "codeRef": "pages/admin/AdminNpcsAndMonstersPage.tsx. components/admin/GlossaryMonsterSheetFields.tsx. types/sessionsAndCatalog.ts."
   },
   {
     "key": "T18",
@@ -217,7 +217,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Mostrar o histórico de eventos do personagem que o jogador pode consultar após as sessões.",
     "currentBehavior": "A aba de histórico traz apenas texto de preparação no ZIP.",
     "dataGroups": "Aplicação de efeitos e recursos",
-    "codeRef": "pages/user/CharacterHubPage.tsx:333. types/chronicle.ts:100."
+    "codeRef": "pages/user/CharacterHubPage.tsx. types/sessionsAndCatalog.ts."
   },
   {
     "key": "T24",
@@ -244,7 +244,7 @@ export const COMPENDIUM_SCREENS: readonly CompendiumScreenDef[] = [
     "placement": "Registrar no fechamento o que expirou e os efeitos que devem continuar na ficha, de acordo com a duração definida.",
     "currentBehavior": "Lista mesas em andamento/encerradas e resumos dos atos.",
     "dataGroups": "Expiração e efeitos que atravessam cenas",
-    "codeRef": "pages/admin/AdminSessionsPage.tsx:236,330,372. backend/src/services/chronicleStore.ts."
+    "codeRef": "pages/admin/AdminSessionsPage.tsx. backend/src/services/sessionsAndCatalogStore.ts."
   },
   {
     "key": "T27",

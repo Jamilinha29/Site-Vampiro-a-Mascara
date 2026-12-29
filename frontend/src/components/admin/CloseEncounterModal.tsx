@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { SceneThreat, ScheduledSession, SessionHandout } from '../../types/chronicle'
+import type { SceneThreat, ScheduledSession, SessionHandout } from '../../types/sessionsAndCatalog'
 import {
   ENCOUNTER_XP_MULTIPLIERS,
   computeEncounterXp,
   defaultBaseXpForThreatLevel,
   type EncounterMultiplierKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'

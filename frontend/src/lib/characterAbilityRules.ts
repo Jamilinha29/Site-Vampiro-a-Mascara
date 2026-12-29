@@ -1,5 +1,5 @@
 import type { AbilityCategory } from '../stores/characterWizardStore'
-import { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS } from './valdombraRules'
+import { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS } from './rpgRulesEngine'
 
 export { INITIAL_APTITUDE_POINTS, MAX_APTITUDE_DOTS }
 

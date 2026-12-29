@@ -17,11 +17,17 @@ import {
 } from '../../lib/loreLimits'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
 import {
+  CRAFT_DISCOUNT_BASE_PERCENT,
+  CRAFT_DISCOUNT_ELIGIBLE_FAMILIES,
+  CRAFT_DISCOUNT_MAX_PERCENT,
+  NPC_AFFINITY_LABELS,
   OFFICIAL_APTITUDE_LABELS,
   OFFICIAL_ATTRIBUTE_KEYS,
   OFFICIAL_ATTRIBUTE_LABELS,
   SPECIALTY_MASTERY_TIERS,
-} from '../../lib/valdombraRules'
+  computeEffectiveCraftDiscountPercent,
+  resolveCanonicalCraftFamily,
+} from '../../lib/rpgRulesEngine'
 import { api } from '../../services/api'
 import type { CharacterInventoryItem } from '../../types/profile'
 import { useToast } from '../ui/useToast'
@@ -288,6 +294,42 @@ function MasterSheetUpdateModal({
   const [favorStatusEdits, setFavorStatusEdits] = useState<Record<string, 'open' | 'settled'>>({})
   const [favorRemovals, setFavorRemovals] = useState<string[]>([])
 
+  const [discountGrantsDraft, setDiscountGrantsDraft] = useState<
+    Array<{
+      id?: string
+      family: string
+      npcName: string
+      missionTitle: string
+      basePercent: number
+      npcAffinity: number
+    }>
+  >(() =>
+    (row.identity?.craftDiscountGrants ?? []).map((g) => ({
+      id: g.id,
+      family: g.family,
+      npcName: g.npcName,
+      missionTitle: g.missionTitle,
+      basePercent: g.basePercent,
+      npcAffinity: g.npcAffinity,
+    })),
+  )
+  const [discountGrantRemovals, setDiscountGrantRemovals] = useState<string[]>([])
+  const [newGrantFamily, setNewGrantFamily] = useState<string>(() => {
+    const firstEligible = (row.craftSpecializations ?? []).find((s) =>
+      CRAFT_DISCOUNT_ELIGIBLE_FAMILIES.includes(
+        (resolveCanonicalCraftFamily(s.oficioOrigemId) ?? s.oficioOrigemId) as (typeof CRAFT_DISCOUNT_ELIGIBLE_FAMILIES)[number],
+      ),
+    )
+    return (
+      (firstEligible ? resolveCanonicalCraftFamily(firstEligible.oficioOrigemId) : null) ??
+      CRAFT_DISCOUNT_ELIGIBLE_FAMILIES[0]
+    )
+  })
+  const [newGrantNpc, setNewGrantNpc] = useState('')
+  const [newGrantMission, setNewGrantMission] = useState('')
+  const [newGrantBase, setNewGrantBase] = useState(CRAFT_DISCOUNT_BASE_PERCENT)
+  const [newGrantAffinity, setNewGrantAffinity] = useState(0)
+
   const [note, setNote] = useState('')
 
   const parsedXp = Math.max(0, Math.floor(Number(xpGain) || 0))
@@ -541,6 +583,24 @@ function MasterSheetUpdateModal({
         .map(([id, status]) => ({ id, status }))
       if (fUpds.length > 0) payload.favorUpdates = fUpds
       if (favorRemovals.length > 0) payload.favorRemovals = favorRemovals
+
+      const origGrantMap = new Map((row.identity?.craftDiscountGrants ?? []).map((g) => [g.id, g]))
+      const grantRmSet = new Set(discountGrantRemovals)
+      const changedOrAddedGrants = discountGrantsDraft.filter((g) => {
+        if (g.id && grantRmSet.has(g.id)) return false
+        if (!g.id) return true
+        const orig = origGrantMap.get(g.id)
+        if (!orig) return true
+        return (
+          orig.family !== g.family ||
+          orig.npcName !== g.npcName ||
+          orig.missionTitle !== g.missionTitle ||
+          orig.basePercent !== g.basePercent ||
+          orig.npcAffinity !== g.npcAffinity
+        )
+      })
+      if (changedOrAddedGrants.length > 0) payload.craftDiscountGrants = changedOrAddedGrants
+      if (discountGrantRemovals.length > 0) payload.craftDiscountGrantRemovals = discountGrantRemovals
 
       if (conditionsDraft.length > 0) {
         payload.conditions = conditionsDraft.map((c) => ({
@@ -1201,6 +1261,193 @@ function MasterSheetUpdateModal({
               </div>
             </section>
           ) : null}
+
+          {/* 4b. Descontos Comerciais de NPC (5%–15%) */}
+          <section className="rounded-lg border border-outline-variant/35 bg-bg-inset/50 p-3.5">
+            <h3 className="font-label-sm text-[11px] text-secondary uppercase">
+              Descontos Comerciais de Ofício via Missões de NPC (5%–15%)
+            </h3>
+            <p className="mt-0.5 text-[11px] text-on-surface-variant">
+              Apenas as 8 famílias comerciais/artesanais elegíveis recebem desconto. Começa em 5% e escala com afinidade
+              (+2%/nível) e Maestria do Ofício (+1%/nível) até o teto de 15%.
+            </p>
+            {discountGrantsDraft.length > 0 ? (
+              <ul className="mt-2 space-y-2">
+                {discountGrantsDraft.map((g, idx) => {
+                  const matchingSpec = (row.craftSpecializations ?? []).find(
+                    (s) => resolveCanonicalCraftFamily(s.oficioOrigemId) === resolveCanonicalCraftFamily(g.family),
+                  )
+                  const calc = computeEffectiveCraftDiscountPercent({
+                    basePercent: g.basePercent,
+                    npcAffinity: g.npcAffinity,
+                    specialtyLevel: matchingSpec?.specialtyLevel ?? 0,
+                  })
+                  return (
+                    <li
+                      key={g.id ?? `new-${idx}`}
+                      className="grid gap-2 rounded border border-success/35 bg-surface p-2 sm:grid-cols-[1.2fr_1fr_5rem_1fr_auto] sm:items-end"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-on-surface">{g.family}</p>
+                        <p className="truncate text-[10px] text-on-surface-variant">
+                          NPC: {g.npcName}
+                          {g.missionTitle ? ` · ${g.missionTitle}` : ''}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-success">
+                        Efetivo: −{calc.totalPercent}% (maestria +{calc.masteryBonus}%)
+                      </span>
+                      <label className="block">
+                        <span className="text-[10px] text-on-surface-variant">Base %</span>
+                        <input
+                          type="number"
+                          min={CRAFT_DISCOUNT_BASE_PERCENT}
+                          max={CRAFT_DISCOUNT_MAX_PERCENT}
+                          className="input-feudal mt-0.5 w-full py-0.5 text-xs"
+                          value={g.basePercent}
+                          onChange={(e) => {
+                            const val = Math.max(
+                              CRAFT_DISCOUNT_BASE_PERCENT,
+                              Math.min(CRAFT_DISCOUNT_MAX_PERCENT, Math.floor(Number(e.target.value) || 5)),
+                            )
+                            setDiscountGrantsDraft((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, basePercent: val } : item)),
+                            )
+                          }}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[10px] text-on-surface-variant">Afinidade NPC</span>
+                        <select
+                          className="input-feudal mt-0.5 w-full py-0.5 text-xs normal-case"
+                          value={g.npcAffinity}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.min(3, Math.floor(Number(e.target.value) || 0)))
+                            setDiscountGrantsDraft((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, npcAffinity: val } : item)),
+                            )
+                          }}
+                        >
+                          {NPC_AFFINITY_LABELS.map((lbl, affIdx) => (
+                            <option key={lbl} value={affIdx}>
+                              Nv. {affIdx} · {lbl}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="text-xs text-primary hover:underline"
+                        onClick={() => {
+                          if (g.id) {
+                            setDiscountGrantRemovals((prev) => (prev.includes(g.id!) ? prev : [...prev, g.id!]))
+                          }
+                          setDiscountGrantsDraft((prev) => prev.filter((_, i) => i !== idx))
+                        }}
+                      >
+                        Remover
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : null}
+
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-5 sm:items-end">
+              <label className="block sm:col-span-2">
+                <span className="text-[10px] text-on-surface-variant">Família elegível</span>
+                <select
+                  className="input-feudal mt-0.5 w-full normal-case"
+                  value={newGrantFamily}
+                  onChange={(e) => setNewGrantFamily(e.target.value)}
+                >
+                  {CRAFT_DISCOUNT_ELIGIBLE_FAMILIES.map((fam) => (
+                    <option key={fam} value={fam}>
+                      {fam}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-[10px] text-on-surface-variant">NPC</span>
+                <input
+                  className="input-feudal mt-0.5 w-full normal-case"
+                  placeholder="Ex.: Ferreiro Brenno"
+                  value={newGrantNpc}
+                  onChange={(e) => setNewGrantNpc(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                <span className="text-[10px] text-on-surface-variant">Missão</span>
+                <input
+                  className="input-feudal mt-0.5 w-full normal-case"
+                  placeholder="Ex.: Minério da Mina"
+                  value={newGrantMission}
+                  onChange={(e) => setNewGrantMission(e.target.value)}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block">
+                  <span className="text-[10px] text-on-surface-variant">Base %</span>
+                  <input
+                    type="number"
+                    min={CRAFT_DISCOUNT_BASE_PERCENT}
+                    max={CRAFT_DISCOUNT_MAX_PERCENT}
+                    className="input-feudal mt-0.5 w-full"
+                    value={newGrantBase}
+                    onChange={(e) =>
+                      setNewGrantBase(
+                        Math.max(
+                          CRAFT_DISCOUNT_BASE_PERCENT,
+                          Math.min(CRAFT_DISCOUNT_MAX_PERCENT, Math.floor(Number(e.target.value) || 5)),
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[10px] text-on-surface-variant">Afin.</span>
+                  <select
+                    className="input-feudal mt-0.5 w-full normal-case"
+                    value={newGrantAffinity}
+                    onChange={(e) => setNewGrantAffinity(Math.max(0, Math.min(3, Number(e.target.value) || 0)))}
+                  >
+                    {[0, 1, 2, 3].map((v) => (
+                      <option key={v} value={v}>
+                        Nv.{v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="sm:col-span-5 flex justify-end">
+                <button
+                  type="button"
+                  className="btn-secondary px-2.5 py-1 text-[11px]"
+                  disabled={!newGrantNpc.trim()}
+                  onClick={() => {
+                    if (!newGrantNpc.trim()) return
+                    setDiscountGrantsDraft((prev) => [
+                      ...prev,
+                      {
+                        family: newGrantFamily,
+                        npcName: newGrantNpc.trim(),
+                        missionTitle: newGrantMission.trim() || 'Missão de Guilda (Presencial)',
+                        basePercent: newGrantBase,
+                        npcAffinity: newGrantAffinity,
+                      },
+                    ])
+                    setNewGrantNpc('')
+                    setNewGrantMission('')
+                    setNewGrantBase(CRAFT_DISCOUNT_BASE_PERCENT)
+                    setNewGrantAffinity(0)
+                  }}
+                >
+                  + Liberar desconto de NPC
+                </button>
+              </div>
+            </div>
+          </section>
 
           {/* 5. Moedas */}
           <section className="rounded-lg border border-outline-variant/35 bg-bg-inset/50 p-3.5">

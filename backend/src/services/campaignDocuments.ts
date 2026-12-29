@@ -1,4 +1,4 @@
-import { readJsonFile, writeJsonFile } from './localJson.js'
+import { readJsonFile, writeJsonFile } from './localJsonStorage.js'
 import { ConflictError, PersistenceError } from './errors.js'
 import { getSupabaseAdmin, isSharedDeploymentEnvironment } from './supabaseClient.js'
 

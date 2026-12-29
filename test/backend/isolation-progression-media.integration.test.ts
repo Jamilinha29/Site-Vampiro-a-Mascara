@@ -6,8 +6,8 @@ import {
   resetEntitiesForTests,
   resetSessionsForTests,
   updateScheduledSession,
-} from '../../backend/src/services/chronicleStore.js'
-import { resetCourtForTests } from '../../backend/src/services/courtStore.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
+import { resetCourtForTests } from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import {
   inspectDownloadAsset,
@@ -23,8 +23,8 @@ import {
   upsertCharacter,
 } from '../../backend/src/services/profileStore.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
-import { mergeReferenceKind, resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
-import { resetRulesForTests } from '../../backend/src/services/rulesState.js'
+import { mergeReferenceKind, resetReferenceCatalogForTests } from '../../backend/src/services/compendiumCatalogStore.js'
+import { resetRulesForTests } from '../../backend/src/services/campaignRulesConfig.js'
 
 describe('isolation, privacy, media security & progression 0-10/5/7 (T11-T17)', () => {
   beforeEach(() => {

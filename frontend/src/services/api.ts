@@ -56,9 +56,9 @@ export type CampaignRules = {
   allowEpochDependent?: boolean
   allowLevelZero?: boolean
   initiativeRule?: 'uniform' | 'by_class'
-  combatTurnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+  combatTurnOrderMode?: import('../lib/rpgRulesEngine').CombatTurnOrderMode
   defaultTimeZone?: string
-  clanWeaponLinks?: import('../lib/valdombraRules').ClanWeaponLink[]
+  clanWeaponLinks?: import('../lib/rpgRulesEngine').ClanWeaponLink[]
   enabledOptionalGroups?: string[]
   updatedAt: string
 }
@@ -110,7 +110,7 @@ export type CompendiumPayload = {
   crafts: ReferenceEntry[]
   resources: ReferenceEntry[]
   conditions: ReferenceEntry[]
-  classProfiles?: import('../lib/valdombraRules').ClassDiceProfile[]
+  classProfiles?: import('../lib/rpgRulesEngine').ClassDiceProfile[]
   screens: Array<{
     key: string
     title: string
@@ -358,6 +358,13 @@ export const api = {
       discountPercent?: number
       discountCraftName?: string | null
       discountFamily?: string | null
+      discountSourceNpcName?: string | null
+      discountSourceMissionTitle?: string | null
+      discountBasePercent?: number
+      discountAffinityLevel?: number
+      discountAffinityBonus?: number
+      discountMasteryLevel?: number
+      discountMasteryBonus?: number
       discountedPriceGold?: number
       discountedPriceSilver?: number
       discountedPriceCopper?: number
@@ -377,6 +384,10 @@ export const api = {
       replayed?: boolean
       discountPercent?: number
       discountCraftName?: string | null
+      discountSourceNpcName?: string | null
+      discountBasePercent?: number
+      discountAffinityBonus?: number
+      discountMasteryBonus?: number
       chargedGold?: number
       chargedSilver?: number
       chargedCopper?: number
@@ -447,9 +458,9 @@ export const api = {
     allowEpochDependent?: boolean
     allowLevelZero?: boolean
     initiativeRule?: 'uniform' | 'by_class'
-    combatTurnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+    combatTurnOrderMode?: import('../lib/rpgRulesEngine').CombatTurnOrderMode
     defaultTimeZone?: string
-    clanWeaponLinks?: import('../lib/valdombraRules').ClanWeaponLink[]
+    clanWeaponLinks?: import('../lib/rpgRulesEngine').ClanWeaponLink[]
     enabledOptionalGroups?: string[]
     decision: 'keep-existing' | 'mark-review'
   }) =>
@@ -516,7 +527,7 @@ export const api = {
         damageApplied?: number
         damageType?: string | null
       }>
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/advance-turn`, {
       method: 'POST',
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -527,8 +538,8 @@ export const api = {
   ) =>
     request<{
       actorKey: string
-      slot: import('../types/chronicle').TurnEconomySlot
-      handout: import('../types/chronicle').SessionHandout
+      slot: import('../types/sessionsAndCatalog').TurnEconomySlot
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/turn-economy`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -544,8 +555,8 @@ export const api = {
     },
   ) =>
     request<{
-      threat: import('../types/chronicle').SceneThreat
-      handout: import('../types/chronicle').SessionHandout
+      threat: import('../types/sessionsAndCatalog').SceneThreat
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/threats/${encodeURIComponent(threatId)}/phase-2`,
       {
@@ -593,7 +604,7 @@ export const api = {
         leveledUp: boolean
       }>
       deliveredLoot: Array<{ label: string; destination: string }>
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/close-encounter`, {
       method: 'POST',
       body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }),
@@ -617,7 +628,7 @@ export const api = {
         destreza: number
       }>
       initiativeOrder: string[]
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/roll-initiative`, {
       method: 'POST',
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -714,8 +725,8 @@ export const api = {
       entityId: string
       fieldKey: string
       revealed: boolean
-      journalEntry: import('../types/chronicle').GroupJournalEntry | null
-      handout: import('../types/chronicle').SessionHandout
+      journalEntry: import('../types/sessionsAndCatalog').GroupJournalEntry | null
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/reveal-field`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -730,8 +741,8 @@ export const api = {
     },
   ) =>
     request<{
-      entry: import('../types/chronicle').GroupJournalEntry
-      handout: import('../types/chronicle').SessionHandout
+      entry: import('../types/sessionsAndCatalog').GroupJournalEntry
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/journal`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -755,8 +766,8 @@ export const api = {
     },
   ) =>
     request<{
-      treasury: import('../types/chronicle').PartyTreasuryState
-      handout: import('../types/chronicle').SessionHandout
+      treasury: import('../types/sessionsAndCatalog').PartyTreasuryState
+      handout: import('../types/sessionsAndCatalog').SessionHandout
       summary: string
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/treasury/adjust`, {
       method: 'POST',
@@ -776,7 +787,7 @@ export const api = {
   ) =>
     request<{
       summary: string
-      treasury?: import('../types/chronicle').PartyTreasuryState
+      treasury?: import('../types/sessionsAndCatalog').PartyTreasuryState
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/treasury/transfer`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -789,7 +800,7 @@ export const api = {
     request<{
       undone: { id: string; label: string; kind: string; at: string } | null
       remaining: number
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/undo`, {
       method: 'POST',
     }),
@@ -926,14 +937,14 @@ export const api = {
     body?: { initialPhase?: 'threat_phase' | 'players_phase'; customReactionOverrides?: Record<string, number> },
   ) =>
     request<{
-      handout: import('../types/chronicle').SessionHandout
-      phasedCombat: import('../types/chronicle').PhasedCombatState
+      handout: import('../types/sessionsAndCatalog').SessionHandout
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/start`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
   adminStopPhasedCombat: (sessionId: string) =>
-    request<{ handout: import('../types/chronicle').SessionHandout }>(
+    request<{ handout: import('../types/sessionsAndCatalog').SessionHandout }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/stop`,
       { method: 'POST' },
     ),
@@ -941,7 +952,7 @@ export const api = {
     sessionId: string,
     body: { threatId: string; max?: number; current?: number },
   ) =>
-    request<{ phasedCombat: import('../types/chronicle').PhasedCombatState }>(
+    request<{ phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/reactions`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
@@ -959,14 +970,14 @@ export const api = {
     },
   ) =>
     request<{
-      phasedCombat: import('../types/chronicle').PhasedCombatState
-      batch: import('../types/chronicle').ThreatAttackBatchLog
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
+      batch: import('../types/sessionsAndCatalog').ThreatAttackBatchLog
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/threat-attack`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   adminEndThreatPhase: (sessionId: string) =>
-    request<{ phasedCombat: import('../types/chronicle').PhasedCombatState }>(
+    request<{ phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/end-threat-phase`,
       { method: 'POST' },
     ),
@@ -982,8 +993,8 @@ export const api = {
     },
   ) =>
     request<{
-      phasedCombat: import('../types/chronicle').PhasedCombatState
-      pendingAttack: import('../types/chronicle').PendingAttackReaction
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
+      pendingAttack: import('../types/sessionsAndCatalog').PendingAttackReaction
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat/resolve-reaction`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -1065,16 +1076,16 @@ export const api = {
     },
   ) =>
     request<{
-      phasedCombat: import('../types/chronicle').PhasedCombatState
-      pendingAttack: import('../types/chronicle').PendingAttackReaction
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
+      pendingAttack: import('../types/sessionsAndCatalog').PendingAttackReaction
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/combat/attack-roll`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   playerRollCombatDamage: (sessionId: string, body: { rawDamage?: number; weaponId?: string; skillId?: string; skillName?: string }) =>
     request<{
-      phasedCombat: import('../types/chronicle').PhasedCombatState
-      pendingAttack: import('../types/chronicle').PendingAttackReaction
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
+      pendingAttack: import('../types/sessionsAndCatalog').PendingAttackReaction
       finalDamage: number
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/combat/roll-damage`, {
       method: 'POST',
@@ -1082,7 +1093,7 @@ export const api = {
     }),
   playerEndCombatTurn: (sessionId: string) =>
     request<{
-      phasedCombat: import('../types/chronicle').PhasedCombatState
+      phasedCombat: import('../types/sessionsAndCatalog').PhasedCombatState
       roundCompleted: boolean
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/combat/end-player-turn`, {
       method: 'POST',
@@ -1140,8 +1151,8 @@ export const api = {
   ) =>
     request<{
       targetType: 'character' | 'threat' | 'npc'
-      effect: import('../types/chronicle').SceneCondition | import('../types/profile').ActiveEffect
-      handout?: import('../types/chronicle').SessionHandout
+      effect: import('../types/sessionsAndCatalog').SceneCondition | import('../types/profile').ActiveEffect
+      handout?: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/conditions`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -1152,7 +1163,7 @@ export const api = {
     targetType: 'character' | 'threat' | 'npc',
     targetId: string,
   ) =>
-    request<{ removed: boolean; handout?: import('../types/chronicle').SessionHandout }>(
+    request<{ removed: boolean; handout?: import('../types/sessionsAndCatalog').SessionHandout }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/conditions/${encodeURIComponent(effectId)}?targetType=${encodeURIComponent(targetType)}&targetId=${encodeURIComponent(targetId)}`,
       { method: 'DELETE' },
     ),
@@ -1401,6 +1412,16 @@ export const api = {
       }>
       favorUpdates?: Array<{ id: string; status: 'open' | 'settled' }>
       favorRemovals?: string[]
+      craftDiscountGrants?: Array<{
+        id?: string
+        family: string
+        npcId?: string | null
+        npcName: string
+        missionTitle?: string
+        basePercent?: number
+        npcAffinity?: number
+      }>
+      craftDiscountGrantRemovals?: string[]
       note?: string
     },
   ) =>
@@ -1696,7 +1717,7 @@ export const api = {
   ) =>
     request<{
       character: import('../types/profile').ProfileCharacterSummary
-      ritual: import('../lib/valdombraRules').AnalyzedRitual
+      ritual: import('../lib/rpgRulesEngine').AnalyzedRitual
       roll: { d20: number; modifier: number; total: number; formula: string }
       consumedComponentName: string | null
       summary: string
@@ -1948,9 +1969,9 @@ export const api = {
     }),
   rollPlayerCombatInitiative: (sessionId: string, body: { characterId: string; fixedRoll?: number }) =>
     request<{
-      entry: import('../lib/valdombraRules').CombatInitiativeParticipant
+      entry: import('../lib/rpgRulesEngine').CombatInitiativeParticipant
       display: { badge: string; preview: string; breakdown: string | null }
-      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      initiativeRound: import('../types/sessionsAndCatalog').CombatInitiativeRound
       initiativeOrder: string[]
     }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/combat-initiative`, {
       method: 'POST',
@@ -1961,7 +1982,7 @@ export const api = {
     missionId: string,
     body: { decision: 'accept' | 'decline'; characterId?: string },
   ) =>
-    request<{ mission: import('../types/chronicle').NpcMissionOffer }>(
+    request<{ mission: import('../types/sessionsAndCatalog').NpcMissionOffer }>(
       `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/npc-missions/${encodeURIComponent(missionId)}/respond`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2064,7 +2085,7 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ ...body, operationId: body.operationId ?? crypto.randomUUID() }) },
     ),
   getSessionActions: (sessionId: string) =>
-    request<import('../types/chronicle').SessionActionRecord[]>(
+    request<import('../types/sessionsAndCatalog').SessionActionRecord[]>(
       `/api/v1/content/sessions/${encodeURIComponent(sessionId)}/actions`,
     ),
   postSessionAction: (
@@ -2072,68 +2093,68 @@ export const api = {
     body: {
       characterId?: string
       characterName?: string
-      kind: import('../types/chronicle').SessionActionRecord['kind']
+      kind: import('../types/sessionsAndCatalog').SessionActionRecord['kind']
       summary: string
       detail?: string
     },
   ) =>
-    request<import('../types/chronicle').SessionActionRecord>(
+    request<import('../types/sessionsAndCatalog').SessionActionRecord>(
       `/api/v1/content/sessions/${encodeURIComponent(sessionId)}/actions`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
   adminGetSessionActions: (sessionId: string) =>
-    request<import('../types/chronicle').SessionActionRecord[]>(
+    request<import('../types/sessionsAndCatalog').SessionActionRecord[]>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/actions`,
     ),
   adminPatchMesaWhisper: (sessionId: string, narratorWhisper: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout/whisper`,
       { method: 'PATCH', body: JSON.stringify({ narratorWhisper }) },
     ),
   adminRotateSessionCode: (sessionId: string) =>
-    request<{ accessCode: string; session: import('../types/chronicle').ScheduledSession }>(
+    request<{ accessCode: string; session: import('../types/sessionsAndCatalog').ScheduledSession }>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/rotate-code`,
       { method: 'POST' },
     ),
   getNews: () => request<NewsPost[]>('/api/v1/news'),
 
-  adminListEntities: (kind: import('../types/chronicle').EntityKind) =>
-    request<import('../types/chronicle').ChronicleEntity[]>(`/api/v1/admin/chronicle/entities?kind=${encodeURIComponent(kind)}`),
-  adminCreateEntity: (body: import('../types/chronicle').CreateEntityPayload) =>
-    request<import('../types/chronicle').ChronicleEntity>('/api/v1/admin/chronicle/entities', {
+  adminListEntities: (kind: import('../types/sessionsAndCatalog').EntityKind) =>
+    request<import('../types/sessionsAndCatalog').ChronicleEntity[]>(`/api/v1/admin/chronicle/entities?kind=${encodeURIComponent(kind)}`),
+  adminCreateEntity: (body: import('../types/sessionsAndCatalog').CreateEntityPayload) =>
+    request<import('../types/sessionsAndCatalog').ChronicleEntity>('/api/v1/admin/chronicle/entities', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  adminUpdateEntity: (id: string, body: Partial<import('../types/chronicle').CreateEntityPayload>) =>
-    request<import('../types/chronicle').ChronicleEntity>(`/api/v1/admin/chronicle/entities/${encodeURIComponent(id)}`, {
+  adminUpdateEntity: (id: string, body: Partial<import('../types/sessionsAndCatalog').CreateEntityPayload>) =>
+    request<import('../types/sessionsAndCatalog').ChronicleEntity>(`/api/v1/admin/chronicle/entities/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
   adminPublishEntity: (id: string) =>
-    request<import('../types/chronicle').ChronicleEntity>(`/api/v1/admin/chronicle/entities/${encodeURIComponent(id)}/publish`, {
+    request<import('../types/sessionsAndCatalog').ChronicleEntity>(`/api/v1/admin/chronicle/entities/${encodeURIComponent(id)}/publish`, {
       method: 'POST',
     }),
   adminDeleteEntity: (id: string) =>
     request<void>(`/api/v1/admin/chronicle/entities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   adminOpenScheduledSession: (sessionId: string) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/open`,
       { method: 'POST' },
     ),
   adminCloseScheduledSession: (sessionId: string) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/close`,
       { method: 'POST' },
     ),
   adminDeleteScheduledSession: (sessionId: string) =>
     request<void>(`/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   adminRescheduleScheduledSession: (sessionId: string) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/reschedule`,
       { method: 'POST' },
     ),
   confirmSessionPresence: (sessionId: string, accessCode?: string) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/presence`,
       {
         method: 'POST',
@@ -2141,16 +2162,16 @@ export const api = {
       },
     ),
   joinSessionWithCode: (sessionId: string, body: { accessCode: string; characterId: string }) =>
-    request<import('../types/chronicle').ScheduledSession>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/join`, {
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/join`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   leaveSession: (sessionId: string) =>
-    request<import('../types/chronicle').ScheduledSession>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/leave`, {
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/leave`, {
       method: 'POST',
     }),
   replaceSessionCharacter: (sessionId: string, characterId: string) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/me/sessions/${encodeURIComponent(sessionId)}/replace-character`,
       { method: 'POST', body: JSON.stringify({ characterId }) },
     ),
@@ -2159,7 +2180,7 @@ export const api = {
     body: { mode: 'replace' | 'spectator'; nextCharacterId?: string; replacementCharacterId?: string },
   ) =>
     request<{
-      session: import('../types/chronicle').ScheduledSession
+      session: import('../types/sessionsAndCatalog').ScheduledSession
       mode: 'replace' | 'spectator'
       summary: string
       transferredItemsCount?: number
@@ -2175,27 +2196,27 @@ export const api = {
         ),
       },
     ),
-  adminListHandouts: () => request<import('../types/chronicle').SessionHandout[]>('/api/v1/admin/chronicle/handouts'),
-  adminCreateHandout: (body: Omit<import('../types/chronicle').SessionHandout, 'id' | 'createdAt' | 'status' | 'publishedToPlayers' | 'closedAt'>) =>
-    request<import('../types/chronicle').SessionHandout>('/api/v1/admin/chronicle/handouts', {
+  adminListHandouts: () => request<import('../types/sessionsAndCatalog').SessionHandout[]>('/api/v1/admin/chronicle/handouts'),
+  adminCreateHandout: (body: Omit<import('../types/sessionsAndCatalog').SessionHandout, 'id' | 'createdAt' | 'status' | 'publishedToPlayers' | 'closedAt'>) =>
+    request<import('../types/sessionsAndCatalog').SessionHandout>('/api/v1/admin/chronicle/handouts', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  adminPatchHandout: (id: string, body: Partial<import('../types/chronicle').SessionHandout>) =>
-    request<import('../types/chronicle').SessionHandout>(`/api/v1/admin/chronicle/handouts/${encodeURIComponent(id)}`, {
+  adminPatchHandout: (id: string, body: Partial<import('../types/sessionsAndCatalog').SessionHandout>) =>
+    request<import('../types/sessionsAndCatalog').SessionHandout>(`/api/v1/admin/chronicle/handouts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
   adminListScheduledSessions: () =>
-    request<import('../types/chronicle').ScheduledSession[]>('/api/v1/admin/chronicle/scheduled-sessions'),
+    request<import('../types/sessionsAndCatalog').ScheduledSession[]>('/api/v1/admin/chronicle/scheduled-sessions'),
   adminListMasters: () =>
     request<Array<{ email: string; displayName: string; role: 'narrator' | 'admin' }>>(
       '/api/v1/admin/chronicle/masters',
     ),
   adminListLiveMesas: () =>
-    request<import('../types/chronicle').LiveMesaSummary[]>('/api/v1/admin/chronicle/live-mesas'),
+    request<import('../types/sessionsAndCatalog').LiveMesaSummary[]>('/api/v1/admin/chronicle/live-mesas'),
   adminJoinCoNarrator: (sessionId: string, accessCode = '') =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/join-co-narrator`,
       { method: 'POST', body: JSON.stringify({ accessCode }) },
     ),
@@ -2204,14 +2225,14 @@ export const api = {
     scheduledAt: string
     timeZone?: string
     chronicleName?: string
-    tableMeta?: import('../types/chronicle').SessionTableMeta
+    tableMeta?: import('../types/sessionsAndCatalog').SessionTableMeta
     listing?: 'public' | 'private'
-    modalidade?: import('../types/chronicle').SessionModality
+    modalidade?: import('../types/sessionsAndCatalog').SessionModality
     allowCoNarrator?: boolean
     operationId?: string
     validateFutureAndConflict?: boolean
   }) =>
-    request<import('../types/chronicle').ScheduledSession>('/api/v1/admin/chronicle/scheduled-sessions', {
+    request<import('../types/sessionsAndCatalog').ScheduledSession>('/api/v1/admin/chronicle/scheduled-sessions', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -2220,13 +2241,13 @@ export const api = {
     body: Partial<{
       title: string
       chronicleName: string
-      tableMeta: import('../types/chronicle').SessionTableMeta
+      tableMeta: import('../types/sessionsAndCatalog').SessionTableMeta
       listing: 'public' | 'private'
-      modalidade: import('../types/chronicle').SessionModality
+      modalidade: import('../types/sessionsAndCatalog').SessionModality
       allowCoNarrator: boolean
     }>,
   ) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
@@ -2235,7 +2256,7 @@ export const api = {
     chronicleName: string
     occurredAt: string
     listing?: 'public' | 'private'
-    tableMeta?: import('../types/chronicle').SessionTableMeta
+    tableMeta?: import('../types/sessionsAndCatalog').SessionTableMeta
     effectiveParticipants: Array<{
       participantEmail: string
       participantId?: string
@@ -2246,7 +2267,7 @@ export const api = {
       attended?: boolean
     }>
   }) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       '/api/v1/admin/chronicle/scheduled-sessions/retroactive-presencial',
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2262,38 +2283,38 @@ export const api = {
       attended?: boolean
     }>,
   ) =>
-    request<import('../types/chronicle').ScheduledSession>(
+    request<import('../types/sessionsAndCatalog').ScheduledSession>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/effective-participants`,
       { method: 'PUT', body: JSON.stringify({ participants }) },
     ),
   adminGetPresencialRecord: (sessionId: string) =>
     request<{
-      record: import('../types/chronicle').PresencialSessionRecord
-      previews: import('../types/chronicle').PresencialEntryPreview[]
+      record: import('../types/sessionsAndCatalog').PresencialSessionRecord
+      previews: import('../types/sessionsAndCatalog').PresencialEntryPreview[]
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record`),
   adminSavePresencialDraft: (
     sessionId: string,
     entries: Array<{
       characterId: string
-      resources?: import('../types/chronicle').PresencialResourcePatch
-      conditions?: import('../types/chronicle').PresencialConditionChange[]
-      missions?: import('../types/chronicle').PresencialMissionProgress[]
+      resources?: import('../types/sessionsAndCatalog').PresencialResourcePatch
+      conditions?: import('../types/sessionsAndCatalog').PresencialConditionChange[]
+      missions?: import('../types/sessionsAndCatalog').PresencialMissionProgress[]
       xpGain?: number
       xpOrigin?: string
-      currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
-      inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+      currencyAdjustments?: import('../types/sessionsAndCatalog').PresencialCurrencyAdjustment[]
+      inventoryChanges?: import('../types/sessionsAndCatalog').PresencialInventoryChange[]
       notes?: string
     }>,
   ) =>
     request<{
-      record: import('../types/chronicle').PresencialSessionRecord
-      previews: import('../types/chronicle').PresencialEntryPreview[]
+      record: import('../types/sessionsAndCatalog').PresencialSessionRecord
+      previews: import('../types/sessionsAndCatalog').PresencialEntryPreview[]
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record`, {
       method: 'PUT',
       body: JSON.stringify({ entries }),
     }),
   adminReturnPresencialRecord: (sessionId: string, body: { reason: string; characterId?: string }) =>
-    request<{ record: import('../types/chronicle').PresencialSessionRecord }>(
+    request<{ record: import('../types/sessionsAndCatalog').PresencialSessionRecord }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/return`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2303,8 +2324,8 @@ export const api = {
   ) =>
     request<{
       replayed: boolean
-      record: import('../types/chronicle').PresencialSessionRecord
-      receipts: import('../types/chronicle').PresencialReceipt[]
+      record: import('../types/sessionsAndCatalog').PresencialSessionRecord
+      receipts: import('../types/sessionsAndCatalog').PresencialReceipt[]
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/confirm`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
@@ -2317,14 +2338,14 @@ export const api = {
       delta: {
         hpDelta?: number
         xpDelta?: number
-        currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
-        inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+        currencyAdjustments?: import('../types/sessionsAndCatalog').PresencialCurrencyAdjustment[]
+        inventoryChanges?: import('../types/sessionsAndCatalog').PresencialInventoryChange[]
       }
     },
   ) =>
     request<{
-      receipt: import('../types/chronicle').PresencialReceipt
-      record: import('../types/chronicle').PresencialSessionRecord
+      receipt: import('../types/sessionsAndCatalog').PresencialReceipt
+      record: import('../types/sessionsAndCatalog').PresencialSessionRecord
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/presencial-record/rectify`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -2334,44 +2355,44 @@ export const api = {
       sessionId: string
       campaignId: string
       recordVersion: number
-      status: import('../types/chronicle').PresencialRecordStatus
+      status: import('../types/sessionsAndCatalog').PresencialRecordStatus
       returnReason: string | null
-      entries: import('../types/chronicle').PresencialCharacterProposal[]
-      previews: import('../types/chronicle').PresencialEntryPreview[]
-      receipts: import('../types/chronicle').PresencialReceipt[]
+      entries: import('../types/sessionsAndCatalog').PresencialCharacterProposal[]
+      previews: import('../types/sessionsAndCatalog').PresencialEntryPreview[]
+      receipts: import('../types/sessionsAndCatalog').PresencialReceipt[]
     }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/presencial-record`),
   playerSubmitPresencialProposal: (
     sessionId: string,
     body: {
       characterId: string
-      resources?: import('../types/chronicle').PresencialResourcePatch
-      conditions?: import('../types/chronicle').PresencialConditionChange[]
-      missions?: import('../types/chronicle').PresencialMissionProgress[]
+      resources?: import('../types/sessionsAndCatalog').PresencialResourcePatch
+      conditions?: import('../types/sessionsAndCatalog').PresencialConditionChange[]
+      missions?: import('../types/sessionsAndCatalog').PresencialMissionProgress[]
       xpGain?: number
       xpOrigin?: string
-      currencyAdjustments?: import('../types/chronicle').PresencialCurrencyAdjustment[]
-      inventoryChanges?: import('../types/chronicle').PresencialInventoryChange[]
+      currencyAdjustments?: import('../types/sessionsAndCatalog').PresencialCurrencyAdjustment[]
+      inventoryChanges?: import('../types/sessionsAndCatalog').PresencialInventoryChange[]
       notes?: string
     },
   ) =>
     request<{
-      record: import('../types/chronicle').PresencialSessionRecord
-      preview: import('../types/chronicle').PresencialEntryPreview
+      record: import('../types/sessionsAndCatalog').PresencialSessionRecord
+      preview: import('../types/sessionsAndCatalog').PresencialEntryPreview
     }>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}/presencial-proposal`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   adminGetMesaHandout: (sessionId: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout`,
     ),
   adminPatchMesaHandoutNarrative: (sessionId: string, narrativeSummary: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout/narrative`,
       { method: 'PATCH', body: JSON.stringify({ narrativeSummary }) },
     ),
   adminAddSceneThreat: (sessionId: string, entityId: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-threats`,
       { method: 'POST', body: JSON.stringify({ entityId }) },
     ),
@@ -2380,12 +2401,12 @@ export const api = {
     threatId: string,
     body: { hpDelta?: number; manaDelta?: number },
   ) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-threats/${encodeURIComponent(threatId)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
   adminRemoveSceneThreat: (sessionId: string, threatId: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-threats/${encodeURIComponent(threatId)}`,
       { method: 'DELETE' },
     ),
@@ -2393,13 +2414,13 @@ export const api = {
     sessionId: string,
     entityId: string,
     options?: {
-      narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
-      attitude?: import('../lib/valdombraRules').NpcAttitude
-      combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment
+      narrativeRole?: import('../lib/rpgRulesEngine').NpcNarrativeRole
+      attitude?: import('../lib/rpgRulesEngine').NpcAttitude
+      combatAlignment?: import('../lib/rpgRulesEngine').NpcCombatAlignment
       services?: string[]
     },
   ) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs`,
       { method: 'POST', body: JSON.stringify({ entityId, ...(options ?? {}) }) },
     ),
@@ -2407,14 +2428,14 @@ export const api = {
     sessionId: string,
     npcId: string,
     patch: {
-      narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
-      attitude?: import('../lib/valdombraRules').NpcAttitude
-      combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment | null
+      narrativeRole?: import('../lib/rpgRulesEngine').NpcNarrativeRole
+      attitude?: import('../lib/rpgRulesEngine').NpcAttitude
+      combatAlignment?: import('../lib/rpgRulesEngine').NpcCombatAlignment | null
       services?: string[]
       privateNotes?: string
     },
   ) =>
-    request<{ npc: import('../types/chronicle').SceneNpc; handout: import('../types/chronicle').SessionHandout }>(
+    request<{ npc: import('../types/sessionsAndCatalog').SceneNpc; handout: import('../types/sessionsAndCatalog').SessionHandout }>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs/${encodeURIComponent(npcId)}`,
       { method: 'PATCH', body: JSON.stringify(patch) },
     ),
@@ -2433,22 +2454,25 @@ export const api = {
       rewardBronze?: number
       rewardSilver?: number
       rewardGold?: number
+      rewardDiscountFamily?: string
+      rewardDiscountBasePercent?: number
+      rewardDiscountAffinity?: number
       targetCharacterIds?: string[]
     },
   ) =>
     request<{
-      mission: import('../types/chronicle').NpcMissionOffer
-      handout: import('../types/chronicle').SessionHandout
+      mission: import('../types/sessionsAndCatalog').NpcMissionOffer
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-missions`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   adminCompleteNpcMission: (sessionId: string, missionId: string, characterIds?: string[]) =>
     request<{
-      mission: import('../types/chronicle').NpcMissionOffer
+      mission: import('../types/sessionsAndCatalog').NpcMissionOffer
       awardedCharacterIds: string[]
       replayed: boolean
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/npc-missions/${encodeURIComponent(missionId)}/complete`,
       { method: 'POST', body: JSON.stringify(characterIds ? { characterIds } : {}) },
@@ -2457,7 +2481,7 @@ export const api = {
     sessionId: string,
     body: { draftText?: string; privateNotes?: string; publish?: boolean },
   ) =>
-    request<{ handout: import('../types/chronicle').SessionHandout; published: boolean }>(
+    request<{ handout: import('../types/sessionsAndCatalog').SessionHandout; published: boolean }>(
       `/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/theater`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2477,49 +2501,49 @@ export const api = {
     sessionId: string,
     body?: {
       mode?: 'uniform' | 'by_class'
-      turnOrderMode?: import('../lib/valdombraRules').CombatTurnOrderMode
+      turnOrderMode?: import('../lib/rpgRulesEngine').CombatTurnOrderMode
       resetRound?: boolean
     },
   ) =>
     request<{
       mode: 'uniform' | 'by_class'
-      turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode
-      entries: import('../lib/valdombraRules').CombatInitiativeParticipant[]
-      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      turnOrderMode: import('../lib/rpgRulesEngine').CombatTurnOrderMode
+      entries: import('../lib/rpgRulesEngine').CombatInitiativeParticipant[]
+      initiativeRound: import('../types/sessionsAndCatalog').CombatInitiativeRound
       initiativeOrder: string[]
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/roll-enemies-initiative`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
   adminSetCombatTurnOrderMode: (
     sessionId: string,
-    turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode,
+    turnOrderMode: import('../lib/rpgRulesEngine').CombatTurnOrderMode,
   ) =>
     request<{
-      turnOrderMode: import('../lib/valdombraRules').CombatTurnOrderMode
-      initiativeRound: import('../types/chronicle').CombatInitiativeRound
+      turnOrderMode: import('../lib/rpgRulesEngine').CombatTurnOrderMode
+      initiativeRound: import('../types/sessionsAndCatalog').CombatInitiativeRound
       initiativeOrder: string[]
-      handout: import('../types/chronicle').SessionHandout
+      handout: import('../types/sessionsAndCatalog').SessionHandout
     }>(`/api/v1/admin/chronicle/sessions/${encodeURIComponent(sessionId)}/combat-turn-mode`, {
       method: 'POST',
       body: JSON.stringify({ turnOrderMode }),
     }),
   adminRemoveSceneNpc: (sessionId: string, npcId: string) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/scene-npcs/${encodeURIComponent(npcId)}`,
       { method: 'DELETE' },
     ),
   adminPatchMesaAmbience: (
     sessionId: string,
-    body: Partial<import('../types/chronicle').ChronicleAmbience>,
+    body: Partial<import('../types/sessionsAndCatalog').ChronicleAmbience>,
   ) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout/ambience`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
   adminSetMesaRestMode: (sessionId: string, restMode: boolean) =>
-    request<import('../types/chronicle').SessionHandout>(
+    request<import('../types/sessionsAndCatalog').SessionHandout>(
       `/api/v1/admin/chronicle/scheduled-sessions/${encodeURIComponent(sessionId)}/handout/rest-mode`,
       { method: 'PATCH', body: JSON.stringify({ restMode }) },
     ),
@@ -2537,22 +2561,22 @@ export const api = {
     }>('/api/v1/admin/chronicle/analytics/mesa-activity'),
 
   getArchiveContent: (category: 'chronicles' | 'relics' | 'rituals', sessionId?: string) =>
-    request<import('../types/chronicle').ChronicleEntity[]>(
+    request<import('../types/sessionsAndCatalog').ChronicleEntity[]>(
       `/api/v1/content/archive?category=${category}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
     ),
   getShopContent: (
     category: 'gear' | 'consumables' | 'food' | 'materials' | 'services',
     sessionId?: string,
   ) =>
-    request<import('../types/chronicle').ChronicleEntity[]>(
+    request<import('../types/sessionsAndCatalog').ChronicleEntity[]>(
       `/api/v1/content/shop?category=${category}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
     ),
   getBestiaryContent: (tier: 'known' | 'classified' | 'rumors', sessionId?: string) =>
-    request<import('../types/chronicle').ChronicleEntity[]>(
+    request<import('../types/sessionsAndCatalog').ChronicleEntity[]>(
       `/api/v1/content/bestiary?tier=${tier}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
     ),
   getDownloadsContent: (category: 'rules' | 'sheets' | 'handouts') =>
-    request<{ files: import('../types/chronicle').ChronicleEntity[]; handouts: import('../types/chronicle').SessionHandout[] }>(
+    request<{ files: import('../types/sessionsAndCatalog').ChronicleEntity[]; handouts: import('../types/sessionsAndCatalog').SessionHandout[] }>(
       `/api/v1/content/downloads?category=${category}`,
     ),
   refreshDownloadLink: (entityId: string) =>
@@ -2560,7 +2584,7 @@ export const api = {
       `/api/v1/content/downloads/${encodeURIComponent(entityId)}/link`,
     ),
   getScheduledSessions: () =>
-    request<import('../types/chronicle').ScheduledSession[]>('/api/v1/content/scheduled-sessions'),
+    request<import('../types/sessionsAndCatalog').ScheduledSession[]>('/api/v1/content/scheduled-sessions'),
   getSessionLiveState: (sessionId: string) =>
     request<{
       serverNow?: string
@@ -2570,60 +2594,60 @@ export const api = {
         activeDurationMs: number
         status: 'scheduled' | 'open' | 'closed'
       }
-      threats: import('../types/chronicle').SceneThreat[]
+      threats: import('../types/sessionsAndCatalog').SceneThreat[]
       liveBrief: {
         narrativeSummary: string
         restMode: boolean
         round?: number
         activeTurnIndex?: number
         initiativeOrder?: string[]
-        turnEconomy?: Record<string, import('../types/chronicle').TurnEconomySlot>
-        partyTreasury?: import('../types/chronicle').PartyTreasuryState
+        turnEconomy?: Record<string, import('../types/sessionsAndCatalog').TurnEconomySlot>
+        partyTreasury?: import('../types/sessionsAndCatalog').PartyTreasuryState
         allowPlayerTreasuryTransfer?: boolean
         revealedFields?: Record<string, string[]>
-        groupJournal?: import('../types/chronicle').GroupJournalEntry[]
-        phasedCombat?: import('../types/chronicle').PhasedCombatState | null
+        groupJournal?: import('../types/sessionsAndCatalog').GroupJournalEntry[]
+        phasedCombat?: import('../types/sessionsAndCatalog').PhasedCombatState | null
         serverNow?: string
         startedAt?: string
         lastOpenedAt?: string
         activeDurationMs?: number
-        chronicleAmbience: import('../types/chronicle').ChronicleAmbience
-        missions?: import('../types/chronicle').SessionHandout['missions']
-        npcMissions?: import('../types/chronicle').NpcMissionOffer[]
+        chronicleAmbience: import('../types/sessionsAndCatalog').ChronicleAmbience
+        missions?: import('../types/sessionsAndCatalog').SessionHandout['missions']
+        npcMissions?: import('../types/sessionsAndCatalog').NpcMissionOffer[]
         theaterPublishedText?: string
         theaterPublishedAt?: string
-        initiativeRound?: import('../types/chronicle').CombatInitiativeRound | null
+        initiativeRound?: import('../types/sessionsAndCatalog').CombatInitiativeRound | null
         sceneNpcs: Array<{
           id: string
           entityId?: string
           name: string
           description: string
-          narrativeRole?: import('../lib/valdombraRules').NpcNarrativeRole
-          attitude?: import('../lib/valdombraRules').NpcAttitude
-          combatAlignment?: import('../lib/valdombraRules').NpcCombatAlignment
+          narrativeRole?: import('../lib/rpgRulesEngine').NpcNarrativeRole
+          attitude?: import('../lib/rpgRulesEngine').NpcAttitude
+          combatAlignment?: import('../lib/rpgRulesEngine').NpcCombatAlignment
           services?: string[]
           secretNote?: string
           hiddenAffiliation?: string
           narratorNotes?: string
-          conditions?: import('../types/chronicle').SceneCondition[]
+          conditions?: import('../types/sessionsAndCatalog').SceneCondition[]
         }>
       } | null
-      myBag: { rewards: import('../types/chronicle').HandoutReward[] }
+      myBag: { rewards: import('../types/sessionsAndCatalog').HandoutReward[] }
       myEffects?: import('../types/profile').ActiveEffect[]
-      partyConditions?: import('../types/chronicle').PartyConditionSeat[]
-      actions: import('../types/chronicle').SessionActionRecord[]
+      partyConditions?: import('../types/sessionsAndCatalog').PartyConditionSeat[]
+      actions: import('../types/sessionsAndCatalog').SessionActionRecord[]
       rolls: Array<{ id: string; at: string; characterName: string; formula: string; total: number; secret: boolean }>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/live-state`),
   getSessionSceneThreats: (sessionId: string) =>
-    request<import('../types/chronicle').SceneThreat[]>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/scene-threats`),
+    request<import('../types/sessionsAndCatalog').SceneThreat[]>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/scene-threats`),
   setSessionTurnEconomy: (
     sessionId: string,
     body: { actorLabel: string; acao?: boolean; reacao?: boolean; movimento?: boolean },
   ) =>
     request<{
       actorKey: string
-      slot: import('../types/chronicle').TurnEconomySlot
-      turnEconomy: Record<string, import('../types/chronicle').TurnEconomySlot>
+      slot: import('../types/sessionsAndCatalog').TurnEconomySlot
+      turnEconomy: Record<string, import('../types/sessionsAndCatalog').TurnEconomySlot>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/turn-economy`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -2657,7 +2681,7 @@ export const api = {
   ) =>
     request<{
       summary: string
-      treasury?: import('../types/chronicle').PartyTreasuryState
+      treasury?: import('../types/sessionsAndCatalog').PartyTreasuryState
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/treasury/transfer`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -2666,12 +2690,12 @@ export const api = {
     request<{
       narrativeSummary: string
       restMode: boolean
-      chronicleAmbience: import('../types/chronicle').ChronicleAmbience
-      missions?: import('../types/chronicle').SessionHandout['missions']
+      chronicleAmbience: import('../types/sessionsAndCatalog').ChronicleAmbience
+      missions?: import('../types/sessionsAndCatalog').SessionHandout['missions']
       sceneNpcs: Array<{ id: string; name: string; description: string }>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/live-brief`),
   getSessionMyBag: (sessionId: string) =>
-    request<{ rewards: import('../types/chronicle').HandoutReward[] }>(
+    request<{ rewards: import('../types/sessionsAndCatalog').HandoutReward[] }>(
       `/api/v1/content/sessions/${encodeURIComponent(sessionId)}/my-bag`,
     ),
   getSessionActSummary: (sessionId: string) =>
@@ -2689,8 +2713,8 @@ export const api = {
       narrativeSummary: string
       closedAt?: string
       published: boolean
-      missions: import('../types/chronicle').SessionHandout['missions']
-      monstersSlain: import('../types/chronicle').SessionHandout['monstersSlain']
+      missions: import('../types/sessionsAndCatalog').SessionHandout['missions']
+      monstersSlain: import('../types/sessionsAndCatalog').SessionHandout['monstersSlain']
       participants: Array<{ displayName: string; characterName: string }>
     }>(`/api/v1/content/sessions/${encodeURIComponent(sessionId)}/act-canon`),
 
@@ -2795,7 +2819,7 @@ export const api = {
       characterId: string
       studyId: string
       milestoneId: string
-      sourceType: import('../lib/valdombraRules').HunterStudySourceType
+      sourceType: import('../lib/rpgRulesEngine').HunterStudySourceType
       note: string
       submitToNarrator?: boolean
     },
@@ -2864,7 +2888,7 @@ export const api = {
     craftName?: string
     publish?: boolean
   }) =>
-    request<{ material: import('../types/chronicle').ChronicleEntity }>(
+    request<{ material: import('../types/sessionsAndCatalog').ChronicleEntity }>(
       '/api/v1/admin/chronicle/workshop-recipes/create-material',
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2906,11 +2930,11 @@ export const api = {
     stages: Array<{
       milestoneId?: string
       title: string
-      acceptedSources?: import('../lib/valdombraRules').HunterStudySourceType[]
+      acceptedSources?: import('../lib/rpgRulesEngine').HunterStudySourceType[]
       requirementText?: string
       pointsAmount?: number
       relatedAptitudeKey?: string | null
-      fallbackAttributeKey?: import('../lib/valdombraRules').HunterFallbackAttributeKey
+      fallbackAttributeKey?: import('../lib/rpgRulesEngine').HunterFallbackAttributeKey
       revealFields?: StudyRevealField[]
       allowWeaknessReveal?: boolean
     }>
@@ -2933,7 +2957,7 @@ export const api = {
       feedback?: string
       pointsAmountOverride?: number
       relatedAptitudeKeyOverride?: string | null
-      fallbackAttributeKeyOverride?: import('../lib/valdombraRules').HunterFallbackAttributeKey
+      fallbackAttributeKeyOverride?: import('../lib/rpgRulesEngine').HunterFallbackAttributeKey
       revealFieldsOverride?: StudyRevealField[]
       allowWeaknessReveal?: boolean
       discoveryNote?: string
@@ -3275,6 +3299,13 @@ export type FerreiroPayload = {
     priceCopper: number
     discountPercent?: number
     discountCraftName?: string | null
+    discountSourceNpcName?: string | null
+    discountSourceMissionTitle?: string | null
+    discountBasePercent?: number
+    discountAffinityLevel?: number
+    discountAffinityBonus?: number
+    discountMasteryLevel?: number
+    discountMasteryBonus?: number
     discountedPriceGold?: number
     discountedPriceSilver?: number
     discountedPriceCopper?: number
@@ -3327,11 +3358,11 @@ export type AdminHunterPreyConfigWithSuggestions = HunterOrderPreyConfig & {
 export type HunterStudyMilestone = {
   milestoneId: string
   title: string
-  acceptedSources: import('../lib/valdombraRules').HunterStudySourceType[]
+  acceptedSources: import('../lib/rpgRulesEngine').HunterStudySourceType[]
   requirementText: string
   pointsAmount: number
   relatedAptitudeKey: string | null
-  fallbackAttributeKey: import('../lib/valdombraRules').HunterFallbackAttributeKey
+  fallbackAttributeKey: import('../lib/rpgRulesEngine').HunterFallbackAttributeKey
   revealFields: StudyRevealField[]
   allowWeaknessReveal?: boolean
 }
@@ -3361,7 +3392,7 @@ export type HunterStudyEntry = {
   status: 'in_progress' | 'submitted' | 'needs_revision' | 'approved' | 'rejected'
   evidences: Array<{
     id: string
-    sourceType: import('../lib/valdombraRules').HunterStudySourceType
+    sourceType: import('../lib/rpgRulesEngine').HunterStudySourceType
     note: string
     sessionId: string
     createdAt: string

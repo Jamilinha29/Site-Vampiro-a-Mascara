@@ -6,7 +6,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { useToast } from '../../components/ui/useToast'
-import { COMBAT_TURN_ORDER_MODES, type CombatTurnOrderMode } from '../../lib/valdombraRules'
+import { COMBAT_TURN_ORDER_MODES, type CombatTurnOrderMode } from '../../lib/rpgRulesEngine'
 
 const kinds = [
  { id: 'mystery', label: 'Mistério' },

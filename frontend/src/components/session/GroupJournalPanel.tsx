@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { GroupJournalEntry } from '../../types/chronicle'
+import type { GroupJournalEntry } from '../../types/sessionsAndCatalog'
 
 const TABS = [
   { id: 'pessoas' as const, label: 'Pessoas' },

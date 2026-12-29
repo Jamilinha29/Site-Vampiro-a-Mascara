@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import type { ChronicleEntity } from '../../types/chronicle'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import { StatBar } from '../domain/StatBar'
 import { EmptyState } from '../ui/EmptyState'
 import { api } from '../../services/api'

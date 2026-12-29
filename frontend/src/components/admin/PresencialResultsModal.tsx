@@ -11,7 +11,7 @@ import type {
   PresencialInventoryChange,
   PresencialReceipt,
   ScheduledSession,
-} from '../../types/chronicle'
+} from '../../types/sessionsAndCatalog'
 
 type Props = {
   open: boolean

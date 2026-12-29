@@ -17,7 +17,7 @@ import {
   isMagicClassProfile,
   isVampireSpecies,
   resolveSpeciesTraitRaceKey,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 export type CreationVitalKind = 'hp' | 'mana' | 'ca'
 

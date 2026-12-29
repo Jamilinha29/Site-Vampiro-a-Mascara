@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { entityFromDbRow } from '../../backend/src/services/entityDb.js'
+import { entityFromDbRow } from '../../backend/src/services/catalogEntitiesDb.js'
 import {
   createEntity,
   deleteEntity,
@@ -10,8 +10,8 @@ import {
   listEntities,
   resetEntitiesForTests,
   updateEntity,
-} from '../../backend/src/services/chronicleStore.js'
-import { readJsonFile } from '../../backend/src/services/localJson.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
+import { readJsonFile } from '../../backend/src/services/localJsonStorage.js'
 
 describe('entityFromDbRow', () => {
   it('maps spreadsheet columns into glossary-ready archive rows', () => {

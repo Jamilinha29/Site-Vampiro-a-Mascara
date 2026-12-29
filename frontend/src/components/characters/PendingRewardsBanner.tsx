@@ -15,7 +15,7 @@ import {
   evaluatePlayerSkillLimit,
   getManaAttributeForClass,
   type OfficialAttributeKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { mergeCharacterIntoProfileCache } from './useCharacterPortraitEditor'
 import { SubclassSelectorPanel } from './SubclassSelectorPanel'

@@ -8,7 +8,7 @@ import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import { THREAT_LEVELS } from '../../lib/glossaryCatalog'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
 import { api } from '../../services/api'
-import type { ChronicleEntity } from '../../types/chronicle'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import { useToast } from '../../components/ui/useToast'
 
 const PAGE_SIZE = 6

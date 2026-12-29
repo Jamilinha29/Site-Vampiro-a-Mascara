@@ -4,17 +4,17 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app } from '../../backend/src/index.js'
-import { resetEntitiesForTests, resetSessionsForTests } from '../../backend/src/services/chronicleStore.js'
+import { resetEntitiesForTests, resetSessionsForTests } from '../../backend/src/services/sessionsAndCatalogStore.js'
 import { COMPENDIUM_SCREENS, COMPENDIUM_SEED_ENTRIES } from '../../backend/src/services/compendiumSeed.js'
 import { ensureProfile, getProfile, resetProfilesForTests } from '../../backend/src/services/profileStore.js'
-import { resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
-import { writeRules } from '../../backend/src/services/rulesState.js'
+import { resetReferenceCatalogForTests } from '../../backend/src/services/compendiumCatalogStore.js'
+import { writeRules } from '../../backend/src/services/campaignRulesConfig.js'
 import { resolveResourceProfile } from '../../frontend/src/lib/characterSheetKind.js'
 import {
   extractSheetRows,
   parseMultilineCsv,
   parseSingleKindCsv,
-} from '../../frontend/src/lib/spreadsheetImport.js'
+} from '../../frontend/src/lib/compendiumWorkbookParser.js'
 
 function devToken(email: string) {
   return `dev-${Buffer.from(email).toString('base64url')}`

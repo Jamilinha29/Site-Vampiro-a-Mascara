@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
-import { foldLookup, type ClanWeaponLink } from '../../lib/valdombraRules'
+import { foldLookup, type ClanWeaponLink } from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 /**

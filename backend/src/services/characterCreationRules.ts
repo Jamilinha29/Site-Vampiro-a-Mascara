@@ -1,5 +1,5 @@
 import { ValidationError } from './errors.js'
-import { listEffectiveReference } from './referenceCatalog.js'
+import { listEffectiveReference } from './compendiumCatalogStore.js'
 import {
   INITIAL_APTITUDE_POINTS,
   MAX_APTITUDE_DOTS,
@@ -20,7 +20,7 @@ import {
   normalizeDieNotation,
   resolveCanonicalCraftFamily,
   resolveCanonicalPlayableOtherRaceId,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 import type { CraftSpecializationSelection } from './profileStore.js'
 
 export const INITIAL_ATTRIBUTE_POINTS = 6

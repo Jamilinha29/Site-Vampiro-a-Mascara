@@ -1,7 +1,7 @@
 import type { CharacterInventoryItem, CreatedSkill } from '../../types/profile'
 import type { ReferenceEntry } from '../../services/api'
 import { countVisualLines, LORE_CHARS_PER_LINE } from '../../lib/loreLimits'
-import { foldLookup } from '../../lib/valdombraRules'
+import { foldLookup } from '../../lib/rpgRulesEngine'
 
 /** Altura útil (mm) do corpo de uma folha de continuação (297 - 20.5 - 17.5 - 8.5 header - 8.5 footer - margem de folga) */
 export const CONTINUATION_BODY_BUDGET_MM = 224

@@ -6,8 +6,8 @@ import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
-import { findTodayMesaSession, formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/mesaSession'
-import type { LiveMesaSummary } from '../../types/chronicle'
+import { findTodayMesaSession, formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/sessionScheduleGate'
+import type { LiveMesaSummary } from '../../types/sessionsAndCatalog'
 
 type JoinModalState = {
  mesa: LiveMesaSummary

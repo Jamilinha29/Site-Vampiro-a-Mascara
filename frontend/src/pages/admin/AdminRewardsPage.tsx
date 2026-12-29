@@ -4,7 +4,7 @@ import { AdminAchievementsPanel } from '../../components/admin/AdminAchievements
 import { EmptyState } from '../../components/ui/EmptyState'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
-import { formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
+import { formatScheduledDateTime, mesaDisplayName } from '../../lib/sessionScheduleGate'
 
 export default function AdminRewardsPage() {
  const { data: scheduled = [], isLoading } = useQuery({

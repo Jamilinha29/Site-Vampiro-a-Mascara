@@ -5,7 +5,7 @@ import { AdminLineChart } from '../../components/admin/AdminLineChart'
 import { AdminSessionCalendar } from '../../components/admin/AdminSessionCalendar'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
-import { findTodayMesaSession, formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
+import { findTodayMesaSession, formatScheduledDateTime, mesaDisplayName } from '../../lib/sessionScheduleGate'
 
 export default function AdminDashboardPage() {
  const { data: scheduled = [] } = useQuery({

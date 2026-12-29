@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { formatNotificationDateTime } from '../../lib/mesaSession'
+import { formatNotificationDateTime } from '../../lib/sessionScheduleGate'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import type { AppNotification, NotificationKind } from '../../types/notifications'

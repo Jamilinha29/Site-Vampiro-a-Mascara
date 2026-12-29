@@ -9,7 +9,7 @@ import {
   checkRitualComponentsInInventory,
   isGrimoireEntryAllowedForCharacter,
   type AnalyzedRitual,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { ProfileCharacterSummary } from '../../types/profile'
 
 type Props = {

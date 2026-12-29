@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app, ensureReady } from '../../backend/src/index.js'
-import { resolveLocalDataDir } from '../../backend/src/services/localJson.js'
+import { resolveLocalDataDir } from '../../backend/src/services/localJsonStorage.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { allowDevAuth, resolveUserFromAuthHeader, roleFromSupabaseUser } from '../../backend/src/services/supabaseAuth.js'

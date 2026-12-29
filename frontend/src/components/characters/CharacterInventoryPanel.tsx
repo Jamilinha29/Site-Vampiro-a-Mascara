@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
 import { computeArmorClass, computeItemPotentialDefenseBonus } from '../../lib/equipmentMods'
-import { canCharacterRepairOrCraftItem, isBloodReserveItem, isVampireSpecies } from '../../lib/valdombraRules'
+import { canCharacterRepairOrCraftItem, isBloodReserveItem, isVampireSpecies } from '../../lib/rpgRulesEngine'
 import { StatBar } from '../domain/StatBar'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 

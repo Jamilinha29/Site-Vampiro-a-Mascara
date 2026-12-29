@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useCompendium } from '../../hooks/useCompendium'
 import { resolveResourceProfile } from '../../lib/characterSheetKind'
-import { evaluatePlayerSkillLimit, foldLookup, inferReligionAlignment } from '../../lib/valdombraRules'
+import { evaluatePlayerSkillLimit, foldLookup, inferReligionAlignment } from '../../lib/rpgRulesEngine'
 import type { CraftSpecializationSelection, CreatedSkill } from '../../types/profile'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 

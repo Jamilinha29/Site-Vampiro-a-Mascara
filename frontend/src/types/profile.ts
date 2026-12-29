@@ -118,6 +118,18 @@ export type CraftSpecializationSelection = {
   unlockedRecipes?: string[]
 }
 
+export type CraftDiscountGrant = {
+  id: string
+  family: string
+  npcId?: string | null
+  npcName: string
+  missionTitle: string
+  basePercent: number
+  npcAffinity: number
+  missionsCompleted: number
+  grantedAt: string
+}
+
 export type CharacterIdentity = {
   faith?: string | null
   house?: string | null
@@ -134,6 +146,7 @@ export type CharacterIdentity = {
   craftName?: string | null
   craftFamilies?: string[]
   craftSpecializations?: CraftSpecializationSelection[]
+  craftDiscountGrants?: CraftDiscountGrant[]
   hunterOrderKey?: string | null
   hunterOrderName?: string | null
   socialRank?: string | null

@@ -7,14 +7,14 @@ import { GrimoireRitualsPanel } from '../characters/GrimoireRitualsPanel'
 import { api } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
 import { useAuthStore } from '../../stores/authStore'
-import { evaluateClientLiveGate, formatScheduledDateTime, mesaDisplayName } from '../../lib/mesaSession'
-import { type FerreiroTab } from './FerreiroPanel'
+import { evaluateClientLiveGate, formatScheduledDateTime, mesaDisplayName } from '../../lib/sessionScheduleGate'
+import { type FerreiroTab } from './BlacksmithAndAuctionPanel'
 import { SessionTableInfoPanel } from './SessionTableInfoPanel'
 import { PhasedCombatPlayerBar } from './PhasedCombatPlayerBar'
 import { GroupJournalPanel } from './GroupJournalPanel'
 import { PartyTreasuryPanel } from './PartyTreasuryPanel'
 import { SessionInGameDrawers, type SessionDrawerTab } from './SessionInGameDrawers'
-import { DEFAULT_CHRONICLE_AMBIENCE, formatAmbienceChip } from '../../lib/chronicleAmbience'
+import { DEFAULT_CHRONICLE_AMBIENCE, formatAmbienceChip } from '../../lib/sceneAmbience'
 import { useToast } from '../ui/useToast'
 import { formatSpeciesDisplay, resolveResourceProfile } from '../../lib/characterSheetKind'
 import { xpRequiredToAdvance } from '../../lib/characterProgression'
@@ -42,9 +42,9 @@ import {
   normalizeCraftCompetenceKey,
   resolveCharacterWorkshopShortcuts,
   sumConditionRollModifiers,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { CreatedSkill, ProfileCharacterSummary } from '../../types/profile'
-import type { SceneThreat } from '../../types/chronicle'
+import type { SceneThreat } from '../../types/sessionsAndCatalog'
 
 const EMPTY_THREATS: SceneThreat[] = []
 
@@ -1369,6 +1369,11 @@ export function PlayerSessionWorkbench({ sessionId }: Props) {
                         </p>
                         {m.rewardSummary ? (
                           <p className="mt-0.5 text-[10px] text-secondary">Recompensa: {m.rewardSummary}</p>
+                        ) : null}
+                        {m.rewardDiscountFamily ? (
+                          <p className="mt-0.5 text-[10px] font-medium text-success">
+                            Desconto comercial: {m.rewardDiscountFamily} (base −{m.rewardDiscountBasePercent ?? 5}%, escala com afinidade e maestria até −15%)
+                          </p>
                         ) : null}
                         {m.status !== 'completed' && character && isLive && seat && !dead && !isSpectator ? (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">

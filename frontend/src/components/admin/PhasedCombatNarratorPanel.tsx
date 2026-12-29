@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
-import type { PhasedCombatState, SceneThreat, SessionSeat } from '../../types/chronicle'
+import type { PhasedCombatState, SceneThreat, SessionSeat } from '../../types/sessionsAndCatalog'
 import { useToast } from '../ui/useToast'
 
 type Props = {

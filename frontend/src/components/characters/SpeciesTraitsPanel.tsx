@@ -1,7 +1,7 @@
 import {
   getSpeciesTraitsForCharacter,
   LEVEL_PROGRESSION_TABLE,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { resolveCharacterClass } from '../../lib/characterOptions'
 import { formatSpeciesDisplay } from '../../lib/characterSheetKind'
 import type { ProfileCharacterSummary } from '../../types/profile'

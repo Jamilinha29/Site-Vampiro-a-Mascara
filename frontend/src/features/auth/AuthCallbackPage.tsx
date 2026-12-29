@@ -11,7 +11,7 @@ import {
 import { getSupabaseBrowser, loadSupabaseBrowser } from '../../lib/supabaseBrowser'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
-import { AuthAmbient, AuthHeader } from './AuthChrome'
+import { AuthAmbient, AuthHeader } from './AuthPageLayout'
 
 const pkceExchangeCache = new Map<string, Promise<{ error: Error | null }>>()
 const otpVerifyCache = new Map<string, Promise<{ error: Error | null }>>()

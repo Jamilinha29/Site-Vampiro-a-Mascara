@@ -3,7 +3,7 @@ import {
   computeArmorClassFromState,
   computeEquipmentDefenseBonus,
   computeItemPotentialDefenseBonus,
-} from './valdombraRules'
+} from './rpgRulesEngine'
 
 export { computeEquipmentDefenseBonus, computeItemPotentialDefenseBonus }
 

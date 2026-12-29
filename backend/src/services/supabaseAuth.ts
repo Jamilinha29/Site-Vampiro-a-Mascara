@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { RequestUser } from '../middlewares/optionalUser.js'
+import type { RequestUser } from '../middlewares/requireUser.js'
 import { BadGatewayError } from './errors.js'
 import { devRoleForEmail, signDevToken, type DevRole } from './devAuth.js'
 import { appOrigin } from './passwordRecovery.js'

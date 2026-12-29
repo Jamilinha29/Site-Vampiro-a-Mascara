@@ -30,16 +30,22 @@ import {
   SHEET_VIRTUES,
 } from '../../lib/characterSheetStats'
 import {
+  CRAFT_DISCOUNT_BASE_PERCENT,
+  CRAFT_DISCOUNT_MAX_PERCENT,
+  NPC_AFFINITY_LABELS,
+  computeEffectiveCraftDiscountPercent,
   computeInitiativeSpec,
   craftIncomeTierForFamily,
   getCraftCompetenceBonuses,
   getSpecialtyMasteryTier,
   isConditionHidden,
+  isCraftFamilyDiscountEligible,
   normalizeCraftCompetenceKey,
+  resolveCanonicalCraftFamily,
   resolvePrimaryCraftFamily,
   sumConditionRollModifiers,
   virtueLabelsForClass,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { AbilityCategory } from '../../stores/characterWizardStore'
 
 const ANTECEDENT_GROUPS = [
@@ -694,6 +700,71 @@ function AttributesAndAbilities(props: Props) {
           ) : (
             <p className="text-sm text-on-surface">Nenhum ofício escolhido.</p>
           )}
+
+          {(() => {
+            const grants = props.character.identity?.craftDiscountGrants ?? []
+            const hasEligibleCraft = displayCrafts.some((s) => isCraftFamilyDiscountEligible(s.oficioOrigemId))
+            if (grants.length > 0) {
+              return (
+                <div className="space-y-1.5 border-t border-outline-variant/20 pt-2">
+                  <p className="text-[10px] font-semibold tracking-wider text-success uppercase">
+                    Descontos Comerciais (Missões de NPC)
+                  </p>
+                  <ul className="space-y-1.5 text-[11px]">
+                    {grants.map((g) => {
+                      const fam = resolveCanonicalCraftFamily(g.family) ?? g.family
+                      const matchingSpec = displayCrafts.find(
+                        (s) => resolveCanonicalCraftFamily(s.oficioOrigemId) === fam,
+                      )
+                      const calc = computeEffectiveCraftDiscountPercent({
+                        basePercent: g.basePercent,
+                        npcAffinity: g.npcAffinity,
+                        specialtyLevel: matchingSpec?.specialtyLevel ?? 0,
+                      })
+                      const affLabel = NPC_AFFINITY_LABELS[calc.affinityLevel] ?? `Nv. ${calc.affinityLevel}`
+                      return (
+                        <li
+                          key={g.id}
+                          className="rounded border border-success/35 bg-success/5 px-2 py-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-medium text-on-surface">{fam}</span>
+                            <span className="rounded border border-success/50 bg-success/15 px-1.5 py-0 text-[10px] font-semibold text-success">
+                              −{calc.totalPercent}%
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                            NPC: {g.npcName}
+                            {g.missionTitle ? ` · "${g.missionTitle}"` : ''}
+                          </p>
+                          <p className="text-[10px] text-on-surface-variant">
+                            Base {calc.basePercent}% · Afinidade {affLabel} · Maestria +{calc.masteryBonus}%
+                            {!matchingSpec ? ' (requer ofício na ficha para ativar na loja)' : ''}
+                          </p>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )
+            }
+            if (hasEligibleCraft) {
+              return (
+                <p className="border-t border-outline-variant/20 pt-2 text-[10px] text-on-surface-variant">
+                  Desconto comercial ({CRAFT_DISCOUNT_BASE_PERCENT}%–{CRAFT_DISCOUNT_MAX_PERCENT}%): desbloqueado ao
+                  concluir missões de NPCs ligados ao ofício; cresce com afinidade (+2%/nível) e Maestria (+1%/nível).
+                </p>
+              )
+            }
+            if (displayCrafts.length > 0) {
+              return (
+                <p className="border-t border-outline-variant/20 pt-2 text-[10px] text-on-surface-variant">
+                  Este ofício não concede desconto comercial no Mercado/Ferreiro.
+                </p>
+              )
+            }
+            return null
+          })()}
 
           <ul className="space-y-2 border-t border-outline-variant/20 pt-2">
             {(resolvedAbilityGroups.find((g) => g.category === 'Perícias')?.items ?? [])

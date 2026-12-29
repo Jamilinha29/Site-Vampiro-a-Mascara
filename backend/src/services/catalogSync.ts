@@ -8,14 +8,14 @@ import {
   type ChronicleEntity,
   type EntityKind,
   type ShopCategory,
-} from './chronicleStore.js'
+} from './sessionsAndCatalogStore.js'
 import { foldPublishDecision } from './playerCatalogAccess.js'
 import {
   foldLookup,
   normalizeRarityWithOriginal,
   normalizeThreatLevelWithLabel,
   parseOfferPriceText,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 export type CatalogImportMode = 'complement' | 'update' | 'sync' | 'skip'
 

@@ -13,7 +13,7 @@ import {
 import { useToast } from '../../components/ui/useToast'
 import { BrandLogo } from '../../components/brand/BrandLogo'
 import { usePageMeta } from '../../hooks/usePageMeta'
-import { AuthAmbient, AuthHeader } from './AuthChrome'
+import { AuthAmbient, AuthHeader } from './AuthPageLayout'
 
 function sessionFromLogin(data: {
  accessToken: string

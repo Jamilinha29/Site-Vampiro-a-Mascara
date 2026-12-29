@@ -1,8 +1,8 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireUser } from '../middlewares/optionalUser.js'
+import { requireUser } from '../middlewares/requireUser.js'
 import { requireAdmin, requireNarrator } from '../middlewares/requireNarrator.js'
-import { syncSessionsIfStale } from '../services/chronicleStore.js'
+import { syncSessionsIfStale } from '../services/sessionsAndCatalogStore.js'
 import { requestTimeZone } from '../services/dateFormat.js'
 import { syncProfilesIfStale } from '../services/profileStore.js'
 import {

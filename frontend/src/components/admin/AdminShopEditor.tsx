@@ -10,10 +10,10 @@ import {
   SERVICE_TYPES,
 } from '../../lib/glossaryCatalog'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
-import type { AttributeMod, CreateEntityPayload, EntityKind } from '../../types/chronicle'
+import type { AttributeMod, CreateEntityPayload, EntityKind } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 import { useCompendium } from '../../hooks/useCompendium'
-import { useReferenceNames } from '../../hooks/useReferenceNames'
+import { useReferenceNames } from '../../hooks/useCompendiumNames'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
 import { FileDropzone } from '../ui/FileDropzone'

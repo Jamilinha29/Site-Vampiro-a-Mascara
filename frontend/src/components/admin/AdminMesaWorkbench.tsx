@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import type { ChronicleAmbience, ScheduledSession } from '../../types/chronicle'
+import type { ChronicleAmbience, ScheduledSession } from '../../types/sessionsAndCatalog'
 import { useMesaHandout } from '../../hooks/useMesaHandout'
 import { useCompendium } from '../../hooks/useCompendium'
 import { useSessionRealtime } from '../../hooks/useSessionRealtime'
 import { useAuthStore } from '../../stores/authStore'
 import { StatBar } from '../domain/StatBar'
-import { formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/mesaSession'
+import { formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/sessionScheduleGate'
 import { MesaAuctionDesk } from './MesaAuctionDesk'
 import { MesaCoinGrant } from './MesaCoinGrant'
 import { MesaSceneThreatsPanel } from './MesaSceneThreatsPanel'
@@ -32,12 +32,12 @@ import {
   normalizeActorEconomyKey,
   type CombatTurnOrderMode,
   type ConditionTickTrigger,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import {
  AMBIENCE_FIELD_LABELS,
  CHRONICLE_AMBIENCE_OPTIONS,
  DEFAULT_CHRONICLE_AMBIENCE,
-} from '../../lib/chronicleAmbience'
+} from '../../lib/sceneAmbience'
 import { api } from '../../services/api'
 import { useToast } from '../ui/useToast'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
@@ -49,7 +49,7 @@ import {
  syncCampaignFields,
  trimSessionTableMeta,
 } from '../../lib/sessionTableMeta'
-import type { SessionTableMeta } from '../../types/chronicle'
+import type { SessionTableMeta } from '../../types/sessionsAndCatalog'
 
 const PRIORITY_LABEL = { baixa: 'Secundária', media: 'Principal', alta: 'Urgente' } as const
 

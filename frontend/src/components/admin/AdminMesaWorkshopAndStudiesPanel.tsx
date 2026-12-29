@@ -15,7 +15,7 @@ import {
   formatCampaignDurationMinutes,
   type HunterFallbackAttributeKey,
   type HunterStudySourceType,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 type Props = {

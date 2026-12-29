@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ScheduledSession } from '../../types/chronicle'
+import type { ScheduledSession } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { useToast } from '../ui/useToast'

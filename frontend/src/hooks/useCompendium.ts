@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, type CompendiumPayload, type ReferenceEntry } from '../services/api'
-import { OFFICIAL_CLASS_PROFILES } from '../lib/valdombraRules'
+import { OFFICIAL_CLASS_PROFILES } from '../lib/rpgRulesEngine'
 
 const FALLBACK_ATTRIBUTES: ReferenceEntry[] = [
   {

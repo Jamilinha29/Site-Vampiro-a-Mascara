@@ -7,7 +7,7 @@ import {
   runExclusive,
 } from './campaignDocuments.js'
 import { ConflictError } from './errors.js'
-import { syncRulesIfStale } from './campaignExtras.js'
+import { syncRulesIfStale } from './campaignBackupsAndSecrets.js'
 import {
   ensureHandoutForScheduledSession,
   entityMatchesCatalogScope,
@@ -17,7 +17,7 @@ import {
   refreshEntitiesFromDatabase,
   resolveCatalogScopeForViewer,
   syncSessionsIfStale,
-} from './chronicleStore.js'
+} from './sessionsAndCatalogStore.js'
 import {
   applyDebitPartsInMemory,
   commitCourtState,
@@ -28,7 +28,7 @@ import {
   shopLevelOf,
   snapshotCourtState,
   syncCourtIfStale,
-} from './courtStore.js'
+} from './alliancesWalletsAndAuctionsStore.js'
 import { runIdempotent } from './idempotencyStore.js'
 import { grantEntityToCharacter } from './itemGrant.js'
 import { recordOperation } from './operationLog.js'
@@ -39,7 +39,7 @@ import {
   restoreSingleProfile,
   syncProfilesIfStale,
 } from './profileStore.js'
-import { readRules } from './rulesState.js'
+import { readRules } from './campaignRulesConfig.js'
 import {
   purchaseItem,
   remainingStock,
@@ -53,7 +53,7 @@ import {
   computeQuotedTotalPriceParts,
   matchCharacterCraftForShopItem,
   totalBronzeFromCoins,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 export function countOwnedEntityCopies(
   character:
@@ -83,6 +83,10 @@ export type PurchaseBody = {
   replayed?: boolean
   discountPercent?: number
   discountCraftName?: string | null
+  discountSourceNpcName?: string | null
+  discountBasePercent?: number
+  discountAffinityBonus?: number
+  discountMasteryBonus?: number
   chargedGold?: number
   chargedSilver?: number
   chargedCopper?: number
@@ -543,6 +547,10 @@ async function executeAtomicBuy(input: {
           ? {
               discountPercent: discountMatch.discountPercent,
               discountCraftName: discountMatch.matchedCraftName,
+              discountSourceNpcName: discountMatch.sourceNpcName ?? null,
+              discountBasePercent: discountMatch.basePercent ?? 0,
+              discountAffinityBonus: discountMatch.affinityBonus ?? 0,
+              discountMasteryBonus: discountMatch.masteryBonus ?? 0,
             }
           : {}),
       },

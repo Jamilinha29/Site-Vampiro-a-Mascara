@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import type { ChronicleEntity, SceneThreat, SessionHandout } from '../../types/chronicle'
+import type { ChronicleEntity, SceneThreat, SessionHandout } from '../../types/sessionsAndCatalog'
 import { StatBar } from '../domain/StatBar'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { CreatureCombatSheetModal } from './CreatureCombatSheetModal'
-import { isConditionHidden, shouldAlertPhase2 } from '../../lib/valdombraRules'
+import { isConditionHidden, shouldAlertPhase2 } from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 type Props = {

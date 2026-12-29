@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app } from '../../backend/src/index.js'
-import { resetEntitiesForTests, resetSessionsForTests } from '../../backend/src/services/chronicleStore.js'
+import { resetEntitiesForTests, resetSessionsForTests } from '../../backend/src/services/sessionsAndCatalogStore.js'
 import { ensureProfile, resetProfilesForTests } from '../../backend/src/services/profileStore.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { devRoleForEmail } from '../../backend/src/services/devAuth.js'

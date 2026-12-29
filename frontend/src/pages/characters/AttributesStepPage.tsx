@@ -19,7 +19,7 @@ import {
   getOfficialClassProfile,
   OFFICIAL_ATTRIBUTE_LABELS,
   virtueLabelsForClass,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { api } from '../../services/api'
 import { ATTRIBUTE_GROUPS, useCharacterWizardStore } from '../../stores/characterWizardStore'
 import { CharacterWizardLayout } from './CharacterWizardLayout'

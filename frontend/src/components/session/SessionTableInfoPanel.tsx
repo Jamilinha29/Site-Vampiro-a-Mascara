@@ -1,11 +1,11 @@
-import type { SessionTableMeta } from '../../types/chronicle'
+import type { SessionTableMeta } from '../../types/sessionsAndCatalog'
 import {
   resolveSessionTableMeta,
   SESSION_TABLE_ROWS,
   syncCampaignFields,
   type SessionTableMetaFormOptions,
 } from '../../lib/sessionTableMeta'
-import type { ScheduledSession } from '../../types/chronicle'
+import type { ScheduledSession } from '../../types/sessionsAndCatalog'
 
 type Props = {
   session: ScheduledSession

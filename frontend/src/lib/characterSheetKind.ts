@@ -1,4 +1,4 @@
-import { isMagicClassProfile } from './valdombraRules'
+import { isMagicClassProfile } from './rpgRulesEngine'
 
 export type SheetKind = 'mortal' | 'vampire' | 'other'
 

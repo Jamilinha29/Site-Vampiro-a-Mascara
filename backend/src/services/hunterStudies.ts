@@ -6,7 +6,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
-import { getEntity, listEntities, recordSessionAction, type ChronicleEntity } from './chronicleStore.js'
+import { getEntity, listEntities, recordSessionAction, type ChronicleEntity } from './sessionsAndCatalogStore.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { scrubForPlayer } from './playerCatalogAccess.js'
 import {
@@ -15,7 +15,7 @@ import {
   type CharacterStudyGrant,
   type ProfileCharacter,
 } from './profileStore.js'
-import { listEffectiveReference, type ReferenceEntry } from './referenceCatalog.js'
+import { listEffectiveReference, type ReferenceEntry } from './compendiumCatalogStore.js'
 import { publishSessionEvent } from './sessionRealtime.js'
 import {
   HUNTER_FALLBACK_ATTRIBUTE_KEYS,
@@ -24,7 +24,7 @@ import {
   isVampireSpecies,
   type HunterFallbackAttributeKey,
   type HunterStudySourceType,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 
 const DOC_ID = 'hunter-studies'
 

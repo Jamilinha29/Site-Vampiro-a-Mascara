@@ -12,8 +12,8 @@ import {
   resetProfilesForTests,
   upsertCharacter,
 } from '../../backend/src/services/profileStore.js'
-import { resetCourtForTests } from '../../backend/src/services/courtStore.js'
-import { computeArmorClassFromState } from '../../backend/src/services/valdombraRules.js'
+import { resetCourtForTests } from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
+import { computeArmorClassFromState } from '../../backend/src/services/rpgRulesEngine.js'
 
 describe('Migrador Automático de Fichas Antigas (Valdombra 1242 — schemaVersion = 2)', () => {
   beforeEach(() => {

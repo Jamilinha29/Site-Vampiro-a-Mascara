@@ -16,9 +16,9 @@ import {
   type ThreatLevelId,
 } from '../../lib/glossaryCatalog'
 import { invalidatePlayerPublishedContent } from '../../lib/queryKeys'
-import type { AttributeMod, ChronicleEntity, CreateEntityPayload } from '../../types/chronicle'
+import type { AttributeMod, ChronicleEntity, CreateEntityPayload } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
-import { useReferenceGroups, useReferenceNames } from '../../hooks/useReferenceNames'
+import { useReferenceGroups, useReferenceNames } from '../../hooks/useCompendiumNames'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
 import { FileDropzone } from '../ui/FileDropzone'

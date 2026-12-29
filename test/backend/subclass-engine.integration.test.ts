@@ -11,7 +11,7 @@ import {
 import {
   mergeReferenceKind,
   resetReferenceCatalogForTests,
-} from '../../backend/src/services/referenceCatalog.js'
+} from '../../backend/src/services/compendiumCatalogStore.js'
 import {
   evaluateSubclassesForCharacter,
   isReligionCompatible,

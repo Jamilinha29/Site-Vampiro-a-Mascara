@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { listHandouts, listPublishedSessionsForPlayers } from './chronicleStore.js'
+import { listHandouts, listPublishedSessionsForPlayers } from './sessionsAndCatalogStore.js'
 import { getProfile } from './profileStore.js'
 import {
   checkRemoteDocumentRevision,
@@ -10,7 +10,7 @@ import {
   runExclusive,
 } from './campaignDocuments.js'
 import { formatSessionWhenBR } from './dateFormat.js'
-import { readJsonFile, writeJsonFile } from './localJson.js'
+import { readJsonFile, writeJsonFile } from './localJsonStorage.js'
 
 export type NotificationKind = 'session' | 'chronicle' | 'system' | 'news'
 

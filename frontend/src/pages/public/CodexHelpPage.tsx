@@ -17,7 +17,7 @@ import {
   MAX_CRAFT_FAMILIES,
   MAX_SPECIALIZATIONS,
   MAX_SPECIALIZATIONS_PER_ORIGIN,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 
 function buildCodexSections(rules: CompendiumPayload['rules']): ReadonlyArray<{
   icon: string

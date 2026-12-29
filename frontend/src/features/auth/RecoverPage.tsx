@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useToast } from '../../components/ui/useToast'
 import { getSupabaseBrowser, loadSupabaseBrowser } from '../../lib/supabaseBrowser'
 import { api } from '../../services/api'
-import { AuthAmbient, AuthHeader } from './AuthChrome'
+import { AuthAmbient, AuthHeader } from './AuthPageLayout'
 
 function extractRecoveryTokenFromUrl(params: URLSearchParams) {
  const queryToken = params.get('token') ?? ''

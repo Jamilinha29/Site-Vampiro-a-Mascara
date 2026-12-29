@@ -25,7 +25,7 @@ import {
   isConditionHidden,
   isVampireSpecies,
   virtueLabelsForClass,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import './characterPrint.css'
 import { resolvePrintSpeciesBanner, type SheetPrintTheme } from './downloadCharacterSheet'

@@ -1,4 +1,4 @@
-import type { ReferenceEntry } from './referenceCatalog.js'
+import type { ReferenceEntry } from './compendiumCatalogStore.js'
 
 /** Modelos oficiais de Habilidades Prontas da planilha Catalogo_completo-v4.xlsx. */
 export const READY_SKILL_SEED_ENTRIES: readonly ReferenceEntry[] = [

@@ -7,12 +7,12 @@ import {
   isPersistentCondition,
   itemCanRemoveCondition,
   skillCanRemoveCondition,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type {
   PartyConditionSeat,
   PhasedCombatState,
   SceneThreat,
-} from '../../types/chronicle'
+} from '../../types/sessionsAndCatalog'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../ui/useToast'
 

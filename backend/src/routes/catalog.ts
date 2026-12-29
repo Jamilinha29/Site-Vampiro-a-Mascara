@@ -16,16 +16,16 @@ import {
   REFERENCE_KINDS,
   refreshReferenceFromDatabase,
   type ReferenceStatus,
-} from '../services/referenceCatalog.js'
-import { syncRulesIfStale } from '../services/campaignExtras.js'
-import { readRules } from '../services/rulesState.js'
+} from '../services/compendiumCatalogStore.js'
+import { syncRulesIfStale } from '../services/campaignBackupsAndSecrets.js'
+import { readRules } from '../services/campaignRulesConfig.js'
 import {
   evaluateSubclassesForCharacter,
   type AttributeKey,
 } from '../services/subclassCatalog.js'
 import { ATTRIBUTE_KEYS } from '../services/characterCreationRules.js'
 import { getSupabaseAdmin } from '../services/supabaseClient.js'
-import { OFFICIAL_CLASS_PROFILES } from '../services/valdombraRules.js'
+import { OFFICIAL_CLASS_PROFILES } from '../services/rpgRulesEngine.js'
 import { resolveUserFromAuthHeader } from '../services/supabaseAuth.js'
 import { isStaffRole, projectReferenceForViewer, scrubForPlayer } from '../services/playerCatalogAccess.js'
 

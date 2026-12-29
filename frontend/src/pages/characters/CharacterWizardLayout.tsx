@@ -27,7 +27,7 @@ import {
   dieSidesFromNotation,
   getOfficialClassProfile,
   isCaitiffLineageCondition,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import {
   isWizardDraftSessionScoped,
   useCharacterWizardStore,

@@ -16,7 +16,7 @@ import {
   initialToolForCraft,
   normalizeCraftCompetenceKey,
   resolveCanonicalCraftFamily,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type {
   CraftSpecializationSelection,
   CreatedSkill,

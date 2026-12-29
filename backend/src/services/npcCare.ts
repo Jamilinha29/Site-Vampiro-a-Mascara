@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getEntity, listEntities } from './chronicleStore.js'
-import { getCourtWallet } from './courtStore.js'
+import { getEntity, listEntities } from './sessionsAndCatalogStore.js'
+import { getCourtWallet } from './alliancesWalletsAndAuctionsStore.js'
 import { ValidationError } from './errors.js'
 import {
   applyNpcCareOnCharacter,
@@ -8,7 +8,7 @@ import {
   type ActiveEffect,
   type ChurchFavor,
 } from './profileStore.js'
-import { foldLookup } from './valdombraRules.js'
+import { foldLookup } from './rpgRulesEngine.js'
 
 export type CareType = 'baixa' | 'media' | 'completa' | 'gratis'
 export type CareCoin = 'gold' | 'silver' | 'copper'

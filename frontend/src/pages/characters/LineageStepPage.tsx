@@ -10,7 +10,7 @@ import { api } from '../../services/api'
 import {
   isHunterOrderCompatibleWithMortalCreation,
   normalizeCraftExactKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import {
   useCharacterWizardStore,
   type FaithOrientation,

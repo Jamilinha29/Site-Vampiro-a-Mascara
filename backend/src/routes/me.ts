@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireUser } from '../middlewares/optionalUser.js'
+import { requireUser } from '../middlewares/requireUser.js'
 import {
   deleteSavedFiltersForUser,
   readSavedFilters,
   syncFiltersIfStale,
   syncRulesIfStale,
   writeSavedFilters,
-} from '../services/campaignExtras.js'
+} from '../services/campaignBackupsAndSecrets.js'
 import {
   confirmSessionPresence,
   entityMatchesCatalogScope,
@@ -34,8 +34,8 @@ import {
   sessionLiveAccess,
   syncSessionsIfStale,
   toParticipantSessionDTO,
-} from '../services/chronicleStore.js'
-import { creditCoins, exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/courtStore.js'
+} from '../services/sessionsAndCatalogStore.js'
+import { creditCoins, exportCourtDataForUser, purgeUserCourtData, syncCourtIfStale } from '../services/alliancesWalletsAndAuctionsStore.js'
 import {
   consumeCreationRollToken,
   convertCreationRollForClass,
@@ -48,7 +48,7 @@ import {
   loadDocument,
   runExclusive,
 } from '../services/campaignDocuments.js'
-import { dbLoadGrimoireSpells } from '../services/entityDb.js'
+import { dbLoadGrimoireSpells } from '../services/catalogEntitiesDb.js'
 import { formatDateBR, formatDateTimeBR, requestTimeZone } from '../services/dateFormat.js'
 import { ConflictError, errorPayload, ValidationError } from '../services/errors.js'
 import { renderCharacterSheetPdf } from '../services/characterSheetPdf.js'
@@ -85,7 +85,7 @@ import {
   resolveSpeciesTraitRaceKey,
   type HunterStudySourceType,
   type OfficialAttributeKey,
-} from '../services/valdombraRules.js'
+} from '../services/rpgRulesEngine.js'
 import {
   getCharacterStudiesWorkspace,
   normalizeHunterOrderKey,
@@ -93,13 +93,13 @@ import {
   submitHunterStudyToNarrator,
   syncHunterStudiesIfStale,
 } from '../services/hunterStudies.js'
-import { listEffectiveReference } from '../services/referenceCatalog.js'
+import { listEffectiveReference } from '../services/compendiumCatalogStore.js'
 import { referenceVisibleToPlayer } from '../services/playerCatalogAccess.js'
 import { runIdempotent } from '../services/idempotencyStore.js'
 import { PROFILE_BUCKET, deleteStoredMedia, storeProfileImage } from '../services/mediaStorage.js'
 import { createTargetedNotice, purgeUserNotificationReads } from '../services/notificationStore.js'
 import { listOperationsFor, listOperationsPageFor, recordOperation, syncOperationsIfStale } from '../services/operationLog.js'
-import { findActiveRepresentativeWeaponLink } from '../services/rulesState.js'
+import { findActiveRepresentativeWeaponLink } from '../services/campaignRulesConfig.js'
 import {
   getOrInitPresencialRecord,
   submitPlayerPresencialProposal,
@@ -150,7 +150,7 @@ import {
   MAX_LORE_SUMMARY_CHARS,
   MAX_LORE_SUMMARY_LINES,
 } from '../services/loreLimits.js'
-import { readRules } from '../services/rulesState.js'
+import { readRules } from '../services/campaignRulesConfig.js'
 import { classFromHouse, evaluateSubclassesForCharacter } from '../services/subclassCatalog.js'
 import { deleteSupabaseAuthUser, invalidateAuthTokenCache } from '../services/supabaseAuth.js'
 

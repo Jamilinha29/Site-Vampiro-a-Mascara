@@ -1,4 +1,4 @@
-import type { ReferenceEntry, ReferenceKind } from './referenceCatalog.js'
+import type { ReferenceEntry, ReferenceKind } from './compendiumCatalogStore.js'
 
 /** Campos que nunca saem na resposta de jogador, busca, prévia ou cache. */
 export const NARRATOR_SECRET_KEYS = new Set([

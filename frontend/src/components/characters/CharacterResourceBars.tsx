@@ -12,7 +12,7 @@ import {
   getManaAttributeForClass,
   getOfficialClassProfile,
   OFFICIAL_ATTRIBUTE_LABELS,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { ProfileCharacterSummary } from '../../types/profile'
 import { StatBar } from '../domain/StatBar'
 

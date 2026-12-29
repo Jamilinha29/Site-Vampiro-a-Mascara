@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import type { ChronicleEntity, NpcMissionOffer, SceneNpc, SessionHandout } from '../../types/chronicle'
-import type { NpcAttitude, NpcCombatAlignment, NpcNarrativeRole } from '../../lib/valdombraRules'
+import type { ChronicleEntity, NpcMissionOffer, SceneNpc, SessionHandout } from '../../types/sessionsAndCatalog'
+import {
+  CRAFT_DISCOUNT_BASE_PERCENT,
+  CRAFT_DISCOUNT_ELIGIBLE_FAMILIES,
+  CRAFT_DISCOUNT_MAX_PERCENT,
+  NPC_AFFINITY_LABELS,
+  type NpcAttitude,
+  type NpcCombatAlignment,
+  type NpcNarrativeRole,
+} from '../../lib/rpgRulesEngine'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { CreatureCombatSheetModal } from './CreatureCombatSheetModal'
@@ -24,6 +32,9 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
   const [missionRewardSummary, setMissionRewardSummary] = useState('')
   const [missionRewardXp, setMissionRewardXp] = useState('')
   const [missionRewardBronze, setMissionRewardBronze] = useState('')
+  const [missionDiscountFamily, setMissionDiscountFamily] = useState('')
+  const [missionDiscountBase, setMissionDiscountBase] = useState(String(CRAFT_DISCOUNT_BASE_PERCENT))
+  const [missionDiscountAffinity, setMissionDiscountAffinity] = useState('0')
 
   const { data: entities = [] } = useQuery({
     queryKey: adminQueryKeys.entities('npc'),
@@ -74,6 +85,16 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
         rewardSummary: missionRewardSummary.trim() || undefined,
         rewardXp: missionRewardXp.trim() ? Number(missionRewardXp) : undefined,
         rewardBronze: missionRewardBronze.trim() ? Number(missionRewardBronze) : undefined,
+        ...(missionDiscountFamily
+          ? {
+              rewardDiscountFamily: missionDiscountFamily,
+              rewardDiscountBasePercent: Math.max(
+                CRAFT_DISCOUNT_BASE_PERCENT,
+                Math.min(CRAFT_DISCOUNT_MAX_PERCENT, Number(missionDiscountBase) || CRAFT_DISCOUNT_BASE_PERCENT),
+              ),
+              rewardDiscountAffinity: Math.max(0, Math.min(3, Number(missionDiscountAffinity) || 0)),
+            }
+          : {}),
       }),
     onSuccess: (res) => {
       setMissionNpcId(null)
@@ -82,6 +103,9 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
       setMissionRewardSummary('')
       setMissionRewardXp('')
       setMissionRewardBronze('')
+      setMissionDiscountFamily('')
+      setMissionDiscountBase(String(CRAFT_DISCOUNT_BASE_PERCENT))
+      setMissionDiscountAffinity('0')
       invalidate(res.handout)
     },
   })
@@ -296,6 +320,59 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
                         onChange={(e) => setMissionRewardBronze(e.target.value)}
                       />
                     </div>
+                    <div className="grid gap-2 border-t border-outline-variant/25 pt-2 sm:grid-cols-3">
+                      <label className="text-[10px] uppercase text-on-surface-variant sm:col-span-1">
+                        Desconto comercial (opcional)
+                        <select
+                          aria-label="Família com desconto comercial"
+                          className="input-feudal mt-0.5 w-full py-1 text-xs normal-case"
+                          value={missionDiscountFamily}
+                          onChange={(e) => setMissionDiscountFamily(e.target.value)}
+                        >
+                          <option value="">Nenhum desconto</option>
+                          {CRAFT_DISCOUNT_ELIGIBLE_FAMILIES.map((fam) => (
+                            <option key={fam} value={fam}>
+                              {fam}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {missionDiscountFamily ? (
+                        <>
+                          <label className="text-[10px] uppercase text-on-surface-variant">
+                            % Base ({CRAFT_DISCOUNT_BASE_PERCENT}–{CRAFT_DISCOUNT_MAX_PERCENT}%)
+                            <input
+                              aria-label="Percentual base do desconto"
+                              type="number"
+                              min={CRAFT_DISCOUNT_BASE_PERCENT}
+                              max={CRAFT_DISCOUNT_MAX_PERCENT}
+                              className="input-feudal mt-0.5 w-full py-1 text-xs"
+                              value={missionDiscountBase}
+                              onChange={(e) => setMissionDiscountBase(e.target.value)}
+                            />
+                          </label>
+                          <label className="text-[10px] uppercase text-on-surface-variant">
+                            Afinidade NPC
+                            <select
+                              aria-label="Afinidade inicial ou bônus do NPC"
+                              className="input-feudal mt-0.5 w-full py-1 text-xs normal-case"
+                              value={missionDiscountAffinity}
+                              onChange={(e) => setMissionDiscountAffinity(e.target.value)}
+                            >
+                              {NPC_AFFINITY_LABELS.map((lbl, idx) => (
+                                <option key={lbl} value={String(idx)}>
+                                  Nv. {idx} · {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </>
+                      ) : (
+                        <div className="flex items-end text-[10px] text-on-surface-variant sm:col-span-2">
+                          Libera desconto progressivo (−5% até −15% com afinidade e maestria do ofício).
+                        </div>
+                      )}
+                    </div>
                     <div className="flex justify-end gap-2">
                       <button type="button" className="btn-secondary text-xs" onClick={() => setMissionNpcId(null)}>
                         Cancelar
@@ -367,6 +444,12 @@ export function MesaSceneNpcsPanel({ sessionId, live, npcs, npcMissions = [], la
                   </div>
                 </div>
                 <p className="mt-1 text-[11px] text-on-surface-variant">{m.description}</p>
+                {m.rewardDiscountFamily ? (
+                  <p className="mt-1 text-[10px] font-medium text-success">
+                    Desconto comercial: {m.rewardDiscountFamily} (base −{m.rewardDiscountBasePercent ?? CRAFT_DISCOUNT_BASE_PERCENT}%
+                    {m.rewardDiscountAffinity ? ` · afinidade +${m.rewardDiscountAffinity}` : ''}, escala até −{CRAFT_DISCOUNT_MAX_PERCENT}%)
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

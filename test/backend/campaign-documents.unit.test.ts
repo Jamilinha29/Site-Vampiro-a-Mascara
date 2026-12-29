@@ -9,7 +9,7 @@ import {
   saveCampaignDocumentWithClient,
   setRemoteDocumentBackendForTests,
 } from '../../backend/src/services/campaignDocuments.js'
-import { requestFriend, resetCourtForTests } from '../../backend/src/services/courtStore.js'
+import { requestFriend, resetCourtForTests } from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { ConflictError } from '../../backend/src/services/errors.js'
 import { ensureProfile, publicPlayerId, resetProfilesForTests } from '../../backend/src/services/profileStore.js'
 

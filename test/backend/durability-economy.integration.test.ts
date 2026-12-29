@@ -9,14 +9,14 @@ import {
   resetDocumentRevisionsForTests,
   setRemoteDocumentBackendForTests,
 } from '../../backend/src/services/campaignDocuments.js'
-import { resetCampaignExtrasForTests } from '../../backend/src/services/campaignExtras.js'
+import { resetCampaignExtrasForTests } from '../../backend/src/services/campaignBackupsAndSecrets.js'
 import {
   createScheduledSession,
   resetEntitiesForTests,
   resetSessionsForTests,
   updateScheduledSession,
-} from '../../backend/src/services/chronicleStore.js'
-import { creditCoins, getCourtWallet, hasWallet, resetCourtForTests } from '../../backend/src/services/courtStore.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
+import { creditCoins, getCourtWallet, hasWallet, resetCourtForTests } from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { signDevToken } from '../../backend/src/services/devAuth.js'
 import { ConflictError } from '../../backend/src/services/errors.js'
 import { resetIdempotencyStoreForTests } from '../../backend/src/services/idempotencyStore.js'

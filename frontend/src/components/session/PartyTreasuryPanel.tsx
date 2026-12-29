@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { PartyTreasuryState, SessionSeat } from '../../types/chronicle'
+import type { PartyTreasuryState, SessionSeat } from '../../types/sessionsAndCatalog'
 import type { CharacterWallet } from '../../types/profile'
 import { api } from '../../services/api'
 import { adminQueryKeys, playerQueryKeys } from '../../lib/queryKeys'
-import { TREASURY_CURRENCY_LABELS, type TreasuryCurrencyKey } from '../../lib/valdombraRules'
+import { TREASURY_CURRENCY_LABELS, type TreasuryCurrencyKey } from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 const DEFAULT_TREASURY: PartyTreasuryState = {

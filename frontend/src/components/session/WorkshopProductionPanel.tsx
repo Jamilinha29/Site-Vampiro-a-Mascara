@@ -16,7 +16,7 @@ import {
   formatCampaignDurationMinutes,
   getWorkshopShortcutMeta,
   normalizeCraftExactKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import type { CraftSpecializationSelection, ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../ui/useToast'
 import { CraftWorkbenchPanel } from '../characters/CraftWorkbenchPanel'

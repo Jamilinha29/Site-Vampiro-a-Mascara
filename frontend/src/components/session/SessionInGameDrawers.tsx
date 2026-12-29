@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../services/api'
 import { playerQueryKeys } from '../../lib/queryKeys'
-import { foldLookup } from '../../lib/valdombraRules'
+import { foldLookup } from '../../lib/rpgRulesEngine'
 import {
   canAffordCoinPrice,
   computeQuotedTotalPriceParts,
@@ -11,8 +11,8 @@ import {
   subtractCoinsWithChange,
   totalBronzeFromCoins,
   type CoinPricePart,
-} from '../../lib/valdombraRules'
-import type { ChronicleEntity } from '../../types/chronicle'
+} from '../../lib/rpgRulesEngine'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import type { CharacterInventoryItem, ProfileCharacterSummary } from '../../types/profile'
 import { useToast } from '../ui/useToast'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
@@ -20,7 +20,7 @@ import { CharacterInventoryPanel } from '../characters/CharacterInventoryPanel'
 import { CraftWorkbenchPanel } from '../characters/CraftWorkbenchPanel'
 import { CharacterSheetPanel } from '../characters/CharacterSheetPanel'
 import { SpeciesTraitsPanel } from '../characters/SpeciesTraitsPanel'
-import { FerreiroPanel, type FerreiroTab } from './FerreiroPanel'
+import { FerreiroPanel, type FerreiroTab } from './BlacksmithAndAuctionPanel'
 import { WorkshopShortcutPanel } from './WorkshopProductionPanel'
 import { HunterStudiesPanel } from './HunterStudiesPanel'
 

@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { SessionHandout } from '../../types/chronicle'
+import type { SessionHandout } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import {
   FOG_OF_WAR_MONSTER_FIELDS,
   FOG_OF_WAR_NPC_FIELDS,
   type FogOfWarFieldKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 type Props = {

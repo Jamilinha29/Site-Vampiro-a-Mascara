@@ -6,7 +6,7 @@ import {
   loadDocument,
   runExclusive,
 } from './campaignDocuments.js'
-import { getEntity } from './chronicleStore.js'
+import { getEntity } from './sessionsAndCatalogStore.js'
 
 /** Compras atuais em posse por e-mail normalizado do jogador -> entityId -> quantidade. */
 const purchases = new Map<string, Map<string, number>>()

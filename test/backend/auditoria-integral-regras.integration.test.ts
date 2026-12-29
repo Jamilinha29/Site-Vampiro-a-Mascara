@@ -15,15 +15,15 @@ import {
   resetEntitiesForTests,
   resetSessionsForTests,
   updateScheduledSession,
-} from '../../backend/src/services/chronicleStore.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
 import {
   creditCoins,
   getCourtWallet,
   resetCourtForTests,
-} from '../../backend/src/services/courtStore.js'
+} from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { resetShopForTests } from '../../backend/src/services/shopStore.js'
-import { resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
-import { resetRulesForTests } from '../../backend/src/services/rulesState.js'
+import { resetReferenceCatalogForTests } from '../../backend/src/services/compendiumCatalogStore.js'
+import { resetRulesForTests } from '../../backend/src/services/campaignRulesConfig.js'
 import { resetRateLimitsForTests } from '../../backend/src/services/rateLimitStore.js'
 import { migrateCharacterSheet } from '../../backend/src/services/characterMigration.js'
 import {
@@ -31,7 +31,7 @@ import {
   normalizeCoinsFromTotalBronze,
   subtractCoinsWithChange,
   totalBronzeFromCoins,
-} from '../../backend/src/services/valdombraRules.js'
+} from '../../backend/src/services/rpgRulesEngine.js'
 
 const PLAYER_EMAIL = 'auditoria.player@ci.local'
 const GM_EMAIL = 'auditoria.gm@ci.local'

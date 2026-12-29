@@ -4,7 +4,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { api } from '../../services/api'
-import type { ChronicleEntity, SessionHandout } from '../../types/chronicle'
+import type { ChronicleEntity, SessionHandout } from '../../types/sessionsAndCatalog'
 
 const SHEET_SPECIES_OPTIONS = ['Vampiro', 'Mortal', 'Outras espécies'] as const
 const GENERAL_BOOK_GROUP = 'Geral e Outros livros'

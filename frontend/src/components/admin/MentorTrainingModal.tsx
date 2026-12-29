@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ScheduledSession } from '../../types/chronicle'
+import type { ScheduledSession } from '../../types/sessionsAndCatalog'
 import { api } from '../../services/api'
 import { adminQueryKeys } from '../../lib/queryKeys'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
-import { NAMED_CRAFT_MENTORS, isMentorNpcEntity } from '../../lib/valdombraRules'
+import { NAMED_CRAFT_MENTORS, isMentorNpcEntity } from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 type Props = {

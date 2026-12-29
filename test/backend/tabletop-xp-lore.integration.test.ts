@@ -11,14 +11,14 @@ import {
   resetEntitiesForTests,
   resetSessionsForTests,
   updateScheduledSession,
-} from '../../backend/src/services/chronicleStore.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
 import {
   creditCoins,
   getCourtWallet,
   listCourtLedger,
   requestFriend,
   resetCourtForTests,
-} from '../../backend/src/services/courtStore.js'
+} from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { resetIdempotencyStoreForTests } from '../../backend/src/services/idempotencyStore.js'
 import {
   listNotificationsForUser,
@@ -35,8 +35,8 @@ import {
   upsertCharacter,
 } from '../../backend/src/services/profileStore.js'
 import { xpRequiredToAdvance } from '../../backend/src/services/progressionRules.js'
-import { resetReferenceCatalogForTests } from '../../backend/src/services/referenceCatalog.js'
-import { resetRulesForTests } from '../../backend/src/services/rulesState.js'
+import { resetReferenceCatalogForTests } from '../../backend/src/services/compendiumCatalogStore.js'
+import { resetRulesForTests } from '../../backend/src/services/campaignRulesConfig.js'
 
 const PLAYER_EMAIL = 'tabletop.player@ci.local'
 const NARRATOR_EMAIL = 'narrador.tabletop@ci.local'

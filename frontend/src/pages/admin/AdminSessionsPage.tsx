@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
 import { api } from '../../services/api'
 import { adminQueryKeys, invalidatePlayerPublishedContent } from '../../lib/queryKeys'
-import { formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/mesaSession'
+import { formatScheduledDateTime, isScheduledTimeReached, mesaDisplayName } from '../../lib/sessionScheduleGate'
 import {
   DEFAULT_SESSION_RPG,
   newSessionTableMetaDefaults,
@@ -17,7 +17,7 @@ import {
   syncCampaignFields,
   trimSessionTableMeta,
 } from '../../lib/sessionTableMeta'
-import type { ScheduledSession, SessionModality, SessionTableMeta } from '../../types/chronicle'
+import type { ScheduledSession, SessionModality, SessionTableMeta } from '../../types/sessionsAndCatalog'
 
 function defaultScheduledLocalValue() {
   const d = new Date()

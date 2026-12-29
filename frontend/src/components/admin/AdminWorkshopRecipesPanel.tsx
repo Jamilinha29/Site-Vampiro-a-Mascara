@@ -11,7 +11,7 @@ import {
   DEFAULT_RARITY_PRODUCTION_MINUTES,
   formatCampaignDurationMinutes,
   normalizeCraftExactKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { useToast } from '../ui/useToast'
 
 const RARITY_ROWS: Array<{ key: string; label: string }> = [

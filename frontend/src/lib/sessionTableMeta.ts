@@ -1,4 +1,4 @@
-import type { ScheduledSession, SessionTableMeta } from '../types/chronicle'
+import type { ScheduledSession, SessionTableMeta } from '../types/sessionsAndCatalog'
 
 export type SessionTableMetaFormOptions = {
   campaignLocked?: boolean

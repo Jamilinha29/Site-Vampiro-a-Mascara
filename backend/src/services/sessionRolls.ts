@@ -8,7 +8,7 @@ import {
   runExclusive,
 } from './campaignDocuments.js'
 import { recordOperation } from './operationLog.js'
-import { isSessionManager, sessionAccess } from './chronicleStore.js'
+import { isSessionManager, sessionAccess } from './sessionsAndCatalogStore.js'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 
 export type RollRow = {

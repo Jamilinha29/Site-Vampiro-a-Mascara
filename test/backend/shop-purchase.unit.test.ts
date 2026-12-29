@@ -18,9 +18,9 @@ const { item } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('../../backend/src/services/chronicleStore.js', async () => {
-  const actual = await vi.importActual<typeof import('../../backend/src/services/chronicleStore.js')>(
-    '../../backend/src/services/chronicleStore.js',
+vi.mock('../../backend/src/services/sessionsAndCatalogStore.js', async () => {
+  const actual = await vi.importActual<typeof import('../../backend/src/services/sessionsAndCatalogStore.js')>(
+    '../../backend/src/services/sessionsAndCatalogStore.js',
   )
   return {
     ...actual,
@@ -37,8 +37,8 @@ import {
   resetEntitiesForTests,
   resetSessionsForTests,
   updateScheduledSession,
-} from '../../backend/src/services/chronicleStore.js'
-import { creditCoins, getCourtWallet, resetCourtForTests } from '../../backend/src/services/courtStore.js'
+} from '../../backend/src/services/sessionsAndCatalogStore.js'
+import { creditCoins, getCourtWallet, resetCourtForTests } from '../../backend/src/services/alliancesWalletsAndAuctionsStore.js'
 import { resetIdempotencyStoreForTests } from '../../backend/src/services/idempotencyStore.js'
 import { resetOperationsForTests } from '../../backend/src/services/operationLog.js'
 import {

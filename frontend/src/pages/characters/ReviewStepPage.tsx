@@ -7,7 +7,7 @@ import {
   OTHER_SPECIES_OPTIONS,
 } from '../../lib/characterOptions'
 import { formatSpeciesDisplay, resolveResourceProfile } from '../../lib/characterSheetKind'
-import { normalizeKeySlug } from '../../lib/spreadsheetImport'
+import { normalizeKeySlug } from '../../lib/compendiumWorkbookParser'
 import {
   computeCaBaseFromRoll,
   computeInitiativeSpec,
@@ -22,7 +22,7 @@ import {
   OFFICIAL_ATTRIBUTE_LABELS,
   resolveCanonicalCraftFamily,
   virtueLabelsForClass,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import {
   ABILITY_GROUPS,
   ATTRIBUTE_GROUPS,

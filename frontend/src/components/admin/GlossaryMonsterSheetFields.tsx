@@ -1,4 +1,4 @@
-import type { ChronicleEntity } from '../../types/chronicle'
+import type { ChronicleEntity } from '../../types/sessionsAndCatalog'
 import { defaultCreatureStats } from '../../lib/glossaryCatalog'
 
 const STAT_KEYS = [

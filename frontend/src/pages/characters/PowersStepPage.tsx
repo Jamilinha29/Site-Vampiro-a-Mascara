@@ -10,14 +10,14 @@ import {
   INITIAL_APTITUDE_POINTS,
 } from '../../lib/characterAbilityRules'
 import { OTHER_SPECIES_OPTIONS } from '../../lib/characterOptions'
-import { normalizeKeySlug } from '../../lib/spreadsheetImport'
+import { normalizeKeySlug } from '../../lib/compendiumWorkbookParser'
 import {
   canonicalizeAptitudeKey,
   evaluatePlayerSkillLimit,
   getCraftCompetenceBonuses,
   isSpecialtyCompatibleWithCharacter,
   normalizeCraftCompetenceKey,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import {
   MAX_CREATION_SPECIALTIES,
   MAX_SPECIALTIES_PER_ORIGIN,

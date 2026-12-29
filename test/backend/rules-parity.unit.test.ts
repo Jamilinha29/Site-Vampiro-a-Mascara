@@ -2,21 +2,21 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import * as backendRules from '../../backend/src/services/valdombraRules.js'
-import * as frontendRules from '../../frontend/src/lib/valdombraRules.js'
+import * as backendRules from '../../backend/src/services/rpgRulesEngine.js'
+import * as frontendRules from '../../frontend/src/lib/rpgRulesEngine.js'
 import { resolveServerSheetOrnaments } from '../../backend/src/services/characterSheetPdf.js'
 import { listNotificationsForUser } from '../../backend/src/services/notificationStore.js'
 import { ensureProfile, updateProfileSettingsAtomic } from '../../backend/src/services/profileStore.js'
-import { createScheduledSession } from '../../backend/src/services/chronicleStore.js'
+import { createScheduledSession } from '../../backend/src/services/sessionsAndCatalogStore.js'
 
 describe('R33 + R16 + R26 — Paridade de regras, ornamentos PDF no servidor e filtro de notificações', () => {
-  it('R33: backend e frontend valdombraRules.ts possuem paridade comportamental e de hash SHA-256', () => {
+  it('R33: backend e frontend rpgRulesEngine.ts possuem paridade comportamental e de hash SHA-256', () => {
     const backendSrc = readFileSync(
-      path.resolve(process.cwd(), 'backend/src/services/valdombraRules.ts'),
+      path.resolve(process.cwd(), 'backend/src/services/rpgRulesEngine.ts'),
       'utf8',
     ).replace(/\r\n/g, '\n')
     const frontendSrc = readFileSync(
-      path.resolve(process.cwd(), 'frontend/src/lib/valdombraRules.ts'),
+      path.resolve(process.cwd(), 'frontend/src/lib/rpgRulesEngine.ts'),
       'utf8',
     ).replace(/\r\n/g, '\n')
     const hashBe = createHash('sha256').update(backendSrc).digest('hex')

@@ -10,12 +10,12 @@ import {
  formatScheduledDateTime,
  formatScheduledDateTimeLong,
  isScheduledTimeReached,
-} from '../../lib/mesaSession'
+} from '../../lib/sessionScheduleGate'
 import { useAccessibleDialog } from '../../hooks/useAccessibleDialog'
 import { useAuthStore } from '../../stores/authStore'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../components/ui/useToast'
-import type { ScheduledSession } from '../../types/chronicle'
+import type { ScheduledSession } from '../../types/sessionsAndCatalog'
 
 type PanelState = { sessionId: string; mode: 'summary' | 'canon' } | null
 type ConfirmModalState = {

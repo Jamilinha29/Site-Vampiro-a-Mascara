@@ -19,7 +19,7 @@ import {
   normalizeCraftCompetenceKey,
   OFFICIAL_CRAFT_FAMILIES,
   resolveCanonicalCraftFamily,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { api, ApiError } from '../../services/api'
 import {
   countVisualLines,

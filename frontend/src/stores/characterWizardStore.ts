@@ -16,7 +16,7 @@ import {
   normalizeCraftCompetenceKey,
   resolveCanonicalCraftFamily,
   dieSidesFromNotation,
-} from '../lib/valdombraRules'
+} from '../lib/rpgRulesEngine'
 import {
   enforceLineAndCharLimit,
   LORE_SUMMARY_LIMIT,

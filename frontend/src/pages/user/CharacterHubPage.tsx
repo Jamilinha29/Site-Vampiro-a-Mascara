@@ -28,7 +28,7 @@ import {
   describeConditionCurePaths,
   isPersistentCondition,
   itemCanRemoveCondition,
-} from '../../lib/valdombraRules'
+} from '../../lib/rpgRulesEngine'
 import { SubclassSelectorPanel, type SubclassSlot } from '../../components/characters/SubclassSelectorPanel'
 import { mergeCharacterIntoProfileCache, useCharacterPortraitEditor } from '../../components/characters/useCharacterPortraitEditor'
 import { useCompendium } from '../../hooks/useCompendium'

@@ -9,21 +9,25 @@ import {
 } from './campaignDocuments.js'
 import { recordOperationStrict } from './operationLog.js'
 import { computeCharacterBalanceFromSheet } from './characterBalance.js'
-import { listEffectiveReference, listReference } from './referenceCatalog.js'
+import { listEffectiveReference, listReference } from './compendiumCatalogStore.js'
 import { referenceVisibleToPlayer } from './playerCatalogAccess.js'
 import { evaluateSubclassesForCharacter } from './subclassCatalog.js'
-import { readRules } from './rulesState.js'
+import { readRules } from './campaignRulesConfig.js'
 import { deleteCharacterFromSql, deleteProfileFromSql, mirrorProfileToSql } from './profileSqlMirror.js'
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
 import {
   CURRENT_CHARACTER_SCHEMA_VERSION,
   COIN_CONVERSION,
+  CRAFT_DISCOUNT_BASE_PERCENT,
+  CRAFT_DISCOUNT_MAX_AFFINITY,
+  CRAFT_DISCOUNT_MAX_PERCENT,
   FIELD_CRAFT_RECIPES,
   HUNTER_FALLBACK_ATTRIBUTE_KEYS,
   INITIAL_APTITUDE_POINTS,
   LEVEL_PROGRESSION_TABLE,
   MAX_APTITUDE_DOTS,
+  NPC_AFFINITY_LABELS,
   OFFICIAL_APTITUDE_KEYS,
   OFFICIAL_ATTRIBUTE_KEYS,
   SPECIES_POWER_PRESETS,
@@ -32,6 +36,7 @@ import {
   canAdvanceSpecialtyLevel,
   checkRitualComponentsInInventory,
   computeArmorClassFromState,
+  computeEffectiveCraftDiscountPercent,
   computeLevelUpHpGain,
   computeShortRestRecovery,
   countPlayerSkills,
@@ -48,6 +53,7 @@ import {
   initialToolForCraft,
   isBloodReserveItem,
   isConditionHidden,
+  isCraftFamilyDiscountEligible,
   isGrimoireEntryAllowedForCharacter,
   isItemCompatibleMaterialForRecipe,
   isMagicClassProfile,
@@ -58,6 +64,7 @@ import {
   normalizeCoinsFromTotalBronze,
   normalizeCraftCompetenceKey,
   normalizeCraftExactKey,
+  resolveCanonicalCraftFamily,
   resolveEffectiveClassProfile,
   resolvePrimaryCraftFamily,
   resolveSpeciesTraitRaceKey,
@@ -70,11 +77,12 @@ import {
   type ConditionRemovalMethod,
   type ConditionTickTrigger,
   type ConditionVisibility,
+  type CraftDiscountEligibleFamily,
   type OfficialAttributeKey,
   type SkillOrigin,
   type SubclassDiceOverride,
   type WeaponGripType,
-} from './valdombraRules.js'
+} from './rpgRulesEngine.js'
 import {
   computePendingMigrationChoices,
   migrateCharacterSheet,
@@ -150,6 +158,18 @@ export type CraftSpecializationSelection = {
   unlockedRecipes?: string[]
 }
 
+export type CraftDiscountGrant = {
+  id: string
+  family: CraftDiscountEligibleFamily
+  npcId?: string | null
+  npcName: string
+  missionTitle: string
+  basePercent: number
+  npcAffinity: number
+  missionsCompleted: number
+  grantedAt: string
+}
+
 export type CharacterIdentity = {
   faith?: string | null
   house?: string | null
@@ -166,6 +186,7 @@ export type CharacterIdentity = {
   craftName?: string | null
   craftFamilies?: string[]
   craftSpecializations?: CraftSpecializationSelection[]
+  craftDiscountGrants?: CraftDiscountGrant[]
   hunterOrderKey?: string | null
   hunterOrderName?: string | null
   socialRank?: string | null
@@ -1892,8 +1913,168 @@ export type MasterDirectSheetUpdateParams = {
     status: 'open' | 'settled'
   }>
   favorRemovals?: string[]
+  craftDiscountGrants?: Array<{
+    id?: string
+    family: string
+    npcId?: string | null
+    npcName: string
+    missionTitle?: string
+    basePercent?: number
+    npcAffinity?: number
+  }>
+  craftDiscountGrantRemovals?: string[]
   extraSummaryLines?: string[]
   note?: string
+}
+
+/**
+ * Concede ou evolui o desconto comercial progressivo de uma família de ofício elegível
+ * ao concluir missão de NPC. Começa em 5% (base configurável 5..15%) e escala com
+ * afinidade com o NPC (+2%/nível até +6%) e Maestria do próprio Ofício (+1%/nível até +5%),
+ * com teto máximo de 15%.
+ */
+export async function grantCharacterCraftDiscount(
+  email: string,
+  characterId: string,
+  input: {
+    family: string
+    npcId?: string | null
+    npcName: string
+    missionTitle: string
+    basePercent?: number
+    affinityDelta?: number
+    setAffinity?: number
+    sessionId?: string
+    actorEmail?: string
+  },
+) {
+  const canonFamily = resolveCanonicalCraftFamily(input.family)
+  if (!canonFamily || !isCraftFamilyDiscountEligible(canonFamily)) {
+    throw new ValidationError(
+      `A família de ofício "${input.family}" não é elegível para desconto comercial no Mercado/Ferreiro.`,
+    )
+  }
+  const cleanNpcName = input.npcName.trim() || 'NPC Aliado'
+  const cleanMissionTitle = input.missionTitle.trim() || 'Serviço de Guilda'
+  const rawBase =
+    typeof input.basePercent === 'number' && Number.isFinite(input.basePercent)
+      ? Math.floor(input.basePercent)
+      : CRAFT_DISCOUNT_BASE_PERCENT
+  const cleanBase = Math.max(CRAFT_DISCOUNT_BASE_PERCENT, Math.min(CRAFT_DISCOUNT_MAX_PERCENT, rawBase))
+
+  return runProfileMutation(async () => {
+    const p = getProfile(email)
+    const ch = p?.characters.find((c) => c.id === characterId)
+    if (!p || !ch) throw new NotFoundError('Personagem não encontrado.')
+    if (ch.deceased) {
+      throw new ConflictError('Personagem falecido está em modo de leitura e não pode ser alterado.')
+    }
+
+    const identity: CharacterIdentity = { ...defaultIdentity(), ...ch.identity }
+    const existingGrants = [...(identity.craftDiscountGrants ?? [])]
+    const foldedNpc = foldLookup(cleanNpcName)
+    const matchIdx = existingGrants.findIndex(
+      (g) =>
+        resolveCanonicalCraftFamily(g.family) === canonFamily &&
+        ((input.npcId && g.npcId && g.npcId === input.npcId) || foldLookup(g.npcName) === foldedNpc),
+    )
+
+    const nowIso = new Date().toISOString()
+    let savedGrant: CraftDiscountGrant
+    if (matchIdx >= 0) {
+      const prev = existingGrants[matchIdx]!
+      const nextAffinity =
+        typeof input.setAffinity === 'number' && Number.isFinite(input.setAffinity)
+          ? Math.max(0, Math.min(CRAFT_DISCOUNT_MAX_AFFINITY, Math.floor(input.setAffinity)))
+          : Math.min(
+              CRAFT_DISCOUNT_MAX_AFFINITY,
+              Math.max(0, prev.npcAffinity ?? 0) + Math.max(1, Math.floor(input.affinityDelta ?? 1)),
+            )
+      savedGrant = {
+        ...prev,
+        family: canonFamily,
+        npcId: input.npcId ?? prev.npcId ?? null,
+        npcName: cleanNpcName,
+        missionTitle: cleanMissionTitle,
+        basePercent: Math.max(prev.basePercent, cleanBase),
+        npcAffinity: nextAffinity,
+        missionsCompleted: (prev.missionsCompleted ?? 1) + 1,
+        grantedAt: nowIso,
+      }
+      existingGrants[matchIdx] = savedGrant
+    } else {
+      const initialAffinity =
+        typeof input.setAffinity === 'number' && Number.isFinite(input.setAffinity)
+          ? Math.max(0, Math.min(CRAFT_DISCOUNT_MAX_AFFINITY, Math.floor(input.setAffinity)))
+          : Math.max(0, Math.min(CRAFT_DISCOUNT_MAX_AFFINITY, Math.floor(input.affinityDelta ?? 0)))
+      savedGrant = {
+        id: randomUUID(),
+        family: canonFamily,
+        npcId: input.npcId ?? null,
+        npcName: cleanNpcName,
+        missionTitle: cleanMissionTitle,
+        basePercent: cleanBase,
+        npcAffinity: initialAffinity,
+        missionsCompleted: 1,
+        grantedAt: nowIso,
+      }
+      existingGrants.unshift(savedGrant)
+    }
+
+    identity.craftDiscountGrants = existingGrants.slice(0, 24)
+    ch.identity = identity
+
+    const matchingSpecs = (identity.craftSpecializations ?? []).filter(
+      (s) => resolveCanonicalCraftFamily(s.oficioOrigemId) === canonFamily,
+    )
+    const masteryLevel = matchingSpecs.reduce(
+      (best, spec) => Math.max(best, Math.max(0, Math.min(5, Math.floor(spec.specialtyLevel ?? 0)))),
+      0,
+    )
+    const calc = computeEffectiveCraftDiscountPercent({
+      basePercent: savedGrant.basePercent,
+      npcAffinity: savedGrant.npcAffinity,
+      specialtyLevel: masteryLevel,
+    })
+    const affinityLabel = NPC_AFFINITY_LABELS[savedGrant.npcAffinity] ?? `Nível ${savedGrant.npcAffinity}`
+
+    ch.history = [
+      {
+        id: randomUUID(),
+        at: nowIso,
+        kind: 'reward' as const,
+        title: `Desconto comercial (${canonFamily}): −${calc.totalPercent}%`,
+        detail: `Missão "${cleanMissionTitle}" de ${cleanNpcName} · Base ${calc.basePercent}% · Afinidade ${affinityLabel} · Maestria +${calc.masteryBonus}%`,
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      },
+      ...(ch.history ?? []),
+    ].slice(0, 100)
+
+    await commitProfiles([p])
+    if (input.actorEmail) {
+      await recordOperationStrict({
+        email: p.email,
+        actorEmail: input.actorEmail,
+        kind: 'adjustment',
+        summary: `Desconto comercial (${canonFamily} −${calc.totalPercent}%) concedido a ${ch.name} via ${cleanNpcName}`,
+        after: JSON.stringify({
+          family: canonFamily,
+          npcName: cleanNpcName,
+          basePercent: savedGrant.basePercent,
+          npcAffinity: savedGrant.npcAffinity,
+          effectivePercent: calc.totalPercent,
+        }),
+        characterId: ch.id,
+        sessionId: input.sessionId,
+      }).catch(() => undefined)
+    }
+
+    return {
+      grant: savedGrant,
+      character: ch,
+      effectiveDiscountPercent: calc.totalPercent,
+    }
+  })
 }
 
 const MASTER_ATTR_KEY_SET = new Set<string>(OFFICIAL_ATTRIBUTE_KEYS as readonly string[])
@@ -2543,6 +2724,80 @@ export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpda
       if (favorNotes.length > 0) summary.push(`Dívidas/Favores (${favorNotes.join(', ')})`)
     }
 
+    // Descontos comerciais de Ofício desbloqueados por missões de NPC (presencial)
+    if (
+      (params.craftDiscountGrants && params.craftDiscountGrants.length > 0) ||
+      (params.craftDiscountGrantRemovals && params.craftDiscountGrantRemovals.length > 0)
+    ) {
+      for (const item of params.craftDiscountGrants ?? []) {
+        const canon = resolveCanonicalCraftFamily(item.family)
+        if (!canon || !isCraftFamilyDiscountEligible(canon)) {
+          throw new ValidationError(
+            `A família de ofício "${item.family}" não é elegível para desconto comercial.`,
+          )
+        }
+      }
+      const nextIdentity: CharacterIdentity = { ...defaultIdentity(), ...ch.identity }
+      let nextGrants = [...(nextIdentity.craftDiscountGrants ?? [])]
+      const grantNotes: string[] = []
+      if (params.craftDiscountGrantRemovals?.length) {
+        const rmSet = new Set(params.craftDiscountGrantRemovals)
+        for (const g of nextGrants) {
+          if (rmSet.has(g.id)) grantNotes.push(`−${g.family} (${g.npcName})`)
+        }
+        nextGrants = nextGrants.filter((g) => !rmSet.has(g.id))
+      }
+      const nowIso = new Date().toISOString()
+      for (const item of params.craftDiscountGrants ?? []) {
+        const canon = resolveCanonicalCraftFamily(item.family)! as CraftDiscountEligibleFamily
+        const cleanNpc = item.npcName.trim() || 'NPC Aliado'
+        const cleanMission = item.missionTitle?.trim() || 'Missão de Guilda (Presencial)'
+        const cleanBase = Math.max(
+          CRAFT_DISCOUNT_BASE_PERCENT,
+          Math.min(CRAFT_DISCOUNT_MAX_PERCENT, Math.floor(item.basePercent ?? CRAFT_DISCOUNT_BASE_PERCENT)),
+        )
+        const cleanAffinity = Math.max(
+          0,
+          Math.min(CRAFT_DISCOUNT_MAX_AFFINITY, Math.floor(item.npcAffinity ?? 0)),
+        )
+        const existingIdx = item.id
+          ? nextGrants.findIndex((g) => g.id === item.id)
+          : nextGrants.findIndex(
+              (g) => resolveCanonicalCraftFamily(g.family) === canon && foldLookup(g.npcName) === foldLookup(cleanNpc),
+            )
+        if (existingIdx >= 0) {
+          const prev = nextGrants[existingIdx]!
+          nextGrants[existingIdx] = {
+            ...prev,
+            family: canon,
+            npcId: item.npcId ?? prev.npcId ?? null,
+            npcName: cleanNpc,
+            missionTitle: cleanMission,
+            basePercent: cleanBase,
+            npcAffinity: cleanAffinity,
+            grantedAt: nowIso,
+          }
+          grantNotes.push(`${canon} (${cleanNpc}: base ${cleanBase}%, afinidade ${cleanAffinity})`)
+        } else {
+          nextGrants.unshift({
+            id: randomUUID(),
+            family: canon,
+            npcId: item.npcId ?? null,
+            npcName: cleanNpc,
+            missionTitle: cleanMission,
+            basePercent: cleanBase,
+            npcAffinity: cleanAffinity,
+            missionsCompleted: 1,
+            grantedAt: nowIso,
+          })
+          grantNotes.push(`+${canon} (${cleanNpc}: base ${cleanBase}%, afinidade ${cleanAffinity})`)
+        }
+      }
+      nextIdentity.craftDiscountGrants = nextGrants.slice(0, 24)
+      ch.identity = nextIdentity
+      if (grantNotes.length > 0) summary.push(`Descontos de Ofício (${grantNotes.join(', ')})`)
+    }
+
     const cleanNote = params.note?.trim() || null
     ch.approval = 'approved'
     ch.pendingUpdateRequest = null
@@ -2776,8 +3031,19 @@ export async function upsertCharacter(
     const nextRev = idx >= 0 ? prevRev + 1 : 0
     const baseIdentity: CharacterIdentity = {
       ...defaultIdentity(),
+      ...(idx >= 0 ? profile.characters[idx].identity : {}),
       ...character.identity,
-      editCounts: { ...defaultIdentity().editCounts, ...character.identity?.editCounts },
+      craftDiscountGrants:
+        character.identity?.craftDiscountGrants !== undefined
+          ? character.identity.craftDiscountGrants
+          : idx >= 0
+            ? profile.characters[idx].identity?.craftDiscountGrants
+            : undefined,
+      editCounts: {
+        ...defaultIdentity().editCounts,
+        ...(idx >= 0 ? profile.characters[idx].identity?.editCounts : {}),
+        ...character.identity?.editCounts,
+      },
     }
     if (character.faith !== undefined) baseIdentity.faith = character.faith
     if (character.identityPatch) {

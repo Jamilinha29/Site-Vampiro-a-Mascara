@@ -1,7 +1,7 @@
 import { ATTRIBUTE_KEYS } from './characterCreationRules.js'
-import { listReference, refreshReferenceFromDatabase, type ReferenceEntry } from './referenceCatalog.js'
+import { listReference, refreshReferenceFromDatabase, type ReferenceEntry } from './compendiumCatalogStore.js'
 import { getSupabaseAdmin } from './supabaseClient.js'
-import { foldLookup, OFFICIAL_APTITUDE_KEYS, type OfficialAptitudeKey, resolveEffectiveClassProfile } from './valdombraRules.js'
+import { foldLookup, OFFICIAL_APTITUDE_KEYS, type OfficialAptitudeKey, resolveEffectiveClassProfile } from './rpgRulesEngine.js'
 
 export const CHARACTER_CLASSES = [
   'Alquimista',

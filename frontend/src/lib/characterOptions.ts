@@ -4,7 +4,7 @@ import {
   resolveCanonicalPlayableOtherRaceId,
   toShortDieLabel,
   type ClassDiceProfile,
-} from './valdombraRules'
+} from './rpgRulesEngine'
 
 export { getOfficialClassProfile, OFFICIAL_CLASS_PROFILES, type ClassDiceProfile }
 

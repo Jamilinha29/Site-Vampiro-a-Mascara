@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireUser } from '../middlewares/optionalUser.js'
+import { requireUser } from '../middlewares/requireUser.js'
 import {
   evaluatePlayerLiveAccess,
   findScheduledSessionByAccessCode,
@@ -8,7 +8,7 @@ import {
   isScheduledTimeReached,
   syncSessionsIfStale,
   unlockSessionForUser,
-} from '../services/chronicleStore.js'
+} from '../services/sessionsAndCatalogStore.js'
 import { errorPayload } from '../services/errors.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
 
