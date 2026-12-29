@@ -23,7 +23,6 @@ const SessionsPage = lazy(() => import('../pages/user/SessionsPage'))
 const DownloadsPage = lazy(() => import('../pages/user/DownloadsPage'))
 const ShopPage = lazy(() => import('../pages/user/ShopPage'))
 const GlossaryAndBestiaryPage = lazy(() => import('../pages/user/GlossaryAndBestiaryPage'))
-const BestiaryPage = lazy(() => import('../pages/user/BestiaryPage'))
 const CharacterHubPage = lazy(() => import('../pages/user/CharacterHubPage'))
 const PlayerCharactersPage = lazy(() => import('../pages/user/PlayerCharactersPage'))
 const VirtualTablePage = lazy(() => import('../pages/user/VirtualTablePage'))
@@ -34,7 +33,6 @@ const AdminSessionsPage = lazy(() => import('../pages/admin/AdminSessionsPage'))
 const AdminShopPage = lazy(() => import('../pages/admin/AdminShopPage'))
 const AdminGlossaryAndBestiaryPage = lazy(() => import('../pages/admin/AdminGlossaryAndBestiaryPage'))
 const AdminCompendiumPage = lazy(() => import('../pages/admin/AdminCompendiumPage'))
-const AdminBestiaryPage = lazy(() => import('../pages/admin/AdminBestiaryPage'))
 const AdminMesaPage = lazy(() => import('../pages/admin/AdminMesaPage'))
 const AdminRewardsPage = lazy(() => import('../pages/admin/AdminRewardsPage'))
 const AdminUsersPage = lazy(() => import('../pages/admin/AdminUsersPage'))
@@ -50,7 +48,6 @@ const PowersStepPage = lazy(() => import('../pages/characters/PowersStepPage'))
 const ReviewStepPage = lazy(() => import('../pages/characters/ReviewStepPage'))
 const SettingsPage = lazy(() => import('../pages/user/SettingsPage'))
 const FriendsPage = lazy(() => import('../pages/user/FriendsPage'))
-const AdminAchievementsPage = lazy(() => import('../pages/admin/AdminAchievementsPage'))
 const CodexHelpPage = lazy(() => import('../pages/public/CodexHelpPage'))
 const TermsPage = lazy(() => import('../pages/public/TermsPage'))
 const PrivacyPage = lazy(() => import('../pages/public/PrivacyPage'))
@@ -133,7 +130,7 @@ export function AppRouter() {
             <Route path="/user/downloads" element={<Lazy><DownloadsPage /></Lazy>} />
             <Route path="/user/shop" element={<Lazy><ShopPage /></Lazy>} />
             <Route path="/user/archive" element={<Lazy><GlossaryAndBestiaryPage /></Lazy>} />
-            <Route path="/user/bestiary" element={<Lazy><BestiaryPage /></Lazy>} />
+            <Route path="/user/bestiary" element={<Navigate to="/user/archive?section=bestiary" replace />} />
             <Route path="/user/settings" element={<Lazy><SettingsPage /></Lazy>} />
             <Route path="/user/notifications" element={<Navigate to="/user" replace />} />
             <Route path="/user/characters/new" element={<Navigate to="/user/characters/new/lineage" replace />} />
@@ -159,12 +156,12 @@ export function AppRouter() {
           <Route path="shop" element={<Lazy><AdminShopPage /></Lazy>} />
           <Route path="catalog" element={<Lazy><AdminGlossaryAndBestiaryPage /></Lazy>} />
           <Route path="reference" element={<Lazy><AdminCompendiumPage /></Lazy>} />
-          <Route path="bestiary" element={<Lazy><AdminBestiaryPage /></Lazy>} />
+          <Route path="bestiary" element={<Navigate to="/admin/catalog" replace />} />
           <Route path="mesa" element={<Lazy><AdminMesaPage /></Lazy>} />
           <Route path="mesa/:sessionId" element={<Lazy><AdminMesaPage /></Lazy>} />
           <Route path="rewards" element={<Lazy><AdminRewardsPage /></Lazy>} />
           <Route path="users" element={<Lazy><AdminUsersPage /></Lazy>} />
-          <Route path="achievements" element={<Lazy><AdminAchievementsPage /></Lazy>} />
+          <Route path="achievements" element={<Navigate to="/admin/profile#conquistas" replace />} />
           <Route path="downloads" element={<Lazy><AdminDownloadsPage /></Lazy>} />
           <Route path="profile" element={<Lazy><AdminProfilePage /></Lazy>} />
           <Route path="campaign" element={<Lazy><AdminCampaignPage /></Lazy>} />
