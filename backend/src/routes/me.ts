@@ -106,6 +106,7 @@ import {
 } from '../services/presencialResults.js'
 import {
   STARTING_CHARACTER_XP,
+  acknowledgeCharacterReviewNote,
   adjustCreatedSkillCharge,
   castCharacterRitual,
   collectProfileMediaUrls,
@@ -1961,6 +1962,20 @@ meRouter.post('/characters/:characterId/submit', async (req, res, next) => {
       href: '/admin/profile',
     }).catch(() => undefined)
     res.json(redactCharacterForPlayer(updated, req.user!.email))
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** Marca a nota do mestre (`reviewNote`) como visualizada pelo jogador, limpando-a do cabeçalho nas próximas visitas. */
+meRouter.post('/characters/:characterId/ack-review-note', async (req, res, next) => {
+  try {
+    const updated = await acknowledgeCharacterReviewNote(req.user!.email, req.params.characterId)
+    if (!updated) {
+      res.status(404).json(errorPayload('NOT_FOUND', 'Personagem não encontrado', { requestId: req.requestId }))
+      return
+    }
+    res.json({ ok: true, reviewNote: null })
   } catch (e) {
     next(e)
   }

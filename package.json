@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "description": "Plataforma VTT gótica medieval para As Crônicas de Beladona.",
   "engines": {
-    "node": ">=22 <25"
+    "node": ">=24 <25"
   },
   "scripts": {
     "dev": "npm run dev -w frontend",
@@ -17,6 +17,8 @@
     "verify:bundle": "node scripts/verify-git-clean.js --check-dist",
     "pack:clean": "node scripts/pack-clean.mjs",
     "verify:pdf": "node scripts/verify-a4-pdf-chromium.mjs",
+    "deps:clean": "npm ci && npm prune && npm cache clean --force",
+    "deps:update-clean": "npm update --workspaces --include-workspace-root && npm dedupe && npm prune && npm cache clean --force",
     "backup:export": "node scripts/backup-disaster.mjs export",
     "backup:decrypt": "node scripts/backup-disaster.mjs decrypt",
     "backup:check": "node scripts/backup-disaster.mjs check",
@@ -27,7 +29,7 @@
   "keywords": [],
   "author": "",
   "license": "MIT",
-  "type": "commonjs",
+  "type": "module",
   "private": true,
   "workspaces": [
     "frontend",

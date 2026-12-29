@@ -1658,6 +1658,11 @@ export const api = {
         ...(body?.note?.trim() ? { body: JSON.stringify({ note: body.note.trim() }) } : {}),
       },
     ),
+  ackCharacterReviewNote: (characterId: string) =>
+    request<{ ok: true; reviewNote: null }>(
+      `/api/v1/me/characters/${encodeURIComponent(characterId)}/ack-review-note`,
+      { method: 'POST' },
+    ),
   performSpeciesAction: (
     characterId: string,
     body: {

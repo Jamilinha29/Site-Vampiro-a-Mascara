@@ -3,10 +3,12 @@
  * Falha se arquivos sensíveis, backups ou segredos estiverem staged/tracked (ou no bundle compilado).
  * Uso: npm run verify:git | npm run verify:bundle
  */
-const { execSync } = require('node:child_process')
-const fs = require('node:fs')
-const path = require('node:path')
+import { execSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, '..')
 const checkDistRequired = process.argv.includes('--check-dist')
 

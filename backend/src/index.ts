@@ -1,7 +1,7 @@
 import './services/supabaseClient.js'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
-import rateLimit from 'express-rate-limit'
+import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import { errorHandler } from './middlewares/errorHandler.js'
 import { requestLogger } from './middlewares/requestLogger.js'
@@ -104,7 +104,7 @@ if (process.env.NODE_ENV !== 'test') {
     '/api/v1',
     rateLimit({
       windowMs: 60 * 1000,
-      max: 300,
+      limit: 300,
       standardHeaders: true,
       legacyHeaders: false,
     }),
@@ -128,7 +128,7 @@ app.use('/api/v1', (req: Request, res: Response, next: NextFunction) => {
       })
     })
 })
-app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, max: 100 }), authRouter)
+app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 }), authRouter)
 
 let readyInitialized = false
 let readyInFlight: Promise<void> | null = null

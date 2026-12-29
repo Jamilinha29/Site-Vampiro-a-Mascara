@@ -40,19 +40,23 @@ export default defineConfig(({ mode }) => {
     define,
     plugins: [react(), tailwindcss()],
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/@supabase/')) return 'vendor-supabase'
-            if (id.includes('node_modules/@tanstack/')) return 'vendor-query'
-            if (
-              id.includes('node_modules/react-dom/') ||
-              id.includes('node_modules/react-router') ||
-              id.includes('node_modules/react/')
-            ) {
-              return 'vendor-react'
-            }
-            return undefined
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-supabase',
+                test: /node_modules[\\/]@supabase[\\/]/,
+              },
+              {
+                name: 'vendor-query',
+                test: /node_modules[\\/]@tanstack[\\/]/,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](?:react-dom[\\/]|react-router|react[\\/])/,
+              },
+            ],
           },
         },
       },

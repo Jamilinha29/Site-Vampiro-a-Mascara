@@ -1433,11 +1433,11 @@ describe('frontend auth storage, progression, API error contract & modals (T21-T
     const slider = regContainer.querySelector('[data-auth-slider]') as HTMLElement | null
     expect(slider).not.toBeNull()
     expect(slider?.className).toContain('slide-panel-transition')
-    expect(slider?.style.transform).toBe('translate3d(-100%, 0, 0)')
+    expect(slider?.style.transform).toBe('translate3d(-100%, 0px, 0px)')
     fireEvent.click(screen.getByRole('button', { name: /Entrar$/i }))
-    expect(slider?.style.transform).toBe('translate3d(0%, 0, 0)')
+    expect(slider?.style.transform).toBe('translate3d(0%, 0px, 0px)')
     fireEvent.click(screen.getByRole('button', { name: /Criar conta/i }))
-    expect(slider?.style.transform).toBe('translate3d(-100%, 0, 0)')
+    expect(slider?.style.transform).toBe('translate3d(-100%, 0px, 0px)')
     cleanup()
 
     // 2) Wizard steps use single RPG names without dual "&" phrasing

@@ -1429,6 +1429,61 @@ function resolveSubclassDiceOverrideForCharacter(
     : null
 }
 
+function applyFullVitalsRestoreOnLevelUp(ch: ProfileCharacter, usesMana: boolean): void {
+  ch.hp = { current: ch.hp.max, max: ch.hp.max }
+  if (usesMana && ch.mana) {
+    ch.mana = { current: ch.mana.max, max: ch.mana.max }
+  }
+  if (ch.will) {
+    ch.will = { current: ch.will.max, max: ch.will.max }
+  }
+  if (ch.dreamEssence) {
+    ch.dreamEssence = { current: ch.dreamEssence.max, max: ch.dreamEssence.max }
+  }
+  if (ch.blood) {
+    ch.blood = { current: ch.blood.max, max: ch.blood.max }
+  }
+}
+
+function rollLevelGainVitals(
+  ch: ProfileCharacter,
+  levelsGained: number,
+): {
+  usesMana: boolean
+  hpGain: number
+  manaBonus: number
+  levelUpDetail: string | undefined
+} {
+  const usesMana =
+    !isVampireSpecies(ch.species) &&
+    (resolveSpeciesTraitRaceKey(ch.species) === 'feerico' ||
+      isMagicClassProfile(ch.characterClass, ch.subclass, ch.secondarySubclass))
+  const manaBonus = usesMana ? levelsGained * VITALS_PER_LEVEL : 0
+  let hpGain = levelsGained * VITALS_PER_LEVEL
+  let levelUpDetail: string | undefined
+
+  if (levelsGained > 0) {
+    const subOverride = resolveSubclassDiceOverrideForCharacter(ch.characterClass, ch.subclass)
+    const effectiveProfile = resolveEffectiveClassProfile(ch.characterClass, subOverride)
+    const hpDieLabel = effectiveProfile?.hpDie ?? ch.vitals?.hpDie ?? null
+    const hpSides = dieSidesFromNotation(hpDieLabel)
+    if (hpSides != null && (effectiveProfile != null || ch.vitals?.hpRoll != null)) {
+      const vigor = Math.max(0, Math.floor(ch.balanceStats?.vigor ?? 0))
+      const rolls: string[] = []
+      let rolledHpTotal = 0
+      for (let step = 0; step < levelsGained; step += 1) {
+        const dieRoll = randomInt(1, hpSides + 1)
+        rolledHpTotal += computeLevelUpHpGain(dieRoll, ch.balanceStats)
+        rolls.push(`${dieRoll}+${vigor}`)
+      }
+      hpGain = rolledHpTotal
+      levelUpDetail = `HP +${hpGain} — ${effectiveProfile?.hpDie ?? `1d${hpSides}`} + Vigor: ${rolls.join(', ')}`
+    }
+  }
+
+  return { usesMana, hpGain, manaBonus, levelUpDetail }
+}
+
 export async function applyCharacterXp(
   email: string,
   characterId: string,
@@ -1463,45 +1518,21 @@ export async function applyCharacterXp(
       toNext = 0
     }
 
-    const usesMana =
-      !isVampireSpecies(ch.species) &&
-      (resolveSpeciesTraitRaceKey(ch.species) === 'feerico' ||
-        isMagicClassProfile(ch.characterClass, ch.subclass, ch.secondarySubclass))
     const levelsGained = Math.max(0, level - previousLevel)
-    const manaBonus = usesMana ? levelsGained * VITALS_PER_LEVEL : 0
-    let hpGain = levelsGained * VITALS_PER_LEVEL
-    let levelUpDetail: string | undefined
+    const { usesMana, hpGain, manaBonus, levelUpDetail } = rollLevelGainVitals(ch, levelsGained)
 
-    if (levelsGained > 0) {
-      const subOverride = resolveSubclassDiceOverrideForCharacter(ch.characterClass, ch.subclass)
-      const effectiveProfile = resolveEffectiveClassProfile(ch.characterClass, subOverride)
-      const hpDieLabel = effectiveProfile?.hpDie ?? ch.vitals?.hpDie ?? null
-      const hpSides = dieSidesFromNotation(hpDieLabel)
-      if (hpSides != null && (effectiveProfile != null || ch.vitals?.hpRoll != null)) {
-        const vigor = Math.max(0, Math.floor(ch.balanceStats?.vigor ?? 0))
-        const rolls: string[] = []
-        let rolledHpTotal = 0
-        for (let step = 0; step < levelsGained; step += 1) {
-          const dieRoll = randomInt(1, hpSides + 1)
-          rolledHpTotal += computeLevelUpHpGain(dieRoll, ch.balanceStats)
-          rolls.push(`${dieRoll}+${vigor}`)
-        }
-        hpGain = rolledHpTotal
-        levelUpDetail = `HP +${hpGain} — ${effectiveProfile?.hpDie ?? `1d${hpSides}`} + Vigor: ${rolls.join(', ')}`
-      }
-    }
-
+    const nextHpMax = ch.hp.max + hpGain
     const hp = {
-      current: ch.hp.current + hpGain,
-      max: ch.hp.max + hpGain,
+      current: levelsGained > 0 ? nextHpMax : ch.hp.current,
+      max: nextHpMax,
     }
     const mana =
       usesMana && ch.mana
         ? {
-            current: ch.mana.current + manaBonus,
+            current: levelsGained > 0 ? ch.mana.max + manaBonus : ch.mana.current,
             max: ch.mana.max + manaBonus,
           }
-        : undefined
+        : ch.mana
 
     const nextRevision = (ch.sheetRevision ?? 0) + 1
     const xpHistoryEntry: CharacterHistoryEvent = {
@@ -1521,7 +1552,7 @@ export async function applyCharacterXp(
         level,
         at: xpHistoryEntry.at,
         hpGain: Math.trunc(hpGain),
-        ...(ch.mana ? { manaGain: Math.trunc(manaBonus) } : {}),
+        ...(usesMana && ch.mana ? { manaGain: Math.trunc(manaBonus) } : {}),
         note: levelUpDetail,
       })
     }
@@ -1550,6 +1581,9 @@ export async function applyCharacterXp(
       levelsGained > 0
         ? applyLevelUpRewardsToCharacter(baseUpdatedChar, previousLevel, level)
         : baseUpdatedChar
+    if (levelsGained > 0) {
+      applyFullVitalsRestoreOnLevelUp(updatedChar, usesMana)
+    }
     p.characters[idx] = updatedChar
     syncDerivedMetrics(p)
     await commitProfiles([p])
@@ -1656,6 +1690,19 @@ export async function reviewCharacter(
       after: note.trim() || undefined,
       characterId: ch.id,
     })
+    return ch
+  })
+}
+
+/** Limpa a nota transitória do mestre (`reviewNote`) assim que o jogador a visualiza na ficha. */
+export async function acknowledgeCharacterReviewNote(email: string, characterId: string) {
+  return runProfileMutation(async () => {
+    const p = getProfile(email)
+    const ch = p?.characters.find((item) => item.id === characterId)
+    if (!p || !ch) return null
+    if (!ch.reviewNote) return ch
+    ch.reviewNote = null
+    await commitProfiles([p])
     return ch
   })
 }
@@ -1815,7 +1862,7 @@ export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpda
       revision: ch.sheetRevision ?? 0,
     }
 
-    // Ajuste direto de nível (quando necessário para sincronizar a ficha presencial)
+    // Ajuste direto de nível: ao subir de nível aplica os mesmos cálculos e recompensas da subida por XP
     if (params.level !== undefined) {
       const levelCap = readRules().maxLevel || MAX_CHARACTER_LEVEL
       const nextLv = Math.max(MIN_CHARACTER_LEVEL, Math.min(levelCap, Math.trunc(Number(params.level))))
@@ -1830,15 +1877,53 @@ export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpda
           toNext: nextToNext,
           total: totalXp,
         }
-        const autoTiers = [1, 7, 14, 18]
-          .map((lvReq, idx) => (nextLv >= lvReq ? idx + 1 : 0))
-          .filter((tier) => tier > 0)
-        if (autoTiers.length > 0) {
-          ch.unlockedSpeciesTraitTiers = Array.from(
-            new Set([...(ch.unlockedSpeciesTraitTiers ?? []), ...autoTiers]),
-          ).sort((a, b) => a - b)
+
+        if (nextLv > prevLv) {
+          const levelsGained = nextLv - prevLv
+          const { usesMana, hpGain, manaBonus, levelUpDetail } = rollLevelGainVitals(ch, levelsGained)
+          const nextHpMax = ch.hp.max + hpGain
+          ch.hp = { current: nextHpMax, max: nextHpMax }
+          if (usesMana && ch.mana) {
+            const nextManaMax = ch.mana.max + manaBonus
+            ch.mana = { current: nextManaMax, max: nextManaMax }
+          }
+          ch.levelUpHistory = [
+            ...(ch.levelUpHistory ?? []),
+            {
+              level: nextLv,
+              at: new Date().toISOString(),
+              hpGain: Math.trunc(hpGain),
+              ...(usesMana && ch.mana ? { manaGain: Math.trunc(manaBonus) } : {}),
+              note: levelUpDetail,
+            },
+          ]
+          ch.lastRolledLevel = Math.max(ch.lastRolledLevel ?? prevLv, nextLv)
+          if (ch.schemaVersion && ch.schemaVersion >= CURRENT_CHARACTER_SCHEMA_VERSION) {
+            ch.pendingMigrationChoices = computePendingMigrationChoices({
+              level: nextLv,
+              subclass: ch.subclass,
+              identity: ch.identity,
+              createdSkills: ch.createdSkills,
+            })
+          }
+          const rewarded = applyLevelUpRewardsToCharacter(ch, prevLv, nextLv)
+          applyFullVitalsRestoreOnLevelUp(rewarded, usesMana)
+          ch.hp = rewarded.hp
+          if (rewarded.mana) ch.mana = rewarded.mana
+          if (rewarded.blood) ch.blood = rewarded.blood
+          if (rewarded.will) ch.will = rewarded.will
+          if (rewarded.dreamEssence) ch.dreamEssence = rewarded.dreamEssence
+          ch.vitals = rewarded.vitals
+          ch.claimedRewardLevels = rewarded.claimedRewardLevels
+          ch.unlockedSpeciesTraitTiers = rewarded.unlockedSpeciesTraitTiers
+          ch.pendingRewards = rewarded.pendingRewards
+          ch.history = rewarded.history
+          summary.push(
+            `Nível: ${prevLv} → ${nextLv}${levelUpDetail ? ` (${levelUpDetail}; vitais restaurados e recompensas liberadas)` : ' (vitais restaurados e recompensas liberadas)'}`,
+          )
+        } else {
+          summary.push(`Nível: ${prevLv} → ${nextLv}`)
         }
-        summary.push(`Nível: ${prevLv} → ${nextLv}`)
       }
     }
 
@@ -1850,6 +1935,9 @@ export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpda
         if (nextSub !== (ch.subclass ?? null)) {
           ch.subclass = nextSub
           subNotes.push(`Subclasse I: ${nextSub ?? 'removida'}`)
+          if (nextSub && ch.pendingRewards?.pendingPrimarySubclass) {
+            ch.pendingRewards = { ...ch.pendingRewards, pendingPrimarySubclass: false }
+          }
         }
       }
       if (params.secondarySubclass !== undefined) {
@@ -1857,6 +1945,9 @@ export async function applyMasterDirectSheetUpdate(params: MasterDirectSheetUpda
         if (nextSub2 !== (ch.secondarySubclass ?? null)) {
           ch.secondarySubclass = nextSub2
           subNotes.push(`Subclasse II: ${nextSub2 ?? 'removida'}`)
+          if (nextSub2 && ch.pendingRewards?.pendingSecondarySubclass) {
+            ch.pendingRewards = { ...ch.pendingRewards, pendingSecondarySubclass: false }
+          }
         }
       }
       ch.subclasses = {

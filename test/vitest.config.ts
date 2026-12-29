@@ -25,7 +25,6 @@ export default defineConfig({
       },
       {
         plugins: [react(), tailwindcss()] as ViteUserConfig['plugins'],
-        esbuild: { jsx: 'automatic' },
         test: {
           name: 'frontend',
           root: repoRoot,

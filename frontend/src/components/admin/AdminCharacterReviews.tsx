@@ -659,12 +659,27 @@ function MasterSheetUpdateModal({
                 <p className="rounded border border-secondary/40 bg-secondary/10 px-2.5 py-1.5 text-[11px] text-secondary">
                   Prévia linear (+25/nível): Nv. <strong>{xpPreview.level}</strong> ·{' '}
                   {xpPreview.current} / {xpPreview.toNext} XP
+                  {xpPreview.level > row.level
+                    ? ' · restaura HP/Mana/vitais ao máximo e libera recompensas de nível'
+                    : ''}
                 </p>
-              ) : (
-                <p className="text-[11px] text-on-surface-variant">
-                  Deixe XP em 0 e Nível atual para manter inalterados.
-                </p>
-              )}
+              ) : (() => {
+                const rawLv = Number(directLevel)
+                const nextDirect =
+                  directLevel.trim() !== '' && Number.isFinite(rawLv)
+                    ? Math.max(0, Math.min(MAX_CHARACTER_LEVEL, Math.floor(rawLv)))
+                    : row.level
+                return nextDirect > row.level ? (
+                  <p className="rounded border border-secondary/40 bg-secondary/10 px-2.5 py-1.5 text-[11px] text-secondary">
+                    Subida direta: Nv. {row.level} → <strong>{nextDirect}</strong> · rola HP/Mana da classe,
+                    restaura vitais ao máximo e libera recompensas da tabela de nível.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-on-surface-variant">
+                    Deixe XP em 0 e Nível atual para manter inalterados.
+                  </p>
+                )
+              })()}
             </div>
           </section>
 

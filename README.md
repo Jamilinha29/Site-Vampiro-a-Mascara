@@ -4,8 +4,8 @@
 
 [![Aplicação Online](https://img.shields.io/badge/Demo-Vercel-000000?style=flat-square&logo=vercel)](https://site-vampiro-a-mascara.vercel.app)
 [![React 19](https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5%2F7-3178c6?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
-[![Express](https://img.shields.io/badge/Express-4-303030?style=flat-square&logo=express)](https://expressjs.com)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
+[![Express](https://img.shields.io/badge/Express-5-303030?style=flat-square&logo=express)](https://expressjs.com)
 [![Supabase](https://img.shields.io/badge/Supabase-Auth%20%7C%20DB%20%7C%20Storage-3ecf8e?style=flat-square&logo=supabase)](https://supabase.com)
 [![CI](https://github.com/Jamilinha29/Site-Vampiro-a-Mascara/actions/workflows/ci.yml/badge.svg)](https://github.com/Jamilinha29/Site-Vampiro-a-Mascara/actions/workflows/ci.yml)
 [![Licença MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -51,8 +51,8 @@ Browser (React 19 + Vite) ──► /api/v1/* (Express :4000 / Vercel Serverless
 
 | Camada | Tecnologias |
 | :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router 7, TanStack Query v5, Zustand, Zod |
-| **Backend** | Node.js 22, Express 4, TypeScript (`tsx` / `tsc`), Helmet, CORS, `express-rate-limit` |
+| **Frontend** | React 19, TypeScript 7, Vite 8, Tailwind CSS v4, React Router 7, TanStack Query v5, Zustand |
+| **Backend** | Node.js 24, Express 5, TypeScript 7 (`tsx` / `tsc`), Zod, Helmet, CORS, `express-rate-limit` |
 | **Dados & Cloud** | Supabase (PostgreSQL, Auth, Storage), Resend, Vercel (SPA + Serverless) |
 | **Qualidade & Infra** | Vitest (suíte unificada backend + frontend), Supertest, Oxlint (0 warnings), validação PDF em Chromium (`verify:pdf`), empacotamento limpo (`pack:clean`), Docker Compose (`dev` / `prod` / `test`), GitHub Actions |
 
@@ -77,7 +77,7 @@ Site-Vampiro-a-Mascara/
 
 ## Como executar localmente
 
-**Pré-requisitos:** Node.js `22.x` (`>=22 <25`), npm e projeto Supabase *(opcional em dev local via `ALLOW_DEV_AUTH=true`)*.
+**Pré-requisitos:** Node.js `24.x` (`>=24 <25`), npm e projeto Supabase *(opcional em dev local via `ALLOW_DEV_AUTH=true`)*.
 
 ```bash
 # 1. Clonar o repositório e instalar dependências (npm workspaces)

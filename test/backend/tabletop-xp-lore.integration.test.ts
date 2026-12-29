@@ -623,4 +623,79 @@ describe('Blocos 3, 4 e 5 — Curva Linear de XP, Limites de Lore e Atualizaçã
       .send({ note: 'Tentativa em personagem morto' })
     expect(deceasedRes.status).toBe(409)
   })
+
+  it('Level-up por XP e por ajuste direto de nível restauram vitais ao máximo, aplicam recompensas da tabela e ack-review-note limpa a nota do mestre', async () => {
+    // 1. Subida de nível por XP: personagem ferido e com Mana/Vontade/Essência gastos recebe restauração total + ganhos de nível
+    const fae = await upsertCharacter(PLAYER_EMAIL, {
+      name: 'Sylphira Ferida',
+      species: 'Outras espécies · Feérico · Fada do Outro Lado',
+      characterClass: 'Arcanista',
+      level: 0,
+      approval: 'approved',
+      isPrimary: true,
+      hp: { current: 2, max: 12 },
+      mana: { current: 1, max: 10 },
+      will: { current: 1, max: 5 },
+      dreamEssence: { current: 2, max: 10 },
+      xp: { current: 0, toNext: 25, total: 0 },
+      balanceStats: { vigor: 2, inteligencia: 3 },
+      vitals: { hpDie: '1d8', hpRoll: 6, manaDie: '1d10', manaRoll: 7, locked: true },
+    })
+    await requestFriend(NARRATOR_EMAIL, PLAYER_EMAIL, true)
+
+    // 75 XP no nível 0 -> sobe Nv. 0 -> 1 (25) -> 2 (50) = Nv. 2 com 0 / 75 XP
+    const xpLevelRes = await request(app)
+      .post(`/api/v1/admin/chronicle/characters/${encodeURIComponent(PLAYER_EMAIL)}/${fae.id}/apply-sheet-update`)
+      .set('Authorization', narratorToken)
+      .send({ xpGain: 75, note: 'Parabéns pela sessão presencial!' })
+    expect(xpLevelRes.status).toBe(200)
+    const afterXp = xpLevelRes.body.character
+    expect(afterXp.level).toBe(2)
+    expect(afterXp.hp.max).toBeGreaterThan(12)
+    expect(afterXp.hp.current).toBe(afterXp.hp.max) // Restauração total de HP!
+    expect(afterXp.mana.max).toBeGreaterThan(10)
+    expect(afterXp.mana.current).toBe(afterXp.mana.max) // Restauração total de Mana/Glamour!
+    expect(afterXp.will.current).toBe(afterXp.will.max) // Restauração total de Força de Vontade!
+    expect(afterXp.dreamEssence.current).toBe(afterXp.dreamEssence.max) // Restauração total de Essência!
+    expect(afterXp.pendingRewards.aptitudePoints).toBe(1) // Nv. 1 ímpar => +1 Aptidão
+    expect(afterXp.unlockedSpeciesTraitTiers).toContain(1) // Nv. 1 => Traço Grau 1
+    expect(afterXp.reviewNote).toBe('Parabéns pela sessão presencial!')
+
+    // 2. Jogador visualiza a ficha -> POST /me/characters/:id/ack-review-note limpa a nota do mestre
+    const ackRes = await request(app)
+      .post(`/api/v1/me/characters/${fae.id}/ack-review-note`)
+      .set('Authorization', playerToken)
+    expect(ackRes.status).toBe(200)
+    expect(ackRes.body).toEqual({ ok: true, reviewNote: null })
+    expect(getCharacter(PLAYER_EMAIL, fae.id)?.reviewNote).toBeNull()
+
+    // 3. Ajuste direto de nível (sem XP): Nv. 2 -> Nv. 5 com personagem novamente ferido também aplica HP/Mana, restauração total e recompensas (Nv. 3 = +1 Apt +1 Atr; Nv. 5 = +1 Apt + 1ª Subclasse)
+    await upsertCharacter(PLAYER_EMAIL, {
+      ...getCharacter(PLAYER_EMAIL, fae.id)!,
+      id: fae.id,
+      hp: { current: 3, max: afterXp.hp.max },
+      mana: { current: 2, max: afterXp.mana.max },
+      will: { current: 1, max: afterXp.will.max },
+      dreamEssence: { current: 1, max: afterXp.dreamEssence.max },
+    })
+    const directRes = await request(app)
+      .post(`/api/v1/admin/chronicle/characters/${encodeURIComponent(PLAYER_EMAIL)}/${fae.id}/apply-sheet-update`)
+      .set('Authorization', narratorToken)
+      .send({ level: 5 })
+    expect(directRes.status).toBe(200)
+    const afterDirect = directRes.body.character
+    expect(afterDirect.level).toBe(5)
+    expect(afterDirect.xp.toNext).toBe(150) // (5 + 1) * 25
+    expect(afterDirect.hp.max).toBeGreaterThan(afterXp.hp.max)
+    expect(afterDirect.hp.current).toBe(afterDirect.hp.max) // Restauração total de HP!
+    expect(afterDirect.mana.max).toBeGreaterThan(afterXp.mana.max)
+    expect(afterDirect.mana.current).toBe(afterDirect.mana.max) // Restauração total de Mana!
+    expect(afterDirect.will.current).toBe(afterDirect.will.max) // Restauração total de Vontade!
+    expect(afterDirect.dreamEssence.current).toBe(afterDirect.dreamEssence.max) // Restauração total de Essência!
+    // Recompensas acumuladas dos níveis 1, 3 e 5 (sem duplicar Nv. 1 já resgatado!): 3 aptidões + 1 atributo (Nv. 3) + 1ª subclasse (Nv. 5)
+    expect(afterDirect.pendingRewards.aptitudePoints).toBe(3)
+    expect(afterDirect.pendingRewards.attributePoints).toBe(1)
+    expect(afterDirect.pendingRewards.pendingPrimarySubclass).toBe(true)
+    expect(afterDirect.claimedRewardLevels).toEqual([1, 2, 3, 4, 5])
+  })
 })

@@ -144,6 +144,34 @@ export default function CharacterHubPage() {
   })
   const character = profile?.characters.find((c) => c.id === characterId)
   const portrait = useCharacterPortraitEditor(characterId)
+  const [dismissedReviewKey, setDismissedReviewKey] = useState<string | null>(null)
+  const ackedReviewKeyRef = useRef<string | null>(null)
+  const activeReviewNoteKey = character?.reviewNote ? `${character.id}:${character.reviewNote}` : null
+  const showReviewNote = Boolean(activeReviewNoteKey && dismissedReviewKey !== activeReviewNoteKey)
+
+  useEffect(() => {
+    if (!character || !activeReviewNoteKey) return
+    const charId = character.id
+    const shownNote = character.reviewNote
+    if (ackedReviewKeyRef.current !== activeReviewNoteKey) {
+      ackedReviewKeyRef.current = activeReviewNoteKey
+      void Promise.resolve(api.ackCharacterReviewNote?.(charId)).catch(() => undefined)
+    }
+    return () => {
+      qc.setQueryData<import('../../types/profile').UserProfile | undefined>(
+        playerQueryKeys.profile,
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                characters: prev.characters.map((c) =>
+                  c.id === charId && c.reviewNote === shownNote ? { ...c, reviewNote: null } : c,
+                ),
+              }
+            : prev,
+      )
+    }
+  }, [character, activeReviewNoteKey, qc])
 
   const [draft, setDraft] = useState({
     name: '',
@@ -394,8 +422,33 @@ export default function CharacterHubPage() {
                 ) : null}
               </div>
               <h1 className="font-headline-lg text-2xl text-on-surface">{character.name}</h1>
-              {character.reviewNote ? (
-                <p className="mt-1 text-sm text-secondary">Mestre: {character.reviewNote}</p>
+              {showReviewNote && character.reviewNote ? (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded border border-secondary/35 bg-secondary/10 px-2.5 py-1.5 text-sm text-secondary">
+                  <span>
+                    <strong>Mestre:</strong> {character.reviewNote}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-xs font-semibold underline hover:text-on-surface"
+                    onClick={() => {
+                      setDismissedReviewKey(activeReviewNoteKey)
+                      qc.setQueryData<import('../../types/profile').UserProfile | undefined>(
+                        playerQueryKeys.profile,
+                        (prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                characters: prev.characters.map((c) =>
+                                  c.id === character.id ? { ...c, reviewNote: null } : c,
+                                ),
+                              }
+                            : prev,
+                      )
+                    }}
+                  >
+                    Ciente
+                  </button>
+                </div>
               ) : null}
               {character.approval === 'submitted' ? (
                 <p className="mt-1 rounded border border-secondary/35 bg-secondary/10 px-2.5 py-1 text-xs text-secondary">
