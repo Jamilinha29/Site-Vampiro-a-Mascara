@@ -135,10 +135,12 @@ export default function AdminDashboardPage() {
  <p className="mt-1 text-xs text-on-surface-variant sm:text-sm">
  Mesma fonte de agenda para calendário e lista, atividade recente e distribuição de personagens.
  </p>
- <div className="mt-3 grid auto-rows-fr grid-cols-1 gap-3 lg:grid-cols-3">
+ <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
  <AdminSessionCalendar sessions={scheduled} />
  <AdminLineChart series={lineSeries} />
+ <div className="lg:col-span-2">
  <AdminCharacterPieChart series={playerCharacterSeries} />
+ </div>
  </div>
  </section>
 

@@ -11,6 +11,8 @@ import {
 } from '../../frontend/src/components/characters/CharacterPrintSheet'
 import { resolvePrintSpeciesBanner } from '../../frontend/src/components/characters/downloadCharacterSheet'
 import { CloseEncounterModal } from '../../frontend/src/components/admin/CloseEncounterModal'
+import { AdminCharacterPieChart } from '../../frontend/src/components/admin/AdminCharacterPieChart'
+import { AdminCharacterReviews } from '../../frontend/src/components/admin/AdminCharacterReviews'
 import { SessionInGameDrawers } from '../../frontend/src/components/session/SessionInGameDrawers'
 import { ToastProvider } from '../../frontend/src/components/ui/ToastProvider'
 import DashboardPage from '../../frontend/src/pages/user/DashboardPage'
@@ -330,5 +332,83 @@ describe('Fase 6 — Ficha A4/PDF, CSS/Contraste, Acessibilidade de Modais e Bot
     const resumosLink = screen.getByRole('link', { name: /Resumos/i })
     expect(resumosLink.getAttribute('href')).toBe('/admin/sessions?tab=history')
     expect(screen.queryByText(/Ir para sessões/i)).toBeNull()
+  })
+
+  it('AdminCharacterPieChart exibe todos os 11 cadastrados com cores inline reais e identifica os 3 sem ficha; AdminCharacterReviews mostra apenas solicitações enviadas/pendentes', async () => {
+    const elevenPlayers = [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `1000000${i + 1}`,
+        label: `Jogador ${i + 1}`,
+        count: (i % 3) + 1,
+      })),
+      { id: '10000009', label: 'SemFicha Um', count: 0 },
+      { id: '10000010', label: 'SemFicha Dois', count: 0 },
+      { id: '10000011', label: 'SemFicha Três', count: 0 },
+    ]
+    const { container } = render(<AdminCharacterPieChart series={elevenPlayers} />)
+    expect(container.textContent).toContain('11 cadastrados')
+    expect(container.textContent).toContain('8 com ficha')
+    expect(container.textContent).toContain('3 sem ficha')
+    expect(screen.getByText('SemFicha Um')).toBeTruthy()
+    expect(screen.getByText('SemFicha Dois')).toBeTruthy()
+    expect(screen.getByText('SemFicha Três')).toBeTruthy()
+    // Bolinhas coloridas inline (sem classe dinâmica perdida pelo Tailwind v4)
+    const coloredDots = container.querySelectorAll('li span[style*="background-color"]')
+    expect(coloredDots.length).toBe(8)
+    cleanup()
+
+    // AdminCharacterReviews: oculta draft não enviado e approved já resolvido, mantendo apenas submitted
+    vi.spyOn(api, 'adminListCharacterReviews').mockResolvedValue([
+      {
+        playerId: '111',
+        displayName: 'Jogadora A',
+        characterId: 'ch-draft',
+        name: 'Rascunho Oculto',
+        species: 'Mortal',
+        level: 0,
+        hp: { current: 10, max: 10 },
+        approval: 'draft',
+        reviewNote: null,
+      },
+      {
+        playerId: '222',
+        displayName: 'Jogadora B',
+        characterId: 'ch-approved',
+        name: 'Caso Resolvido',
+        species: 'Vampiro',
+        level: 2,
+        hp: { current: 16, max: 16 },
+        approval: 'approved',
+        reviewNote: null,
+      },
+      {
+        playerId: '333',
+        displayName: 'Jogadora C',
+        characterId: 'ch-submitted',
+        name: 'Solicitado Presencial',
+        species: 'Mortal',
+        level: 1,
+        hp: { current: 12, max: 12 },
+        approval: 'submitted',
+        pendingUpdateRequest: 'Ganhei 25 XP na sessão presencial',
+        reviewNote: null,
+      },
+    ])
+
+    const qcReviews = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qcReviews}>
+          <ToastProvider>
+            <AdminCharacterReviews />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Solicitado Presencial')).toBeTruthy()
+    expect(screen.queryByText('Rascunho Oculto')).toBeNull()
+    expect(screen.queryByText('Caso Resolvido')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Todas/i })).toBeNull()
   })
 })

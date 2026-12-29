@@ -2058,7 +2058,7 @@ export function AdminCharacterReviews() {
   const { push } = useToast()
   const queryClient = useQueryClient()
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const [filter, setFilter] = useState<'all' | 'pending' | 'rule'>('all')
+  const [filter, setFilter] = useState<'pending' | 'rule'>('pending')
   const [updatingRow, setUpdatingRow] = useState<ReviewRow | null>(null)
   const { data = [], isLoading } = useQuery({
     queryKey: ['admin-character-reviews'],
@@ -2072,18 +2072,18 @@ export function AdminCharacterReviews() {
       void queryClient.invalidateQueries({ queryKey: adminQueryKeys.playerCharacters })
       void queryClient.invalidateQueries({ queryKey: playerQueryKeys.profile })
       void queryClient.invalidateQueries({ queryKey: playerQueryKeys.dashboard })
-      push(input.status === 'approved' ? 'Ficha aprovada.' : 'Pedido de ajuste enviado.', 'success')
+      push(input.status === 'approved' ? 'Ficha aprovada e removida da fila pendente.' : 'Pedido de ajuste enviado.', 'success')
     },
     onError: (err: Error) => push(err.message || 'Não foi possível revisar a ficha.', 'error'),
   })
 
-  const pending = data.filter((row) => row.approval === 'submitted' || row.approval === 'changes')
-  const ruleFlagged = data.filter((row) => Boolean(row.needsRuleReview))
-  const filtered = data.filter((row) => {
-    if (filter === 'pending') return row.approval === 'submitted' || row.approval === 'changes'
-    if (filter === 'rule') return Boolean(row.needsRuleReview)
-    return true
-  })
+  // Exibe exclusivamente fichas solicitadas/pendentes ou marcadas para revisão de regra;
+  // rascunhos não enviados e casos já resolvidos (approved) não permanecem na fila.
+  const pending = data.filter(
+    (row) => !row.deceased && (row.approval === 'submitted' || row.approval === 'changes'),
+  )
+  const ruleFlagged = data.filter((row) => !row.deceased && Boolean(row.needsRuleReview))
+  const filtered = filter === 'rule' ? ruleFlagged : pending
 
   return (
     <section className="admin-form-panel flex h-full flex-col">
@@ -2091,7 +2091,6 @@ export function AdminCharacterReviews() {
         <h2 className="font-label-sm text-xs text-secondary uppercase">Fichas enviadas</h2>
         <div className="flex flex-wrap gap-1">
           {[
-            { id: 'all' as const, label: `Todas (${data.length})` },
             { id: 'pending' as const, label: `Pendentes (${pending.length})` },
             { id: 'rule' as const, label: `Revisão de regra (${ruleFlagged.length})` },
           ].map((tab) => (
@@ -2107,9 +2106,11 @@ export function AdminCharacterReviews() {
         </div>
       </div>
       <p className="text-sm text-on-surface-variant">
-        {pending.length === 0
-          ? 'Nenhuma ficha esperando decisão.'
-          : `${pending.length} ${pending.length === 1 ? 'ficha ainda pede' : 'fichas ainda pedem'} uma decisão.`}
+        {filtered.length === 0
+          ? filter === 'rule'
+            ? 'Nenhuma ficha marcada para revisão de regra.'
+            : 'Nenhuma solicitação pendente. As fichas aparecem aqui somente quando o jogador solicita atualização e saem assim que o caso é resolvido.'
+          : `${filtered.length} ${filtered.length === 1 ? 'solicitação aguardando' : 'solicitações aguardando'} ação do mestre.`}
       </p>
       {isLoading ? <p className="mt-2 text-sm text-on-surface-variant">Carregando fichas…</p> : null}
       <ul className="mt-2 max-h-96 flex-1 space-y-3 overflow-y-auto">

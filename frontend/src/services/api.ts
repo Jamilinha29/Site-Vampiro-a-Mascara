@@ -2525,7 +2525,9 @@ export const api = {
     ),
   adminSessionLineSeries: () => request<{ label: string; count: number }[]>('/api/v1/admin/chronicle/analytics/session-line'),
   adminPlayerCharacterSeries: () =>
-    request<{ label: string; count: number }[]>('/api/v1/admin/chronicle/analytics/player-characters'),
+    request<{ id?: string; label: string; handle?: string; count: number }[]>(
+      '/api/v1/admin/chronicle/analytics/player-characters',
+    ),
   adminMesaActivityStats: () =>
     request<{
       openMesas: number

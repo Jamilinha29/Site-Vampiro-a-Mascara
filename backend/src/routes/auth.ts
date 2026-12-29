@@ -10,7 +10,9 @@ import {
 import {
   CURRENT_TERMS_VERSION,
   ensureProfile,
+  isDisplayNameTaken,
   recordRegistrationConsent,
+  syncProfilesIfStale,
 } from '../services/profileStore.js'
 import { checkSharedRateLimit, resetSharedRateLimit } from '../services/rateLimitStore.js'
 import {
@@ -171,16 +173,28 @@ authRouter.post('/register', async (req, res, next) => {
       )
       return
     }
+    await syncProfilesIfStale({ fresh: true }).catch(() => undefined)
+    const cleanDisplayName = body.displayName.trim().replace(/\s+/g, ' ')
+    if (isDisplayNameTaken(cleanDisplayName, body.email)) {
+      res.status(409).json(
+        errorPayload(
+          'CONFLICT',
+          `Já existe uma conta cadastrada com o nome "${cleanDisplayName}". Escolha outro nome (por exemplo, "${cleanDisplayName}1").`,
+          { requestId: req.requestId },
+        ),
+      )
+      return
+    }
     const consentPayload = {
       termsAcceptedAt: new Date().toISOString(),
       termsVersion: CURRENT_TERMS_VERSION,
       marketingOptIn: Boolean(body.marketingOptIn),
     }
     if (isSupabaseAuthConfigured()) {
-      const result = await registerWithSupabase(body.email, body.password, body.displayName)
+      const result = await registerWithSupabase(body.email, body.password, cleanDisplayName)
       if (!result.ok) {
         if (result.pendingConfirmation) {
-          await ensureProfile(body.email, body.displayName, 'player')
+          await ensureProfile(body.email, cleanDisplayName, 'player')
           await recordRegistrationConsent(body.email, consentPayload).catch(() => undefined)
         }
         const status = result.pendingConfirmation ? 202 : 400
@@ -195,8 +209,8 @@ authRouter.post('/register', async (req, res, next) => {
       res.status(201).json(result.session)
       return
     }
-    const session = devLogin(body.email, body.displayName)
-    const ensured = await ensureProfile(session.email, session.displayName)
+    const session = devLogin(body.email, cleanDisplayName)
+    const ensured = await ensureProfile(session.email, cleanDisplayName)
     await recordRegistrationConsent(session.email, consentPayload)
     res.status(201).json({ ...session, displayName: ensured.displayName || session.displayName })
   } catch (e) {

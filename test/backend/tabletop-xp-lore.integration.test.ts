@@ -28,6 +28,7 @@ import {
 import { listOperationsFor, resetOperationsForTests } from '../../backend/src/services/operationLog.js'
 import {
   applyCharacterXp,
+  ensureProfile,
   getCharacter,
   listCharacterRevisions,
   resetProfilesForTests,
@@ -697,5 +698,92 @@ describe('Blocos 3, 4 e 5 — Curva Linear de XP, Limites de Lore e Atualizaçã
     expect(afterDirect.pendingRewards.attributePoints).toBe(1)
     expect(afterDirect.pendingRewards.pendingPrimarySubclass).toBe(true)
     expect(afterDirect.claimedRewardLevels).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('Unicidade case-insensitive de displayName (bloqueia Jamili/jamili duplicado, permite jamili1/jamili2) e gráfico ADM inclui todos os cadastrados (inclusive com 0 fichas)', async () => {
+    const adminToken = `Bearer ${signDevToken('admin@ci.local', 'Mestre Supremo', 'admin').accessToken}`
+
+    // 1. Primeiro cadastro "Jamili" aceito
+    const reg1 = await request(app).post('/api/v1/auth/register').send({
+      displayName: 'Jamili',
+      email: 'jamili.a@ci.local',
+      password: 'SenhaForte123',
+      termsAccepted: true,
+    })
+    expect(reg1.status).toBe(201)
+
+    // 2. Tentativas duplicadas variando maiúsculas/minúsculas/espaços são bloqueadas com 409
+    for (const dupName of ['jamili', 'JAMILI', '  Jamili  ']) {
+      const dupRes = await request(app).post('/api/v1/auth/register').send({
+        displayName: dupName,
+        email: `dup.${dupName.trim().toLowerCase()}@ci.local`,
+        password: 'SenhaForte123',
+        termsAccepted: true,
+      })
+      expect(dupRes.status).toBe(409)
+    }
+
+    // 3. Variantes com sufixo numérico (jamili1, Jamili2) são permitidas normalmente
+    const reg2 = await request(app).post('/api/v1/auth/register').send({
+      displayName: 'jamili1',
+      email: 'jamili.b@ci.local',
+      password: 'SenhaForte123',
+      termsAccepted: true,
+    })
+    expect(reg2.status).toBe(201)
+
+    const reg3 = await request(app).post('/api/v1/auth/register').send({
+      displayName: 'Jamili2',
+      email: 'jamili.c@ci.local',
+      password: 'SenhaForte123',
+      termsAccepted: true,
+    })
+    expect(reg3.status).toBe(201)
+
+    // 4. Edição de perfil também bloqueia colisão case-insensitive, mas permite a própria conta mudar capitalização
+    const tokB = `Bearer ${signDevToken('jamili.b@ci.local', 'jamili1', 'player').accessToken}`
+    const renameCollision = await request(app)
+      .patch('/api/v1/me/profile/settings')
+      .set('Authorization', tokB)
+      .send({ displayName: 'JAMILI' })
+    expect(renameCollision.status).toBe(409)
+
+    const renameSelfCase = await request(app)
+      .patch('/api/v1/me/profile/settings')
+      .set('Authorization', tokB)
+      .send({ displayName: 'Jamili1' })
+    expect(renameSelfCase.status).toBe(200)
+    expect(renameSelfCase.body.displayName).toBe('Jamili1')
+
+    // 5. Auto-provisionamento (ex.: OAuth) desambigua automaticamente sem duplicar
+    const oauthProfile = await ensureProfile('jamili.oauth@ci.local', 'Jamili', 'player')
+    expect(oauthProfile.displayName).toBe('Jamili3')
+
+    // 6. Gráfico de pizza do ADM inclui TODOS os 4 jogadores cadastrados (2 com ficha + 2 sem ficha)
+    await upsertCharacter('jamili.a@ci.local', {
+      name: 'Vampira A',
+      species: 'Vampiro',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 14, max: 14 },
+    })
+    await upsertCharacter('jamili.b@ci.local', {
+      name: 'Caçadora B',
+      species: 'Mortal',
+      level: 1,
+      isPrimary: true,
+      hp: { current: 14, max: 14 },
+    })
+
+    const pieRes = await request(app)
+      .get('/api/v1/admin/chronicle/analytics/player-characters')
+      .set('Authorization', adminToken)
+    expect(pieRes.status).toBe(200)
+    expect(pieRes.body).toHaveLength(4)
+    const names = pieRes.body.map((r: { label: string }) => r.label)
+    expect(names).toEqual(expect.arrayContaining(['Jamili', 'Jamili1', 'Jamili2', 'Jamili3']))
+    const zeroRows = pieRes.body.filter((r: { count: number }) => r.count === 0)
+    expect(zeroRows).toHaveLength(2)
+    expect(pieRes.body.every((r: { id?: string }) => Boolean(r.id))).toBe(true)
   })
 })

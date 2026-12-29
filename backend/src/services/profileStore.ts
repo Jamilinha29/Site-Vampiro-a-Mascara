@@ -690,6 +690,35 @@ export async function hydrateProfiles() {
         profiles.set(profile.email, normalized)
       }
     }
+    // Saneamento determinístico de nomes duplicados (case-insensitive) em contas legadas:
+    // o cadastro mais antigo preserva o nome original; os seguintes recebem sufixo numérico (ex.: jamili1, jamili2).
+    const ordered = [...profiles.values()].sort(
+      (a, b) => (a.memberSince || '').localeCompare(b.memberSince || '') || a.email.localeCompare(b.email),
+    )
+    const usedNameKeys = new Set<string>()
+    const renamedProfiles: UserProfile[] = []
+    for (const prof of ordered) {
+      const base = (prof.displayName || '').trim().replace(/\s+/g, ' ').slice(0, 80) || 'Cainita'
+      const key = normalizeDisplayNameKey(base)
+      if (!usedNameKeys.has(key)) {
+        usedNameKeys.add(key)
+        continue
+      }
+      for (let n = 1; n <= 9999; n += 1) {
+        const suffix = String(n)
+        const candidate = `${base.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+        const candKey = normalizeDisplayNameKey(candidate)
+        if (!usedNameKeys.has(candKey)) {
+          prof.displayName = candidate
+          usedNameKeys.add(candKey)
+          renamedProfiles.push(prof)
+          break
+        }
+      }
+    }
+    if (renamedProfiles.length > 0 && process.env.NODE_ENV !== 'test') {
+      void commitProfiles(renamedProfiles).catch(() => undefined)
+    }
   }
   if (revDoc && Array.isArray(revDoc.body)) {
     revisionsByChar.clear()
@@ -790,6 +819,32 @@ async function runProfileMutation<T>(fn: () => Promise<T> | T): Promise<T> {
   })
 }
 
+export function normalizeDisplayNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR')
+}
+
+export function isDisplayNameTaken(displayName: string, excludeEmail?: string): boolean {
+  const target = normalizeDisplayNameKey(displayName)
+  if (!target) return false
+  const excludeKey = excludeEmail?.trim().toLowerCase()
+  for (const p of profiles.values()) {
+    if (excludeKey && p.email.trim().toLowerCase() === excludeKey) continue
+    if (normalizeDisplayNameKey(p.displayName) === target) return true
+  }
+  return false
+}
+
+export function resolveUniqueDisplayName(desiredName: string, excludeEmail?: string): string {
+  const base = desiredName.trim().replace(/\s+/g, ' ').slice(0, 80) || 'Cainita'
+  if (!isDisplayNameTaken(base, excludeEmail)) return base
+  for (let n = 1; n <= 9999; n += 1) {
+    const suffix = String(n)
+    const candidate = `${base.slice(0, Math.max(1, 80 - suffix.length))}${suffix}`
+    if (!isDisplayNameTaken(candidate, excludeEmail)) return candidate
+  }
+  return `${base.slice(0, 72)}${Date.now().toString().slice(-6)}`
+}
+
 export async function ensureProfile(
   email: string,
   displayName: string,
@@ -806,7 +861,7 @@ export async function ensureProfile(
       p.preferences = { ...defaultPreferences(), ...p.preferences }
       p.publicId = resolveNumericPublicId(p.email, p.publicId)
       if (!p.displayName?.trim() && displayName.trim()) {
-        p.displayName = displayName.trim()
+        p.displayName = resolveUniqueDisplayName(displayName, p.email)
       }
       if (role === 'narrator' || role === 'admin' || options?.authoritative) {
         p.role = role
@@ -832,12 +887,13 @@ export async function ensureProfile(
       return p
     }
     const numericId = publicPlayerId(email)
+    const uniqueDisplayName = resolveUniqueDisplayName(displayName, email)
     const profile: UserProfile = {
       userId: email,
       email,
       publicId: numericId,
-      displayName,
-      handle: defaultHandleFor(displayName, numericId),
+      displayName: uniqueDisplayName,
+      handle: defaultHandleFor(uniqueDisplayName, numericId),
       role,
       memberSince: new Date().toISOString(),
       avatarUrl: null,
@@ -914,15 +970,18 @@ export function isProfileMediaReferencedByOthers(url: string, ownerEmail: string
 }
 
 export function adminPlayerCharactersByUser(filterEmail?: (email: string) => boolean) {
-  const slices: { label: string; count: number }[] = []
+  const slices: { id: string; label: string; handle: string; count: number }[] = []
   for (const profile of profiles.values()) {
     if (profile.role !== 'player') continue
     if (filterEmail && !filterEmail(profile.email)) continue
-    const count = profile.characters.length
-    if (count <= 0) continue
-    slices.push({ label: profile.displayName || profile.handle, count })
+    slices.push({
+      id: resolveNumericPublicId(profile.email, profile.publicId),
+      label: profile.displayName || profile.handle,
+      handle: profile.handle,
+      count: profile.characters.length,
+    })
   }
-  slices.sort((a, b) => b.count - a.count)
+  slices.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'pt-BR'))
   return slices
 }
 
@@ -991,7 +1050,16 @@ export async function updateProfileAccount(
     const p = getProfile(email)
     if (!p) return null
     if (patch.displayName !== undefined) {
-      p.displayName = patch.displayName.trim()
+      const trimmed = patch.displayName.trim().replace(/\s+/g, ' ')
+      if (trimmed.length < 2 || trimmed.length > 80) {
+        throw new ValidationError('O nome de exibição precisa ter entre 2 e 80 caracteres.')
+      }
+      if (isDisplayNameTaken(trimmed, p.email)) {
+        throw new ConflictError(
+          `Já existe uma conta cadastrada com o nome "${trimmed}". Escolha outro nome (por exemplo, "${trimmed}1").`,
+        )
+      }
+      p.displayName = trimmed
     }
     if (patch.handle !== undefined) {
       const normalized = normalizeHandleInput(patch.handle)
@@ -1023,9 +1091,14 @@ export async function updateProfileSettingsAtomic(
     if (!p) return null
     let nextDisplayName = p.displayName
     if (patch.displayName !== undefined) {
-      const trimmed = patch.displayName.trim()
+      const trimmed = patch.displayName.trim().replace(/\s+/g, ' ')
       if (trimmed.length < 2 || trimmed.length > 80) {
         throw new ValidationError('O nome de exibição precisa ter entre 2 e 80 caracteres.')
+      }
+      if (isDisplayNameTaken(trimmed, p.email)) {
+        throw new ConflictError(
+          `Já existe uma conta cadastrada com o nome "${trimmed}". Escolha outro nome (por exemplo, "${trimmed}1").`,
+        )
       }
       nextDisplayName = trimmed
     }
